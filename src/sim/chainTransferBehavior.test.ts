@@ -1,15 +1,15 @@
 /// <reference types="vite/client" />
+import { shippedBehavior } from './shippedParts.node'
 import { afterEach, describe, expect, it } from 'vitest'
 import { create, destroy, stepDirect } from './embeddedBehavior'
 import type { BehaviorOutput } from './embeddedBehavior'
 
 // The committed chain-transfer behavior (examples/parts/chain-transfer), driven directly through the
-// embeddable runtime (no Jolt/world). Pins the pop-up lift motion that placement parity needs:
+// embeddable runtime (no Contacts/world). Pins the pop-up lift motion that placement parity needs:
 //   - the pop-up lift tweens over the `raiseTime` param (0.095 m over its 0.15 s default), not a one-tick jump;
 //   - a pilot Use/click toggles the pop-up state on and off;
 //   - the conveys-deck surface velocity switches between THROUGH (forward +X) and DIVERT (perpendicular +Z) with the pop-up.
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
-const SOURCE = BEHAVIORS['../../examples/parts/chain-transfer/behavior.ts']!.replace(/\r\n/g, '\n')
+const SOURCE = shippedBehavior('chain-transfer')
 
 const RAISE = 0.095 // pop-up active position
 const RAISE_SECONDS = 0.15 // lift tween duration - the `raiseTime` param's default, applied when none is authored

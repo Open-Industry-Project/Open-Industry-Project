@@ -1,6 +1,21 @@
 import type { PartInstance, SceneJSON } from '../core/types'
 import type { PartPackage } from '../core/parts/partPackage'
 
+/** A source edit need not resend the rig, models and textures. */
+export type PackageSourceEdit = Pick<PartPackage, 'id' | 'behavior' | 'sdk' | 'origin'>
+export type PackageEdit = PartPackage | PackageSourceEdit
+
+export function applyPackageEdit(scene: SceneJSON, edit: PackageEdit) {
+  const packages = scene.packages?.slice() ?? []
+  const index = packages.findIndex(p => p.id === edit.id)
+  const previous = packages[index]
+  if (!previous && !('geometry' in edit)) throw Error('Missing base package for ' + edit.id)
+  const pkg = 'geometry' in edit ? edit : { ...previous!, ...edit }
+  if (index < 0) packages.push(pkg)
+  else packages[index] = pkg
+  return { scene: { ...scene, packages }, previous, pkg }
+}
+
 /** An ordinary live edit expressed against the scene the worker already holds (protocol 'updatePatch'). */
 export interface ScenePatch {
   changes: [index: number, part: PartInstance][]

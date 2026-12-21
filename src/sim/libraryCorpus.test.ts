@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { oippartBytesToFolder } from '../core/parts/partArchive'
 import { checkLibraryDownload } from '../core/parts/partLibrary'
@@ -36,13 +36,13 @@ describe('listed library corpus: every listed version still installs and runs as
   const now = shippedParts()
   for (const entry of listed) {
     it(`${entry.name}: installs, and runs alone the way it did when listed`, async () => {
-      const Jolt = await initJolt()
+      const Contacts = await initContacts()
       const bytes = new Uint8Array(readFileSync(join(DIR, entry.file)))
       const folder = await oippartBytesToFolder(bytes)
       if ('error' in folder) throw new Error(folder.error)
       const pkg = buildPackage(JSON.parse(folder.manifestJson), folder.behaviorJs)
       expect(checkLibraryDownload(entry.version, entry.partId, bytes, pkg)).toBe('')
-      const { digest, problems } = runPartAlone(Jolt, pkg, { others: now })
+      const { digest, problems } = runPartAlone(Contacts, pkg, { others: now })
       expect(problems).toEqual([])
       expect(digest, 'it behaves differently from when this version was listed').toBe(entry.version.behaviour)
     })

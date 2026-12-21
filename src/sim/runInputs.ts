@@ -1,6 +1,7 @@
 import type { Intervention } from '../core/flow/interventions'
+import { PROJECT_PLC } from '../core/machinePlc'
 import type { SceneJSON } from '../core/types'
-import type { PlcGroup } from './plcGroup'
+import type { PlcGroup, PlcRun } from './plcGroup'
 import type { PlcThread } from './plcThread'
 import type { MainToWorker } from './protocol'
 import { applyScenePatch } from './scenePatch'
@@ -9,14 +10,14 @@ import type { SimWorld } from './world'
 // Exhaustive so a new worker command cannot silently disappear from a reproduction.
 const policy = {
   warmup: 'control', beacon: 'control', start: 'control', beginStepping: 'control', stop: 'control',
-  flowBreakpoints: 'control', setPaused: 'control', step: 'control', inspectCargo: 'control',
+  flowBreakpoints: 'control', setPaused: 'control', step: 'control', inspectCargo: 'control', traceTags: 'control', recordWatch: 'control',
   setTimeScale: 'control', resetScanTimes: 'control', readRun: 'control', forgetRun: 'control', sendRun: 'control', endCapture: 'control',
-  runProgram: 'program', stopProgram: 'program',
-  update: 'input', updatePatch: 'input', adopt: 'input', moveBody: 'input', freezeBody: 'input',
+  runProgram: 'program', applyProgram: 'program', stopProgram: 'program',
+  update: 'input', updatePatch: 'input', reloadPackage: 'input', adopt: 'input', moveBody: 'input', freezeBody: 'input',
   holdBody: 'input', setHoldTarget: 'input', setPilotBody: 'input', grabBody: 'input',
   setGrabbedPose: 'input', releaseBody: 'input', setTags: 'input', forceTag: 'input',
   setForces: 'input', setDrivenTags: 'input', dispense: 'input', usePart: 'input',
-  writePlcVars: 'input', setScanPeriod: 'input', rebindProgram: 'input',
+  writePlcVars: 'input', controlMachinePlc: 'input', setScanPeriod: 'input', rebindProgram: 'input',
 } as const satisfies Record<MainToWorker['type'], 'control' | 'program' | 'input'>
 
 type Kind<P> = { [K in keyof typeof policy]: typeof policy[K] extends P ? K : never }[keyof typeof policy]
@@ -26,12 +27,17 @@ export function directInput(msg: MainToWorker): msg is Direct {
   return policy[msg.type] === 'input'
 }
 
+export function hasMachinePlc(runs: readonly PlcRun[], name: string): boolean {
+  if (name === PROJECT_PLC) return runs.some(run => run.machinePlc) && runs.some(run => run.controller === null && !!(run.source || run.module))
+  return runs.some(run => run.machinePlc === name)
+}
+
 // A paused drag should never advance the PLC. Settle pending scans only for commands that can
 // change the controller or the parts whose tag writes those scans read.
 export function needsScan(msg: Direct): boolean {
   switch (msg.type) {
-    case 'update': case 'updatePatch': case 'forceTag': case 'setForces':
-    case 'writePlcVars': case 'setScanPeriod': case 'rebindProgram': return true
+    case 'update': case 'updatePatch': case 'reloadPackage': case 'forceTag': case 'setForces':
+    case 'writePlcVars': case 'controlMachinePlc': case 'setScanPeriod': case 'rebindProgram': return true
     default: return false
   }
 }
@@ -48,12 +54,37 @@ export function interventionNote(msg: Direct, t: number): Intervention | null {
     case 'forceTag': return { t, type: msg.type, detail: `${msg.name}=${String(msg.value)}` }
     case 'setForces': return { t, type: msg.type, detail: Object.keys(msg.forces).join(', ') }
     case 'writePlcVars': return { t, type: msg.type, detail: Object.keys(msg.values).join(', ') }
+    case 'controlMachinePlc': return { t, type: msg.type, detail: msg.name, machineAction: msg.action }
     default: return null
   }
 }
 
-export function applyInput(world: SimWorld, scene: SceneJSON, plc: PlcGroup | PlcThread | null, msg: Direct): SceneJSON {
+type DeviceInput = Extract<Direct, { type: 'forceTag' | 'setForces' | 'setDrivenTags' | 'usePart' |
+  'writePlcVars' | 'controlMachinePlc' | 'setScanPeriod' | 'rebindProgram' }>
+
+type DeviceController = Pick<PlcGroup, 'force' | 'setForces' | 'write' | 'setPeriod' | 'rebind'>
+  & Partial<Pick<PlcGroup, 'controlMachinePlc'>>
+
+export function applyDeviceInput(world: Pick<SimWorld, 'usePart' | 'setBehaviorDrivenTags'>,
+  plc: DeviceController | null, msg: Direct): msg is DeviceInput {
   switch (msg.type) {
+    case 'forceTag': plc?.force(msg.name, msg.value); break
+    case 'setForces': plc?.setForces(msg.forces); break
+    case 'setDrivenTags': world.setBehaviorDrivenTags(msg.tags); break
+    case 'usePart': world.usePart(msg.partId, msg.link); break
+    case 'writePlcVars': plc?.write(msg.values); break
+    case 'controlMachinePlc': plc?.controlMachinePlc?.(msg.name, msg.action); break
+    case 'setScanPeriod': plc?.setPeriod(msg.periodSec); break
+    case 'rebindProgram': plc?.rebind(msg.wired, msg.controller ?? null); break
+    default: return false
+  }
+  return true
+}
+
+export function applyInput(world: SimWorld, scene: SceneJSON, plc: PlcGroup | PlcThread | null, msg: Direct): SceneJSON {
+  if (applyDeviceInput(world, plc, msg)) return scene
+  switch (msg.type) {
+    case 'reloadPackage': return world.reloadPackage(msg.pkg)
     case 'update':
       world.updateScene(msg.scene, msg.syncPackages)
       return msg.scene
@@ -71,14 +102,7 @@ export function applyInput(world: SimWorld, scene: SceneJSON, plc: PlcGroup | Pl
     case 'setGrabbedPose': world.setGrabbedPose(msg.bodyId, msg.position, msg.quat); break
     case 'releaseBody': world.releaseBody(msg.bodyId); break
     case 'setTags': world.setBehaviorLinkTags(msg.tags); break
-    case 'forceTag': plc?.force(msg.name, msg.value); break
-    case 'setForces': plc?.setForces(msg.forces); break
-    case 'setDrivenTags': world.setBehaviorDrivenTags(msg.tags); break
     case 'dispense': world.dispense(msg.partId, msg.link); break
-    case 'usePart': world.usePart(msg.partId, msg.link); break
-    case 'writePlcVars': plc?.write(msg.values); break
-    case 'setScanPeriod': plc?.setPeriod(msg.periodSec); break
-    case 'rebindProgram': plc?.rebind(msg.wired, msg.controller ?? null); break
     default: msg satisfies never
   }
   return scene

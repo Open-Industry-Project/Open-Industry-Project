@@ -1,8 +1,9 @@
 /// <reference types="node" />
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { flexStations } from '../core/conveyor/flexPath'
 import { clearPackages } from '../core/parts/partRegistry'
@@ -13,12 +14,10 @@ import { create, destroy, stepDirect } from './embeddedBehavior'
 import type { PackageManifest } from './buildPackage'
 import { SimWorld } from './world'
 
-// The Flex Conveyor (examples/parts/flex-conveyor): 16 hinged sections fitted along a path through its control points,
-// every deck conveying along its own direction (ctx.setSurfaceSpeed). What it has to get right: the running bed takes
-// the shape core/conveyor/flexPath.ts says (the behavior carries a mirror of that code, and this is what holds them together),
-// and a case put on the infeed rides every bend of it to the discharge end.
+// The 16 hinged sections follow the path fitted in the editor. Each deck conveys along its
+// own direction so a case at the infeed rides every bend to the discharge end.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const N = 16
 const H = 0.8
@@ -32,7 +31,7 @@ function loadExample(dir: string): { manifest: PackageManifest; behavior: string
     materials?: PackageManifest['materials']
     conveyor?: PackageManifest['conveyor']
   }
-  const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.ts'), 'utf8')
+  const behavior = shippedBehavior(dir)
   return { manifest: { id: rig.id, name: rig.name, category: rig.category, geometry: rig.geometry, materials: rig.materials, conveyor: rig.conveyor }, behavior }
 }
 
@@ -65,7 +64,7 @@ describe('Flex Conveyor (SDK part, headless)', () => {
       ],
     })
     if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-    return new SimWorld(Jolt, res.scene)
+    return new SimWorld(Contacts, res.scene)
   }
 
   for (const [name, points] of Object.entries(SHAPES)) {
@@ -75,7 +74,7 @@ describe('Flex Conveyor (SDK part, headless)', () => {
       world = flexWorld(points, name === 'u-turn')
       const fit = flexStations(points, N)
       expect(fit.maxHinge * 180 / Math.PI, 'a shape the part could not take').toBeLessThan(40)
-      // the running hinges are the core fit: the behavior's mirror of flexPath poses them
+      // Check the running rig against the same fit the editor uses.
       world.step()
       const joints = world.frame().joints?.['flex']
       expect(joints, 'the flex commanded no hinges').toBeDefined()
@@ -145,6 +144,80 @@ describe('Flex Conveyor (SDK part, headless)', () => {
   // while the discharge is held, then leave one at a time, metered, once released. The load eye reports whether there
   // is room at the infeed. (Cases put down touching share a zone and wait together, as on a real zoned bed: zones stop
   // cases pushing each other, they cannot pull a touching pair apart. The metered discharge still singulates them.)
+  it('starts a metered zone with a case resting at the discharge eye', () => {
+    const flex = loadExample('flex-conveyor')
+    const box = loadExample('box')
+    const points = [[5, 0], [10, 0], [16, 0]]
+    const pitch = flexStations(points, N).pitch
+    const x = (N - 1 + 0.8) * pitch - 0.2
+    const res = validateScene({
+      version: SCENE_VERSION,
+      packages: [buildPackage(flex.manifest, flex.behavior), buildPackage(box.manifest, box.behavior)],
+      parts: [
+        { id: 'flex', type: 'part', packageId: flex.manifest.id, position: [0, H, 0], rotationY: 0, params: {
+          standHeight: H, points, length: pitch * N, speed: 1, accumulate: true, runTag: 'Run', meterGap: 2,
+        } },
+        { id: 'case', type: 'part', packageId: box.manifest.id, position: [x, H + 0.2, 0], rotationY: 0, params: {
+          length: 0.4, width: 0.4, height: 0.4,
+        } },
+      ],
+    })
+    if (!res.ok) throw new Error(res.errors.join('; '))
+    world = new SimWorld(Contacts, res.scene, { hz: 120 })
+    world.setBehaviorDrivenTags(['Run'])
+    world.setBehaviorInputTags({ Run: false })
+    const readX = () => {
+      const frame = world!.frame()
+      return frame.positions[frame.partIds.indexOf('case') * 3]!
+    }
+    world.step()
+    expect(readX()).toBe(Math.fround(x))
+    // A false clear at startup would hold this first case for the two-second gap.
+    world.setBehaviorInputTags({ Run: true })
+    for (let i = 0; i < 30; i++) world.step()
+    expect(readX()).toBeGreaterThan(x + 0.05)
+  })
+
+  it('counts cases held by blades only while the discharge zone runs, including at the hinge', () => {
+    const flex = loadExample('flex-conveyor')
+    const box = loadExample('box')
+    const blade = loadExample('blade-stop')
+    const res = validateScene({
+      version: SCENE_VERSION,
+      packages: [flex, box, blade].map(p => buildPackage(p.manifest, p.behavior)),
+      parts: [
+        { id: 'flex', type: 'part', packageId: flex.manifest.id, position: [0, H, 0], rotationY: 0, params: {
+          standHeight: H, points: [[5, 0], [10, 0], [16, 0]], length: 16, speed: 1, accumulate: true, releaseTag: 'Rel',
+        } },
+        { id: 'case', type: 'part', packageId: box.manifest.id, position: [15.62, H + 0.2, 0], rotationY: 0, params: {
+          length: 0.4, width: 0.4, height: 0.4,
+        } },
+        { id: 'stop', type: 'part', packageId: blade.manifest.id, position: [15.94, H, 0], rotationY: 0,
+          params: { active: true, raiseHeight: 0.17 } },
+        // Both decks cover this center. The nearer one is stopped while the upstream one still runs.
+        { id: 'seam', type: 'part', packageId: box.manifest.id, position: [15.03, H + 0.05, 0], rotationY: 0,
+          params: { length: 0.1, width: 0.2, height: 0.1 } },
+        { id: 'seam-stop', type: 'part', packageId: blade.manifest.id, position: [15.1, H, 0], rotationY: 0,
+          params: { active: true, raiseHeight: 0.17 } },
+      ],
+    })
+    if (!res.ok) throw new Error(res.errors.join('; '))
+    world = new SimWorld(Contacts, res.scene, { hz: 60 })
+    world.setBehaviorDrivenTags(['Rel'])
+    const run = (release: boolean) => {
+      world!.setBehaviorInputTags({ Rel: release })
+      for (let i = 0; i < 180; i++) world!.step()
+      expect(world!.frame().conveyorSpeeds?.flex).toBe(1)
+      return world!.flowFactsOf().facts.filter(f => f.kind === 'stalled')
+    }
+    expect(run(false)).toEqual([])
+    const [stall] = run(true)
+    expect(stall).toMatchObject({ part: 'flex', boxes: 2, speed: 1 })
+    expect(stall!.t).toBeGreaterThanOrEqual(3)
+    expect(run(false)).toHaveLength(1)
+    expect(stall!.t + stall!.duration!).toBeCloseTo(6, 1)
+  })
+
   it('accumulates cases with gaps while held, then releases them one at a time, metered', () => {
     const flex = loadExample('flex-conveyor')
     const box = loadExample('box')
@@ -167,7 +240,7 @@ describe('Flex Conveyor (SDK part, headless)', () => {
       ],
     })
     if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-    world = new SimWorld(Jolt, res.scene)
+    world = new SimWorld(Contacts, res.scene)
     world.setBehaviorDrivenTags(['Rel']) // a program owns the release...
     world.setBehaviorInputTags({ Rel: false }) // ...and holds it
     const xs = (): number[] => {
@@ -187,6 +260,7 @@ describe('Flex Conveyor (SDK part, headless)', () => {
     for (let i = 1; i < held.length; i++) expect(held[i]! - held[i - 1]!, `centres behind case ${i}`).toBeGreaterThan(0.8)
     // the infeed is clear again once the queue has moved up: room to load
     expect(world.frame().tags?.flex?.Full ?? false).toBe(false)
+    expect(world.flowFactsOf().facts.filter(f => f.kind === 'stalled')).toEqual([])
 
     // released: they go one at a time, at least the metered 2 s apart
     world.setBehaviorInputTags({ Rel: true })
@@ -220,7 +294,7 @@ describe('Flex Conveyor (SDK part, headless)', () => {
       ],
     })
     if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-    world = new SimWorld(Jolt, res.scene)
+    world = new SimWorld(Contacts, res.scene)
     world.setBehaviorDrivenTags(['Rel'])
     world.setBehaviorInputTags({ Rel: false })
     for (let i = 0; i < 60 * 12; i++) world.step()

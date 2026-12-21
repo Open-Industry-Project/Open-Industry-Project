@@ -13,12 +13,15 @@
 // cannot take a message there.
 
 import type { WatchLayout } from '../core/watchTable'
+import type { ScanDelta } from '../core/live/scanHistory'
+import type { TraceResult } from './scanTrace'
 import type { TagValue, WiredBindings } from '../plc'
 import type { WatchPlan } from '../plc/types'
 import type { PlcRerun, PlcRun } from './plcGroup'
 import type { PlcFrameWire, PlcHost, PlcWorldPort } from './plcHost'
 import type { PlcThreadStats } from './plcThreadServer'
-import { Answer, Ask, Ctl, newPlcThreadMemory, Num, readText, TagReader, TagWriter, TEXT_BYTES, writeText, type PlcCommand, type PlcFaultText, type PlcThreadMemory } from './plcThreadWire'
+import { replayJsonView } from '../core/replayState'
+import { Answer, Ask, Ctl, newPlcThreadMemory, Num, readText, readTrace, TagReader, TagWriter, TEXT_BYTES, writeText, type PlcCommand, type PlcFaultText, type PlcThreadMemory } from './plcThreadWire'
 
 /** How long a scan may take before its worker is given up on. A scan's own loops fault long before this. */
 const ANSWER_TIMEOUT_MS = 10_000
@@ -71,11 +74,10 @@ export class PlcThread {
    *  the ask that is out, and the step it was made for must not then be scanned a second time. */
   #scannedFor = -1
   #commands: PlcCommand[] = []
-  /** the world last scanned for, and its tag writes as a frame shows them (built when a frame asks, once a step) */
+  /** Multiple requests may change the wire before the next scan is due. */
   #world: PlcWorldPort | null = null
   #tagRevision?: number
-  #inputs: Record<string, number | boolean | string> = {}
-  #inputsAt = -1
+  #inputsChanged = false
   /** the outputs as last answered, and whether the world has been handed them */
   #driven: Record<string, number | boolean | string> = {}
   #outRev = 0
@@ -112,13 +114,13 @@ export class PlcThread {
     const ctl = this.#ctl
     let text = 0
     if (this.#commands.length > 0) {
-      text = writeText(this.memory.textIn, JSON.stringify(this.#commands))
+      text = writeText(this.memory.textIn, replayJsonView(this.#commands))
       if (text < 0) throw new Error(`a command for the controller is longer than ${TEXT_BYTES} bytes`)
       this.#commands = []
     }
     const now = performance.now()
     // a copy of the memory takes the stats with it, so the scan count sent beside the copy is the count it was taken at
-    const stats = watch || now - this.#statsAt >= STATS_EVERY_MS
+    const stats = kind !== Ask.Trace && kind !== Ask.Scans && kind !== Ask.EndScans && (watch || now - this.#statsAt >= STATS_EVERY_MS)
     if (stats) this.#statsAt = now
     ctl[Ctl.TextIn] = text
     ctl[Ctl.WantStats] = stats ? 1 : 0
@@ -147,6 +149,10 @@ export class PlcThread {
     this.perf.scans = num[Num.Scans]!
     const text = ctl[Ctl.TextOut]!
     if (ctl[Ctl.Status] === Answer.Fault) throw new PlcThreadFault(JSON.parse(readText(this.memory.textOut, text)) as PlcFaultText)
+    if (this.#inputsChanged && ctl[Ctl.Scans]! > 0) {
+      this.#in.latch()
+      this.#inputsChanged = false
+    }
     if (text > 0) {
       this.#stats = JSON.parse(readText(this.memory.textOut, text)) as PlcThreadStats
       this.#shown = null
@@ -190,11 +196,13 @@ export class PlcThread {
     const kept = world === this.#world && revision !== undefined && revision === this.#tagRevision
     this.#ctl[Ctl.InputsKept] = kept ? 1 : 0
     if (!kept) {
+      this.#ctl[Ctl.Indexed] = world.behaviorSignals?.() ? 1 : 0
       if (world.eachBehaviorTagWrite) {
         this.#in.begin()
         world.eachBehaviorTagWrite(this.#in.put)
         this.#in.end()
       } else this.#in.write(world.behaviorTagWrites())
+      this.#inputsChanged = true
       this.#tagRevision = revision
     }
     this.#world = world
@@ -215,6 +223,53 @@ export class PlcThread {
       // a fault belongs to the step loop, which stops the program and reports it: kept for the next beforeStep
       this.#fault = err
     }
+  }
+
+  prepareChange(source: string, warm = false): (() => boolean) | null {
+    const command = { do: 'prepareChange', source, warm } as const
+    if (replayJsonView([command]).byteLength > TEXT_BYTES) return null
+    this.#command(command)
+    if (this.#fault || this.#stopped || !this.#ctl[Ctl.ChangeOk]) return null
+    return () => {
+      this.#command({ do: 'applyChange' })
+      return !this.#fault && !!this.#ctl[Ctl.ChangeOk]
+    }
+  }
+
+  startTrace(names: string[], time: number, recording = false): boolean {
+    if (this.#stopped || this.#fault || this.#hung || !names.length || names.length > 64) return false
+    const command = { do: 'startTrace', names, time, recording } as const
+    if (replayJsonView([command]).byteLength > TEXT_BYTES) return false
+    this.#command(command)
+    return !this.#fault && this.#ctl[Ctl.Trace] === 1
+  }
+
+  stopTrace() {
+    return this.#readTrace<TraceResult>(Ask.Trace)
+  }
+
+  drainScans(stop = false) {
+    return this.#readTrace<ScanDelta>(stop ? Ask.EndScans : Ask.Scans)
+  }
+
+  /** Collect the last in-flight release too. Keep any PLC fault for the step loop. */
+  #readTrace<T extends TraceResult | ScanDelta>(kind: number) {
+    if (this.#stopped || this.#hung) return
+    try {
+      this.#answer()
+    } catch (err) {
+      this.#fault ??= err
+      if (this.#hung) return
+    }
+    try {
+      this.#ask(kind)
+      this.#answer()
+    } catch (err) {
+      this.#fault ??= err
+      return
+    }
+    const bytes = this.#ctl[Ctl.Trace]!
+    return bytes > 0 ? readTrace<T>(this.memory.textOut, bytes) : undefined
   }
 
   force(name: string, value: TagValue): void {
@@ -260,8 +315,8 @@ export class PlcThread {
     }
     this.#scannedFor = -1
     this.#world = null
-    this.#inputs = {}
-    this.#inputsAt = -1
+    this.#in.clearLatch()
+    this.#inputsChanged = false
     this.#driven = {}
     this.#handed = true
     this.#shown = null
@@ -300,13 +355,7 @@ export class PlcThread {
     void opts // (the table never rides this: a threaded controller always has a watch plan)
     const s = this.#stats
     const outputs = (this.#shown ??= { ...this.#driven, ...s.strings })
-    // the parts' writes as they stand: what the scan under way, or just made, reads
-    const w = this.#world
-    if (w && w.stepCount !== this.#inputsAt) {
-      this.#inputsAt = w.stepCount
-      this.#inputs = w.behaviorTagWrites()
-    }
-    return { inputs: this.#inputs, outputs, scansRun: s.scansRun, overruns: s.overruns, scanTimes: s.scanTimes }
+    return { inputs: this.#in.latched(), outputs, scansRun: s.scansRun, overruns: s.overruns, scanTimes: s.scanTimes }
   }
 
   /** Wait for the scan under way, if there is one. False when it did not end in time, and the thread is then to be
@@ -344,19 +393,20 @@ export interface PlcThreadWorker {
 
 /**
  * Start the controller's worker and compile `runs` there. Resolves with the thread, or null when the programs
- * cannot run on one (the walker engine, several controllers: their watch table is built by name), so the caller
+ * cannot run on one (for example, several controllers), so the caller
  * runs them on its own thread. Rejects with the compile error as a PlcThreadFault.
  */
 export function startPlcThread(runs: readonly PlcRun[], spawn: () => PlcThreadWorker): Promise<PlcThread | null> {
   return new Promise((resolve, reject) => {
-    const memory = newPlcThreadMemory()
-    const ctl = new Int32Array(memory.ctl)
+    let memory: PlcThreadMemory
     let worker: PlcThreadWorker
     try {
+      memory = newPlcThreadMemory()
       worker = spawn()
     } catch {
       return resolve(null)
     }
+    const ctl = new Int32Array(memory.ctl)
     // A module that never returns from its start answers nothing. (A program's text is compiled, not run, to start.)
     const module = runs.some((r) => r.module)
     const late = module
@@ -386,7 +436,14 @@ export function startPlcThread(runs: readonly PlcRun[], spawn: () => PlcThreadWo
       if (m.type === 'failed') reject(new PlcThreadFault(m.fault))
       else resolve(null)
     }
-    worker.postMessage({ runs, memory })
+    try {
+      worker.postMessage({ runs, memory })
+    } catch {
+      // Some isolated WebViews expose shared buffers but cannot clone them into a worker.
+      clearTimeout(late)
+      worker.terminate()
+      resolve(null)
+    }
   })
 }
 

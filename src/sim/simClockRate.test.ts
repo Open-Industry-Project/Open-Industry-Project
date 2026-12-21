@@ -74,8 +74,8 @@ describe('SimClockRate', () => {
   it('flags a rate that alternates across the threshold, never sustaining the request', () => {
     // The step loop accrues delayed time and runs it off in the next tick, so windows swing either
     // side of the line: here 4x and 8x alternating, i.e. 6x sustained against 8x asked for. Counting
-    // consecutive short windows stays silent through exactly this; verify-sim-speed-ladder.mjs saw it
-    // on a loaded machine (5.95x of 8x, no warning).
+    // consecutive short windows stays silent through exactly this. A loaded machine showed it as
+    // 5.95x of 8x with no warning.
     const r = new SimClockRate()
     const c = clocks()
     for (let i = 0; i < SETTLE; i++) feed(r, c, i % 2 === 0 ? 4 : 8, 8, 1)

@@ -1,16 +1,18 @@
 import { readFileSync } from 'node:fs'
+import { shippedBehavior } from './shippedParts.node'
 import { describe, expect, it } from 'vitest'
 import { instantiatePartScript, resolvePartParams } from '../core/parts/partScript'
+import { oipController } from '../core/parts/oipCompiler'
 import { createRobot, type RobotJoint } from '../core/robot/robotController'
 import type { ParamValue } from '../core/parts/partApi'
 
-// The six-axis robot's jobs, run through its real behavior (examples/parts/six-axis-robot/behavior.ts) with the
+// The six-axis robot's jobs, run through its shipped behavior with the
 // PLC side played by hand: a command number, an Execute edge, and whatever the job's inputs read. What is pinned
 // is the contract a PLC programmer relies on: the job runs its steps in order by itself, Done drops for the job
 // and comes back when it is over, the vacuum and outputs follow the steps, a Wait for holds on its input, and
 // Enable holds the arm where it is.
 
-const SOURCE = readFileSync(new URL('../../examples/parts/six-axis-robot/behavior.ts', import.meta.url), 'utf8')
+const SOURCE = shippedBehavior('six-axis-robot')
 const JOINTS = (JSON.parse(readFileSync(new URL('../../examples/parts/six-axis-robot/rig.json', import.meta.url), 'utf8')) as { geometry: { joints: RobotJoint[] } }).geometry.joints
 const DT = 1 / 60
 const R2D = 180 / Math.PI
@@ -29,7 +31,7 @@ const WAYPOINTS = [
 
 function robot(overrides: Record<string, ParamValue> = {}) {
   const { def } = instantiatePartScript(SOURCE)
-  if (!def?.step || !def.robot) throw new Error('robot behavior did not load')
+  if (!def?.robot || oipController(def)?.kind !== 'robot') throw new Error('robot behavior did not load')
   const params = resolvePartParams(def.params, {
     commandTag: 'Cmd',
     executeTag: 'Exec',
@@ -50,7 +52,10 @@ function robot(overrides: Record<string, ParamValue> = {}) {
   // the part holds the robot, as its own step would with ctx.robot.step({ hold: true })
   const hold = { on: false }
   const ctx = {
-    params, dt: DT, joints, grips, lamps: {},
+    params, dt: DT, joints, grips, lamps: {} as Record<string, boolean>,
+    setJoint(name: string, value: number) { joints[name] = value },
+    setGrip(name: string, on: boolean) { grips[name] = on },
+    setEmissive(name: string, on: boolean) { this.lamps[name] = on },
     rising: (t: string) => (t === 'Exec' ? exec && !prevExec : tags[t] === true && before[t] !== true),
     readNumber: (t: string) => Number(tags[t] ?? 0),
     readTag: (t: string) => tags[t] === true,
@@ -59,13 +64,11 @@ function robot(overrides: Record<string, ParamValue> = {}) {
     writeTag: (t: string, v: number | boolean) => { tags[t] = v },
     report: (p: string, v: number | boolean) => { reported[p] = v },
     approach: (c: number, t: number, max: number) => (t - c > max ? c + max : t - c < -max ? c - max : t),
-    robot: undefined as { step(): void } | undefined,
   }
   // the host's controller, over the rig's joints, as sim/embeddedBehavior.ts gives it to the part
   const controller = createRobot(def.robot === true ? {} : def.robot, JOINTS)
-  ctx.robot = { step: () => controller.step(ctx, { heldReach: () => held.reach, hold: hold.on }) }
   const tick = (): number[] => {
-    def.step!(ctx as never)
+    controller.step(ctx, { heldReach: () => held.reach, hold: hold.on })
     prevExec = exec
     before = { ...tags }
     return ['j1', 'j2', 'j3', 'j4', 'j5', 'j6'].map((j) => joints[j]! * R2D)

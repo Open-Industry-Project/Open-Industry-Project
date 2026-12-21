@@ -1,12 +1,12 @@
-import type { PackageManifest } from '../core/parts/partPackage'
+import { libraryPart, shippedBehavior } from './shippedParts.node'
 // The tote's collider is hollow and stacks on its foot (core/tote.ts toteCollider, bodyFactory.ts buildToteShape).
 // These pin what that is for: cargo put in a tote stays in it and rides with it, and a stack of totes locates
 // itself, ledge on rim, at its height less the foot per level.
 
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { clearPackages, registerPackage } from '../core/parts/partRegistry'
-import type { PartMaterial, PartPackage, PartPackageGeometry } from '../core/parts/partPackage'
+import type { PackageManifest, PartPackage } from '../core/parts/partPackage'
 import { createSdkPart } from '../core/scene/scene'
 import { TOTE_FLOOR_T, TOTE_FOOT_H, TOTE_SIZE } from '../core/tote'
 import { SCENE_VERSION } from '../core/types'
@@ -14,36 +14,23 @@ import type { PartInstance, SdkPart } from '../core/types'
 import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
-const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<
-  string,
-  { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }
->
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
-// the tote is a Containers library part (libraries/containers/tote), the rest are built-ins
-const TOTE_MANIFEST = import.meta.glob('../../libraries/containers/tote/manifest.json', { eager: true, import: 'default' }) as typeof RIGS
-const TOTE_BEHAVIOR = import.meta.glob('../../libraries/containers/tote/behavior.js', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
+const RIGS = import.meta.glob<PackageManifest>('../../examples/parts/*/rig.json', { eager: true, import: 'default' })
 function loadPkg(dir: string): PartPackage {
-  const manifest = dir === 'tote' ? Object.values(TOTE_MANIFEST)[0] : RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = dir === 'tote' ? Object.values(TOTE_BEHAVIOR)[0] : BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part for ${dir}`)
-  const pkg = buildPackage(
-    { id: manifest.id, name: manifest.name, geometry: manifest.geometry, ...(manifest.materials ? { materials: manifest.materials } : {}), ...((manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) },
-    behavior.replace(/\r\n/g, '\n'),
-  )
+  const pkg = dir === 'tote' ? libraryPart('containers', dir) : buildPackage(RIGS[`../../examples/parts/${dir}/rig.json`]!, shippedBehavior(dir))
   registerPackage(pkg)
   return pkg
 }
 
 interface LiveBody {
   partId: string | null
-  body: { GetPosition(): { GetX(): number; GetY(): number; GetZ(): number } }
+  body: { position: [number,number,number] }
 }
 const posOf = (w: SimWorld, id: string): [number, number, number] => {
   const b = (w as unknown as { boxes: LiveBody[] }).boxes.find((x) => x.partId === id)!
-  const p = b.body.GetPosition()
-  return [p.GetX(), p.GetY(), p.GetZ()]
+  const p = b.body.position
+  return [p[0], p[1], p[2]]
 }
 
 const [L, H, W] = TOTE_SIZE
@@ -71,7 +58,7 @@ describe('the tote collider', () => {
       createSdkPart(tote, 'tote', [0.6, ty, 0], 0),
       Object.assign(createSdkPart(box, 'case', [0.6, ty + FLOOR + CASE / 2 + 0.005, 0], 0), { params: { length: CASE, width: CASE, height: CASE, mass: 2 } }),
     ]
-    world = new SimWorld(Jolt, { version: SCENE_VERSION, parts, packages: [belt, tote, box] }, { hz: 60 })
+    world = new SimWorld(Contacts, { version: SCENE_VERSION, parts, packages: [belt, tote, box] }, { hz: 60 })
     for (let i = 0; i < 60 * 4; i++) world.step()
     const t = posOf(world, 'tote')
     const c = posOf(world, 'case')
@@ -87,7 +74,7 @@ describe('the tote collider', () => {
     const n = 5
     const pitch = H - TOTE_FOOT_H
     const parts: PartInstance[] = Array.from({ length: n }, (_, i) => createSdkPart(tote, `t${i}`, [0, H / 2 + pitch * i + 0.003 * i, 0], 0))
-    world = new SimWorld(Jolt, { version: SCENE_VERSION, parts, packages: [tote] }, { hz: 60 })
+    world = new SimWorld(Contacts, { version: SCENE_VERSION, parts, packages: [tote] }, { hz: 60 })
     for (let i = 0; i < 60 * 10; i++) world.step()
     const ps = Array.from({ length: n }, (_, i) => posOf(world!, `t${i}`))
     expect(ps[0]![1]).toBeCloseTo(H / 2, 2)
@@ -102,13 +89,10 @@ describe('the tote collider', () => {
       // set down 2 cm off centre: its foot lands on the rim and slides in, or it is held off by the foot against the rim
       createSdkPart(tote, 'high', [0.002, H / 2 + H - TOTE_FOOT_H + 0.003, 0.002], 0),
     ]
-    world = new SimWorld(Jolt, { version: SCENE_VERSION, parts, packages: [tote] }, { hz: 60 })
+    world = new SimWorld(Contacts, { version: SCENE_VERSION, parts, packages: [tote] }, { hz: 60 })
     for (let i = 0; i < 60; i++) world.step()
-    const w = world as unknown as { boxes: { partId: string | null; body: { GetID(): unknown } }[]; bodyInterface: { AddLinearVelocity(id: unknown, v: unknown): void } }
-    const J = Jolt as unknown as { Vec3: new (x: number, y: number, z: number) => unknown; destroy(o: unknown): void }
-    const v = new J.Vec3(0.3, 0, 0)
-    w.bodyInterface.AddLinearVelocity(w.boxes.find((b) => b.partId === 'high')!.body.GetID(), v)
-    J.destroy(v)
+    const body = world['boxes'].find(b => b.partId === 'high')!.body
+    body.system.impulse(body.id, [0.3 * body.mass, 0, 0])
     for (let i = 0; i < 60 * 2; i++) world.step()
     const low = posOf(world, 'low')
     const high = posOf(world, 'high')

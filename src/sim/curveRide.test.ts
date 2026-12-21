@@ -5,8 +5,9 @@
 // wedges between radial lines (sdkCurvedDeckSubs). As boxes laid along the chords they overlapped and shared none:
 // measured over two carton sizes, three yaws and four start places, a hop of up to 1.0 mm and a dip of up to 1.7 mm
 // through a quarter turn between two straights, and 1.0 mm over the facets of a lone half turn.
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { SCENE_VERSION } from '../core/types'
 import type { PartInstance, SceneJSON, SdkPart } from '../core/types'
@@ -17,12 +18,11 @@ import { conveyorEndsOf } from '../core/parts/partGeometry'
 import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<string, { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }>
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const m = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
+  const behavior = shippedBehavior(dir)
   if (!m || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
   const conveyor = (m as { conveyor?: PackageManifest['conveyor'] }).conveyor
   const pkg = buildPackage({ id: m.id, name: m.name, geometry: m.geometry, ...(m.materials ? { materials: m.materials } : {}), ...(conveyor ? { conveyor } : {}) }, behavior)
@@ -82,7 +82,7 @@ describe('a carton round a curve between two straights', () => {
             for (const yaw of [0, 20, 45]) {
               for (let k = 0; k < 4; k++) {
                 const at = `${speed} m/s, ${box.hx * 2} m long, yaw ${yaw}, start ${k}`
-                const world = new SimWorld(Jolt, scene(roundTheBend(speed, pkg, straight)))
+                const world = new SimWorld(Contacts, scene(roundTheBend(speed, pkg, straight)))
                 world.spawnBoxAt(-2 + (k * speed * DT) / 4, PY + box.hy + 0.005, 0, box.hx, box.hy, box.hz, (yaw * Math.PI) / 180)
                 let rideY = 0
                 let rideN = 0
@@ -121,7 +121,7 @@ describe('a carton round a lone curve', () => {
     it(`${cname}: it keeps its height over the facets of a half turn`, { timeout: 120000 }, () => {
       for (const speed of [1, 2]) {
         for (const yaw of [0, 20, 45]) {
-          const world = new SimWorld(Jolt, scene([seat(curve('b', speed, pkg, 180), -1, 0)]))
+          const world = new SimWorld(Contacts, scene([seat(curve('b', speed, pkg, 180), -1, 0)]))
           world.spawnBoxAt(0.15, PY + 0.2 + 0.005, 0, 0.15, 0.2, 0.15, (yaw * Math.PI) / 180)
           const settled = Math.round(20 / speed)
           let rest = NaN

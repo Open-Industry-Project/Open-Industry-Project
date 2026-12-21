@@ -1,95 +1,60 @@
-import initJolt from 'jolt-physics'
-import type Jolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { PHYSICS_ERROR, physicsErrorNames } from './physicsErrors'
+import { RigidWorld } from './rigidWorld'
 
-// The fork's JoltInterface.Step returns the step's EPhysicsUpdateError flags, and its temp allocator takes from malloc
-// what a step needs beyond its buffer. Both are checked on raw Jolt: a full contact table is the failure the flags
-// exist to show, and a step that outgrows the buffer aborted the process before the fallback.
+const module = await initContacts()
 
-const J = (await initJolt()) as unknown as typeof Jolt
-
-const NON_MOVING = 0
-const MOVING = 1
-
-/** a world with a floor and `count` boxes stacked in columns of ten, a little apart so they fall and settle */
-function pile(count: number, tune: (s: Jolt.JoltSettings) => void): { jolt: Jolt.JoltInterface; destroy: () => void } {
-  const settings = new J.JoltSettings()
-  const objectFilter = new J.ObjectLayerPairFilterTable(2)
-  objectFilter.EnableCollision(NON_MOVING, MOVING)
-  objectFilter.EnableCollision(MOVING, MOVING)
-  const bp = new J.BroadPhaseLayerInterfaceTable(2, 2)
-  const bpNM = new J.BroadPhaseLayer(NON_MOVING)
-  const bpM = new J.BroadPhaseLayer(MOVING)
-  bp.MapObjectToBroadPhaseLayer(NON_MOVING, bpNM)
-  bp.MapObjectToBroadPhaseLayer(MOVING, bpM)
-  J.destroy(bpNM)
-  J.destroy(bpM)
-  settings.mObjectLayerPairFilter = objectFilter
-  settings.mBroadPhaseLayerInterface = bp
-  settings.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(bp, 2, objectFilter, 2)
-  settings.mMaxWorkerThreads = 1
-  tune(settings)
-  const jolt = new J.JoltInterface(settings)
-  J.destroy(settings)
-  const bi = jolt.GetPhysicsSystem().GetBodyInterface()
-
-  const add = (half: [number, number, number], at: [number, number, number], moving: boolean): void => {
-    const he = new J.Vec3(...half)
-    const pos = new J.RVec3(...at)
-    const bcs = new J.BodyCreationSettings(
-      new J.BoxShape(he, 0.01),
-      pos,
-      J.Quat.prototype.sIdentity(),
-      moving ? J.EMotionType_Dynamic : J.EMotionType_Static,
-      moving ? MOVING : NON_MOVING,
-    )
-    const body = bi.CreateBody(bcs)
-    bi.AddBody(body.GetID(), moving ? J.EActivation_Activate : J.EActivation_DontActivate)
-    J.destroy(bcs)
-    J.destroy(pos)
-    J.destroy(he)
-  }
-  add([20, 0.5, 20], [0, -0.5, 0], false)
-  for (let i = 0; i < count; i++) add([0.2, 0.2, 0.2], [(i % 10) * 0.5 - 2.5, 0.25 + Math.floor(i / 10) * 0.45, 0], true)
-  return { jolt, destroy: () => J.destroy(jolt) }
+function pile(count: number) {
+  const world = new RigidWorld(module)
+  const floor = world.add({ kind:'fixed', shape:[{kind:'box',half:[20,0.5,20]}],
+    position:[0,-0.5,0], rotation:[0,0,0,1], friction:0.6 })
+  const boxes = Array.from({length:count}, (_,i) => world.add({
+    kind:'dynamic', shape:[{kind:'box',half:[0.2,0.2,0.2]}],
+    position:[(i%10)*0.5-2.5,0.25+Math.floor(i/10)*0.45,0],
+    rotation:[0,0,0,1], mass:1, friction:0.6,
+  }))
+  return {world,boxes,floor}
 }
 
-describe('a physics step reports what it dropped', () => {
-  it('returns no flags when the tables have room', () => {
-    const w = pile(40, () => {})
-    let flags = 0
-    for (let i = 0; i < 120; i++) flags |= w.jolt.Step(1 / 60, 1) as number
-    w.destroy()
-    expect(flags).toBe(0)
+describe('physics step diagnostics', () => {
+  it('keeps all contacts when the number of constraints grows past eight', () => {
+    const {world,boxes,floor} = pile(40)
+    try {
+      let flags = 0
+      for (let i=0; i<120; i++) flags |= world.step(1/60)
+      expect(flags).toBe(0)
+      for (const [i,box] of boxes.entries())
+        expect(world.touching(box.id,i<10 ? floor.id : boxes[i-10]!.id)).toBe(true)
+    } finally { world.dispose() }
   })
 
-  it('returns the contact-constraints-full flag when more bodies touch than the table holds', () => {
-    // 40 resting boxes need about 40 floor and 30 box-on-box contacts; the table holds 8
-    const w = pile(40, (s) => { s.mMaxContactConstraints = 8 })
-    let flags = 0
-    for (let i = 0; i < 120; i++) flags |= w.jolt.Step(1 / 60, 1) as number
-    w.destroy()
-    expect(flags & PHYSICS_ERROR.contactConstraintsFull).toBeTruthy()
-    expect(physicsErrorNames(flags)).toContain('contactConstraintsFull')
-  })
-
-  it('finishes a step that needs more temporary memory than its buffer', () => {
-    // 1 kB is far below what 200 bodies' islands and contacts take in a step; upstream's allocator aborts here
-    const w = pile(200, (s) => { s.mTempAllocatorSize = 1024 })
-    let flags = 0
-    for (let i = 0; i < 60; i++) flags |= w.jolt.Step(1 / 60, 1) as number
-    w.destroy()
-    expect(flags).toBe(0)
+  it('grows temporary storage and finishes each step with all 200 bodies', () => {
+    const {world,boxes} = pile(200)
+    try {
+      const rows = boxes.map(b => ({ key: b.id, local: null }))
+      const poses = new Float32Array(rows.length*7)
+      const changes = new Uint32Array(rows.length+1)
+      for (let i=0; i<60; i++) {
+        expect(world.step(1/60)).toBe(0)
+        world.sample(rows, !i, poses, changes)
+        expect(poses.every(Number.isFinite)).toBe(true)
+      }
+      expect(world.count).toBe(201)
+    } finally { world.dispose() }
   })
 })
 
 describe('physicsErrorNames', () => {
-  it('names each flag that is set, and nothing for 0', () => {
-    expect(physicsErrorNames(0)).toEqual([])
+  it('names all historical capacity flags', () => {
+    expect(physicsErrorNames(PHYSICS_ERROR.contactConstraintsFull)).toEqual(['contactConstraintsFull'])
     expect(physicsErrorNames(PHYSICS_ERROR.manifoldCacheFull | PHYSICS_ERROR.bodyPairCacheFull)).toEqual([
-      'manifoldCacheFull',
-      'bodyPairCacheFull',
+      'manifoldCacheFull', 'bodyPairCacheFull',
     ])
+  })
+
+  it('names each quarantined object type and nothing for 0', () => {
+    expect(physicsErrorNames(0)).toEqual([])
+    expect(physicsErrorNames(8 | 16 | 32)).toEqual(['nonFiniteBody','nonFiniteCollider','nonFiniteParcel'])
   })
 })

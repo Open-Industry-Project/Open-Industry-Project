@@ -1,5 +1,5 @@
+import { shippedBehavior } from './shippedParts.node'
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { IdleUseSession, settleIdlePose, withJointRests } from './idlePose'
 import type { IdlePose } from './idlePose'
 import type { RigLink } from '../core/parts/partPackage'
@@ -7,7 +7,7 @@ import { posableArraysJson } from '../core/rig/rigPose'
 
 // A blade-stop-shaped device: a single prismatic joint that tweens toward the `active` param (so the
 // settle loop must run several steps, not just read the first) and holds there. Mirrors the real blade
-// stop's approach-to-target motion (examples/parts/blade-stop/behavior.ts) in miniature.
+// stop's approach-to-target motion (examples/parts/blade-stop/behavior.oips) in miniature.
 const TWEENING_DEVICE = `
 let r = 0
 definePart({
@@ -75,6 +75,11 @@ definePart({
 `
 
 describe('settleIdlePose', () => {
+  it('lights the shipped light curtain when its field is clear, even without a joint', () => {
+    expect(settleIdlePose(shippedBehavior('light-curtain'), {})?.lamps)
+      .toEqual({ ossd: true, stop: false, muting: false })
+  })
+
   it('a comms-enabled device still hand-poses at idle - nothing is driven while stopped', () => {
     // one hand press extends it (without the tagDriven gate, comms-on would pin it to the dead tag: stuck at rest)
     expect(settleIdlePose(COMMS_GATED_DEVICE, { enableComms: true }, 1)!.joints.raise!).toBeCloseTo(0.1, 5)
@@ -136,7 +141,7 @@ describe('settleIdlePose', () => {
 
 // A push-button-shaped device with no joints: the cap is a subPose slide and the light a lamp. Momentary mode
 // holds pressed for a 0.3 s pulse window (an 18-tick zero-motion hold the convergence logic must out-wait);
-// maintained mode latches. Mirrors examples/parts/push-button/behavior.ts in miniature.
+// maintained mode latches. Mirrors examples/parts/push-button/behavior.oips in miniature.
 const BUTTON_DEVICE = `
 let pressed = false, ticks = 0
 definePart({
@@ -329,7 +334,7 @@ definePart({
 // The real emergency stop, whose timing is the point: it latches in when struck, is released by a twist, and ignores
 // a press that arrives mid-twist: the device that showed a replayed count of presses cannot stand in for a live one.
 describe('the emergency stop, operated while stopped', () => {
-  const pushButton = readFileSync(new URL('../../examples/parts/push-button/behavior.ts', import.meta.url), 'utf8')
+  const pushButton = shippedBehavior('push-button')
   const params = { emergencyStop: true, enableComms: false }
   const FRAME = 1 / 60
   const depth = (u: IdleUseSession) => u.pose.subPoses['cap']?.position?.[2] ?? 0
@@ -413,7 +418,7 @@ describe('IdleUseSession keeps stepping through a quiet spell', () => {
 // The push button's authored starting states: what the Inspector sets, and so what a stopped scene shows and a
 // stopped Use starts from.
 describe('push button starting states', () => {
-  const pushButton = readFileSync(new URL('../../examples/parts/push-button/behavior.ts', import.meta.url), 'utf8')
+  const pushButton = shippedBehavior('push-button')
   const depthOf = (p: IdlePose | null) => p?.subPoses['cap']?.position?.[2] ?? 0
 
   it('an E-stop set to start struck is shown struck, and a Use twists it out (away from the design)', () => {

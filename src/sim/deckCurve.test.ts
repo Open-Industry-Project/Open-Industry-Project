@@ -1,4 +1,4 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { PACKAGE_FORMAT } from '../core/parts/partPackage'
 import type { PartPackage } from '../core/parts/partPackage'
@@ -9,7 +9,7 @@ import type { SdkPart } from '../core/types'
 import { deckCurves, type DeckPose } from './deckCurve'
 import { SimWorld } from './world'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 /** yaw `h` about +Y (+ turns +X toward -Z), then a pitch `p` lifting +X */
 function yawPitch(h: number, p: number): Quat {
@@ -126,7 +126,7 @@ describe('a carton up a helix of pitched slats', () => {
   it('turns the carton with the path and carries it at the slat speed', { timeout: 60000 }, () => {
     registerPackage(spiralPkg())
     const part = { id: 'spiral', type: 'part', packageId: 'test.slat-spiral', position: [0, PY, 0], rotationY: 0, params: {} } as unknown as SdkPart
-    const world = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [part] })
+    const world = new SimWorld(Contacts, { version: SCENE_VERSION, parts: [part] })
     const hx = 0.15, hy = 0.1, hz = 0.1
     world.spawnBoxAt(-0.6, PY + hy + 0.005, 0, hx, hy, hz, 0)
     const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a))
@@ -169,5 +169,59 @@ describe('a carton up a helix of pitched slats', () => {
     const ideal = ((2 * Math.PI - 0.6) * R) / (SPEED * plan)
     expect((tOut - tIn) / ideal).toBeGreaterThan(0.97) // measured 1.001
     expect((tOut - tIn) / ideal).toBeLessThan(1.03)
+  })
+})
+
+// A pop-up wheel sorter: the main bed and a side spur run at their own speeds (ctx.setSurfaceSpeed), and the centre
+// deck, while it diverts, drives toward the spur in world terms (ctx.setDeckDrive). With part-wide commands alone the
+// centre deck could only run along its own +X or join one arc that also turned the spur.
+describe('a deck driven on its own', () => {
+  afterEach(() => clearPackages())
+
+  const T = 0.04
+  const PY = 0.8
+  const S45 = Math.SQRT1_2
+
+  function sorterPkg(divert: boolean): PartPackage {
+    const deck = (name: string, length: number, x: number, z = 0, quat?: number[]): object => ({ name, shape: { kind: 'box', size: [length, T, 0.5] }, offset: [x, -T / 2, z], ...(quat ? { quat } : {}), conveys: true })
+    const own = divert ? "ctx.setDeckDrive('centre', { velocity: { x: 0, y: 0, z: -0.5 } })" : ''
+    return {
+      format: PACKAGE_FORMAT,
+      id: 'test.wheel-sorter',
+      name: 'Wheel Sorter',
+      params: {},
+      // decks in link order: infeed, centre, outfeed, spur
+      behavior: `definePart({ params: {}, step(ctx) { ctx.setSurfaceSpeed([0.5, 0.5, 0.5, 0.6]); ${own} } })`,
+      geometry: {
+        kind: 'rig',
+        links: [deck('infeed', 1, -0.8), deck('centre', 0.6, 0), deck('outfeed', 1, 0.8), deck('spur', 1, 0, -0.75, [0, S45, 0, S45])],
+        joints: [],
+        bounds: { length: 2.6, width: 1.8, top: 0.05, bottom: -0.1 },
+      },
+    } as unknown as PartPackage
+  }
+
+  function run(divert: boolean): { x: number; z: number } {
+    registerPackage(sorterPkg(divert))
+    const part = { id: 'sorter', type: 'part', packageId: 'test.wheel-sorter', position: [0, PY, 0], rotationY: 0, params: {} } as unknown as SdkPart
+    const world = new SimWorld(Contacts, { version: SCENE_VERSION, parts: [part] })
+    try {
+      world.spawnBoxAt(-1, PY + 0.105, 0, 0.15, 0.1, 0.15, 0)
+      for (let i = 0; i < 60 * 4; i++) world.step()
+      const f = world.frame()
+      return { x: f.positions[0]!, z: f.positions[2]! }
+    } finally { world.dispose() }
+  }
+
+  it('the centre deck sends a carton down the spur, which carries it on at its own speed', { timeout: 60000 }, () => {
+    const at = run(true)
+    expect(Math.abs(at.x)).toBeLessThan(0.25) // on the spur, whose lane is x -0.25 to 0.25
+    expect(at.z).toBeLessThan(-1) // carried down the spur, not merely pushed onto its end
+  })
+
+  it('without it the carton runs straight through', { timeout: 60000 }, () => {
+    const at = run(false)
+    expect(at.x).toBeGreaterThan(0.6)
+    expect(Math.abs(at.z)).toBeLessThan(0.05)
   })
 })

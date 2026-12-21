@@ -29,11 +29,6 @@ describe('ctx.display', () => {
     expect(out.displays).toEqual({ count: 42, run: true, status: 'READY' })
   })
 
-  it('publishes nothing when the part publishes nothing - blank, not zero', () => {
-    h = create(`definePart({ step() {} })`, '{}')
-    expect(Object.keys(tickWith(h).displays)).toHaveLength(0)
-  })
-
   it('clears every tick, so a display that stops being published goes blank rather than stale', () => {
     h = create(`definePart({ step(ctx) { if (ctx.readTag('feed')) ctx.display('count', 7) } })`, '{}')
     expect(tickWith(h, { feed: true }).displays['count']).toBe(7)

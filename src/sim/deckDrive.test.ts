@@ -1,14 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
 import { driveDeckEntries } from './deckDrive'
-import type { BehaviorOutput } from './embeddedBehavior'
 import type { BehaviorRecord } from './worldTypes'
 
 // a yaw-only body, as a conveying deck is
-const yawBody = (yaw: number): unknown => {
-  const q = { GetX: () => 0, GetY: () => Math.sin(yaw / 2), GetZ: () => 0, GetW: () => Math.cos(yaw / 2) }
-  return { GetRotation: () => q }
-}
+const yawBody = (yaw: number) => ({ rotation: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)] })
 
 function drive(entries: ConveyorEntry[], deckSpeed: number, yaw = 0): void {
   const b = {
@@ -16,7 +12,7 @@ function drive(entries: ConveyorEntry[], deckSpeed: number, yaw = 0): void {
     deckBodies: entries.map(() => yawBody(yaw)),
     fwd: [Math.cos(yaw), 0, -Math.sin(yaw)],
   } as unknown as BehaviorRecord
-  driveDeckEntries(b, { deckSpeed } as unknown as BehaviorOutput, undefined)
+  driveDeckEntries(b, { deckSpeed })
 }
 
 describe('driveDeckEntries: a swept deck commands a belt speed', () => {
@@ -62,25 +58,43 @@ describe('driveDeckEntries: a deck with a drive of its own', () => {
     return { conveyorEntries: entries, deckBodies: yaws.map(yawBody), deckLinks: links, fwd: [1, 0, 0] } as unknown as BehaviorRecord
   }
 
+  it('wakes an independently starting zone and reads the drive on the infeed', () => {
+    const b = rec([lin(), lin()], ['in', 'out'], [0, 0])
+    const started: BehaviorRecord[] = []
+    const decks: NonNullable<BehaviorRecord['deckBodies']> = []
+    const out = { deckSpeed: [0, 1] }
+    expect(driveDeckEntries(b, out, started, decks)).toBe(0)
+    expect(started).toEqual([b])
+    expect(decks).toEqual([b.deckBodies![1]])
+    decks.length = 0
+    const transverse = { ...out, deckDrives: { in: { kind: 'velocity', vx: 0, vy: 0, vz: -0.6 } } } as const
+    expect(driveDeckEntries(b, transverse, started, decks)).toBe(0.6)
+    driveDeckEntries(b, transverse, started, decks)
+    expect(decks).toEqual([b.deckBodies![0]])
+    decks.length = 0
+    driveDeckEntries(b, { deckSpeed: [1, 0] }, started, decks)
+    expect(decks).toEqual([b.deckBodies![0]])
+    expect(started).toEqual([b])
+  })
+
   it('outranks every part-wide command for that deck, and the others keep theirs', () => {
     // a sorter: main bed, a centre deck and a spur turned 90 degrees; the spurs run on the part's deck speeds, the
     // centre deck pushes toward the spur in world terms
     const [main, centre, spur] = [lin(), lin(), lin()]
     const b = rec([main, centre, spur], ['main', 'centre', 'spur'], [0, 0, Math.PI / 2])
-    const out = { deckSpeed: [0.5, 0.5, 0.8], deckDrives: { centre: { kind: 'velocity', vx: 0, vy: 0, vz: -0.4 } } } as unknown as BehaviorOutput
-    driveDeckEntries(b, out, [9, 0, 9])
+    driveDeckEntries(b, { surfaceVelocity: [9, 0, 9], deckSpeed: [0.5, 0.5, 0.8],
+      deckDrives: { centre: { kind: 'velocity', vx: 0, vy: 0, vz: -0.4 } } })
     expect(main).toMatchObject({ kind: 'linear', vx: 0.5, vz: 0 })
     expect(centre).toMatchObject({ kind: 'linear', vx: 0, vy: 0, vz: -0.4 })
     if (spur.kind !== 'linear') throw new Error('linear')
     expect(spur.vx).toBeCloseTo(0, 12)
     expect(spur.vz).toBeCloseTo(-0.8, 12)
     // over a part-wide arc too: the arc turns the decks without one of their own
-    const arcOut = { arc: { cx: 0, cz: -5, omega: 0.1 }, deckDrives: { centre: { kind: 'speed', speed: 0.3 } } } as unknown as BehaviorOutput
-    driveDeckEntries(b, arcOut, undefined)
+    driveDeckEntries(b, { arc: { cx: 0, cz: -5, omega: 0.1 }, deckDrives: { centre: { kind: 'speed', speed: 0.3 } } })
     expect(main).toMatchObject({ kind: 'arc', cx: 0, cz: -5, omega: 0.1 })
     expect(centre).toMatchObject({ kind: 'linear', vx: 0.3 })
     // and a deck's own arc
-    driveDeckEntries(b, { deckSpeed: 1, deckDrives: { spur: { kind: 'arc', cx: 1, cz: 2, omega: -0.5 } } } as unknown as BehaviorOutput, undefined)
+    driveDeckEntries(b, { deckSpeed: 1, deckDrives: { spur: { kind: 'arc', cx: 1, cz: 2, omega: -0.5 } } })
     expect(spur).toMatchObject({ kind: 'arc', cx: 1, cz: 2, omega: -0.5 })
     expect(centre).toMatchObject({ kind: 'linear', vx: 1 })
   })
@@ -88,14 +102,14 @@ describe('driveDeckEntries: a deck with a drive of its own', () => {
   it('a deck inside a curve of decks turns about the curve at its speed, and a part-wide arc drops its climb', () => {
     const e = lin()
     const b = { conveyorEntries: [e], deckBodies: [yawBody(0)], deckLinks: ['slat'], deckCurves: [{ cx: 0, cz: -0.8, omegaPerSpeed: 1.25, rise: 0.08 }], fwd: [1, 0, 0] } as unknown as BehaviorRecord
-    driveDeckEntries(b, { deckSpeed: 0.4 } as unknown as BehaviorOutput, undefined)
+    driveDeckEntries(b, { deckSpeed: 0.4 })
     expect(e).toMatchObject({ kind: 'arc', cx: 0, cz: -0.8, rise: 0.08 })
     if (e.kind !== 'arc') throw new Error('arc')
     expect(e.omega).toBeCloseTo(0.5, 12)
     // its own speed takes the same curve
-    driveDeckEntries(b, { deckDrives: { slat: { kind: 'speed', speed: -0.8 } } } as unknown as BehaviorOutput, undefined)
+    driveDeckEntries(b, { deckDrives: { slat: { kind: 'speed', speed: -0.8 } } })
     expect(e.omega).toBeCloseTo(-1, 12)
-    driveDeckEntries(b, { arc: { cx: 3, cz: 3, omega: 0.2 } } as unknown as BehaviorOutput, undefined)
+    driveDeckEntries(b, { arc: { cx: 3, cz: 3, omega: 0.2 } })
     expect(e).toMatchObject({ kind: 'arc', cx: 3, cz: 3, omega: 0.2 })
     expect(e.rise).toBeUndefined()
   })

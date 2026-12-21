@@ -1,17 +1,22 @@
 /// <reference types="node" />
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { emptyHolds, fillHolds, holdCount, madeStock, setMadeStock } from '../core/heldStock'
 import { validatePartPackage } from '../core/parts/partValidate'
 import { clearPackages, registerPackage } from '../core/parts/partRegistry'
+import { PROJECT_VERSION } from '../core/project/project'
+import { projectToOipBytes } from '../core/project/projectArchive'
 import { savedParts, validateScene } from '../core/scene/scene'
 import { SCENE_VERSION } from '../core/types'
 import type { PartInstance, SceneJSON, SdkPart } from '../core/types'
 import { buildPackage } from './buildPackage'
 import type { PackageManifest } from './buildPackage'
+import { prepareNativeWorld } from './nativeWorldPlan'
+import { openWebProject } from './webProject'
 import { SimWorld } from './world'
 
 // A magazine node (RigLink.magazine) under a link a joint moves: a machine with a shaft on a lifting unit. The part
@@ -19,18 +24,55 @@ import { SimWorld } from './world'
 // it has to get right: the stock is filled and counted from the node alone, the whole stack rides the lift, the
 // bottom item is let go below the stack while the lift is down, and the stack moves up one position.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 function loadExample(dir: string): { manifest: PackageManifest; behavior: string } {
   const manifest = JSON.parse(readFileSync(join(repo, 'examples', 'parts', dir, 'rig.json'), 'utf8')) as PackageManifest
-  const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.ts'), 'utf8')
+  const behavior = shippedBehavior(dir)
   return { manifest, behavior }
+}
+
+// Paired with engine/world/tests/devices/magazines.rs. Six places in each shaft
+// force the component and both links to share one tick's request limit.
+function stockScene(kind: string): SceneJSON {
+  const box = loadExample('box')
+  const component = kind === 'component'
+  const { manifest, behavior }: ReturnType<typeof loadExample> = component ? {
+    manifest: { id: 'acme.magazine', name: 'Shaft', geometry: { kind: 'rig', links: [], joints: [] } },
+    behavior: `oip Magazine {
+      param capacity: number = 6;
+      param item: string = "oip.box" { product: true };
+      param interval: number = 1;
+      input run: bool = "Run";
+      output count: int = "Count";
+      component spawner { productParam: "item", intervalParam: "interval", offset: [3,0,0],
+        runTagParam: "run", countTagParam: "count" };
+    }`,
+  } : loadExample(kind)
+  if (manifest.geometry.kind !== 'rig') throw Error('Expected a rig')
+  for (const name of component ? ['mag', 'rear'] : ['mag']) {
+    manifest.geometry.links.push({
+      name, shape: { kind: 'frame' }, offset: component ? [name === 'mag' ? 0 : 1, 0.22, 0] : [1, 3, 0],
+      grip: { zone: { size: [0.18, 0.09, 0.12] } },
+      array: { ...(component ? { count: 'capacity' } : { copies: 2 }), step: [0, 0.42, 0], posable: true },
+      magazine: { part: 'oip.box', out: 'down', travel: 0.44, startsFull: true },
+    })
+  }
+  const pkg = buildPackage({ ...manifest, id: 'acme.magazine' }, behavior)
+  const params: SdkPart['params'] = {}
+  if (kind === 'barcode-scanner') params.countTag = 'Count'
+  if (kind === 'agv') {
+    params.executeTag = 'Execute'
+    params.waypoints = [[0, 4, 90, 0]]
+  }
+  return { version: SCENE_VERSION, packages: [pkg, buildPackage(box.manifest, box.behavior)],
+    parts: [{ id: 'm', type: 'part', packageId: pkg.id, position: [0, 1, 0], rotationY: 0, params }] }
 }
 
 const DECK_Y = 0.5
 const MACHINE_Y = DECK_Y + 0.4 // the machine's origin: the underside of its stack, above the deck
-const P = 0.152 // pitch: the default box is 150 mm tall
+const P = 0.152 // a 150 mm carton and 2 mm clearance
 const STROKE = 0.1
 const BOX_H = 0.15
 
@@ -88,6 +130,9 @@ function scene(): SceneJSON {
   ]
   const filled = fillHolds({ version: SCENE_VERSION, packages, parts }, 'm')
   if (!filled) throw new Error('Fill placed nothing')
+  // The magazine holds 150 mm cartons. The 400 mm catalogue default
+  // would intersect both the following box and the table on discharge.
+  for (const p of filled.parts) if (p.type === 'part' && p.packageId === 'oip.box') p.params.height = BOX_H
   const res = validateScene(filled)
   if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
   return res.scene
@@ -114,6 +159,60 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     clearPackages()
   })
 
+  const shared = [
+    { kind: 'component', expected: 1_616_696_920 },
+    { kind: 'barcode-scanner', expected: 1_053_565_785 },
+    { kind: 'push-button', expected: 1_229_114_505 },
+    { kind: 'agv', expected: -1_366_842_419 },
+  ]
+
+  it.each([...shared, { kind: 'turntable-conveyor', expected: null }, { kind: 'flex-conveyor', expected: null }])(
+    'runs $kind and its magazines together in the script worker', ({ kind, expected }) => {
+      const scene = stockScene(kind)
+      for (const pkg of scene.packages!) registerPackage(pkg)
+      world = new SimWorld(Contacts, scene, { hz: 60 })
+      if (kind === 'agv') world.setBehaviorInputTags({ Execute: true })
+      if (kind === 'component') world.setBehaviorDrivenTags(['Run'])
+      let digest = 0
+      for (let i = 1; i <= 240; i++) {
+        if ((i === 16 || i === 17) && kind === 'component') world.setBehaviorInputTags({ Run: i === 16 })
+        if (i === 91) world.dispense('m', 'mag')
+        world.step()
+        digest = (Math.imul(digest, 31) + world.stateHash()) | 0
+        if (i === 16 && kind === 'component') {
+          const { count, positions } = world.frame()
+          expect(Array.from({ length: count }, (_, row) => positions[row * 3])).toEqual([3, 0, 0, 0, 0, 0, 0, 1])
+        }
+        if (i === 90) expect(heldIds(world).size).toBe(kind === 'component' ? 12 : 2)
+      }
+      if (expected !== null) expect(digest).toBe(expected)
+      expect(world.frame().count).toBe(kind === 'component' ? 13 : 2)
+      if (kind === 'component') expect(world.frame().tags?.m?.Count).toBe(1)
+      if (kind === 'barcode-scanner') expect(world.frame().tags?.m?.Count).toBe(0)
+      if (kind === 'turntable-conveyor') expect(world.frame().joints?.m?.rotate).toBeDefined()
+      if (kind === 'flex-conveyor') expect(world.frame().joints?.m?.h15).toBeDefined()
+      expect(heldIds(world).size).toBe(kind === 'component' ? 11 : 1)
+    },
+  )
+
+  it.each(shared)('matches $kind magazine contacts and poses in linked Wasm', async ({ kind, expected }) => {
+    const { packages, ...scene } = stockScene(kind)
+    const web = await openWebProject(await projectToOipBytes({ version: PROJECT_VERSION, name: kind, scene, packages }))
+    const linked = web.instance()
+    try {
+      if (kind === 'agv') linked.input({ type: 'setTags', tags: { Execute: true } })
+      if (kind === 'component') linked.input({ type: 'setDrivenTags', tags: ['Run'] })
+      let digest = 0
+      for (let i = 1; i <= 240; i++) {
+        if ((i === 16 || i === 17) && kind === 'component') linked.input({ type: 'setTags', tags: { Run: i === 16 } })
+        if (i === 91) linked.input({ type: 'dispense', partId: 'm', link: 'mag' })
+        linked.step(1)
+        digest = (Math.imul(digest, 31) + linked.inspect().worldHash) | 0
+      }
+      expect(digest).toBe(expected)
+    } finally { linked.dispose() }
+  })
+
   it('is valid, and Fill and the count work from the node alone, with no holds declaration', () => {
     const good = buildPackage(machine, machineBehavior)
     expect(validatePartPackage(good)).toEqual([])
@@ -125,14 +224,62 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     expect(fields).toEqual(expect.arrayContaining(['geometry.links[0].magazine', 'geometry.links[0].magazine.part', 'geometry.links[0].magazine.out', 'geometry.links[0].magazine.travel', 'geometry.links[0].magazine.outlet']))
   })
 
+  it('dispenses stock on linked Wasm and replays the same contact motion as the general worker', async () => {
+    const box = loadExample('box')
+    const part = buildPackage({
+      id: 'acme.magazine', name: 'Shaft', geometry: { kind: 'rig', joints: [], links: [
+        { name: 'mag', shape: { kind: 'frame' }, offset: [0, 0.22, 0],
+          grip: { zone: { size: [0.18, 0.09, 0.12] } }, array: { count: 'capacity', step: [0, 0.42, 0], posable: true },
+          magazine: { part: 'oip.box', out: 'down', travel: 0.44, startsFull: true } },
+      ] },
+    }, 'oip Magazine { param capacity: number = 3 { min: 1, max: 6, step: 1 }; passive; }')
+    const scene: SceneJSON = { version: SCENE_VERSION, packages: [part, buildPackage(box.manifest, box.behavior)],
+      parts: [{ id: 'm', type: 'part', packageId: part.id, position: [0, 1, 0], rotationY: 0, params: {} }] }
+    await expect(prepareNativeWorld({ type: 'start', scene, hz: 60 }, [])).rejects.toThrow('requires the script host')
+    const { packages, ...layout } = scene
+    const web = await openWebProject(await projectToOipBytes({
+      version: PROJECT_VERSION, name: 'Magazine', scene: layout, packages,
+    }))
+    const linked = web.instance({ recordInputs: true })
+    const input = { type: 'dispense', partId: 'm', link: 'mag' } as const
+    for (const pkg of scene.packages!) registerPackage(pkg)
+    world = new SimWorld(Contacts, scene, { hz: 60 })
+    // Paired with engine/world/tests/devices/magazines.rs.
+    let digest = 0
+    for (let i = 1; i <= 240; i++) {
+      if (i === 91) {
+        world.dispense('m', 'mag')
+        linked.input(input)
+      }
+      world.step()
+      linked.step(1)
+      const hash = world.stateHash()
+      expect(linked.inspect().worldHash, 'Magazine step ' + i).toBe(hash)
+      digest = (Math.imul(digest, 31) + hash) | 0
+      if (i === 90) expect(ys(world, true)).toHaveLength(3)
+      if (i === 120) expect(linked.frame().subPoses).toEqual(world.frame().subPoses)
+    }
+    expect(digest).toBe(1_608_213_676)
+    expect(ys(world, true)).toHaveLength(2)
+    expect(ys(world, false)).toHaveLength(1)
+    const log = linked.recording()
+    expect(log.inputs).toEqual([{ step: 90, input }])
+    const replay = web.replay(log)
+    expect(replay.inspect()).toEqual(linked.inspect())
+    expect(replay.motion()).toEqual(linked.motion())
+    replay.dispose()
+    linked.dispose()
+  })
+
   it('rides the link it stands under, drops the bottom item from there, and moves the rest up one position', () => {
-    world = new SimWorld(Jolt, scene())
+    world = new SimWorld(Contacts, scene())
     const w = world
     w.setBehaviorDrivenTags(['Down', 'D'])
     w.setBehaviorInputTags({ Down: false, D: false })
     runFor(w, 1)
     const up = ys(w, true)
     expect(up).toHaveLength(4)
+    expect(w.frame().halfExtents[1]).toBeCloseTo(BOX_H / 2, 6)
     expect(up[0]! - MACHINE_Y).toBeCloseTo(P / 2, 2)
     expect(w.frame().tags?.['m']?.['C']).toBe(4)
 
@@ -170,7 +317,7 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     expect(holdCount(filled, filled.parts.find((p) => p.id === 'm') as SdkPart)).toEqual({ filled: 3, positions: 3 })
     const res = validateScene(filled)
     if (!res.ok) throw new Error(res.errors.join('; '))
-    world = new SimWorld(Jolt, res.scene)
+    world = new SimWorld(Contacts, res.scene)
     runFor(world, 1)
     expect(ys(world, true)).toHaveLength(3)
     world.dispense('m', 'mag')
@@ -188,7 +335,7 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     const parts: PartInstance[] = [{ id: 'm', type: 'part', packageId: 'acme.full', position: [0.4, MACHINE_Y, -0.2], rotationY: 0, params: {} }]
     const res = validateScene({ version: SCENE_VERSION, packages, parts })
     if (!res.ok) throw new Error(res.errors.join('; '))
-    world = new SimWorld(Jolt, res.scene)
+    world = new SimWorld(Contacts, res.scene)
     runFor(world, 1.5)
     const held = ys(world, true)
     expect(held).toHaveLength(3)
@@ -209,7 +356,7 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     const parts: PartInstance[] = [{ id: 'm', type: 'part', packageId: 'acme.off', position: [0.4, MACHINE_Y, -0.2], rotationY: 0, params: {} }]
     const res = validateScene({ version: SCENE_VERSION, packages, parts })
     if (!res.ok) throw new Error(res.errors.join('; '))
-    world = new SimWorld(Jolt, res.scene)
+    world = new SimWorld(Contacts, res.scene)
     runFor(world, 1.5)
     const held = ys(world, true)
     expect(held).toHaveLength(3)
@@ -236,13 +383,13 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     // the run starts with what the placed copy says
     const res = validateScene(one)
     if (!res.ok) throw new Error(res.errors.join('; '))
-    world = new SimWorld(Jolt, res.scene)
+    world = new SimWorld(Contacts, res.scene)
     runFor(world, 1.5)
     expect(ys(world, true)).toHaveLength(1)
     world.dispose()
     const none = validateScene(emptied)
     if (!none.ok) throw new Error(none.errors.join('; '))
-    world = new SimWorld(Jolt, none.scene)
+    world = new SimWorld(Contacts, none.scene)
     runFor(world, 1.5)
     expect(ys(world, true)).toHaveLength(0)
   })
@@ -259,7 +406,7 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     const res = validateScene({ version: SCENE_VERSION, packages, parts })
     if (!res.ok) throw new Error(res.errors.join('; '))
     lastScene = res.scene
-    world = new SimWorld(Jolt, res.scene)
+    world = new SimWorld(Contacts, res.scene)
     return world
   }
   const node = (name: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -278,6 +425,31 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
     for (let i = 0; i < f.count; i++) if (ids.has(f.ids[i]!)) out.push({ x: f.positions[i * 3]!, y: f.positions[i * 3 + 1]! })
     return out.sort((a, b) => a.x - b.x || a.y - b.y)
   }
+
+  it('forks a sleeping magazine after an external dispense request and releases one box in each run', () => {
+    const mag = node('mag', {
+      offset: [0, 0.205, 0],
+      array: { copies: 3, step: [0, 0.41, 0], posable: true },
+      magazine: { part: 'oip.box', out: 'down', travel: 0.42, speed: 0.9, startsFull: true },
+    })
+    const w = run('acme.stock', [mag], 'definePart({ react() {} })', { 'mag.stock': 2 })
+    runFor(w, 1.5)
+    expect(heldAt(w)).toHaveLength(2)
+    w.dispense('m', 'mag')
+    const point = w.captureContactTrial()!
+    try {
+      const copy = point.restore()
+      try {
+        for (let i = 0; i < 120; i++) {
+          w.step()
+          copy.step()
+          expect(copy.stateHash()).toBe(w.stateHash())
+        }
+        expect(heldAt(copy)).toHaveLength(1)
+        expect(ys(copy, false)).toHaveLength(1)
+      } finally { copy.dispose() }
+    } finally { point.dispose() }
+  })
 
   it('turned, stands its items along its own turned axis and holds them', () => {
     // a quarter turn about Z: the node's +Y, the way its items stand, is the part's -X

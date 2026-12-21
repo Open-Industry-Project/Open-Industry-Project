@@ -1,11 +1,7 @@
-import initJolt from 'jolt-physics'
 import { describe, expect, it } from 'vitest'
-import { SCENE_VERSION, DEFAULT_SIM_HZ } from '../core/types'
-import type { SceneJSON } from '../core/types'
-import { create, destroy, error, meta, step } from './embeddedBehavior'
-import { SimWorld } from './world'
-
-const Jolt = await initJolt()
+import { DEFAULT_SIM_HZ } from '../core/types'
+import { create, destroy, error, meta, stepDirect, type BehaviorInput, type BehaviorOutput } from './embeddedBehavior'
+import { stepOutput, stepSnapshot, testPart } from './fixtures/behavior'
 
 // A user-authored custom part. Declares one exported param (→ Inspector)
 // and drives cargo along its flow axis each tick. This exact string is what an author types.
@@ -19,20 +15,18 @@ definePart({
 })
 `
 
-function svOf(json: string): [number, number, number] {
-  return (JSON.parse(json) as { surfaceVelocity: [number, number, number] }).surfaceVelocity
+function velocity(h: number, forward: [number, number, number], dt = 1 / DEFAULT_SIM_HZ) {
+  return stepSnapshot(h, { simTime: 0, position: [0, 0, 0], forward, tags: {} }, dt).surfaceVelocity!
 }
-
-const input = (forward: [number, number, number]) => JSON.stringify({ simTime: 0, position: [0, 0, 0], forward, tags: {} })
 
 describe('custom-part behavior runtime (SDK)', () => {
   it('runs a user script and applies its exported params', () => {
     const h = create(CONVEYOR, '{}')
     expect(h).toBeGreaterThan(0)
     // default speed 1, forward +X → surface velocity +X
-    expect(svOf(step(h, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))).toEqual([1, 0, 0])
+    expect(velocity(h, [1, 0, 0])).toEqual([1, 0, 0])
     // forward follows the part's orientation
-    expect(svOf(step(h, input([0, 0, -1]), 1 / DEFAULT_SIM_HZ))).toEqual([0, 0, -1])
+    expect(velocity(h, [0, 0, -1])).toEqual([0, 0, -1])
     destroy(h)
   })
 
@@ -40,7 +34,7 @@ describe('custom-part behavior runtime (SDK)', () => {
     const src = (body: string) => `definePart({ step(ctx, legacy) { ${body} } })`
     for (const body of ['ctx.setSurfaceVelocity({ x: ctx.dt, y: 0, z: 0 })', 'ctx.setSurfaceVelocity({ x: legacy, y: 0, z: 0 })']) {
       const h = create(src(body), '{}')
-      expect(svOf(step(h, input([1, 0, 0]), 0.25))[0]).toBe(0.25)
+      expect(velocity(h, [1, 0, 0], 0.25)[0]).toBe(0.25)
       destroy(h)
     }
   })
@@ -56,10 +50,10 @@ describe('custom-part behavior runtime (SDK)', () => {
     })`
     const run = (body: string): string => {
       const h = create(src(body), '{}')
-      const out = step(h, JSON.stringify({ simTime: 0, position: [0, 0, 0], forward: [1, 0, 0], tags: { Speed: 0.4, Count: 3, Run: true } }), 1 / DEFAULT_SIM_HZ)
+      const out = stepDirect(h, { simTime: 0, position: [0, 0, 0], forward: [1, 0, 0], tags: { Speed: 0.4, Count: 3, Run: true } }, 1 / DEFAULT_SIM_HZ)
       const err = error()
       destroy(h)
-      return out === '{}' ? err : ''
+      return out === null ? err : ''
     }
     expect(run('ctx.readTag(ctx.params.speedTag)')).toMatch(/readTag\('Speed'\): the param speedTag declares it REAL.*Use ctx\.readNumber/)
     expect(run('const p = ctx.params; ctx.rising(p.speedTag)')).toMatch(/rising.*readNumber/)
@@ -70,19 +64,19 @@ describe('custom-part behavior runtime (SDK)', () => {
 
   it('overridden params flow through (the Inspector edit path)', () => {
     const h = create(CONVEYOR, JSON.stringify({ speed: 2.5 }))
-    expect(svOf(step(h, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))).toEqual([2.5, 0, 0])
+    expect(velocity(h, [1, 0, 0])).toEqual([2.5, 0, 0])
     expect(JSON.parse(meta(h))).toHaveProperty('speed')
     destroy(h)
   })
 
   it('hot-reload: re-creating from edited source changes behavior', () => {
     const a = create(CONVEYOR, '{}')
-    const before = svOf(step(a, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))
+    const before = velocity(a, [1, 0, 0])
     destroy(a)
     // author edits the script - now it runs at double speed
     const edited = CONVEYOR.replace('ctx.params.speed', 'ctx.params.speed * 2')
     const b = create(edited, '{}')
-    const after = svOf(step(b, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))
+    const after = velocity(b, [1, 0, 0])
     expect(before).toEqual([1, 0, 0])
     expect(after).toEqual([2, 0, 0])
     destroy(b)
@@ -92,8 +86,8 @@ describe('custom-part behavior runtime (SDK)', () => {
     const src = `definePart({ step(ctx){ ctx.setSurfaceVelocity({ x: ctx.rng(), y: 0, z: 0 }); } })`
     const a = create(src, '{}')
     const b = create(src, '{}')
-    const seqA = [0, 1, 2].map(() => svOf(step(a, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))[0])
-    const seqB = [0, 1, 2].map(() => svOf(step(b, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))[0])
+    const seqA = [0, 1, 2].map(() => velocity(a, [1, 0, 0])[0])
+    const seqB = [0, 1, 2].map(() => velocity(b, [1, 0, 0])[0])
     expect(seqA).toEqual(seqB) // same source + params → same stream (reproducible)
     expect(new Set(seqA).size).toBe(3) // but it is actually varying, not a constant
     destroy(a)
@@ -116,7 +110,7 @@ describe('custom-part behavior runtime (SDK)', () => {
       ctx.writeTag('cleared', ctx.falling('cmd'))
     } })`
     const h = create(src, '{}')
-    const tagsOf = (cmd: boolean) => JSON.parse(step(h, JSON.stringify({ simTime: 0, position: [0, 0, 0], forward: [1, 0, 0], tags: { cmd } }), 1 / DEFAULT_SIM_HZ)).tags as Record<string, boolean>
+    const tagsOf = (cmd: boolean) => stepSnapshot(h, { simTime: 0, position: [0, 0, 0], forward: [1, 0, 0], tags: { cmd } }, 1 / DEFAULT_SIM_HZ).tags
     // tick 1: cmd already true → treated as a rising edge (initial state is false)
     expect(tagsOf(true)).toEqual({ execd: true, cleared: false })
     // tick 2: cmd held true → no edge (this is what hand-rolled prev-diffing gets wrong over the bus)
@@ -136,7 +130,7 @@ describe('custom-part behavior runtime (SDK)', () => {
       ctx.setSurfaceVelocity({ x: ctx.tagDriven('Cmd') ? 1 : 0, y: ctx.readTag('Cmd') ? 1 : 0, z: 0 })
     } })`
     const h = create(src, '{}')
-    const at = (inp: object) => svOf(step(h, JSON.stringify(inp), 1 / DEFAULT_SIM_HZ))
+    const at = (inp: BehaviorInput) => stepSnapshot(h, inp, 1 / DEFAULT_SIM_HZ).surfaceVelocity!
     // a tag can carry a value while being nobody's output (e.g. a part-written input echoed by the watch)
     expect(at({ tags: { Cmd: true }, driven: {} })).toEqual([0, 1, 0])
     // driven: the attached program declares Cmd as an output - owned even while it commands false
@@ -149,7 +143,7 @@ describe('custom-part behavior runtime (SDK)', () => {
   it('ctx.rising treats a numeric tag as boolean !== 0', () => {
     const src = `definePart({ step(ctx){ ctx.writeTag('edge', ctx.rising('n')) } })`
     const h = create(src, '{}')
-    const edgeOf = (n: number) => JSON.parse(step(h, JSON.stringify({ simTime: 0, position: [0, 0, 0], forward: [1, 0, 0], tags: { n } }), 1 / DEFAULT_SIM_HZ)).tags.edge as boolean
+    const edgeOf = (n: number) => stepSnapshot(h, { simTime: 0, position: [0, 0, 0], forward: [1, 0, 0], tags: { n } }, 1 / DEFAULT_SIM_HZ).tags.edge
     expect(edgeOf(0)).toBe(false) // 0 = false, no edge
     expect(edgeOf(5)).toBe(true) // 0 → 5 is a rising edge
     expect(edgeOf(3)).toBe(false) // 5 → 3 both nonzero, no edge
@@ -164,7 +158,7 @@ describe('custom-part behavior runtime (SDK)', () => {
     })`
     const ax = (cur: number, tgt: number, maxStep: number) => {
       const h = create(src, JSON.stringify({ cur, tgt, step: maxStep }))
-      const v = svOf(step(h, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))[0]
+      const v = velocity(h, [1, 0, 0])[0]
       destroy(h)
       return v
     }
@@ -174,7 +168,6 @@ describe('custom-part behavior runtime (SDK)', () => {
     expect(ax(0, -1, 5)).toBe(-1) // snaps exactly downward too
     expect(ax(3, 3, 1)).toBe(3) // already at target → unchanged
     expect(ax(0, 10, -2)).toBe(2) // maxDelta magnitude is used (negative treated as +2)
-    destroy(create(src, '{}'))
   })
 
   it('rejects a nondeterministic part at load (the determinism guard), before it can run', () => {
@@ -190,7 +183,7 @@ describe('custom-part behavior runtime (SDK)', () => {
     })`
     const ad = (from: number, to: number) => {
       const h = create(src, JSON.stringify({ from, to }))
-      const v = svOf(step(h, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))
+      const v = velocity(h, [1, 0, 0])
       destroy(h)
       return v
     }
@@ -209,7 +202,7 @@ describe('custom-part behavior runtime (SDK)', () => {
     })`
     const aa = (cur: number, tgt: number, maxStep: number) => {
       const h = create(src, JSON.stringify({ cur, tgt, step: maxStep }))
-      const v = svOf(step(h, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))[0]
+      const v = velocity(h, [1, 0, 0])[0]
       destroy(h)
       return v
     }
@@ -221,14 +214,14 @@ describe('custom-part behavior runtime (SDK)', () => {
   it('ctx.approachVec steps a joint vector so every axis arrives together', () => {
     const far = `definePart({ step(ctx){ const v = ctx.approachVec([0, 0, 7], [10, -5], 2); ctx.setSurfaceVelocity({ x: v[0], y: v[1], z: v[2] }) } })`
     let h = create(far, '{}')
-    let v = svOf(step(h, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))
+    let v = velocity(h, [1, 0, 0])
     destroy(h)
     expect(v[0]).toBeCloseTo(2, 10) // the dominant axis moves maxDelta…
     expect(v[1]).toBeCloseTo(-1, 10) // …the others scale proportionally (they arrive on the same tick)
     expect(v[2]).toBe(7) // no matching target element → unchanged
     const near = `definePart({ step(ctx){ const v = ctx.approachVec([9.5, -4.75], [10, -5], 2); ctx.setSurfaceVelocity({ x: v[0], y: v[1], z: 0 }) } })`
     h = create(near, '{}')
-    v = svOf(step(h, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))
+    v = velocity(h, [1, 0, 0])
     destroy(h)
     expect(v[0]).toBe(10) // within reach → exact snap, no creep
     expect(v[1]).toBe(-5)
@@ -240,7 +233,7 @@ describe('custom-part behavior runtime (SDK)', () => {
     })`
     const run = (tx: number, tz: number) => {
       const h = create(steerSrc(tx, tz), '{}')
-      const v = svOf(step(h, input([1, 0, 0]), 1 / DEFAULT_SIM_HZ))
+      const v = velocity(h, [1, 0, 0])
       destroy(h)
       return v
     }
@@ -254,34 +247,142 @@ describe('custom-part behavior runtime (SDK)', () => {
     v = run(0.001, 0) // a millimetre ahead → the dt cap stops exactly on the point instead of overshooting
     expect(v[0]).toBeCloseTo(0.001 * DEFAULT_SIM_HZ, 6)
     const h = create(`definePart({ step(ctx){ ctx.setSurfaceVelocity({ x: ctx.heading(), y: 0, z: 0 }) } })`, '{}')
-    expect(svOf(step(h, input([0, 0, -1]), 1 / DEFAULT_SIM_HZ))[0]).toBeCloseTo(Math.PI / 2, 10) // facing −Z = +90° yaw
+    expect(velocity(h, [0, 0, -1])[0]).toBeCloseTo(Math.PI / 2, 10) // facing −Z = +90° yaw
     destroy(h)
+  })
+
+  it('replans repeated moves from the tick start and sleeps on arrival', () => {
+    const h = create(`definePart({
+      joints: ['x', 'y'],
+      react(ctx) {
+        ctx.moveJoint('x', 1, 0.25, { initial: 0 })
+        ctx.moveJoint('x', 0.75, 0.25, { initial: 0, scale: 2 })
+        ctx.moveJoint('y', 10, 1)
+      }
+    })`)
+    try {
+      const tick = () => stepDirect(h, {}, 1 / 60)!
+      expect(tick().joints).toEqual({ x: 0.5, y: 10 })
+      expect(tick().joints).toEqual({ x: 1, y: 10 })
+      expect(tick()).toMatchObject({ joints: { x: 1.5, y: 10 }, idle: true })
+    } finally { destroy(h) }
   })
 })
 
-function emptyScene(): SceneJSON {
-  return { version: SCENE_VERSION, parts: [] }
-}
-
-describe('custom-part behavior in the running sim', () => {
-  it('a scripted conveyor actually conveys cargo', () => {
-    const w = new SimWorld(Jolt, emptyScene())
-    const ok = w.spawnScriptedConveyor([0, 1, 0], 0, 8, 2, CONVEYOR, JSON.stringify({ speed: 1.5 }))
-    expect(ok).toBe(true)
-    w.spawnBoxAt(0, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
-    for (let i = 0; i < DEFAULT_SIM_HZ * 3; i++) w.step()
-    const x = w.frame().positions[0] // the lone box's world X
-    expect(x).toBeGreaterThan(0.8) // dragged in +X by the script's surface velocity
-  })
-
-  it('the scripted run is deterministic', () => {
-    const run = (): number[] => {
-      const w = new SimWorld(Jolt, emptyScene())
-      w.spawnScriptedConveyor([0, 1, 0], 0, 8, 2, CONVEYOR, JSON.stringify({ speed: 1.5 }))
-      w.spawnBoxAt(0, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
-      for (let i = 0; i < DEFAULT_SIM_HZ * 3; i++) w.step()
-      return Array.from(w.frame().positions)
+describe('behavior frame reuse and isolation', () => {
+  const DT = 1 / DEFAULT_SIM_HZ
+  const TICKS = 120
+  const inputAt = (tick: number): BehaviorInput => {
+    const t = tick / DEFAULT_SIM_HZ
+    return {
+      simTime: t,
+      position: [Math.sin(t) * 0.5, 0, Math.cos(t) * 0.5],
+      forward: [1, 0, 0],
+      tags: { run: tick % 30 < 20, speed: 1 + (tick % 10) * 0.1, cmd: tick % 17 === 0 },
+      joints: { j1: Math.sin(t) * 0.3 },
+      grips: { hand: tick % 40 > 20 },
+      used: tick % 23 === 0,
     }
-    expect(run()).toEqual(run())
+  }
+  const PARTS: Record<string, string> = {
+    conveyor: `definePart({
+      params: { gain: { type: 'number', default: 2 } },
+      step(ctx) {
+        const target = ctx.readNumber('speed') * ctx.params.gain
+        const v = ctx.approach(ctx.readNumber('fb'), target, 5 * ctx.dt)
+        ctx.writeNumber('fb', v)
+        ctx.setSurfaceVelocity({ x: ctx.readTag('run') ? v : 0, y: 0, z: 0 })
+      },
+    })`,
+    rig: `definePart({
+      joints: ['j1', 'j2'], grippers: ['hand'], lamps: ['busy'],
+      step(ctx) {
+        ctx.joints.j1 = Math.sin(ctx.simTime) * 0.8
+        ctx.joints.j2 = ctx.measured.joints.j1 * 0.5
+        if (ctx.rising('cmd')) ctx.grips.hand = !ctx.grips.hand
+        ctx.lamps.busy = ctx.readTag('run')
+        ctx.writeTag('atLimit', ctx.measured.joints.j1 > 0.7)
+      },
+    })`,
+    producer: `definePart({
+      step(ctx) {
+        if (ctx.used()) ctx.spawn({ size: [0.4 + ctx.rng() * 0.2, 0.4, 0.4] })
+        ctx.writeNumber('count', ctx.simTime)
+      },
+    })`,
+  }
+  const trace = (source: string): BehaviorOutput[] => {
+    const handle = testPart(source)
+    return Array.from({ length: TICKS }, (_, i) => stepSnapshot(handle, inputAt(i), DT))
+  }
+
+  it('keeps single-indicator frames intact across repeated writes and omitted commands', () => {
+    const handle = create(`definePart({ lamps: ['led'], step(ctx) {
+      if (!ctx.readTag('skip')) ctx.lamps.led = true
+      if (ctx.used()) ctx.lamps.led = false
+    } })`, '{}')
+    try {
+      const read = (used = false, skip = false) => stepDirect(handle, { tags: { skip }, used }, DT)!.lamps
+      const lit = read()
+      expect(read()).toBe(lit)
+      expect(read(true)).toEqual({ led: false })
+      expect(read(false, true)).toEqual({})
+      expect(lit).toEqual({ led: true })
+    } finally {
+      destroy(handle)
+    }
   })
+
+  it('keeps a single bit independent of later writes in the same or following call', () => {
+    const handle = create(`definePart({ step(ctx) {
+      ctx.writeTag('Eye', ctx.readTag('run'))
+      if (ctx.used()) {
+        ctx.writeNumber('Speed', 2)
+        ctx.writeTag('Eye', false)
+      }
+    } })`, '{}')
+    try {
+      const read = (run: boolean, used = false) => stepDirect(handle, { tags: { run }, used }, DT)!.tags
+      const first = read(true)
+      expect(read(true)).toBe(first)
+      expect(read(true, true)).toEqual({ Eye: false, Speed: 2 })
+      expect(read(true)).toEqual({ Eye: true })
+      expect(read(false)).toEqual({ Eye: false })
+      expect(first).toEqual({ Eye: true })
+    } finally {
+      destroy(handle)
+    }
+  })
+
+  it('reuses the velocity buffer without changing a retained snapshot', () => {
+    const handle = testPart(PARTS.conveyor!)
+    const first = stepOutput(handle, inputAt(0), DT)
+    const snapshot = stepSnapshot(handle, inputAt(1), DT)
+    const stopped = stepOutput(handle, inputAt(20), DT)
+    expect(first.surfaceVelocity).toBe(stopped.surfaceVelocity)
+    expect(stopped.surfaceVelocity).toEqual([0, 0, 0])
+    expect(snapshot.surfaceVelocity).toEqual([5 * DT, 0, 0])
+  })
+
+  it('reports a destroyed handle without exposing the runtime on the global object', () => {
+    expect(globalThis).not.toHaveProperty('OipBehavior')
+    const handle = create(PARTS.conveyor!)
+    expect(handle).toBeGreaterThan(0)
+    destroy(handle)
+    expect(stepDirect(handle, {}, DT)).toBeNull()
+    expect(error()).toContain('bad handle')
+    expect(error()).toBe('')
+  })
+
+  for (const [name, src] of Object.entries(PARTS)) {
+    it(`${name}: reusing the host input matches independent tick snapshots`, () => {
+      const expected = trace(src)
+      const handle = testPart(src)
+      const input: BehaviorInput = {}
+      for (let i = 0; i < TICKS; i++) {
+        Object.assign(input, inputAt(i))
+        expect(stepDirect(handle, input, DT)).toEqual(expected[i])
+      }
+    })
+  }
 })

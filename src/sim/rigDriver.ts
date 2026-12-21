@@ -2,19 +2,27 @@
 // latest joint commands (FK shared with the renderer via core/rig/rigPose) so the links push cargo where the visual shows
 // them, and its grippers, which take hold of cargo through the holds and carry it rigidly. SimWorld builds each rig's
 // bodies (rigBuild.ts), hands the instance over here and drives it once per step, after tickBehaviors.
-import type Jolt from 'jolt-physics'
+import { nextActive, setActive } from './activeRows'
+import { motionTrig } from '../core/motionTrig'
+import type { RigidWorld } from './rigidWorld'
+import { composePose } from '../core/cargoAssembly'
+import { quatAt, vecAt } from '../core/cargoGeometry'
+import type { RigLink } from '../core/parts/partPackage'
 import { CARGO_CAP_FORK_POCKETS } from '../core/frame'
 import { forkEntryProblem } from '../core/pallet'
 import { reportPartDiagnostic } from '../core/parts/partDiagnostics'
-import { arrayInstanceDeltas, composePartWorldInPlace, measuredJointValue, parseCopyGripName, posedInstanceInto, linkCollisionBox, POSE_STRIDE, qApply, qConjugate, qFromAxisAngle, qMul, resolvedGrabReach, resolvedGrabZone, resolvedGripTakes, rigLinkIndex, rigPoseBuffer, rigWorldPosesInto, shapeHalfExtents, withinTurn } from '../core/rig/rigPose'
+import { arrayInstanceDeltas, measuredJointValue, parseCopyGripName, posedInstanceInto, POSE_STRIDE, resolvedGripTakes, rigLinkIndex } from '../core/rig/rigPose'
 import type { Quat, Vec3 } from '../core/rig/rigPose'
 import type { BodyHolds } from './bodyHolds'
 import type { CargoRegistry } from './cargoRegistry'
-import { grabbableBoxesInReach, grabbableBoxesInZone } from './cargoSensing'
+import type { CheckpointDecline } from './checkpointIssue'
+import { GripAction } from './gripState'
+import { KinematicTargets } from './kinematicTargets'
 import { reportUnknownRigNames } from './rigBuild'
+import { resolveRigPoses, RigKinematics } from './rigKinematics'
 import type { SensorRegistry } from './sensorRegistry'
 import { flatRecEq, snapshotRigInputs, subPosesEq } from './worldTypes'
-import type { KinematicScratch, LiveBox, RigInstance } from './worldTypes'
+import type { LiveBox, RigInstance } from './worldTypes'
 
 /** scratch for one posable array instance's local pose (position + quaternion) */
 const INST = new Float64Array(7)
@@ -24,39 +32,75 @@ export class RigDriver {
   // (FK shared with the renderer via core/rig/rigPose) so the links push cargo where the visual shows them.
   // Read anywhere (the frame's film web, bodyStats); added to only through add().
   readonly rigs: RigInstance[] = []
-  // Scan consecutive flags in attach order without fetching thousands of parked rig records.
-  private readonly active: boolean[] = []
+  private readonly targets: KinematicTargets
+  private readonly kinematics = new RigKinematics()
+  private active = new Uint32Array(0)
   /** the rigs the last drive() posed: their links may have moved on the step that followed (drivenContacts.ts) */
   readonly moved: RigInstance[] = []
 
-  /**
-   * `dt` is the world's step. A gripper searches the live rows in `cargo`.
-   * `holds` takes and releases what a gripper holds; `sensors` keeps the beams a moving link re-aims;
-   * `rigMsByPart` is the world's per-part rig cost table, written when drive() is asked to time.
-   */
   constructor(
-    private readonly bodyInterface: Jolt.BodyInterface,
-    private readonly kin: KinematicScratch,
-    private readonly dt: number,
+    private readonly bodyInterface: RigidWorld,
     private readonly cargo: CargoRegistry,
     private readonly holds: BodyHolds,
     private readonly sensors: SensorRegistry,
     private readonly rigMsByPart: Map<string, number>,
-  ) {}
-
-  /** What a gripper takes of the cargo it closed on, when something other than "each load whole" decides it
-   *  (CargoFlow.gripTargets: a product in a fixture is lifted out of it). SimWorld sets it. */
-  gripTargets: ((picked: LiveBox[]) => LiveBox[]) | null = null
+    native: boolean,
+    /** Lift products out of fixtures and return one anchor per load. */
+    private readonly gripTargets: (picked: LiveBox[]) => LiveBox[],
+  ) {
+    this.targets = new KinematicTargets(bodyInterface, native)
+  }
 
   /** a rig built for a part: driven from the next step on */
   add(rig: RigInstance): void {
+    this.kinematics.bind(rig)
     rig.rec.rigIndex = this.rigs.length
     this.rigs.push(rig)
-    this.active.push(true)
+    if (this.rigs.length > this.active.length * 32) {
+      const words = new Uint32Array(Math.max(1, this.active.length * 2))
+      words.set(this.active)
+      this.active = words
+    }
+    this.wake(rig.rec.rigIndex)
+  }
+
+  /** The rigid world already has the link bodies. Resume the current settle pass
+   * and carry from the captured offsets without moving any bodies on restore. */
+  capture(decline?: CheckpointDecline) {
+    const restoreHolds = this.holds.captureHolds(this.rigs)
+    if (!restoreHolds) {
+      decline?.({ reason: 'grip' })
+      return null
+    }
+    const active = this.active.slice()
+    const moved = this.moved.map(r => r.rec.rigIndex!)
+    const saved = this.rigs.map(({ rec, applied, settleSteps, poseBuf, grips }) => ({
+      id: rec.partId, applied: structuredClone(applied), settleSteps, poseBuf: poseBuf?.slice(),
+      grips: Array.from(grips, ([name, slot]) => [name, this.holds.grips.checkpoint(slot)] as const),
+      beams: rec.partId ? this.sensors.beamsOf(rec.partId)?.map(({ origin, dir }) => structuredClone({ origin, dir })) : undefined,
+    }))
+    return (target: RigDriver) => {
+      if (target.rigs.length !== saved.length) throw new Error('Rig count changed during restore')
+      for (const [i, state] of saved.entries()) {
+        const rig = target.rigs[i]!
+        if (rig.rec.partId !== state.id) throw new Error('Rig order changed during restore')
+        rig.applied = structuredClone(state.applied)
+        rig.settleSteps = state.settleSteps
+        rig.poseBuf = state.poseBuf?.slice()
+        for (const [name, data] of state.grips) rig.grips.set(name, target.holds.grips.restore(data))
+        if (state.id && state.beams) {
+          const beams = target.sensors.beamsOf(state.id)!
+          state.beams.forEach((beam, j) => Object.assign(beams[j]!, structuredClone(beam)))
+        }
+      }
+      target.active = active.slice()
+      for (const index of moved) target.moved.push(target.rigs[index]!)
+      restoreHolds(target.holds, target.rigs)
+    }
   }
 
   wake(index: number): void {
-    this.active[index] = true
+    setActive(this.active, index, true)
   }
 
   // Drive each rig's link bodies to the FK pose for the latest joint commands (after tickBehaviors),
@@ -64,11 +108,8 @@ export class RigDriver {
   drive(perfParts: boolean): void {
     this.moved.length = 0
     if (this.rigs.length === 0) return
-    const dt = this.dt
-    const kinPos = this.kin.pos
-    const kinQuat = this.kin.quat
-    for (let i = 0; i < this.rigs.length; i++) {
-      if (!this.active[i]) continue
+    const targets = this.targets
+    for (let i = nextActive(this.active, 0); i < this.rigs.length; i = nextActive(this.active, i + 1)) {
       const rig = this.rigs[i]!
       const tr = perfParts ? performance.now() : 0
       const rec = rig.rec
@@ -76,54 +117,33 @@ export class RigDriver {
       // C-drive: a mobile part (one that called ctx.drive) has a live root pose on its behavior record that has
       // moved off the saved scene pose; compose the rig from it so the kinematic bodies follow as it navigates.
       const rootPos = rec.mobile ? rec.pos : rig.pos
-      const rootYaw = rec.mobile ? Math.atan2(-rec.fwd[2], rec.fwd[0]) : rig.rotationY
-      // Idle-rig skip: FK + the kinematic moves below are pure functions of (joints, subPoses, grips, root
-      // pose). When none changed since the last apply, the rig gets one settle re-apply (its links have
-      // arrived, so MoveKinematic computes ~zero velocities), then its bodies are put to sleep and the whole
-      // rig is skipped until an input changes. A static platform/stairs rig then takes a value-compare at steady
-      // state instead of full FK every step. Exception: a commanded-true gripper that isn't holding yet must
-      // stay live, because handleGrips polls for grabbable cargo under it every step.
+      const rootYaw = rec.mobile ? motionTrig.atan2(-rec.fwd[2], rec.fwd[0]) : rig.rotationY
+      // A stationary rig settles once before its bodies sleep. Its grippers can still poll for cargo.
       const ap = rig.applied
       const sameInputs =
-        !!ap && ap.rx === rootPos[0] && ap.ry === rootPos[1] && ap.rz === rootPos[2] && ap.yaw === rootYaw &&
+        !!ap && ap.mobile === !!rec.mobile && ap.rx === rootPos[0] && ap.ry === rootPos[1] && ap.rz === rootPos[2] && ap.yaw === rootYaw &&
         flatRecEq(rec.joints, ap.joints) && flatRecEq(rec.grips, ap.grips) && subPosesEq(rec.subPoses, ap.subPoses)
-      let clean = sameInputs
-      if (clean && rec.grips) {
-        for (const g of Object.keys(rec.grips)) {
-          if (rec.grips[g] === true && !rig.grips.has(g) && !rig.emptied.has(g)) {
-            clean = false
-            break
-          }
+      if (sameInputs && rig.settleSteps) {
+        const poll = rec.gripsOn && rec.grips && this.cargo.boxes.length && this.holds.grips.needsCargo(rig)
+        if (!rec.gripsOn && !rec.mobile) setActive(this.active, i, false)
+        if (rig.settleSteps === 1 || poll) targets.flush()
+        if (rig.settleSteps === 1) {
+          // Stop any residual velocity from drifting the links until their next motion command.
+          for (const { id } of rig.bodies) this.bodyInterface.sleep(id)
+          rig.settleSteps = 2
         }
-      }
-      // Closed grippers still poll for cargo. A mobile rig uses the live root pose.
-      if (clean && rig.settleSteps && !rec.gripsOn && !rec.mobile) this.active[i] = false
-      if (clean && rig.settleSteps === 2) {
+        if (poll) {
+          rec.feedbackRev = (rec.feedbackRev ?? 0) + 1
+          this.handleGrips(rig, rig.poseBuf ?? resolveRigPoses(rig), rigLinkIndex(rig.geo))
+        }
         if (perfParts) this.rigMsByPart.set(rk, (this.rigMsByPart.get(rk) ?? 0) + (performance.now() - tr))
         continue
       }
-      if (clean && rig.settleSteps === 1) {
-        // park: a kinematic body integrates its last velocity forever, so sleep the links to stop any
-        // residual epsilon velocity from drifting them while the rig idles (MoveKinematic re-wakes them)
-        for (const { id } of rig.bodies) this.bodyInterface.DeactivateBody(id)
-        rig.settleSteps = 2
-        if (perfParts) this.rigMsByPart.set(rk, (this.rigMsByPart.get(rk) ?? 0) + (performance.now() - tr))
-        continue
-      }
-      rig.settleSteps = clean ? 1 : 0
+      rig.settleSteps = sameInputs ? 1 : 0
       // what the part reads back is written below (its measured joints, what its grippers hold)
       rec.feedbackRev = (rec.feedbackRev ?? 0) + 1
       if (!sameInputs) rig.applied = snapshotRigInputs(rec, rootPos, rootYaw)
       reportUnknownRigNames(rig)
-      // FK straight into a flat per-rig buffer (7 floats/link). A Map form allocates ~500 short-lived
-      // objects per rig per step, which on the demo's 60-link robot measured costlier than the maths.
-      const poses = (rig.poseBuf ??= rigPoseBuffer(rig.geo))
-      // Settling bodies and empty grippers still need a step at the same world pose.
-      if (!sameInputs || rec.mobile) {
-        rigWorldPosesInto(poses, rig.geo, rec.joints ?? {}, rec.subPoses, rig.scale, rig.params, rig.inclineRad)
-        const partQuat = !rec.mobile && rig.rootQuat ? rig.rootQuat : qFromAxisAngle([0, 1, 0], rootYaw)
-        composePartWorldInPlace(poses, rootPos, partQuat)
-      }
       // joint feedback: record the host-applied (clamped-to-limits) joint pose so the behavior reads it
       // next tick via ctx.measured.joints (the closed-loop read half). Mirrors the clamp FK applies, and a joint that
       // turns without end reads wrapped, as its servo does; only joints the script commanded this tick update, the
@@ -137,62 +157,25 @@ export class RigDriver {
           }
         }
       }
-      const linkIdx = rigLinkIndex(rig.geo)
-      for (const { name, id, offset, instance, rest } of rig.bodies) {
-        const li = linkIdx.get(name)
-        if (li === undefined) continue
-        const o = li * POSE_STRIDE
-        const qx = poses[o + 3]!
-        const qy = poses[o + 4]!
-        const qz = poses[o + 5]!
-        const qw = poses[o + 6]!
-        if (instance !== undefined) {
-          // a posable array instance: its pose this tick (or its rest place) in the link's frame, composed onto the link
-          // (rotation and product written out: a row of carriers poses ~100 bodies a step, so no temporaries)
-          posedInstanceInto(INST, rig.geo, li, rig.rec.joints ?? {}, rig.rec.subPoses, rig.params, rig.inclineRad, rig.rec.subPoses?.[name]?.instances?.[instance], rest!)
-          const vx = INST[0]! * rig.scale, vy = INST[1]! * rig.scale, vz = INST[2]! * rig.scale
-          const tx = 2 * (qy * vz - qz * vy), ty = 2 * (qz * vx - qx * vz), tz = 2 * (qx * vy - qy * vx)
-          kinPos.Set(poses[o]! + vx + qw * tx + (qy * tz - qz * ty), poses[o + 1]! + vy + qw * ty + (qz * tx - qx * tz), poses[o + 2]! + vz + qw * tz + (qx * ty - qy * tx))
-          const bx = INST[3]!, by = INST[4]!, bz = INST[5]!, bw = INST[6]!
-          kinQuat.Set(qw * bx + qx * bw + qy * bz - qz * by, qw * by - qx * bz + qy * bw + qz * bx, qw * bz + qx * by - qy * bx + qz * bw, qw * bw - qx * bx - qy * by - qz * bz)
-          this.bodyInterface.MoveKinematic(id, kinPos, kinQuat, dt)
-          continue
-        }
-        // `offset` mounts a body at a link-local position instead of the link origin: the running-surface
-        // split's slab/housing pair, which share one link but sit at different heights within it. Rotated by
-        // the link's world orientation so both ride its pose (and the chain transfer's lift) exactly.
-        if (offset) {
-          const d = qApply([qx, qy, qz, qw], offset)
-          kinPos.Set(poses[o]! + d[0], poses[o + 1]! + d[1], poses[o + 2]! + d[2])
-        } else kinPos.Set(poses[o]!, poses[o + 1]!, poses[o + 2]!)
-        kinQuat.Set(qx, qy, qz, qw)
-        this.bodyInterface.MoveKinematic(id, kinPos, kinQuat, dt)
-      }
-      this.handleGrips(rig, poses, linkIdx)
-      this.moved.push(rig)
-      // a beam rides its link: re-aim this part's beams from the pose just applied (a static link re-aims to
-      // where it already was, and an idle rig is skipped above, so at rest this does no work)
       const emitters = rec.partId ? this.sensors.beamsOf(rec.partId) : undefined
-      if (emitters) {
-        for (const e of emitters) {
-          const li = linkIdx.get(e.link ?? e.name)
-          if (li === undefined) continue
-          const o = li * POSE_STRIDE
-          const q: Quat = [poses[o + 3]!, poses[o + 4]!, poses[o + 5]!, poses[o + 6]!]
-          // one ray of a row leaves from its own place in the link's frame
-          const off = e.offset ? qApply(q, [e.offset[0] * rig.scale, e.offset[1] * rig.scale, e.offset[2] * rig.scale]) : undefined
-          // (a beam re-aimed to where it already was keeps its arrays: a new one reads as a beam that moved, and
-          // its part's beam box is measured again, SensorRegistry.nothingNear)
-          const ox = poses[o]! + (off ? off[0] : 0), oy = poses[o + 1]! + (off ? off[1] : 0), oz = poses[o + 2]! + (off ? off[2] : 0)
-          if (e.origin[0] !== ox || e.origin[1] !== oy || e.origin[2] !== oz) e.origin = [ox, oy, oz]
-          const d = qApply(q, e.axis)
-          const len = Math.hypot(d[0], d[1], d[2]) || 1
-          const dx = d[0] / len, dy = d[1] / len, dz = d[2] / len
-          if (e.dir[0] !== dx || e.dir[1] !== dy || e.dir[2] !== dz) e.dir = [dx, dy, dz]
-        }
+      const grips = rec.gripsOn || rig.grips.size
+      // A visual-only rig still publishes measured joints and feedback revisions.
+      if (!rig.poseBuf && !rig.bodies.length && !grips && !emitters?.length) {
+        this.moved.push(rig)
+        if (perfParts) this.rigMsByPart.set(rk, (this.rigMsByPart.get(rk) ?? 0) + (performance.now() - tr))
+        continue
       }
+      const poses = sameInputs && !rec.mobile && rig.poseBuf ? rig.poseBuf : resolveRigPoses(rig)
+      targets.drive(rig, poses, emitters, !ap)
+      // Open commands still need to release a held load or reset a taken gripper.
+      if (grips) {
+        targets.flush()
+        this.handleGrips(rig, poses, rigLinkIndex(rig.geo))
+      }
+      this.moved.push(rig)
       if (perfParts) this.rigMsByPart.set(rk, (this.rigMsByPart.get(rk) ?? 0) + (performance.now() - tr))
     }
+    targets.flush()
   }
 
   // where copy `index` of the posable array at link `li` stands in the world, its link standing at `link`; undefined
@@ -210,156 +193,76 @@ export class RigDriver {
     const rest = row[index]
     if (!rest) return undefined
     posedInstanceInto(INST, rig.geo, li, rig.rec.joints ?? {}, rig.rec.subPoses, rig.params, rig.inclineRad, rig.rec.subPoses?.[l.name]?.instances?.[index], rest)
-    const d = qApply(link.quat, [INST[0]! * rig.scale, INST[1]! * rig.scale, INST[2]! * rig.scale])
-    return { pos: [link.pos[0] + d[0], link.pos[1] + d[1], link.pos[2] + d[2]], quat: qMul(link.quat, [INST[3]!, INST[4]!, INST[5]!, INST[6]!]) }
+    const { p, q } = composePose({ p: link.pos, q: link.quat }, {
+      p: [INST[0]! * rig.scale, INST[1]! * rig.scale, INST[2]! * rig.scale], q: quatAt(INST, 3),
+    })
+    return { pos: p, quat: q }
   }
 
-  // Resolve a rig's gripper commands: close → grab the nearest cargo to the gripper link and ride it
-  // rigidly; held → drive it to follow the gripper; open → release it back to dynamic. A gripper whose load
-  // was taken (takeFromGripper) stays open until the command opens it.
   private handleGrips(rig: RigInstance, world: Float64Array, linkIdx: ReadonlyMap<string, number>): void {
+    const state = this.holds.grips
     const cmds = rig.rec.grips ?? {}
-    const names = new Set<string>([...Object.keys(cmds), ...rig.grips.keys(), ...rig.emptied])
+    const names = new Set(Object.keys(cmds))
+    for (const name of rig.grips.keys()) names.add(name)
+    let batch = state.plan(rig, names, !!this.cargo.boxes.length)
+    let at = 0
+    let captured = false
     for (const name of names) {
-      const on = cmds[name] === true
-      if (!on) rig.emptied.delete(name)
-      const held = rig.grips.get(name)
-      if (!on && !held) continue
-      // materialised per commanded gripper (usually none, at most a handful), not per link, which is why
-      // the FK buffer stays flat. A copy of a posable array grips as `link#i`, from where that copy stands.
+      const action = batch[at]
+      at += 2
+      if (action === GripAction.idle) continue
+      if (action === GripAction.open) {
+        state.release(rig, name, false, this.holds)
+        continue
+      }
+      // A posable array grips from the live pose of its named copy.
       const copy = linkIdx.has(name) ? null : parseCopyGripName(name)
-      const linkName = copy ? copy.link : name
-      const li = linkIdx.get(linkName)
-      let gw = li === undefined ? undefined : { pos: [world[li * POSE_STRIDE]!, world[li * POSE_STRIDE + 1]!, world[li * POSE_STRIDE + 2]!] as Vec3, quat: [world[li * POSE_STRIDE + 3]!, world[li * POSE_STRIDE + 4]!, world[li * POSE_STRIDE + 5]!, world[li * POSE_STRIDE + 6]!] as Quat }
-      if (copy && gw) gw = this.copyGripPose(rig, li!, gw, copy.index)
-      if (on && !held && gw && !rig.emptied.has(name)) {
-        const link = rig.geo.links.find((l) => l.name === linkName)
-        if (!link) continue
-        // C-multigrab: a gripper takes every cargo body in its volume, each with its own captured offset, so a
-        // formed layer / a loaded pallet rides rigidly in formation. The count is not a mode; it follows from the
-        // tool: a layer plate seals against five cases, a single cup fits over one. So the volume has to be the
-        // tool's true volume, which is the link's `grabZone` oriented box (a vacuum plate's footprint by a shallow reach
-        // past it).
-        //
-        // Both forms are authored in the rig's own units and scaled by the part's `scale`, exactly like the
-        // geometry they describe. Without that a scaled-up arm would draw a tool one size and pick at another: a
-        // scale-1.5 palletizer draws a 1.8 m plate but only seal over 1.2 m of it.
-        const zone = resolvedGrabZone(link, rig.params)
-        const s = rig.scale
-        let picked: LiveBox[]
-        if (zone) {
-          const half: Vec3 = [zone.half[0] * s, zone.half[1] * s, zone.half[2] * s]
-          const centre: Vec3 = [zone.offset[0] * s, zone.offset[1] * s, zone.offset[2] * s]
-          picked = grabbableBoxesInZone(this.cargo, this.holds.holders, gw.pos, gw.quat, half, centre)
-        } else {
-          // No zone: fall back to the grabRadius sphere beyond the link's max half-extent (0.2 m when the rig
-          // doesn't say; grabParams grows it with instance params). Still every body it touches, measured to the
-          // box surface so a cup that only brushes a case still seals. This is for custom parts authored before
-          // zones existed. A shipped gripper should declare one, because a sphere wide enough to span a 1.2 m
-          // plate also takes whatever stands beside the tool.
-          const he = shapeHalfExtents(link.shape, linkCollisionBox(link))
-          picked = grabbableBoxesInReach(this.cargo, this.holds.holders, gw.pos, (Math.max(he[0], he[1], he[2]) + resolvedGrabReach(link, rig.params)) * s)
-        }
-        // A gripper made for one part (grip.takes) takes the nearest body of that part its volume holds, and only
-        // if it lies within the limits the gripper sets; it then holds it at its own place, not as it lay (unless
-        // it is told not to move it).
-        const takes = resolvedGripTakes(link)
-        if (takes) picked = this.pickForTakes(picked, takes, gw, s)
-        // a gripper that closes on any piece of a unit load takes the whole unit, held as the one body it is (by its
-        // anchor piece, whose body is the unit's)
-        if (picked.length) {
-          const seen = new Set<number>()
-          if (this.gripTargets) picked = this.gripTargets(picked)
-          picked = picked.map((box) => (box.unit ? box.unit.members[0]! : box)).filter((box) => !seen.has(box.id) && !!seen.add(box.id))
-        }
-        if (picked.length) {
-          const inv = qConjugate(gw.quat)
-          const holds: { bodyId: number; offPos: Vec3; offQuat: Quat; reachX: number }[] = []
-          for (const box of picked) {
-            this.holds.claim(box, { kind: 'grip', rig, gripper: name })
-            const bp = box.body.GetPosition()
-            const bq = box.body.GetRotation()
-            // held as it lay, or at the gripper's own place for its part: the body is moved there from the next step
-            const snap = takes?.snap === true
-            const offPos: Vec3 = snap ? [takes.at[0] * s, takes.at[1] * s, takes.at[2] * s] : qApply(inv, [bp.GetX() - gw.pos[0], bp.GetY() - gw.pos[1], bp.GetZ() - gw.pos[2]])
-            const offQuat = snap ? takes.quat : qMul(inv, [bq.GetX(), bq.GetY(), bq.GetZ(), bq.GetW()])
-            // how far the load reaches from the gripper along its X, either side, in the rig's own units (the world's
-            // over its scale): its extent across X plus how far off centre it sits. A clamp's pads close to this. A
-            // box's extent is its half extents through the rotation's first row; a unit load's (one body of several
-            // pieces) is its world bounds' half size through the gripper's X axis
-            let extentX: number
-            if (box.unit) {
-              const b = box.body.GetWorldSpaceBounds()
-              const half: Vec3 = [(b.mMax.GetX() - b.mMin.GetX()) / 2, (b.mMax.GetY() - b.mMin.GetY()) / 2, (b.mMax.GetZ() - b.mMin.GetZ()) / 2]
-              const ax = qApply(gw.quat, [1, 0, 0])
-              const centre = qApply(inv, [(b.mMax.GetX() + b.mMin.GetX()) / 2 - gw.pos[0], (b.mMax.GetY() + b.mMin.GetY()) / 2 - gw.pos[1], (b.mMax.GetZ() + b.mMin.GetZ()) / 2 - gw.pos[2]])
-              extentX = Math.abs(centre[0]) + Math.abs(ax[0]) * half[0] + Math.abs(ax[1]) * half[1] + Math.abs(ax[2]) * half[2]
-            } else {
-              const [qx, qy, qz, qw] = offQuat
-              const r0 = [1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)]
-              extentX = Math.abs(offPos[0]) + Math.abs(r0[0]!) * box.hx + Math.abs(r0[1]!) * box.hy + Math.abs(r0[2]!) * box.hz
-            }
-            holds.push({ bodyId: box.id, offPos, offQuat, reachX: extentX / rig.scale })
-          }
-          rig.grips.set(name, holds)
-          this.checkForkFit(rig, link, picked, holds)
-        }
-      } else if (on && held && gw) {
-        for (const h of held) {
-          const wp = qApply(gw.quat, h.offPos)
-          this.holds.setGrabbedPose(h.bodyId, [gw.pos[0] + wp[0], gw.pos[1] + wp[1], gw.pos[2] + wp[2]], qMul(gw.quat, h.offQuat))
-        }
-      } else if (!on && held) {
-        rig.grips.delete(name)
-        for (const h of held) this.holds.drop(h.bodyId)
+      const li = linkIdx.get(copy?.link ?? name)
+      if (li === undefined) continue
+      const link = rig.geo.links[li]!
+      const offset = li * POSE_STRIDE
+      const base = { pos: vecAt(world, offset), quat: quatAt(world, offset + 3) }
+      const frame = copy ? this.copyGripPose(rig, li, base, copy.index) : base
+      if (!frame) continue
+      if (action === GripAction.carry) {
+        state.follow(rig.grips.get(name)!, frame, this.holds)
+        continue
+      }
+
+      let picked = state.pickup(this.cargo, this.holds.holders, frame, link, rig)
+      if (!picked.length) continue
+      const seat = resolvedGripTakes(link)
+      if (seat) picked = state.select(picked, frame, seat, rig.scale)
+      if (!picked.length) continue
+      const anchors = this.gripTargets(picked)
+      if (!anchors.length) continue
+      for (const box of anchors) this.holds.claim(box, { kind: 'grip', rig, gripper: name })
+      const faces = state.capture(rig, name, anchors, frame, seat)
+      this.checkForkFit(rig, link, anchors, faces)
+      captured = true
+      if (state.invalidated(rig)) {
+        batch = state.plan(rig, names, !!this.cargo.boxes.length)
+        captured = false
       }
     }
-    // grip feedback: record which grippers actually hold cargo now (after grab/release resolved) so the
-    // behavior reads it next tick via ctx.measured.grips. `names` = commanded ∪ held ∪ emptied, so a just-released
-    // gripper gets an explicit false - the merged feedback never goes stale.
+
+    // Publish after all transfers, including an explicit false for a released hand.
     const heldNow: Record<string, boolean> = {}
     let widths: Record<string, number> | undefined
+    if (captured) batch = state.plan(rig, names, !!this.cargo.boxes.length)
+    at = 1
     for (const name of names) {
-      const held = rig.grips.get(name)
-      heldNow[name] = held !== undefined
-      if (held?.length) (widths ??= {})[name] = held.reduce((w, h) => Math.max(w, h.reachX ?? 0), 0)
+      const reach = batch[at]!
+      at += 2
+      heldNow[name] = reach >= 0
+      if (reach >= 0) (widths ??= {})[name] = reach
     }
     rig.rec.heldGrips = heldNow
     rig.rec.heldWidths = widths
   }
 
-  /** What a gripper made for one part takes of the bodies in its volume: the nearest one of that part that stands on
-   *  its own and lies within the gripper's limits, or nothing. `gw` is the gripper link's world pose, `s` the rig's
-   *  scale. The nearest by distance, then by id, so the choice is the same on every run. */
-  private pickForTakes(inVolume: readonly LiveBox[], takes: NonNullable<ReturnType<typeof resolvedGripTakes>>, gw: { pos: Vec3; quat: Quat }, s: number): LiveBox[] {
-    const inv = qConjugate(gw.quat)
-    let best: LiveBox | null = null
-    let bestD = Infinity
-    for (const box of inVolume) {
-      if (box.product !== takes.part || box.unit) continue
-      const bp = box.body.GetPosition()
-      const local = qApply(inv, [bp.GetX() - gw.pos[0], bp.GetY() - gw.pos[1], bp.GetZ() - gw.pos[2]])
-      const d = Math.hypot(local[0] - takes.at[0] * s, local[1] - takes.at[1] * s, local[2] - takes.at[2] * s)
-      if (takes.reach !== undefined && d > takes.reach * s) continue
-      if (takes.maxTurn !== undefined) {
-        const bq = box.body.GetRotation()
-        if (!withinTurn(takes.maxTurn, takes.quat, qMul(inv, [bq.GetX(), bq.GetY(), bq.GetZ(), bq.GetW()]))) continue
-      }
-      if (d < bestD || (d === bestD && best !== null && box.id < best.id)) {
-        best = box
-        bestD = d
-      }
-    }
-    return best ? [best] : []
-  }
-
-  /**
-   * A gripper declared as forks (grip.forks) that has just taken a pallet: did its blades go in through a face whose
-   * channels they fit? The pick itself is left alone (the physics already decided where the blades went); this only
-   * says so on the part, with the spreads that would fit, because a truck shoving a pallet ahead of its blades looks
-   * like a routing problem when it is a fork setting.
-   */
-  private checkForkFit(rig: RigInstance, link: { grip?: { forks?: { spread?: number; spreadParam?: string; bladeWidth: number; bladeThickness: number } } }, picked: readonly LiveBox[], holds: readonly { offQuat: Quat }[]): void {
+  /** Report fork settings that miss the channels without changing the pickup. */
+  private checkForkFit(rig: RigInstance, link: RigLink, picked: readonly LiveBox[], faces: Float64Array): void {
     const forks = link.grip?.forks
     if (!forks) return
     const fromParam = forks.spreadParam !== undefined ? rig.params[forks.spreadParam] : undefined
@@ -368,10 +271,7 @@ export class RigDriver {
     const s = rig.scale
     picked.forEach((box, i) => {
       if ((box.caps & CARGO_CAP_FORK_POCKETS) === 0) return
-      // the pallet's length axis in the gripper's frame: along the blades (+X) means they went in through an end,
-      // the short face; across them, the long face
-      const ax = qApply(holds[i]!.offQuat, [1, 0, 0])
-      const face = Math.abs(ax[0]) >= Math.abs(ax[2]) ? 'short' : 'long'
+      const face = faces[i] ? 'short' : 'long'
       const problem = forkEntryProblem(box.hx * 2, box.hz * 2, face, { spread: spread * s, bladeWidth: forks.bladeWidth * s, bladeThickness: forks.bladeThickness * s })
       if (problem) reportPartDiagnostic({ source: 'fit', partId: rig.rec.partId ?? '', message: problem })
     })
@@ -380,23 +280,32 @@ export class RigDriver {
   /** drop these rigs (their part is rebuilt or deleted; its group tears down the bodies) */
   remove(rigs: readonly RigInstance[]): void {
     const gone = new Set(rigs)
+    // Flow facts read the previous step's movers before drive() rebuilds the list.
+    // Keep its array identity and drop bodies about to be destroyed by a live edit.
+    let moved = 0
+    for (const r of this.moved) if (!gone.has(r)) this.moved[moved++] = r
+    this.moved.length = moved
     let n = 0
     for (const r of this.rigs) {
       if (gone.has(r)) {
         r.rec.rigIndex = undefined
         continue
       }
-      this.active[n] = this.active[r.rec.rigIndex!]!
+      const index = r.rec.rigIndex!
+      if (n !== index) setActive(this.active, n, !!(this.active[index >>> 5]! & (1 << (index & 31))))
       r.rec.rigIndex = n
       this.rigs[n++] = r
     }
-    this.active.length = n
+    if (n & 31) this.active[n >>> 5]! &= (1 << (n & 31)) - 1
+    this.active.fill(0, Math.ceil(n / 32))
     this.rigs.length = n
   }
 
   /** drop every rig (their bodies are torn down via their part groups; these are just stale refs) */
   clear(): void {
-    this.active.length = 0
+    this.targets.clear()
+    this.moved.length = 0
+    this.active = new Uint32Array(0)
     this.rigs.length = 0
   }
 }

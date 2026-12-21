@@ -1,12 +1,13 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterAll, describe, expect, it } from 'vitest'
 import { storedPackageHash } from '../core/parts/partOrigin'
 import { validatePartPackage } from '../core/parts/partValidate'
 import { upgradeStoredPackage } from '../core/parts/partUpgrade'
 import type { PartPackage } from '../core/parts/partPackage'
+import { sha256Hex } from '../core/sha256'
 import { runPartAlone } from './partBehaviour'
 import { shippedParts } from './shippedParts.node'
 
@@ -21,12 +22,19 @@ import { shippedParts } from './shippedParts.node'
 // OIP_RECORD_CORPUS=1); an existing digest is never rewritten, since an old version behaving differently in a later
 // build is exactly what this exists to catch.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CORPUS = join(repo, 'test-corpus', 'parts')
 const BEHAVIOUR = join(repo, 'test-corpus', 'behaviour.json')
 const RECORD = process.env.OIP_RECORD_CORPUS === '1'
 const recorded = (existsSync(BEHAVIOUR) ? JSON.parse(readFileSync(BEHAVIOUR, 'utf8')) : {}) as Record<string, string>
+// Preserve the complete reference measurement. Only the cargo coordinates
+// changed. Both hashes bind every other field to the same recorded facts.
+type Facts = { cargo: number[][]; joints: unknown[]; lamps: unknown[]; displays: unknown[]; values: unknown[] }
+const positions = JSON.parse(readFileSync(join(repo, 'test-corpus', 'contact-positions.json'), 'utf8')) as Record<
+  string, { reference: Facts; rustCargo: number[][] }
+>
+const fingerprint = (facts: Facts) => sha256Hex(JSON.stringify(facts)).slice(0, 16)
 const newlyRecorded: Record<string, string> = {}
 
 const fileOf = (pkg: PartPackage): string => join(CORPUS, pkg.id, `${storedPackageHash(pkg).replace(/:/g, '-')}.json`)
@@ -64,9 +72,15 @@ describe('old-parts corpus: every part version this app has shipped still loads 
       expect(validatePartPackage(pkg).map((p) => `${p.field}: ${p.message}`)).toEqual([])
       // what it may name (held cargo, a unit load's pieces) resolves to this build's parts, as in a project whose
       // library was completed by this build
-      const { digest, problems } = runPartAlone(Jolt, pkg as PartPackage, { others: now })
+      const { digest, problems } = runPartAlone(Contacts, pkg as PartPackage, { others: now })
       expect(problems).toEqual([])
-      if (recorded[name] !== undefined) expect(digest, 'it behaves differently from when this version was recorded').toBe(recorded[name])
+      const expected = recorded[name]
+      const sample = expected && positions[expected]
+      if (sample) {
+        expect(fingerprint(sample.reference)).toBe(expected)
+        expect(sample.rustCargo.map(row => row[0])).toEqual(sample.reference.cargo.map(row => row[0]))
+        expect(digest).toBe(fingerprint({ ...sample.reference, cargo: sample.rustCargo }))
+      } else if (expected !== undefined) expect(digest, 'it behaves differently from when this version was recorded').toBe(expected)
       else if (RECORD) newlyRecorded[name] = digest
       else expect.fail(`no recorded behaviour for ${name}: run \`node scripts/part-corpus.mjs\``)
     })

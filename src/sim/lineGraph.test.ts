@@ -1,3 +1,4 @@
+import { shippedBehavior } from './shippedParts.node'
 import { describe, expect, it } from 'vitest'
 import type { PartInstance, SdkPart } from '../core/types'
 import { PACKAGE_FORMAT, type PackageManifest, type PartPackage } from '../core/parts/partPackage'
@@ -16,12 +17,11 @@ import { buildPackage } from './buildPackage'
 // seated by the snap engine, as a person or a tool seats it, and the graph must name the join that seat made.
 
 const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<string, PackageManifest>
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
-  const pkg = buildPackage(manifest, behavior.replace(/\r\n/g, '\n'))
+  const behavior = shippedBehavior(dir)
+  if (!manifest) throw new Error(`no committed part at examples/parts/${dir}`)
+  const pkg = buildPackage(manifest, behavior)
   registerPackage(pkg)
   return pkg
 }

@@ -2,18 +2,13 @@
 // the part groups (bodies, conveyor registrations, authored cargo ids), the ground bodies built outside any part,
 // and the static / kinematic / compound-conveyor constructors the part builders call, which file each body under
 // the part being built. SimWorld owns one and brackets each part's build with begin() / end().
-import type Jolt from 'jolt-physics'
+import type { Body, Shape, RigidWorld } from './rigidWorld'
 import type { ConveyorEntry, ConveyorSubShape } from '../core/geometry/collisionShapes'
 import type { Quat, Vec3 } from '../core/rig/rigPose'
-import { compoundConveyorShape, createKinematicBoxQuat, createKinematicCylinderQuat, createStaticBody, createStaticBoxQuat, destroyBody, makeBoxShape, makeHull } from './bodyFactory'
+import { compoundConveyorShape, createKinematicBoxQuat, destroyBody, makeBoxShape, yaw } from './bodyFactory'
 import type { FacetAxes } from './conveyorContacts'
 import type { ConveyorFacets } from './conveyorFacets'
-import { bodyKey } from './worldTypes'
-import type { JoltModule, PartGroup } from './worldTypes'
-
-/** Thrown when Jolt's body table (JoltSettings.mMaxBodies) is full: CreateBody returned a NULL body without throwing.
- *  SimWorld.buildPart catches it and tears the part down, so a part is never left half built. */
-export class BodyTableFull extends Error {}
+import type { PartGroup } from './worldTypes'
 
 export class PartBodies {
   /** everything the sim created for each scene part, by part id; read anywhere, filed and dropped only here */
@@ -21,16 +16,14 @@ export class PartBodies {
   /** the part currently being built; add* helpers register their bodies into it */
   private current: PartGroup | null = null
   /** bodies built outside any part (the ground) */
-  private groundBodies: Jolt.Body[] = []
+  private groundBodies: Body[] = []
   /** half the side of the ground slab now built (0 = none yet) */
   private groundHalf = 0
   /** changes whenever a part's bodies or the ground may have changed: a build, a teardown, an adopted box */
   rev = 0
 
   constructor(
-    private readonly J: JoltModule,
-    private readonly bodyInterface: Jolt.BodyInterface,
-    private readonly axisY: Jolt.Vec3,
+    private readonly bodyInterface: RigidWorld,
     private readonly facets: ConveyorFacets,
   ) {}
 
@@ -47,7 +40,7 @@ export class PartBodies {
   }
 
   /** the bodies built outside any part: the floor */
-  get ground(): readonly Jolt.Body[] {
+  get ground(): readonly Body[] {
     return this.groundBodies
   }
 
@@ -61,15 +54,14 @@ export class PartBodies {
     this.groundHalf = half
     const outer = this.current
     this.current = null
-    this.addStaticBox(half, 0.5, half, 0, -0.5, 0, 0, friction)
+    const floor = this.addStaticBox(half, 0.5, half, 0, -0.5, 0, 0, friction)
+    this.bodyInterface.floor(floor.id)
     this.current = outer
     return true
   }
 
-  /** File a body under the part being built, or the ground. A NULL body is never filed or handed back: its id is
-   *  garbage, and a builder would register it with the rig driver or a behavior. */
-  private file(body: Jolt.Body): void {
-    if (this.J.getPointer(body) === 0) throw new BodyTableFull()
+  /** Register bodies for incremental replacement on live edits. */
+  private file(body: Body): void {
     ;(this.current ? this.current.bodies : this.groundBodies).push(body)
   }
 
@@ -119,23 +111,23 @@ export class PartBodies {
   }
 
   // Kinematic box on the moving layer (rig link colliders), with a full orientation - rig links can be
-  // arbitrarily rotated, not just yawed. Driven each step by the behavior's joint output via MoveKinematic.
-  addKinematicBoxQuat(hx: number, hy: number, hz: number, pos: Vec3, quat: Quat, friction: number): Jolt.Body {
-    const body = createKinematicBoxQuat(this.J, this.bodyInterface, hx, hy, hz, pos, quat, friction)
+  // arbitrarily rotated, not just yawed. The joint output supplies the next pose.
+  addKinematicBoxQuat(hx: number, hy: number, hz: number, pos: Vec3, quat: Quat, friction: number): Body {
+    const body = createKinematicBoxQuat(this.bodyInterface, hx, hy, hz, pos, quat, friction)
     this.file(body)
     return body
   }
 
-  addKinematicCylinderQuat(radius: number, halfHeight: number, pos: Vec3, quat: Quat, friction: number): Jolt.Body {
-    const body = createKinematicCylinderQuat(this.J, this.bodyInterface, radius, halfHeight, pos, quat, friction)
+  addKinematicCylinderQuat(radius: number, halfHeight: number, pos: Vec3, quat: Quat, friction: number): Body {
+    const body = this.bodyInterface.add({ kind: 'kinematic', shape: [{ kind: 'cylinder', half: [radius, halfHeight, radius] }], position: pos, rotation: quat, friction })
     this.file(body)
     return body
   }
 
   /** register a conveyor body's surface-velocity entries with the facet table (ConveyorFacets.register), filed
    *  under the part being built so its teardown releases them */
-  registerConveyorBody(body: Jolt.Body, entries: ConveyorEntry[], axes?: readonly (FacetAxes | null)[]): void {
-    const key = bodyKey(body)
+  registerConveyorBody(body: Body, entries: ConveyorEntry[], axes?: readonly (FacetAxes | null)[]): void {
+    const key = body.id
     this.current?.conveyorKeys.push(key)
     this.facets.register(body, key, entries, axes)
   }
@@ -155,7 +147,7 @@ export class PartBodies {
     z: number,
     rotationY: number,
     friction: number,
-  ): Jolt.Body {
+  ): Body {
     const conveying = subs.filter((s) => s.entry)
     if (conveying.length === 0) return this.buildCompound(subs, x, y, z, rotationY, friction, true)
     const plain = subs.filter((s) => !s.entry)
@@ -175,10 +167,9 @@ export class PartBodies {
     rotationY: number,
     friction: number,
     register: boolean,
-  ): Jolt.Body {
-    const made = compoundConveyorShape(this.J, subs)
+  ): Body {
+    const made = compoundConveyorShape(subs)
     const body = this.addStaticShape(made.shape, x, y, z, rotationY, friction)
-    void made.keepAlive // referenced until the compound (and now the body) hold their refs
     if (register && made.entries.length > 0) {
       this.registerConveyorBody(body, made.entries, made.axes)
     }
@@ -194,19 +185,19 @@ export class PartBodies {
     z: number,
     rotationY: number,
     friction: number,
-  ): Jolt.Body {
-    return this.addStaticShape(makeBoxShape(this.J, hx, hy, hz), x, y, z, rotationY, friction)
+  ): Body {
+    return this.addStaticShape(makeBoxShape(hx, hy, hz), x, y, z, rotationY, friction)
   }
 
   addStaticShape(
-    shape: Jolt.Shape,
+    shape: Shape,
     x: number,
     y: number,
     z: number,
     rotationY: number,
     friction: number,
-  ): Jolt.Body {
-    const body = createStaticBody(this.J, this.bodyInterface, this.axisY, shape, x, y, z, rotationY, friction)
+  ): Body {
+    const body = this.bodyInterface.add({ kind: 'fixed', shape, position: [x, y, z], rotation: yaw(rotationY), friction })
     this.file(body)
     return body
   }
@@ -221,8 +212,8 @@ export class PartBodies {
     z: number,
     q: { x: number; y: number; z: number; w: number },
     friction: number,
-  ): Jolt.Body {
-    const body = createStaticBoxQuat(this.J, this.bodyInterface, hx, hy, hz, x, y, z, q, friction)
+  ): Body {
+    const body = this.bodyInterface.add({ kind: 'fixed', shape: makeBoxShape(hx, hy, hz), position: [x, y, z], rotation: [q.x, q.y, q.z, q.w], friction })
     this.file(body)
     return body
   }
@@ -235,10 +226,7 @@ export class PartBodies {
     z: number,
     rotationY: number,
     friction: number,
-  ): Jolt.Body {
-    const { shape, result } = makeHull(this.J, points)
-    const body = this.addStaticShape(shape, x, y, z, rotationY, friction)
-    void result // kept referenced until the body's BodyCreationSettings took a ref
-    return body
+  ): Body {
+    return this.addStaticShape([{ kind: 'hull', points, half: [0, 0, 0] }], x, y, z, rotationY, friction)
   }
 }

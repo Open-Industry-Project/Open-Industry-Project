@@ -1,14 +1,18 @@
 /// <reference types="node" />
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { validateScene } from '../core/scene/scene'
-import type { PartInstance } from '../core/types'
+import type { PartInstance, SceneJSON, SdkPart } from '../core/types'
 import { SCENE_VERSION } from '../core/types'
-import { buildPackage } from './buildPackage'
+import { buildPackage, manifestOfPackage } from './buildPackage'
 import type { PackageManifest } from './buildPackage'
+import { validatePart } from './validatePart'
+import { contactFactory, SimulationEngine } from './engine'
+import { saveProjectRun } from './projectCheckpoint'
 import { SimWorld } from './world'
 
 // A load cell (a rig link's `loadCell`, read by ctx.weight) and a mark on the body a beam hit (ctx.markHit), in a
@@ -16,7 +20,7 @@ import { SimWorld } from './world'
 // body's mass, the sum of a stack, nothing beside the platform, a ramp while a case comes on, the same when the case
 // is asleep, and more while the platform accelerates the load. For markHit: only the body the beam hit is marked.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 const DECK_Y = 1
@@ -29,7 +33,7 @@ function loadExample(dir: string): { manifest: PackageManifest; behavior: string
     category?: string
     geometry: PackageManifest['geometry']
   }
-  const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.ts'), 'utf8')
+  const behavior = shippedBehavior(dir)
   return { manifest: { id: rig.id, name: rig.name, category: rig.category, geometry: rig.geometry }, behavior }
 }
 const box = loadExample('box')
@@ -131,10 +135,10 @@ function world(parts: PartInstance[]): SimWorld {
     parts,
   })
   if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-  return new SimWorld(Jolt, res.scene)
+  return new SimWorld(Contacts, res.scene)
 }
 
-const onScale = (): PartInstance => ({ id: 'scale', type: 'part', packageId: 'acme.scale', position: [0, DECK_Y, 0], rotationY: 0, params: {} })
+const onScale = (): SdkPart => ({ id: 'scale', type: 'part', packageId: 'acme.scale', position: [0, DECK_Y, 0], rotationY: 0, params: {} })
 const kg = (w: SimWorld, part = 'scale'): number => w.frame().tags?.[part]?.kg as number
 function steps(w: SimWorld, n: number, tags: Record<string, number | boolean> = {}): void {
   w.setBehaviorInputTags(tags)
@@ -145,6 +149,146 @@ function poseX(w: SimWorld, id: string): number {
   for (let i = 0; i < f.count; i++) if (f.partIds[i] === id) return f.positions[i * 3]!
   throw new Error(`no ${id}`)
 }
+
+describe('OIP Script load cell', () => {
+  const script = `oip Scale {
+    output raw: real = "Kg";
+    output lag: real = "Last";
+    component loadCell { link: "deck", tagParam: "raw" };
+    output touching: bool = "OnDeck";
+    component contact { link: "deck", tagParam: "touching" };
+    write lag = previous(raw);
+  }`
+
+  it('requires an instrumented link even when a solid deck has the right name', () => {
+    expect(validatePart(manifestOfPackage(infeed), script).diagnostics).toContainEqual(
+      expect.objectContaining({ kind: 'rig', code: 'unknown_loadCell', line: 4 }))
+  })
+
+  it('replays the preceding velocity when restoring just as a deck starts to rise', () => {
+    const pkg = buildPackage(manifestOfPackage(lift), `oip Lift {
+      input go: bool = "Go";
+      output raw: real = "Kg";
+      component loadCell { link: "deck", tagParam: "raw" };
+      joint "up" = move(go, 2, 4);
+    }`)
+    const run = new SimulationEngine(Contacts, {
+      version: SCENE_VERSION,
+      packages: [pkg, buildPackage(box.manifest, box.behavior)],
+      parts: [{ ...onScale(), packageId: pkg.id }, boxAt('case', 0, DECK_Y + BOX_H / 2, 7)],
+    }, { recordInputs: true })
+    try {
+      run.input({ type: 'setDrivenTags', tags: ['Go'] })
+      for (let i = 0; i < 90; i++) run.step()
+      run.input({ type: 'setTags', tags: { Go: true } })
+      run.step()
+      const point = saveProjectRun(run, contactFactory(Contacts))
+      expect(point.method).toBe('replay')
+      expect(point.fallback).toEqual({ reason: 'device', partId: 'scale' })
+      const copy = point.restore()
+      try {
+        for (let i = 0; i < 8; i++) {
+          run.step()
+          copy.step()
+          if (i === 0) expect(run.world.behaviorTagWrites().Kg).toBeGreaterThan(12)
+          expect(copy.world.behaviorTagWrites()).toEqual(run.world.behaviorTagWrites())
+        }
+      } finally { copy.dispose(); point.dispose?.() }
+    } finally { run.dispose() }
+  })
+
+  it('publishes a changing physical sample and gives logic the preceding reading', () => {
+    const pkg = buildPackage(manifestOfPackage(scale), script)
+    const scene: SceneJSON = {
+      version: SCENE_VERSION,
+      packages: [pkg, buildPackage(box.manifest, box.behavior)],
+      parts: [onScale(), boxAt('case', 0, DECK_Y + BOX_H / 2 + 0.2, 7)],
+    }
+    const indexed = new SimWorld(Contacts, scene)
+    const ref = new SimWorld(Contacts, scene, { signalMode: 'reference' })
+    try {
+      let last = 0
+      for (let tick = 0; tick < 150; tick++) {
+        indexed.step()
+        ref.step()
+        const tags = indexed.behaviorTagWrites()
+        expect(tags).toEqual(ref.behaviorTagWrites())
+        expect(tags.Last).toBe(last)
+        last = tags.Kg as number
+        if (!tick) {
+          expect(last).toBe(0)
+          expect(tags.OnDeck).toBe(false)
+        }
+      }
+      expect(indexed['bus'].plan.devices.count).toBe(1)
+      expect(last).toBeCloseTo(7, 1)
+      steps(indexed, 900)
+      expect(indexed.bodyStats().active).toBe(0)
+      expect(indexed.behaviorTagWrites().OnDeck).toBe(true)
+      expect(indexed.behaviorTagWrites().Kg).toBeCloseTo(7, 1)
+    } finally { indexed.dispose(); ref.dispose() }
+  })
+})
+
+it('samples typed cargo before a write and preserves false, zero and incompatible marks', () => {
+  const station = buildPackage(manifestOfPackage(labeller), `oip Station {
+    param key: string = "serial";
+    param flag: string = "passed";
+    input stamp: bool = "Stamp";
+    input code: dint = "Code";
+    input fill: bool = "Fill";
+    input target: real = "Target";
+    output serial: dint = "Serial";
+    output valid: bool = "Valid";
+    output passed: bool = "Passed";
+    output flagValid: bool = "FlagValid";
+    output wrong: int = "Wrong";
+    output mismatch: bool = "Mismatch";
+    output kg: real = "Kg";
+    output eligible: bool = "Eligible";
+    output empty: real = "Empty";
+    output permit: bool = "Permit";
+    output result: bool = "Result";
+    component cargoMark { beam: "eye", markParam: "key", tagParam: "serial",
+      validTagParam: "valid", enableTagParam: "stamp", valueTagParam: "code" };
+    component cargoMark { beam: "eye", markParam: "flag", tagParam: "passed",
+      validTagParam: "flagValid", enableFrom: "permit", valueFrom: "result" };
+    component cargoMark { beam: "eye", markParam: "flag", tagParam: "wrong", validTagParam: "mismatch" };
+    component cargoMass { beam: "eye", tagParam: "kg", validTagParam: "eligible",
+      enableTagParam: "fill", valueTagParam: "target" };
+    component cargoMass { beam: "miss", tagParam: "empty", enableTagParam: "fill", valueTagParam: "target" };
+    write permit = stamp;
+    write result = code > 0;
+  }`)
+  const scene: SceneJSON = {
+    version: SCENE_VERSION,
+    packages: [station, buildPackage(box.manifest, box.behavior)],
+    parts: [{ ...onScale(), packageId: station.id }, boxAt('case', 0, DECK_Y + BOX_H / 2, 3)],
+  }
+  const indexed = new SimWorld(Contacts, scene)
+  const reference = new SimWorld(Contacts, scene, { signalMode: 'reference' })
+  for (const sim of [indexed, reference]) sim.setBehaviorDrivenTags(['Stamp', 'Code', 'Fill', 'Target'])
+  const tick = (inputs: Record<string, boolean | number>) => {
+    steps(indexed, 1, inputs)
+    steps(reference, 1, inputs)
+    const tags = indexed.behaviorTagWrites()
+    expect(tags).toEqual(reference.behaviorTagWrites())
+    return tags
+  }
+  try {
+    expect(tick({ Stamp: true, Code: 0, Fill: true, Target: 7.25 })).toMatchObject({
+      Serial: 0, Valid: false, FlagValid: false, Kg: 3, Eligible: true, Empty: 0,
+    })
+    expect(tick({ Stamp: true, Code: 120000 })).toMatchObject({
+      Serial: 0, Valid: true, FlagValid: false, Kg: 7.25, Eligible: true,
+    })
+    expect(tick({ Fill: true, Target: -1 })).toMatchObject({
+      Serial: 120000, Valid: true, FlagValid: true, Passed: false, Mismatch: false, Eligible: false,
+    })
+    expect(tick({})).toMatchObject({ Passed: true, Mismatch: false, Eligible: true, Kg: 7.25 })
+    expect(indexed['bus'].plan.devices.count).toBe(1)
+  } finally { indexed.dispose(); reference.dispose() }
+})
 
 describe('load cell (ctx.weight)', () => {
   it('reads 0 empty, and each case at its own physics mass', () => {

@@ -1,3 +1,4 @@
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -10,13 +11,13 @@ import type { SdkPart } from '../core/types'
 
 // End-to-end test that the shipped SDK Floor Marking (oip.floor-marking) snaps edge-to-edge via the declarative
 // `edges` kind (docs/part-snap-edges.md). It reads the same committed files the app bundles
-// (examples/parts/floor-marking/{rig.json, behavior.ts}) and runs them through the same buildPackage the app's
+// (examples/parts/floor-marking/{rig.json, behavior.oips}) and runs them through the same buildPackage the app's
 // bundledExamples uses. So it covers the whole pipeline on the real first-party part: the committed behavior bakes
 // snap.edges, buildPackage extracts it, and the real snap engine tiles the part identically to the built-in floor
 // marking it re-authors.
 const dir = fileURLToPath(new URL('../../examples/parts/floor-marking/', import.meta.url))
 const manifest = JSON.parse(readFileSync(`${dir}rig.json`, 'utf8')) as PackageManifest
-const behavior = readFileSync(`${dir}behavior.ts`, 'utf8')
+const behavior = shippedBehavior('floor-marking')
 const markingPackage = () => buildPackage(manifest, behavior)
 
 const sdk = (id: string, x: number, z: number, rot = 0): SdkPart =>

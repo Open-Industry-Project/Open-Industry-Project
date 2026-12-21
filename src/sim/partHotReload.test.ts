@@ -1,4 +1,4 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { clearPackages } from '../core/parts/partRegistry'
 import { SCENE_VERSION, DEFAULT_SIM_HZ } from '../core/types'
@@ -16,7 +16,7 @@ import { SimWorld } from './world'
 // registerPackage(_, true)), so a syncPackages update can replace them. A belt whose speed param doubles
 // after reload must convey markedly faster, which shows the running world picked up the new build.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 const beltSrc = (speed: number): string => `
 definePart({
@@ -41,7 +41,7 @@ const travel = (w: SimWorld, secs: number): number => {
 describe('part hot-reload into a running sim (world.updateScene syncPackages + package rev in partSignature)', () => {
   it('rebuilds the running part from the re-registered package: a faster belt conveys faster after reload', () => {
     clearPackages()
-    const w = new SimWorld(Jolt, sceneWith(buildPackage(head, beltSrc(0.3))))
+    const w = new SimWorld(Contacts, sceneWith(buildPackage(head, beltSrc(0.3))))
     w.spawnBoxAt(0.5, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
     for (let i = 0; i < DEFAULT_SIM_HZ; i++) w.step() // settle onto the deck
     const slow = travel(w, 1)
@@ -58,7 +58,7 @@ describe('part hot-reload into a running sim (world.updateScene syncPackages + p
 
   it('an ordinary update (no syncPackages) does not pick up a new build - stale drag-stream embeds must not swap', () => {
     clearPackages()
-    const w = new SimWorld(Jolt, sceneWith(buildPackage(head, beltSrc(0.3))))
+    const w = new SimWorld(Contacts, sceneWith(buildPackage(head, beltSrc(0.3))))
     w.spawnBoxAt(0.5, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
     for (let i = 0; i < DEFAULT_SIM_HZ; i++) w.step()
     const before = travel(w, 1)
@@ -80,7 +80,7 @@ describe('part hot-reload into a running sim (world.updateScene syncPackages + p
       'definePart({ step() {} })',
     )
     // Play with a cargo-free scene: the worker never learns the box package
-    const w = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [], packages: [] } as unknown as SceneJSON)
+    const w = new SimWorld(Contacts, { version: SCENE_VERSION, parts: [], packages: [] } as unknown as SceneJSON)
     expect(w.frame().count).toBe(0)
 
     // drop the first box: an ordinary update (no syncPackages) embedding the never-registered cargo package
@@ -105,7 +105,7 @@ describe('part hot-reload into a running sim (world.updateScene syncPackages + p
     const scene = (pkgA: ReturnType<typeof buildPackage>, pkgB: ReturnType<typeof buildPackage>, aZ = 0): SceneJSON =>
       ({ version: SCENE_VERSION, parts: [partAt('a', ID, aZ), partAt('b', ID_B, 4)], packages: [pkgA, pkgB] } as unknown as SceneJSON)
 
-    const w = new SimWorld(Jolt, scene(buildPackage(head, beltSrc(0.3)), buildPackage(headB, beltSrc(0.3))))
+    const w = new SimWorld(Contacts, scene(buildPackage(head, beltSrc(0.3)), buildPackage(headB, beltSrc(0.3))))
     w.spawnBoxAt(0.5, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1]) // riding belt 'a'
     for (let i = 0; i < DEFAULT_SIM_HZ; i++) w.step()
 

@@ -1,5 +1,6 @@
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { ARC_END_EXT, CURVED_ROLLER_END_EXT, FRAME_WALL_THICKNESS, GUARD_COLLISION_THICKNESS, GUARD_HEIGHT, GUARD_THICKNESS, SCENE_VERSION } from '../core/types'
 import type { PartInstance, SceneJSON, SdkPart } from '../core/types'
@@ -15,20 +16,19 @@ import { guardColliderCrossSection } from '../core/geometry/collisionShapes'
 import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<
   string,
   { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }
 >
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
+  const behavior = shippedBehavior(dir)
+  if (!manifest) throw new Error(`no committed part at examples/parts/${dir}`)
   const pkg = buildPackage(
     { id: manifest.id, name: manifest.name, geometry: manifest.geometry, ...(manifest.materials ? { materials: manifest.materials } : {}), ...((manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) },
-    behavior.replace(/\r\n/g, '\n'),
+    behavior,
   )
   registerPackage(pkg)
   return pkg
@@ -42,11 +42,11 @@ function loadVariant(
   patchBehavior?: (src: string) => string,
 ): PartPackage {
   const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
+  const behavior = shippedBehavior(dir)
+  if (!manifest) throw new Error(`no committed part at examples/parts/${dir}`)
   const m = JSON.parse(JSON.stringify(manifest)) as { name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }
   mutate(m.geometry as Extract<PartPackageGeometry, { kind: 'rig' }>)
-  const src = behavior.replace(/\r\n/g, '\n')
+  const src = behavior
   const pkg = buildPackage({ id, name: m.name, geometry: m.geometry, ...(m.materials ? { materials: m.materials } : {}), ...((m as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (m as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) }, patchBehavior ? patchBehavior(src) : src)
   registerPackage(pkg)
   return pkg
@@ -75,7 +75,7 @@ function scene(...parts: PartInstance[]): SceneJSON {
  * `skewUp`/`skewDown` drive the box into the guard (negative skew squares cargo toward +Z).
  */
 function guardRideBump(parts: SdkPart[]): number {
-  const world = new SimWorld(Jolt, scene(...parts))
+  const world = new SimWorld(Contacts, scene(...parts))
   world.spawnBoxAt(-2.7, 0.95, 0, 0.15, 0.2, 0.15)
   const trace: { x: number; z: number }[] = []
   for (let i = 0; i < 400; i++) {
@@ -88,14 +88,15 @@ function guardRideBump(parts: SdkPart[]): number {
   // past it ends 0.5 m before the beds do (x = 3): a box riding at full roller speed reaches the end within the 400
   // steps and drops off it, which moves it off the wall too.
   const ride = trace.filter((p) => p.x > -1.0 && p.x < -0.3).map((p) => p.z)
-  const rideZ = ride.reduce((a, b) => a + b, 0) / Math.max(1, ride.length)
-  let minAfter = Infinity
-  for (const p of trace) if (p.x > -0.2 && p.x < 2.5) minAfter = Math.min(minAfter, p.z)
-  return rideZ - minAfter
+  const crossing = trace.filter(p => p.x > -0.2 && p.x < 2.5)
+  expect(ride.length, 'box reached the upstream guard').toBeGreaterThan(0)
+  expect(crossing.some(p => p.x > 0.15), 'trailing edge cleared the seam').toBe(true)
+  const rideZ = ride.reduce((a, b) => a + b, 0) / ride.length
+  return rideZ - Math.min(...crossing.map(p => p.z))
 }
 
 describe('butted side guards merge into one collider (guardRuns)', () => {
-  // Two separate guard bodies meeting at a butt seam: Jolt's enhanced internal edge removal does not span
+  // Two separate guard bodies meeting at a butt seam: Contacts's enhanced internal edge removal does not span
   // separate bodies, so a box squared against the wall by roller skew rides the upstream guard and then rams the
   // downstream guard's leading edge, kicked off the wall. A skewed -> skewed seam re-presses it and hides this;
   // a skewed -> straight seam leaves the box permanently off the guard. guardRuns.ts merges the collinear spans
@@ -119,6 +120,26 @@ describe('butted side guards merge into one collider (guardRuns)', () => {
   })
 })
 
+function beltGuardRide(belts: SdkPart[], seamX: number, endX: number): number[] {
+  const world = new SimWorld(Contacts, scene(...belts))
+  world.spawnBoxAt(-2.2, 0.95, 0.17, 0.15, 0.2, 0.15) // Start against the guard and let the box settle.
+  const ride: { x: number; z: number }[] = []
+  for (let i = 0; i < 500; i++) {
+    world.step()
+    const f = world.frame()
+    const x = f.positions[0]!
+    if (f.positions[1]! < 0.75) break
+    if (x > -1.5) ride.push({ x, z: f.positions[2]! })
+    if (x >= endX) break
+  }
+  world.dispose()
+  // A stalled box can have zero lateral spread. Require samples before, at and beyond the joint.
+  expect(ride.some(p => p.x < -1), 'box reached the upstream guard').toBe(true)
+  expect(ride.some(p => Math.abs(p.x - seamX) < 0.15), 'box reached the joint').toBe(true)
+  expect(ride.at(-1)!.x, 'box crossed the joint').toBeGreaterThanOrEqual(endX)
+  return ride.map(p => p.z)
+}
+
 describe('a belt guard is one body per straight line, not one per chord', () => {
   // beltGuardChords emits the run and each pulley-wrap stub (extendEnds) as separate chords, all on the same
   // straight line for a flat belt. With one body per chord, cargo riding the guard rams the next chord's
@@ -128,16 +149,8 @@ describe('a belt guard is one body per straight line, not one per chord', () => 
   it('a box riding a lone belt guard is not pushed off at the run/stub boundary', { timeout: 60000 }, () => {
     const b = createSdkPart(BELT_PKG, 'b', [-3.25, 0.75, 0], 0)
     Object.assign(b.params, { segments: [[6.5, 0]], width: 0.6, height: 0.5, speed: 1, leftGuard: true, rightGuard: true, legs: false })
-    const world = new SimWorld(Jolt, scene(b))
-    world.spawnBoxAt(-2.2, 0.95, 0.17, 0.15, 0.2, 0.15) // 0.17 overlaps the guard; it settles onto the face
-    const zs: number[] = []
-    for (let i = 0; i < 500; i++) {
-      world.step()
-      const f = world.frame()
-      if (f.positions[0]! > -1.5 && f.positions[0]! < 2.5) zs.push(f.positions[2]!)
-    }
-    world.dispose()
-    // across the belt's whole middle the box must hold the guard face; pre-merge it was kicked 0.035 off
+    // The run ends at 3.25 m. Follow the box 10 cm onto the 25 cm pulley stub.
+    const zs = beltGuardRide([b], 3.25, 3.35)
     expect(Math.max(...zs) - Math.min(...zs)).toBeLessThan(0.002)
   })
 })
@@ -153,15 +166,7 @@ describe('butted belt guards merge across the seam', () => {
       Object.assign(p.params, { segments: [[length, 0]], width: 0.6, height: 0.5, speed: 1, leftGuard: true, rightGuard: true, legs: false })
       return p
     }
-    const world = new SimWorld(Jolt, scene(mk('b1', -(1.5 + PULLEY), 3), mk('b2', 1.5 + PULLEY, 3)))
-    world.spawnBoxAt(-2.2, 0.95, 0.17, 0.15, 0.2, 0.15) // 0.17 overlaps the guard; it settles onto the face
-    const zs: number[] = []
-    for (let i = 0; i < 500; i++) {
-      world.step()
-      const f = world.frame()
-      if (f.positions[0]! > -1.5 && f.positions[0]! < 1.5) zs.push(f.positions[2]!) // spans the seam at x = 0
-    }
-    world.dispose()
+    const zs = beltGuardRide([mk('b1', -(1.5 + PULLEY), 3), mk('b2', 1.5 + PULLEY, 3)], 0, 1.5)
     expect(Math.max(...zs) - Math.min(...zs)).toBeLessThan(0.002) // was ~0.040 across the seam
   })
 })
@@ -186,18 +191,18 @@ describe('a run that dissolves gives every member its guard back (live edit)', (
   }
 
   it('control: a lone bed built from scratch holds the box (pins the harness)', { timeout: 60000 }, () => {
-    expect(heldOnBed(new SimWorld(Jolt, scene(roller('solo', -30, 0, 10, -55))), -30)).toBeGreaterThan(0.6)
+    expect(heldOnBed(new SimWorld(Contacts, scene(roller('solo', -30, 0, 10, -55))), -30)).toBeGreaterThan(0.6)
   })
 
   it('moving a member out of the run restores its own guard', { timeout: 60000 }, () => {
-    const world = new SimWorld(Jolt, scene(roller('up', -5, 0, 10, -55), roller('down', 5, 0, 10, -55)))
+    const world = new SimWorld(Contacts, scene(roller('up', -5, 0, 10, -55), roller('down', 5, 0, 10, -55)))
     // 'down' owns the merged guard and 'up' emits none - now drag 'up' far away, dissolving the run
     world.updateScene(scene(roller('up', -30, 0, 10, -55), roller('down', 5, 0, 10, -55)))
     expect(heldOnBed(world, -30)).toBeGreaterThan(0.6) // guard rebuilt: skew-driven box still on the bed
   })
 
   it('deleting the run owner restores the surviving member’s guard', { timeout: 60000 }, () => {
-    const world = new SimWorld(Jolt, scene(roller('up', -5, 0, 10, -55), roller('down', 5, 0, 10, -55)))
+    const world = new SimWorld(Contacts, scene(roller('up', -5, 0, 10, -55), roller('down', 5, 0, 10, -55)))
     // owner = 'down' (lowest id). Deleting it destroys the group holding the merged body, so 'up' - which was
     // emitting nothing - must notice the run is gone and build its own guard.
     world.updateScene(scene(roller('up', -5, 0, 10, -55)))
@@ -207,7 +212,7 @@ describe('a run that dissolves gives every member its guard back (live edit)', (
   it('a guard is not doubled when a run forms live (owner covers it once)', { timeout: 60000 }, () => {
     // the benign direction, but assert it too: bringing two beds together must leave exactly one wall, not an
     // owner-merged box overlapping a member's leftover one (which would wedge cargo instead of sliding it)
-    const world = new SimWorld(Jolt, scene(roller('up', -30, 0, 10, -30), roller('down', 5, 0, 10, -30)))
+    const world = new SimWorld(Contacts, scene(roller('up', -30, 0, 10, -30), roller('down', 5, 0, 10, -30)))
     world.updateScene(scene(roller('up', -5, 0, 10, -30), roller('down', 5, 0, 10, -30)))
     world.spawnBoxAt(-9, 0.95, 0, 0.15, 0.2, 0.15)
     const zs: number[] = []
@@ -236,7 +241,7 @@ describe('a spur guard merges with a collinear neighbour', () => {
     // square ends so it butts the roller cleanly (a spur's splay is its normal use, but the guard seam is
     // what is under test here, and the merge must handle the collinear case wherever it arises)
     Object.assign(down.params, { length: 3, width: W, speed: 1, leftGuard: true, rightGuard: true, angleFrontDeg: 0, angleBackDeg: 0 })
-    const world = new SimWorld(Jolt, scene(up, down))
+    const world = new SimWorld(Contacts, scene(up, down))
     world.spawnBoxAt(-4.2, 0.95, 0, 0.15, 0.2, 0.15)
     const zs: number[] = []
     for (let i = 0; i < 700; i++) {
@@ -274,7 +279,7 @@ describe('heterogeneous butts merge (guard collider thickness is normalized)', (
   })
 
   it('a box riding the guard crosses a roller -> belt butt without being pushed off', { timeout: 60000 }, () => {
-    const world = new SimWorld(Jolt, scene(...rollerToBelt()))
+    const world = new SimWorld(Contacts, scene(...rollerToBelt()))
     world.spawnBoxAt(-5.2, 0.95, 0, 0.15, 0.2, 0.15)
     const zs: number[] = []
     for (let i = 0; i < 900; i++) {
@@ -314,7 +319,7 @@ describe('a curve confines cargo no more tightly than a straight (guard face rad
   const HB = 0.12
   /** rest clearance of a box pressed outward against `part`'s outer guard, relative to the bed edge */
   function clearance(part: SdkPart, bedEdge: number, spawn: (w: SimWorld) => void, measure: (w: SimWorld) => number): number {
-    const world = new SimWorld(Jolt, scene(part))
+    const world = new SimWorld(Contacts, scene(part))
     spawn(world)
     let v = NaN
     for (let i = 0; i < 300; i++) { world.step(); v = measure(world) }
@@ -370,7 +375,7 @@ describe('a straight -> curve butt merges (curves are a wall source)', () => {
     Object.assign(feed.params, { length: LEN, width: W, speed: 1, leftGuard: true, rightGuard: true, skew: -30 })
     const curve = createSdkPart(CURVE_PKG, 'c', [0, 0.75, 0], 0)
     Object.assign(curve.params, { innerRadius: IR, width: W, sweepDeg: 90, speed: 1, innerGuard: true, outerGuard: true })
-    const world = new SimWorld(Jolt, scene(feed, curve))
+    const world = new SimWorld(Contacts, scene(feed, curve))
     world.spawnBoxAt(RC, 0.95, ARC_END_EXT + LEN - 0.8, HB, 0.2, HB)
     const lats: number[] = []
     let pressed = false
@@ -402,7 +407,7 @@ describe('guard collider normalization never narrows the bed', () => {
     const HB = 0.15
     const p = createSdkPart(ROLLER_PKG, 'r', [0, 0.75, 0], 0)
     Object.assign(p.params, { length: 10, width: W, speed: 1, leftGuard: true, rightGuard: true, skew: -30 })
-    const world = new SimWorld(Jolt, scene(p))
+    const world = new SimWorld(Contacts, scene(p))
     world.spawnBoxAt(-4, 0.95, 0, HB, 0.2, HB) // skew squares it against the +Z guard
     let z = NaN
     for (let i = 0; i < 300; i++) { world.step(); z = world.frame().positions[2]! }
@@ -491,8 +496,8 @@ describe('guardRuns merge conditions', () => {
     // a guard the builder omits entirely.
     const off = loadVariant('roller-conveyor', 'test-guard-default-off', () => {}, (src) =>
       src
-        .replace("leftGuard: { type: 'boolean', default: true", "leftGuard: { type: 'boolean', default: false")
-        .replace("rightGuard: { type: 'boolean', default: true", "rightGuard: { type: 'boolean', default: false"),
+        .replace('param leftGuard: bool = true', 'param leftGuard: bool = false')
+        .replace('param rightGuard: bool = true', 'param rightGuard: bool = false'),
     )
     const a = createSdkPart(off, 'a', [-1.5, 0.75, 0], 0)
     Object.assign(a.params, { length: 3, width: 0.6, speed: 1, skew: -30 })
@@ -541,7 +546,7 @@ describe('every guard family presents one collider profile (the merge preconditi
   // rig carries hard-coded 0.305/0.1475 literals in its rig.json, and the spur's come from an authored mesh's
   // AABB. Change GUARD_HEIGHT, or author a guard a centimetre taller, and every cross-family merge silently
   // stops, with no error and no wrong pixel; the 33 mm seam ram returns. Without these specs only a
-  // 60-second Jolt ride would notice, and its failure ("the box moved 33 mm") names no cause.
+  // 60-second Contacts ride would notice, and its failure ("the box moved 33 mm") names no cause.
   //
   // So: assert each family against the constants rather than against each other. A mismatch then points at
   // the family that drifted, in milliseconds.

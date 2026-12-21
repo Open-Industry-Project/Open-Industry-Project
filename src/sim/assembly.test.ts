@@ -1,8 +1,9 @@
 /// <reference types="node" />
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { validateScene } from '../core/scene/scene'
 import type { PartInstance } from '../core/types'
@@ -15,7 +16,7 @@ import { SimWorld } from './world'
 // whose bounding box reaches its slot is put exactly in place and travels with the base from then on, the slots fill
 // only in their declared order, nothing that is held snaps, and the base's marks say what is on it.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -23,7 +24,7 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 function photoeye(): ReturnType<typeof buildPackage> {
   const dir = join(repo, 'examples', 'parts', 'diffuse-sensor')
   const rig = JSON.parse(readFileSync(join(dir, 'rig.json'), 'utf8')) as { id: string; name: string; category?: string; geometry: PackageManifest['geometry']; materials?: PackageManifest['materials'] }
-  return buildPackage({ id: rig.id, name: rig.name, category: rig.category, geometry: rig.geometry, materials: rig.materials }, readFileSync(join(dir, 'behavior.ts'), 'utf8'))
+  return buildPackage({ id: rig.id, name: rig.name, category: rig.category, geometry: rig.geometry, materials: rig.materials }, shippedBehavior('diffuse-sensor'))
 }
 
 const DECK_Y = 1
@@ -93,7 +94,7 @@ function world(pieces: PartInstance[], on: 'deck' | 'table' = 'deck', base = 'ac
     parts: [piece(on, on === 'deck' ? 'acme.deck' : 'acme.table', [0, DECK_Y, 0]), piece('fix', base, [0, FIX_Y, 0]), ...pieces],
   })
   if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-  return new SimWorld(Jolt, res.scene)
+  return new SimWorld(Contacts, res.scene)
 }
 
 type Inner = { units: Set<unknown>; splitUnit(u: unknown): void }
@@ -253,7 +254,7 @@ describe('a product assembled from cargo (AssemblyDecl)', () => {
     w.dispose()
   })
 
-  it('tells a PLC what is on the product through a photoeye set to a mark', () => {
+  it.each([false, true])('tells a PLC what is on the product through a photoeye set to a mark (clamped %s)', (clamped) => {
     // two shipped photoeyes across the fixture: one answers only to a product with its bottom on, one to a finished one
     const eye = (id: string, y: number, mark: string, tag: string): PartInstance => ({ id, type: 'part', packageId: 'oip.diffuse-sensor', position: [0, y, 0.4], rotationY: Math.PI, params: { maxRange: 2, mark, enableComms: true, tag } })
     const w = world([
@@ -263,6 +264,8 @@ describe('a product assembled from cargo (AssemblyDecl)', () => {
       eye('eyeBottom', FIX_Y - 0.1, 'bottom', 'HasBottom'),
       eye('eyeDone', FIX_Y - 0.1, 'assembled', 'Done'),
     ])
+    // With the fixture clamped, the reading only changes when a piece changes its marks.
+    if (clamped) w.grabBody(idOf(w, 'fix'))
     const tag = (part: string, name: string): unknown => w.frame().tags?.[part]?.[name]
     for (const id of ['bot', 'pcb', 'top']) w.grabBody(idOf(w, id))
     steps(w, 3)

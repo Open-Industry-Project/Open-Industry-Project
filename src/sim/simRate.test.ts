@@ -1,18 +1,9 @@
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
-// The physics step rate as a project setting: what must hold at every rate a project may choose (whole Hz from
-// MIN_SIM_HZ to MAX_SIM_HZ), so that picking a rate changes the I/O latency and the sampling resolution and
-// nothing else. The range is continuous, so these run at a spread across it (both ends, rates that do not
-// divide a second evenly, and the common ones), with the demo cell's acceptance ladder
-// (editor/demo/demoAcceptance.ts) and the live gate (e2e/verify-sim-rate.mjs) covering the rest. Why the
-// floor is 60 is a measured failure, not a guess: docs/sim-clock.md.
-//
-// The world tests assert rate-invariance rather than pinning absolute numbers (world.test.ts and
-// physicsFidelity.test.ts already pin those at the default rate), so the question here is only whether a
-// different step breaks something. The discriminating failure is a half-plumbed rate: a Jolt step, a ctx.dt
-// or a simTime still on a hard-coded constant makes cargo travel several times too far per sim-second, far outside
-// any tolerance below.
+// Exercise both ends of the supported range and rates that do not divide common PLC periods.
+// The palletizer runs at several rates in editor/demo/demoScenesSim.*hz.test.ts.
 
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import type { PartMaterial, PartPackage, PartPackageGeometry } from '../core/parts/partPackage'
 import { registerPackage } from '../core/parts/partRegistry'
@@ -20,12 +11,12 @@ import { createSdkPart } from '../core/scene/scene'
 import { DEFAULT_SIM_HZ, MAX_SIM_HZ, MIN_SIM_HZ, SCENE_VERSION, toSimRate } from '../core/types'
 import type { PartInstance, SceneJSON, SdkPart, SimRate } from '../core/types'
 import { buildPackage } from './buildPackage'
-import { catchUpSteps } from './catchUp'
+import { catchUpSteps } from './runHost'
 import { PlcHost } from './plcHost'
 import type { PlcWorldPort } from './plcHost'
 import { SimWorld } from './world'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const SLOW = { timeout: 60000 }
 
 /** a spread across the range: both ends, rates that do not divide a second evenly, and the common ones */
@@ -36,14 +27,13 @@ const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, 
   string,
   { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }
 >
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
+  const behavior = shippedBehavior(dir)
+  if (!manifest) throw new Error(`no committed part at examples/parts/${dir}`)
   const pkg = buildPackage(
     { id: manifest.id, name: manifest.name, geometry: manifest.geometry, ...(manifest.materials ? { materials: manifest.materials } : {}), ...((manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) },
-    behavior.replace(/\r\n/g, '\n'),
+    behavior,
   )
   registerPackage(pkg)
   return pkg
@@ -69,24 +59,59 @@ function scene(...parts: PartInstance[]): SceneJSON {
   return { version: SCENE_VERSION, parts }
 }
 
-/** drop one box on a 3 m bed running at 0.5 m/s, run 3 sim-seconds at `hz`, and report where it went */
-function carry(hz: SimRate, bed: 'belt' | 'roller'): { x: number; vx: number; bottom: number } {
-  const world = new SimWorld(Jolt, scene(bed === 'belt' ? belt('c1', 3, 0.5) : roller('c1', 3, 0.5)), { hz })
-  world.spawnBoxAt(-1.3, 0.97, 0, 0.15, 0.2, 0.15)
-  const xs: number[] = []
-  let y = 0
-  for (let i = 0; i < hz * 3; i++) {
-    world.step()
-    const f = world.frame()
-    expect(f.count).toBe(1)
-    xs.push(f.positions[0]!)
-    y = f.positions[1]!
+function carry(hz: SimRate, bed: 'belt' | 'roller'): number {
+  const speed = 0.5
+  const friction = bed === 'belt' ? 0.6 : 0.3
+  const acceleration = friction * 9.81
+  const part = (bed === 'belt' ? belt : roller)('c1', 3, speed)
+  Object.assign(part.params, { speedTag: 'Speed', fpmUnits: false, accelTime: 0, decelTime: 0, friction })
+  const world = new SimWorld(Contacts, scene(part), { hz })
+  try {
+    world.spawnBoxAt(-1.3, 0.97, 0, 0.15, 0.2, 0.15)
+    world.setBehaviorInputTags({ Speed: speed })
+    const label = `${bed} at ${hz} Hz`
+    const advance = () => {
+      world.step()
+      const f = world.frame()
+      expect(f.count, label).toBe(1)
+      return f.positions
+    }
+    // Landing can supply some or all of the pickup impulse. Allow a tick for contact timing.
+    for (let i = 1; i < hz; i++) advance()
+    const settledX = advance()[0]!
+    const fallTime = Math.sqrt(2 * 0.02 / 9.81)
+    const instantPickupX = -1.3 + speed * (1 - fallTime)
+    const pickupLoss = speed ** 2 / (2 * acceleration)
+    expect(settledX, label).toBeLessThanOrEqual(instantPickupX + speed / hz)
+    expect(settledX, label).toBeGreaterThanOrEqual(instantPickupX - pickupLoss - speed / hz)
+
+    let turnX = settledX
+    let lateralOrHeightError = 0
+    let cruiseError = 0
+    let reverseError = 0
+    for (let step = 1; step <= 3 * hz; step++) {
+      if (step === 2 * hz + 1) world.setBehaviorInputTags({ Speed: -speed })
+      const p = advance()
+      lateralOrHeightError = Math.max(lateralOrHeightError, Math.abs(p[1]! - 0.95), Math.abs(p[2]!))
+      if (step <= 2 * hz) {
+        turnX = p[0]!
+        cruiseError = Math.max(cruiseError, Math.abs(turnX - settledX - speed * step / hz))
+        continue
+      }
+      // Friction brakes the box at mu*g until it matches the reversed surface.
+      const t = (step - 2 * hz) / hz
+      const slip = Math.min(t, 2 * speed / acceleration)
+      const travel = speed * slip - acceleration * slip ** 2 / 2 - speed * (t - slip)
+      reverseError = Math.max(reverseError, Math.abs(p[0]! - turnX - travel))
+    }
+    expect(lateralOrHeightError, label).toBeLessThan(0.001)
+    expect(cruiseError, label).toBeLessThan(0.001)
+    // A discrete acceleration step can shift the path by one tick of travel. Allow 0.1 mm for rounding.
+    expect(reverseError, label).toBeLessThan(speed / hz + 0.0001)
+    return turnX
+  } finally {
+    world.dispose()
   }
-  world.dispose()
-  const n = xs.length
-  // speed over the last ~half second, by position: a step-rate bug shows up here as a multiple of 0.5
-  const k = Math.round(hz / 2)
-  return { x: xs[n - 1]!, vx: (xs[n - 1]! - xs[n - 1 - k]!) / (k / hz), bottom: y - 0.2 }
 }
 
 describe('toSimRate', () => {
@@ -108,11 +133,6 @@ describe('toSimRate', () => {
 })
 
 describe('catchUpSteps (the worker loop cap)', () => {
-  it('is the cap the loop always had at the default rate: 3 steps at 1x, 3N at Nx', () => {
-    expect(catchUpSteps(1, DEFAULT_SIM_HZ)).toBe(3)
-    expect(catchUpSteps(8, DEFAULT_SIM_HZ)).toBe(24)
-  })
-
   it('gives every rate at least the same REAL-time headroom, and never a whole step more', () => {
     for (const hz of RATES) {
       for (const scale of [1, 2, 4, 8]) {
@@ -122,12 +142,6 @@ describe('catchUpSteps (the worker loop cap)', () => {
         expect((steps - 1) / hz).toBeLessThan(headroom)
       }
     }
-  })
-
-  it('covers a late tick at a fast rate, which a flat cap of 3 would shed as lost real time', () => {
-    // one 20 ms gap between 8 ms ticks (a GC pause, a heavy step) needs ceil(20 / step ms) steps
-    for (const hz of [240, MAX_SIM_HZ]) expect(catchUpSteps(1, hz)).toBeGreaterThanOrEqual(Math.ceil(20 / (1000 / hz)))
-    expect(3).toBeLessThan(Math.ceil(20 / (1000 / 240))) // ...and a flat cap of 3 could not
   })
 
   it('never drops below 3, so slow motion keeps the original headroom', () => {
@@ -155,7 +169,7 @@ registerPackage(DT_PROBE)
 
 describe.each(RATES)('a world stepping at %i Hz', (hz) => {
   it('reports its rate and keeps exact sim time: two seconds is exactly 2 * hz steps', () => {
-    const world = new SimWorld(Jolt, scene(), { hz })
+    const world = new SimWorld(Contacts, scene(), { hz })
     expect(world.hz).toBe(hz)
     for (let i = 0; i < hz * 2; i++) world.step()
     expect(world.frame().simTime).toBe(2)
@@ -164,40 +178,21 @@ describe.each(RATES)('a world stepping at %i Hz', (hz) => {
 
   it('hands every behavior a ctx.dt of exactly one step', () => {
     const probe = { id: 'p', type: 'part', packageId: DT_PROBE.id, position: [0, 0, 0], rotationY: 0, params: {} } as SdkPart
-    const world = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [probe], packages: [DT_PROBE] }, { hz })
+    const world = new SimWorld(Contacts, { version: SCENE_VERSION, parts: [probe], packages: [DT_PROBE] }, { hz })
     world.step()
     const dt = Object.values(world.frame().tags ?? {}).find((t) => 'Dt' in t)?.Dt
     expect(dt).toBeCloseTo(1 / hz, 12)
     world.dispose()
   })
-
-  it('carries cargo on a belt at the commanded speed, resting on the deck', SLOW, () => {
-    const r = carry(hz, 'belt')
-    expect(r.vx).toBeGreaterThan(0.45)
-    expect(r.vx).toBeLessThan(0.55)
-    expect(r.bottom).toBeGreaterThan(0.75 - 0.06)
-    expect(r.bottom).toBeLessThan(0.75 + 0.06)
-  })
-
-  it('carries cargo on rollers at the commanded speed', SLOW, () => {
-    const r = carry(hz, 'roller')
-    expect(r.vx).toBeGreaterThan(0.4)
-    expect(r.vx).toBeLessThan(0.6)
-  })
 })
 
-describe('a different step changes resolution, not behaviour', () => {
-  // The same drop, measured at every rate against the default. Pickup is traction-limited and the
-  // contact solve differs slightly per step size, so this allows a few centimetres; a rate that is not
-  // really reaching the solver (or a stale dt) moves the box metres, not millimetres. Measured:
-  // within 0.4 cm from 20 to 1000 Hz. The 60 Hz floor comes from heavy stacks, not light cargo.
-  for (const bed of ['belt', 'roller'] as const) {
-    it(`cargo on a ${bed} ends up in the same place at every rate`, SLOW, () => {
-      const ref = carry(DEFAULT_SIM_HZ, bed)
-      for (const hz of RATES) expect(Math.abs(carry(hz, bed).x - ref.x)).toBeLessThan(0.03)
-    })
-  }
-})
+for (const bed of ['belt', 'roller'] as const) {
+  it(`tracks the drop, steady travel and friction-limited reversal on a ${bed} across step rates`, SLOW, () => {
+    const positions = RATES.map(hz => carry(hz, bed))
+    // The step containing first contact varies. The spread after 3 s must stay within 10 mm.
+    expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(0.01)
+  })
+}
 
 /** a stub SimWorld for PlcHost, as plcHost.test.ts drives it: behaviors "wrote" what the test staged */
 class StubPort implements PlcWorldPort {

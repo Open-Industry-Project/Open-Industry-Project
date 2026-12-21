@@ -1,3 +1,4 @@
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -20,7 +21,7 @@ const load = (dir: string): { manifest: PackageManifest; behavior: string } => {
   const base = fileURLToPath(new URL(`../../examples/parts/${dir}/`, import.meta.url))
   return {
     manifest: JSON.parse(readFileSync(`${base}rig.json`, 'utf8')) as PackageManifest,
-    behavior: readFileSync(`${base}behavior.ts`, 'utf8'),
+    behavior: shippedBehavior(dir),
   }
 }
 const stairsPackage = () => { const { manifest, behavior } = load('stairs'); return buildPackage(manifest, behavior) }

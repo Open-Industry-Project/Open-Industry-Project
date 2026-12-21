@@ -1,8 +1,9 @@
 /// <reference types="node" />
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import type { FlowFact } from '../core/flow/flowFacts'
 import { validateScene } from '../core/scene/scene'
@@ -10,25 +11,26 @@ import type { PartInstance } from '../core/types'
 import { SCENE_VERSION } from '../core/types'
 import { buildPackage } from './buildPackage'
 import type { PackageManifest } from './buildPackage'
-import { faceGap } from './cargoContacts'
+import { faceGap } from './fixtures/faceGap'
 import { SimWorld } from './world'
+import { RigidWorld } from './rigidWorld'
 
 // What a test run's cargo snapshot says each body touches (cargoContacts.ts), in a real SimWorld: the part under it,
 // the case stacked on it, the floor, and nothing for a case still in the air. The cases come to rest first, since
-// a body at rest is the one Jolt's own contact record can forget (it keeps none for a sleeping body).
+// a body at rest is the one Contacts's own contact record can forget (it keeps none for a sleeping body).
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 const rig = JSON.parse(readFileSync(join(repo, 'examples', 'parts', 'box', 'rig.json'), 'utf8')) as { id: string; name: string; geometry: PackageManifest['geometry'] }
-const box = buildPackage({ id: rig.id, name: rig.name, geometry: rig.geometry }, readFileSync(join(repo, 'examples', 'parts', 'box', 'behavior.ts'), 'utf8'))
+const box = buildPackage({ id: rig.id, name: rig.name, geometry: rig.geometry }, shippedBehavior('box'))
 const deck = buildPackage(
   { id: 'acme.deck', name: 'Deck', geometry: { kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [4, 0.1, 1.4] }, offset: [0, -0.05, 0], conveys: true }], joints: [], bounds: { length: 4, width: 1.4, top: 0.1 } } },
   'definePart({ step(ctx) { ctx.setSurfaceVelocity({ x: 0, y: 0, z: 0 }) } })',
 )
 
 const pallet = JSON.parse(readFileSync(join(repo, 'examples', 'parts', 'pallet', 'rig.json'), 'utf8')) as { id: string; name: string; geometry: PackageManifest['geometry'] }
-const palletPkg = buildPackage({ id: pallet.id, name: pallet.name, geometry: pallet.geometry }, readFileSync(join(repo, 'examples', 'parts', 'pallet', 'behavior.ts'), 'utf8'))
+const palletPkg = buildPackage({ id: pallet.id, name: pallet.name, geometry: pallet.geometry }, shippedBehavior('pallet'))
 const solid = (id: string, size: [number, number, number]): ReturnType<typeof buildPackage> =>
   buildPackage(
     { id, name: id, geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size }, offset: [0, size[1] / 2, 0] }], joints: [], bounds: { length: size[0], width: size[2], top: size[1] } } },
@@ -45,7 +47,7 @@ describe('cargo contacts', () => {
       parts: [{ id: 'deck', type: 'part', packageId: 'acme.deck', position: [0, 1, 0], rotationY: 0, params: {} }, at('low', 0, 1.3), at('high', 0, 1.9), at('ground', 6, 0.3), at('falling', -6, 120)],
     })
     if (!res.ok) throw new Error(res.errors.join('; '))
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.setBehaviorInputTags({})
     for (let i = 0; i < 240; i++) w.step()
     const f = w.frame()
@@ -86,7 +88,7 @@ describe('cargo contacts', () => {
       parts: [{ id: 'm', type: 'part', packageId: 'acme.machine', position: [0, 1, 0], rotationY: 0, params: {} }, at('case', -1, 1.3)],
     })
     if (!res.ok) throw new Error(res.errors.join('; '))
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.setBehaviorInputTags({})
     for (let i = 0; i < 240; i++) w.step()
     const f = w.frame()
@@ -95,7 +97,7 @@ describe('cargo contacts', () => {
   })
 
   it("names a solid whose square corner holds a pallet, though its rounded edges stand 12 mm off", () => {
-    // a turned box hanging 4 mm below a conveyed pallet's top stops it on its square corner; Jolt's rounded-shape
+    // a turned box hanging 4 mm below a conveyed pallet's top stops it on its square corner; Contacts's rounded-shape
     // distance puts the two 12 mm apart
     const moving = buildPackage(
       { id: 'acme.belt', name: 'Belt', geometry: { kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [6, 0.04, 0.8] }, offset: [0, -0.02, 0], conveys: true }], joints: [], bounds: { length: 6, width: 0.8, top: 0.04 } } },
@@ -112,7 +114,7 @@ describe('cargo contacts', () => {
         ],
       })
       if (!res.ok) throw new Error(res.errors.join('; '))
-      const w = new SimWorld(Jolt, res.scene)
+      const w = new SimWorld(Contacts, res.scene)
       w.setBehaviorInputTags({})
       for (let i = 0; i < 360; i++) w.step()
       const f = w.frame()
@@ -143,7 +145,7 @@ describe('cargo contacts', () => {
         ],
       })
       if (!res.ok) throw new Error(res.errors.join('; '))
-      const w = new SimWorld(Jolt, res.scene)
+      const w = new SimWorld(Contacts, res.scene)
       w.setBehaviorInputTags({})
       for (let i = 0; i < 30; i++) w.step()
       const facts = w.flowFactsOf().facts.filter((f) => f.kind === 'inside')
@@ -170,7 +172,7 @@ describe('cargo contacts', () => {
       ],
     })
     if (!res.ok) throw new Error(res.errors.join('; '))
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.setBehaviorInputTags({})
     for (let i = 0; i < 240; i++) w.step()
     const f = w.frame()
@@ -186,6 +188,24 @@ describe('faceGap', () => {
     [dx + s, y, s],
     [dx - s, y, s],
   ]
+  it('includes square bearing faces in cargo reports without adding a solver contact', () => {
+    const system = new RigidWorld(Contacts)
+    try {
+      const body = (x: number, y: number) => system.add({ kind: 'dynamic', mass: 1, friction: .5,
+        position: [x, y, 0], rotation: [0, 0, 0, 1], shape: [{ kind: 'box', half: [.2, .2, .2] }] })
+      const a = body(0, 0)
+      const b = body(.398, .402)
+      const gap = faceGap([0, 1, 0], square(.2, .2), square(.202, .2, .398))!
+      expect(system.contacts(a.id, .005)).toEqual([])
+      const [reported] = system.contacts(a.id, .005, 'authored')
+      expect(reported?.id).toBe(b.id)
+      expect(reported?.distance).toBeCloseTo(gap, 6)
+      expect(system.touching(a.id, b.id)).toBe(false)
+      system.place(b.id, [.398, .407, 0], null)
+      expect(system.contacts(a.id, .005, 'authored')).toEqual([])
+    } finally { system.dispose() }
+  })
+
   it('measures facing faces along the axis, negative where they overlap', () => {
     expect(faceGap([0, 1, 0], square(0), square(0.01))).toBeCloseTo(0.01, 9)
     expect(faceGap([0, 1, 0], square(0), square(-0.004, 0.5))).toBeCloseTo(-0.004, 9)

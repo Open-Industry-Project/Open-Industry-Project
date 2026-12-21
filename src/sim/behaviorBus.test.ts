@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BehaviorBus } from './behaviorBus'
+import { TagLog } from './tagLog'
 import type { BehaviorRecord } from './worldTypes'
 
 // The scans for the next step are asked for as soon as the parts have run (sim/plcThread.ts). A tag written after
@@ -57,6 +58,28 @@ describe("a part's own tags", () => {
     expect(bus.tagWrites()).toEqual({ Eye: true })
   })
 
+  it('latches declared and dynamic signals once per tick with link precedence', () => {
+    const bus = new BehaviorBus()
+    bus.setDrivenTags(['Run', 'Speed'])
+    const signals = bus.inputs!
+    const run = signals.image.slot('Run')
+    bus.setInputTags({ Run: false, Speed: 1.25 })
+    bus.setLinkTags({ Run: true, Label: 'A' })
+    bus.beginTick(0)
+    expect(signals.image.read(run)).toBe(true)
+    expect(signals.image.read(signals.image.slot('Label'))).toBe('A')
+    bus.setInputTags({ Run: false, Speed: 2 })
+    expect(signals.image.read(signals.image.slot('Speed'))).toBe(1.25)
+    bus.beginTick(1)
+    expect(signals.changed).toEqual([signals.image.slot('Speed')])
+    bus.setLinkTags({})
+    bus.beginTick(2)
+    expect(signals.image.read(run)).toBe(false)
+    expect(signals.image.slot('Label')).toBe(-1)
+    bus.beginTick(3)
+    expect(signals.changed).toEqual([])
+  })
+
   it('collects beam and tag changes once per reader until the next tick', () => {
     const bus = new BehaviorBus()
     const a = { partId: 'a', beamHits: {} } as BehaviorRecord
@@ -80,6 +103,26 @@ describe("a part's own tags", () => {
     expect(bus.beamReaders()).not.toBe(initial)
     expect(bus.beamReaders()).toEqual([b])
     expect(bus.changedBeamReaders()).toEqual([])
+  })
+
+  it('compares dynamic keys at the new slots and reveals the program value when an override ends', () => {
+    const bus = new BehaviorBus()
+    bus.setDrivenTags(['Run', 'Count'])
+    bus.setInputTags({ Run: false, Count: 10 })
+    bus.setLinkTags({ Run: true, A: 1, B: 'slot', C: 2 })
+    bus.beginTick(0)
+    const signals = bus.inputs!
+    const before = signals.image.capture()
+    bus.setLinkTags({ C: 2, B: 'slot' })
+    bus.beginTick(1)
+    expect(signals.image.names).toEqual(['Run', 'Count', 'C', 'B'])
+    expect(signals.changed).toEqual([0])
+    expect(signals.image.capture()()).toEqual({ Run: false, Count: 10, B: 'slot', C: 2 })
+    expect(before()).toEqual({ Run: true, Count: 10, A: 1, B: 'slot', C: 2 })
+    bus.setInputTags({ Run: true })
+    bus.beginTick(2)
+    expect(signals.changed).toEqual([0, 1])
+    expect(signals.image.read(1)).toBeUndefined()
   })
 
   it('are written while the parts run, and refused once they have', () => {
@@ -129,6 +172,40 @@ describe("the parts' input tags", () => {
 // The recording keeps every tag change at this boundary exactly (core/live/tagChanges.ts), so a pulse one step long
 // that the 20 Hz frames would miss is still there.
 describe('the tag change log', () => {
+  it('sends bounded batches before a drain and keeps the last partial batch', () => {
+    const log = new TagLog()
+    const batches: number[] = []
+    log.record(true, changes => batches.push(changes.length))
+    for (let i = 0; i < 100_001; i++) log.part('p', 'Count', i)
+    expect(log.lost).toBe(0)
+    expect(batches).toEqual(Array(6).fill(16_384))
+    const tail = log.drain()
+    expect(tail.length).toBe(100_001 - 6 * 16_384)
+    expect(tail.at(-1)!.value).toBe(100_000)
+    const value = 'x'.repeat(1024 * 1024)
+    log.part('p', 'Message', value)
+    log.part('p', 'Message', value)
+    expect(batches.at(-1)).toBe(1)
+    expect(log.drain()).toHaveLength(1)
+  })
+
+  it('records transitions between signed zeros once on each side of the bus', () => {
+    const bus = new BehaviorBus()
+    const part = { partId: 'probe' } as BehaviorRecord
+    bus.behaviors.push(part)
+    bus.recordTagChanges(true)
+    for (const [t, value] of [0, -0, -0, 0].entries()) {
+      bus.setInputTags({ Command: value })
+      bus.beginTick(t)
+      bus.partsPhase(true)
+      bus.setPartTags(part, { Reading: value })
+      bus.partsPhase(false)
+    }
+    expect(bus.drainTagChanges()).toEqual([[0, 0], [1, -0], [3, 0]].flatMap(([t, value]) => [
+      { t, tag: 'Command', value }, { t, tag: 'Reading', value, part: 'probe' },
+    ]))
+  })
+
   it('logs each change in both directions at its step, a one-step pulse included, and nothing while off', () => {
     const bus = new BehaviorBus()
     const eye = { partId: 'eye1' } as BehaviorRecord

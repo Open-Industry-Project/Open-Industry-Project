@@ -5,6 +5,7 @@
 // scans, one-step reaction latency, alias projection, and the faulted-PLC detach path.
 
 import { describe, expect, it } from 'vitest'
+import { SignalImage } from '../core/signalImage'
 import { DEFAULT_SIM_HZ } from '../core/types'
 import { StError } from '../plc'
 import { fixtureManifest, fixtureModule } from '../plc/moduleFixture'
@@ -199,6 +200,39 @@ END_CONFIGURATION`)
     expect(snap.scansRun).toBeGreaterThan(0)
   })
 
+  it('reads live slots and holds the previous scan for a slow monitor and a restored controller', () => {
+    const image = new SignalImage(['Go', 'Lot', 'Go', 'Weight'])
+    class Port extends StubPort {
+      behaviorSignals() { return image }
+      override behaviorTagWrites(): never { throw Error('Flattened every sensor for a slot read') }
+    }
+    const host = new PlcHost(ECHO, 3 * STEP)
+    const port = new Port()
+    image.write(0, false)
+    image.write(1, 'Box A')
+    image.write(2, true)
+    image.write(3, -0)
+    for (let i = 0; i < 3; i++) host.interleave(port, STEP)
+    image.write(1, 'Box B')
+    image.write(2, false)
+    image.write(3, 1.3)
+    host.interleave(port, STEP)
+    const restore = host.captureLocal()!
+    const snap = host.snapshot()
+    expect(snap.inputs).toEqual({ Go: true, Lot: 'Box A', Weight: -0 })
+    expect(snap.outputs).toEqual({ Run: true })
+    image.write(1, 'Box C')
+    for (let i = 0; i < 2; i++) host.interleave(port, STEP)
+    expect(host.snapshot().inputs).toEqual({ Go: false, Lot: 'Box C', Weight: 1.3 })
+    expect(host.snapshot().outputs).toEqual({ Run: false })
+    const branch = new PlcHost(ECHO, 3 * STEP)
+    restore(branch)
+    expect(branch.snapshot().inputs).toEqual(snap.inputs)
+    expect(branch.snapshot().outputs).toEqual(snap.outputs)
+    expect(host.restart(3 * STEP)).toBe(true)
+    expect(host.snapshot().inputs).toEqual({})
+  })
+
   it('times every scan: one row for a program on the scan-time field, reset on request', () => {
     const host = new PlcHost(ECHO, 0.005)
     const port = new StubPort()
@@ -390,5 +424,119 @@ describe('an event task', () => {
     }
     expect(host.scanTimes()[0]).toMatchObject({ task: 'E', kind: 'event', scans: 2 })
     expect(host.snapshot().scansRun).toBe(2)
+  })
+})
+
+describe('PlcHost batched scans', () => {
+  class Port implements PlcWorldPort {
+    stepCount = 1
+    signals = new SignalImage(['Go'])
+    readonly writes: Record<string, number | boolean | string>[] = []
+    behaviorSignals() { return this.signals }
+    behaviorTagWrites(): never { throw Error('unexpected named read') }
+    setBehaviorInputTags(values: Record<string, number | boolean | string>) { this.writes.push({ ...values }) }
+  }
+
+  const program = `VAR_INPUT Go : BOOL; END_VAR
+VAR_OUTPUT Runs : DINT; Ready : BOOL; END_VAR
+VAR Delay : TON; END_VAR
+Delay(IN := Go, PT := T#30ms, Q => Ready);
+IF Go THEN Runs := Runs + 1; END_IF;
+Go := FALSE;`
+
+  it('latches each release, publishes only the last and keeps the clock across held inputs', () => {
+    const host = new PlcHost(program, .01)
+    const port = new Port()
+    port.signals.write(0, true)
+    host.interleave(port, .005)
+    expect(port.writes).toHaveLength(0)
+    host.interleave(port, .025)
+    expect(port.writes).toEqual([{ Runs: 3, Ready: false }])
+    expect(host.snapshot()).toMatchObject({
+      scansRun: 3, inputs: { Go: true }, outputs: { Runs: 3, Ready: false },
+      scanTimes: [{ scans: 3 }],
+    })
+    host.interleave(port, .01)
+    expect(host.snapshot().outputs).toEqual({ Runs: 4, Ready: true })
+    host.setForces({ Go: false })
+    host.interleave(port, .01)
+    expect(host.snapshot().outputs).toEqual({ Runs: 4, Ready: false })
+    host.setForces({})
+    host.interleave(port, .01)
+    expect(host.snapshot().outputs.Runs).toBe(5)
+    expect(host.snapshot().scansRun).toBe(6)
+    expect(port.writes).toHaveLength(4)
+  })
+
+  it('binds a user block after a force before the first scan and after restart', () => {
+    const port = new Port()
+    const host = new PlcHost(`FUNCTION_BLOCK Counter
+VAR_OUTPUT N : INT; END_VAR
+N := N + 1;
+END_FUNCTION_BLOCK
+VAR_OUTPUT Count : INT; END_VAR
+VAR C : Counter; END_VAR
+C();
+Count := C.N;`, .01)
+    host.setForces({ Count: 88 })
+    host.interleave(port, .01)
+    expect(host.snapshot().outputs.Count).toBe(88)
+    host.setForces({})
+    host.interleave(port, .01)
+    expect(host.snapshot().outputs.Count).toBe(2)
+    expect(host.snapshot().scansRun).toBe(2)
+    expect(host.restart(.01)).toBe(true)
+    host.interleave(port, .01)
+    expect(host.snapshot().outputs.Count).toBe(1)
+    expect(host.snapshot().scansRun).toBe(1)
+  })
+
+  it('picks up changed signal slots, online edits, checkpoint state and restart', () => {
+    const port = new Port()
+    const host = new PlcHost(program, .01)
+    port.signals.write(0, true)
+    host.interleave(port, .015)
+    port.signals = new SignalImage(['Other', 'Go'])
+    port.signals.write(1, true)
+    const replacement = program.replace('Runs + 1', 'Runs + 2')
+    expect(host.prepareChange(replacement)?.()).toBe(true)
+    host.interleave(port, .005)
+    expect(host.snapshot().outputs.Runs).toBe(3)
+    const restored = new PlcHost(replacement, .01)
+    host.captureLocal()!(restored)
+    restored.interleave(port, .02)
+    expect(restored.snapshot().scansRun).toBe(4)
+    expect(restored.snapshot().outputs).toEqual({ Runs: 7, Ready: true })
+    expect(restored.restart(.01)).toBe(true)
+    restored.interleave(port, .01)
+    expect(restored.snapshot().scansRun).toBe(1)
+    expect(restored.snapshot().outputs).toEqual({ Runs: 2, Ready: false })
+  })
+
+  it('reports each observed scan and updates every instance of a shared task', () => {
+    const port = new Port()
+    const observed: number[] = []
+    const host = new PlcHost(program, .01, undefined, t => observed.push(t))
+    host.interleave(port, .02)
+    expect(observed).toEqual([.01, 0])
+    const configured = (extra: string) => new PlcHost(`PROGRAM Counter
+VAR_OUTPUT N : INT; END_VAR
+N := N + 1;
+END_PROGRAM
+CONFIGURATION Cell
+RESOURCE Res ON PLC
+TASK Pulse(INTERVAL := T#10ms, PRIORITY := 1);
+PROGRAM A WITH Pulse : Counter;
+${extra}
+END_RESOURCE
+END_CONFIGURATION`)
+    const multi = configured('PROGRAM B WITH Pulse : Counter;')
+    multi.interleave(port, .02)
+    expect(multi.snapshot().outputs).toMatchObject({ 'A.N': 2, 'B.N': 2 })
+    expect(multi.snapshot().scansRun).toBe(2)
+    const single = configured('')
+    single.interleave(port, .02)
+    expect(single.snapshot().outputs['A.N']).toBe(2)
+    expect(single.snapshot().scansRun).toBe(2)
   })
 })

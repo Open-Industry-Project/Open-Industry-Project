@@ -1,10 +1,13 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SCENE_VERSION } from '../core/types'
-import type { SdkPart, SceneJSON } from '../core/types'
-import type { RigGripTakes } from '../core/parts/partPackage'
+import { allPartDiagnostics, clearPartDiagnostics } from '../core/parts/partDiagnostics'
+import type { PackageManifest, RigGripTakes } from '../core/parts/partPackage'
 import { registerPackage, unregisterPackage } from '../core/parts/partRegistry'
+import { createSdkPart } from '../core/scene/scene'
+import { DEFAULT_SIM_HZ, SCENE_VERSION } from '../core/types'
+import type { PartInstance, SdkPart, SceneJSON } from '../core/types'
 import { buildPackage } from './buildPackage'
+import { shippedBehavior } from './shippedParts.node'
 import { validatePart } from './validatePart'
 import { SimWorld } from './world'
 
@@ -13,7 +16,7 @@ import { SimWorld } from './world'
 // off. The hand does not move, so what it holds is read off where the body is: a held body is at the held place, a
 // body it left has fallen.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 const HAND = 'test.grip-takes'
 const PIECE = 'test.grip-piece'
@@ -43,6 +46,7 @@ function setup(takes: Partial<RigGripTakes>, pieces: { id: string; pkg?: string;
           kind: 'rig',
           links: [
             { name: 'base', shape: { kind: 'frame' }, offset: [0, 0, 0] },
+            { name: 'post', parent: 'base', shape: { kind: 'box', size: [0.1, HAND_Y, 0.1] }, offset: [0.45, HAND_Y / 2, 0] },
             { name: 'hand', parent: 'base', shape: { kind: 'frame' }, offset: [0, HAND_Y, 0], grip: { zone: { size: [0.6, 0.4, 0.6] }, takes: { part: PIECE, at: AT, ...takes } } },
           ],
           joints: [],
@@ -55,7 +59,7 @@ function setup(takes: Partial<RigGripTakes>, pieces: { id: string; pkg?: string;
     { id: 'g', type: 'part', packageId: HAND, position: [0, 0, 0], rotationY: 0, params: {} },
     ...pieces.map((p) => ({ id: p.id, type: 'part', packageId: p.pkg ?? PIECE, position: p.at, rotationY: p.turn ?? 0, params: {} })),
   ] as SdkPart[]
-  return new SimWorld(Jolt, { version: SCENE_VERSION, parts } as SceneJSON)
+  return new SimWorld(Contacts, { version: SCENE_VERSION, parts } as SceneJSON)
 }
 
 /** each cargo body's centre and turn, in the order the scene lists them */
@@ -82,6 +86,24 @@ describe('a gripper made for one part', () => {
     for (const id of [HAND, PIECE, OTHER]) unregisterPackage(id)
   })
 
+  it('takes a falling piece after the closed hand has settled', () => {
+    const w = (world = setup({}, [{ id: 'a', at: [0, HAND_Y + 0.6, 0] }]))
+    // The grip zone extends 0.2 m above the hand. The centre must fall 0.4 m before pickup.
+    const entryTick = Math.ceil(Math.sqrt(2 * 0.4 / 9.81) * DEFAULT_SIM_HZ)
+    run(w, entryTick - 1)
+    const rig = w['rigDriver'].rigs[0]!
+    expect(rig.settleSteps).toBe(2)
+    expect(rig.bodies[0]!.body.active).toBe(false)
+    expect(bodies(w)[0]!.p[1]).toBeGreaterThan(HAND_Y + 0.2)
+    w.step()
+    expect(bodies(w)[0]!.p[1]).toBeCloseTo(HAND_Y + 0.6 - 0.5 * 9.81 * (entryTick / DEFAULT_SIM_HZ) ** 2, 2)
+    // The hand samples the new position on the next tick, then applies the snapped pose.
+    run(w, 2)
+    expect(held(bodies(w)[0]!)).toBe(true)
+    run(w, 60)
+    expect(held(bodies(w)[0]!)).toBe(true)
+  })
+
   it('moves the part to its place and turn as it takes it, and leaves other cargo in its area', () => {
     const w = (world = setup({}, [
       { id: 'a', at: [0.08, HAND_Y, 0.05], turn: 0.3 },
@@ -101,8 +123,9 @@ describe('a gripper made for one part', () => {
     run(w, 30)
     const [a] = bodies(w)
     expect(held(a!)).toBe(true)
-    expect(Math.abs(a!.q[1])).toBeCloseTo(Math.SQRT1_2, 5)
+    // Either quaternion sign is valid. The two nonzero components must have the same sign.
     expect(Math.abs(a!.q[3])).toBeCloseTo(Math.SQRT1_2, 5)
+    expect(a!.q[1]).toBeCloseTo(a!.q[3], 5)
   })
 
   it('takes one part, the nearest to its place, when two lie in its area', () => {
@@ -173,7 +196,7 @@ describe('a gripper made for one part: per-axis turn limits and no correction', 
     expect(a!.p[0]).toBeCloseTo(0.08, 3)
     expect(a!.p[2]).toBeCloseTo(0.05, 3)
     expect(Math.abs(a!.p[1] - HAND_Y)).toBeLessThan(0.01)
-    expect(Math.abs(a!.q[1])).toBeCloseTo(Math.sin(0.15), 3)
+    expect(a!.q[1] * Math.sign(a!.q[3])).toBeCloseTo(Math.sin(0.15), 3)
     expect(b!.p[1]).toBeLessThan(HAND_Y - 0.2)
   })
 })
@@ -208,5 +231,80 @@ describe('grip.takes in a manifest', () => {
     expect(problems({ part: PIECE, maxTurn: [5, 0, 5] })).toHaveLength(1)
     expect(problems({ part: PIECE, snap: 'no' })).toHaveLength(1)
     expect(problems({ part: PIECE }, true)).toHaveLength(1)
+  })
+})
+
+// grip.forks at the host seam (rigDriver.checkForkFit): a gripper that declares itself a pair of forks is checked,
+// on taking a pallet, against the face its blades went in through, and a misfit is reported on the part. The rig
+// here is just the declaration: a gripper whose blades run along +X, closing on whatever pallet stands in its zone.
+describe('grip.forks: a pallet taken through a face the blades do not fit is reported', () => {
+  const FORKS = 'test.forks'
+  const RIGS = import.meta.glob('../../examples/parts/pallet/rig.json', { eager: true, import: 'default' }) as Record<string, PackageManifest>
+  const PALLET = buildPackage(Object.values(RIGS)[0]!, shippedBehavior('pallet'))
+
+  function forkWorld(spread: number, palletYaw: number, size = '1219x1016'): SimWorld {
+    registerPackage(PALLET)
+    const forks = buildPackage(
+      {
+        id: FORKS,
+        name: 'Forks',
+        geometry: {
+          kind: 'rig',
+          links: [
+            { name: 'base', shape: { kind: 'frame' }, offset: [0, 0, 0] },
+            {
+              name: 'hand',
+              parent: 'base',
+              shape: { kind: 'frame' },
+              offset: [0, 0.07, 0],
+              grip: { zone: { size: [1.6, 0.3, 1.6] }, forks: { spreadParam: 'spread', bladeWidth: 0.11, bladeThickness: 0.051 } },
+            },
+          ],
+          joints: [],
+        },
+      },
+      `let ticks = 0
+      definePart({
+        grippers: ['hand'],
+        params: { spread: { type: 'number', default: 0.73, min: 0.2, max: 1, step: 0.01, label: 'Spread' } },
+        step(ctx) { ticks += 1; ctx.grips.hand = ticks > 10 },
+      })`,
+    )
+    registerPackage(forks)
+    const rig: SdkPart = { id: 'f', type: 'part', packageId: FORKS, position: [0, 0, 0], rotationY: 0, params: { spread } }
+    const pallet = createSdkPart(PALLET, 'p', [0, 0.0675, 0], palletYaw)
+    pallet.params.size = size
+    const parts: PartInstance[] = [rig, pallet]
+    return new SimWorld(Contacts, { version: SCENE_VERSION, parts, packages: [forks, PALLET] } as SceneJSON)
+  }
+
+  const fitReports = (): string[] => allPartDiagnostics().filter((d) => d.source === 'fit').map((d) => d.message)
+
+  let w: SimWorld | null = null
+  afterEach(() => {
+    w?.dispose()
+    w = null
+    unregisterPackage(FORKS)
+    unregisterPackage(PALLET.id)
+    clearPartDiagnostics()
+  })
+
+  it('reports the short face of a 48 x 40 in pallet at the AGV\'s default 730 mm, with the spreads that fit', () => {
+    w = forkWorld(0.73, 0) // pallet length along +X, the blades' direction: in through its end, the short face
+    for (let i = 0; i < 40; i++) w.step()
+    const reports = fitReports()
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toContain('do not fit the short face of a 1220 x 1020 mm pallet')
+    expect(reports[0]).toMatch(/a spread of \d+-\d+ mm fits it/)
+  })
+
+  it('says nothing for the long face, or for a spread the short face fits', () => {
+    w = forkWorld(0.73, Math.PI / 2) // turned: in through the long face
+    for (let i = 0; i < 40; i++) w.step()
+    expect(fitReports()).toEqual([])
+    w.dispose()
+    w = forkWorld(0.45, 0) // the short face again, at a spread that enters it
+    for (let i = 0; i < 40; i++) w.step()
+    expect(fitReports()).toEqual([])
   })
 })

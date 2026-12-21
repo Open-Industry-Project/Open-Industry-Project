@@ -1,8 +1,10 @@
 /// <reference types="node" />
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import { FrameWireEncoder } from './frameWire'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { groupRoot } from '../core/scene/hierarchy'
 import { validateScene } from '../core/scene/scene'
@@ -18,7 +20,7 @@ import { SimWorld } from './world'
 // stand, the load is one body that moves and is lifted as one, and taking it apart gives every piece its own body back
 // where it stands. The stretch wrapper (stretchWrapper.test.ts) is the machine; this is the host underneath it.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 function loadExample(dir: string): { manifest: PackageManifest; behavior: string } {
@@ -29,9 +31,33 @@ function loadExample(dir: string): { manifest: PackageManifest; behavior: string
     geometry: PackageManifest['geometry']
     materials?: PackageManifest['materials']
   }
-  const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.ts'), 'utf8')
+  const behavior = shippedBehavior(dir)
   return { manifest: { id: rig.id, name: rig.name, category: rig.category, geometry: rig.geometry, materials: rig.materials }, behavior }
 }
+
+it('updates separated pieces of one load during dense motion without mutating the previous frame', () => {
+  const world = new SimWorld(Contacts, { version: SCENE_VERSION, parts: [] })
+  try {
+    const cargo = world['cargo']
+    for (let i = 0; i < 32; i++) world.spawnBoxAt(i, 2, 0, 0.1, 0.1, 0.1)
+    // The two pieces occupy separate rows with another body between them.
+    expect(cargo.joinRows([0, 2])).not.toBeNull()
+    const before = world.frame(true)
+    for (let i = 0; i < 17; i++) {
+      if (i === 2) continue
+      cargo.placeBody(cargo.boxes[i]!.body.id, [i, 3, 0], null)
+    }
+    const after = world.frame(true)
+    expect(cargo.changes.full).toBe(true)
+    expect(cargo.changes.local.length).toBe(17)
+    for (let i = 0; i < 32; i++) {
+      expect(before.positions[i * 3 + 1]).toBe(2)
+      expect(after.positions[i * 3 + 1]).toBe(i < 17 ? 3 : 2)
+    }
+  } finally {
+    world.dispose()
+  }
+})
 
 const DECK_Y = 1
 const PALLET_H = 0.135
@@ -151,7 +177,7 @@ function world(extra: PartInstance[] = [], withLoad = true): SimWorld {
     ],
   })
   if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-  return new SimWorld(Jolt, res.scene)
+  return new SimWorld(Contacts, res.scene)
 }
 
 type Inner = { units: Set<{ members: unknown[] }>; boxes: { partId: string | null; unit: unknown }[] }
@@ -176,6 +202,43 @@ function splitAll(w: SimWorld): void {
 }
 
 describe('unit loads (ctx.join, and the host taking one apart)', () => {
+  it('shares native zone geometry across counts and product operations until cargo changes', () => {
+    const w = world([{ ...load()[1]!, id: 'case', position: [0.15, 1.35, 0.3] }], false)
+    const sensors = w['sensors']
+    try {
+      const zone = sensors.zonesOf('st')![0]!
+      const native = sensors.native!
+      const query = native.zoneRows.bind(native)
+      let queries = 0
+      Object.defineProperty(native, 'zoneRows', { value(...args: Parameters<typeof query>) {
+        queries++
+        return query(...args)
+      } })
+      sensors.beginParts([])
+      expect(sensors.countZone(zone)).toBe(1)
+      const rows = sensors.rowsInZone(zone)
+      expect(rows).toEqual([0])
+      rows.length = 0
+      w['cargo'].boxes[0]!.marks = { fresh: true }
+      expect(sensors.countZone(zone)).toBe(1)
+      expect(sensors.lastZoneMarks).toEqual({ fresh: 1 })
+      expect(queries).toBe(1)
+
+      w.moveBody('case', [1.5, 1.35, 0.3], null)
+      expect(sensors.rowsInZone(zone)).toEqual([])
+      w.spawnBoxAt(0.15, 1.35, 0.3, 0.1, 0.1, 0.1)
+      expect(sensors.rowsInZone(zone)).toEqual([1])
+      w['cargo'].removeBox(0)
+      expect(sensors.rowsInZone(zone)).toEqual([0])
+      expect(sensors.countZone(zone)).toBe(1)
+      expect(sensors.lastZoneMarks).toBeNull()
+      expect(queries).toBe(4)
+    } finally {
+      sensors.endParts()
+      w.dispose()
+    }
+  })
+
   it('rechecks exact zone membership after moves within and across cached floor cells', () => {
     const w = world([{ ...load()[1]!, id: 'case', position: [1, 1, 1] }], false)
     for (let i = 0; i < 70; i++) w.spawnBoxAt(20 + i, 1, 1, 0.1, 0.1, 0.1)
@@ -191,6 +254,73 @@ describe('unit loads (ctx.join, and the host taking one apart)', () => {
     w.spawnBoxAt(1, 1, 1, 0.1, 0.1, 0.1)
     expect(sensors.rowsInZone(zone)).toEqual([0, 71])
     w.dispose()
+  })
+
+  it('skips beam and zone lookups for a distant crossing and refreshes both on entry and exit', () => {
+    const w = world([{ ...load()[1]!, id: 'case', position: [20, 1.35, 0.3] }], false)
+    try {
+      w.freezeBody('case', true)
+      for (let i = 0; i < 70; i++) w.spawnBoxAt(40 + i, 0.1, 1, 0.1, 0.1, 0.1)
+      const sensors = w['sensors'], cargo = w['cargo']
+      const zone = sensors.zonesOf('st')![0]!
+      const ray = sensors.beamsOf('st')![0]!
+      const near = cargo.rowsNear.bind(cargo)
+      let queries = 0
+      Object.defineProperty(cargo, 'rowsNear', { value(...args: Parameters<typeof near>) {
+        queries++
+        return near(...args)
+      } })
+      function read(inside: boolean) {
+        queries = 0
+        expect(sensors.castBeam(ray.origin, ray.dir, ray.range, undefined, ray).hit).toBe(inside)
+        expect(sensors.countZone(zone)).toBe(inside ? 1 : 0)
+        return queries
+      }
+      expect(read(false)).toBe(2)
+      w.moveBody('case', [24, 1.35, 0.3], null)
+      expect(read(false)).toBe(0)
+      w.moveBody('case', [0.15, 1.35, 0.3], null)
+      expect(read(true)).toBe(2)
+      w.moveBody('case', [20, 1.35, 0.3], null)
+      expect(read(false)).toBe(2)
+    } finally { w.dispose() }
+  })
+
+  it('refreshes marks and ages on stationary hits and notices moves within one cell', () => {
+    const w = world([{ ...load()[1]!, id: 'case', position: [0.15, 1.35, 0.3] }], false)
+    try {
+      w.freezeBody('case', true)
+      for (let i = 0; i < 70; i++) w.spawnBoxAt(20 + i, 0.1, 1, 0.1, 0.1, 0.1)
+      const { sensors } = w as unknown as { sensors: SensorRegistry }
+      const zone = sensors.zonesOf('st')![0]!
+      steps(w, 120, { op: 0, deck: 0 })
+      expect(sensors.countZone(zone)).toBe(1)
+      const ray = sensors.beamsOf('st')![0]!
+      const cast = () => sensors.castBeam(ray.origin, ray.dir, ray.range, undefined, ray)
+      const origin = ray.origin
+      expect(cast().hit).toBe(true)
+      ray.origin = [1.6, origin[1], origin[2]]
+      expect(cast().hit).toBe(false)
+      ray.origin = origin
+      expect(cast().hit).toBe(true)
+      const age = sensors.lastZoneAge
+      const prior = sensors.rowsInZone(zone)
+      prior.length = 0
+      steps(w, 2, { op: 3, deck: 0 })
+      expect(tag(w, 'st', 'eyeWrapped')).toBe(true)
+      expect(tag(w, 'st', 'marked')).toBe(1)
+      expect(sensors.countZone(zone)).toBe(1)
+      expect(sensors.lastZoneAge).toBeGreaterThan(age)
+      expect(sensors.rowsInZone(zone)).toEqual([0])
+      w.moveBody('case', [1.5, 1.35, 0.3], null)
+      expect(sensors.rowsInZone(zone)).toEqual([])
+      w.step()
+      expect(tag(w, 'st', 'eyeWrapped')).toBe(false)
+      w.moveBody('case', [0.15, 1.35, 0.3], null)
+      expect(sensors.rowsInZone(zone)).toEqual([0])
+      w.step()
+      expect(tag(w, 'st', 'eyeWrapped')).toBe(true)
+    } finally { w.dispose() }
   })
 
   it('keeps separated runs of the same load aligned across a worker frame transfer and split', () => {
@@ -322,7 +452,7 @@ describe('authored unit loads (oip.unit-load: its children are the load)', () =>
     const u = loadExample('unit-load')
     const res = validateScene({ version: SCENE_VERSION, packages: [deck, buildPackage(pallet.manifest, pallet.behavior), buildPackage(box.manifest, box.behavior), buildPackage(u.manifest, u.behavior)], parts: [{ id: 'deck', type: 'part', packageId: 'acme.deck', position: [0, DECK_Y, 0], rotationY: 0, params: {} }, ...parts] })
     if (!res.ok) throw new Error(res.errors.join('; '))
-    return new SimWorld(Jolt, res.scene)
+    return new SimWorld(Contacts, res.scene)
   }
 
   it('joins exactly its children, never a case that merely stands on the load', () => {
@@ -390,7 +520,16 @@ describe('product attributes (params flagged `attribute`)', () => {
     expect(tag(w, 'st', 'marked')).toBe(0)
     steps(w, 3, { op: 4, deck: 0 }) // 'yes' for a boolean: refused
     expect(w.frame().marks?.['case']?.checked).toBe(false)
+    const encoder = new FrameWireEncoder()
+    const first = w.publicationFrame(true, encoder)
+    const steady = w.publicationFrame(true, encoder)
+    expect(steady.frame.marks).toBe(first.frame.marks)
+    expect(steady.records.recordsKept).toContain('marks')
     steps(w, 3, { op: 5, deck: 0 })
+    const marked = w.publicationFrame(true, encoder)
+    expect(marked.frame.marks?.['case']?.checked).toBe(true)
+    expect(marked.records.recordPatches?.marks?.set?.['case']).toEqual({ sku: 'B-7', checked: true })
+    expect(first.frame.marks?.['case']?.checked).toBe(false)
     expect(w.frame().marks?.['case']?.checked).toBe(true)
     w.dispose()
   })

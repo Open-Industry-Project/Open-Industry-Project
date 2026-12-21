@@ -1,5 +1,4 @@
-// The magazine's own rules, stepped against a host that only keeps which positions have an item (magazines.ts).
-// magazineNode.test.ts runs the same class in a world with real cargo.
+// The Rust magazine with host feedback. magazineNode.test.ts runs it with real cargo.
 import { describe, expect, it } from 'vitest'
 import type { RigLink, RigMagazine } from '../core/parts/partPackage'
 import { posableArraysJson } from '../core/rig/rigPose'
@@ -55,6 +54,66 @@ function run(m: Magazine, io: MagazineIo, seconds: number, each?: () => void): v
 }
 
 describe('a magazine', () => {
+  it('resumes mid-travel with a queued item and preserves the last reported status', () => {
+    const first = magazine()
+    const a = host([0, 1, 2])
+    run(first, a.io, 1)
+    first.request()
+    first.request()
+    run(first, a.io, 0.1)
+    expect(first.state().going).toBeGreaterThan(0)
+    first.takeChange()
+    const restore = first.capture()
+    const copy = magazine()
+    const b = host([0, 1, 2])
+    for (const i of b.items) b.io.grip(i, true)
+    restore(copy)
+    expect(copy.state()).toEqual(first.state())
+    expect(copy.takeChange()).toBe(false)
+    for (let i = 0; i < 140; i++) {
+      first.step(a.io, DT)
+      copy.step(b.io, DT)
+      expect(copy.takeChange()).toBe(first.takeChange())
+      expect(copy.state()).toEqual(first.state())
+      expect(b.at).toEqual(a.at)
+    }
+    expect(copy.state().dispensed).toBe(2)
+  })
+
+  it('retries only the missing stock when the host can make one item per tick', () => {
+    const m = magazine({ startsFull: true })
+    const h = host([1])
+    let budget = 1
+    const io = { ...h.io, make: (...args: Parameters<MagazineIo['make']>) => budget-- > 0 && h.io.make(...args) }
+    m.step(io, 0.125)
+    m.step(io, 0.125)
+    expect(h.made.map(({ position }) => position[1])).toEqual([0])
+    budget = 1
+    m.step(io, 0.125)
+    expect(h.made.map(({ position }) => position[1])).toEqual([0, 2 * P])
+    expect(m.settled).toBe(false)
+    m.step(io, 0.25)
+    expect(m.settled).toBe(true)
+    expect(m.state()).toMatchObject({ count: 3, full: true, front: [0, 0, 0] })
+  })
+
+  it('isolates feedback, published state and request queues between magazines', () => {
+    const a = magazine(), b = magazine()
+    const first = host([0]), second = host([0, 1])
+    run(a, first.io, 1)
+    run(b, second.io, 1)
+    expect(a.takeChange()).toBe(true)
+    expect(b.takeChange()).toBe(true)
+    a.request()
+    expect(a.takeChange()).toBe(true)
+    expect(b.takeChange()).toBe(false)
+    const front = b.state().front!
+    front[0] = 100
+    run(a, first.io, 2)
+    expect(a.state()).toMatchObject({ empty: true, dispensed: 1 })
+    expect(b.state()).toMatchObject({ count: 2, dispensed: 0, busy: false, front: [0, 0, 0] })
+  })
+
   it('that starts full says the amount it starts with from the first tick', () => {
     const m = magazine({ startsFull: true })
     const h = host([])

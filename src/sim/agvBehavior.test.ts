@@ -10,8 +10,7 @@ import type { BehaviorOutput } from './embeddedBehavior'
 //     see the truck go busy waits for ever;
 //   - a fork change written in the same scan as the next move must latch at this row's height, or a release
 //     carries the load away (and a grab closes at the next stop, not the pick).
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
-const SOURCE = BEHAVIORS['../../examples/parts/agv/behavior.ts']!.replace(/\r\n/g, '\n')
+import SOURCE from '../../examples/parts/agv/behavior.oips?raw'
 
 const DT = 1 / 60
 const ROUTE = [

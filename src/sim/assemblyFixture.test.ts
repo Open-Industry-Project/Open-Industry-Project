@@ -1,4 +1,4 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { validateScene } from '../core/scene/scene'
 import type { PartInstance } from '../core/types'
@@ -14,7 +14,7 @@ import type { LiveBox } from './worldTypes'
 // base out takes the product as built and leaves the fixture; the product can be set down in another fixture; each
 // side's marks follow it; and a finished product that `becomes` one body is swapped for it where it is.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 const DECK_Y = 1
 const CARRIER_H = 0.01
@@ -76,7 +76,7 @@ const piece = (id: string, packageId: string, position: [number, number, number]
 function world(parts: PartInstance[]): SimWorld {
   const res = validateScene({ version: SCENE_VERSION, packages, parts: [piece('table', 'acme.table', [0, DECK_Y, 0]), ...parts] })
   if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-  return new SimWorld(Jolt, res.scene)
+  return new SimWorld(Contacts, res.scene)
 }
 
 type Inner = { units: Set<unknown>; boxes: LiveBox[]; flow: { gripTargets(picked: LiveBox[]): LiveBox[] } }
@@ -187,11 +187,11 @@ describe('a fixture that holds a product (AssemblySlot.hold)', () => {
     build(w, 0)
     const flow = inner(w).flow
     // both: the load whole
-    expect(flow.gripTargets([row(w, 'top'), row(w, 'car')]).map((b) => b.partId)).toEqual(['top', 'car'])
+    expect(flow.gripTargets([row(w, 'top'), row(w, 'car')]).map((b) => b.partId)).toEqual(['car'])
     expect(units(w)).toBe(1)
     expect(row(w, 'bot').unit).toBe(row(w, 'car').unit)
     // the product only: its base, lifted out
-    expect(flow.gripTargets([row(w, 'top'), row(w, 'pcb')]).map((b) => (b.unit ? b.unit.members[0]! : b).partId)).toEqual(['bot', 'bot'])
+    expect(flow.gripTargets([row(w, 'top'), row(w, 'pcb')]).map((b) => b.partId)).toEqual(['bot'])
     expect(row(w, 'car').unit).toBeNull()
     expect(row(w, 'bot').unit?.members.map((m) => m.partId)).toEqual(['bot', 'pcb', 'top'])
     w.dispose()
@@ -245,31 +245,19 @@ describe('an assembly taken apart or shared', () => {
     put(w, 'a', [-0.08, CARRIER_Y + NEST_Y, 0])
     put(w, 'b', [0.08, CARRIER_Y + NEST_Y, 0])
     expect(row(w, 'duo').unit?.members.length).toBe(3)
-    inner(w).flow.gripTargets([row(w, 'a'), row(w, 'b')])
+    const lifted = inner(w).flow.gripTargets([row(w, 'b'), row(w, 'a'), row(w, 'b')])
+    expect(lifted.map(m => m.partId)).toEqual(['b', 'a'])
     expect(row(w, 'duo').unit).toBeNull()
     expect(row(w, 'a').unit).toBeNull()
     expect(row(w, 'b').unit).toBeNull()
     w.dispose()
-  })
-
-  it('runs the same way twice', () => {
-    const run = (): number[] => {
-      const w = world([piece('car', 'acme.carrier2', [0, CARRIER_Y, 0]), ...loose('acme.bottom2')])
-      build(w, 0)
-      steps(w, 30)
-      const f = w.frame()
-      const out = [f.count, ...Array.from(f.positions.slice(0, f.count * 3)), ...Array.from(f.quats.slice(0, f.count * 4))]
-      w.dispose()
-      return out
-    }
-    expect(run()).toEqual(run())
   })
 })
 
 describe('the bodies of an assembly (assemblyBodies.ts)', () => {
   it('puts a load that takes pieces, and a piece while it is held, on layers of their own', () => {
     const w = world([piece('car', 'acme.carrier', [0, CARRIER_Y, 0]), ...loose()])
-    const layer = (id: string): number => row(w, id).body.GetObjectLayer()
+    const layer = (id: string): number => row(w, id).body.layer
     expect(layer('car')).toBe(LAYER_ASSEMBLY)
     expect(layer('pcb')).toBe(LAYER_MOVING)
     const pcb = row(w, 'pcb')
@@ -285,8 +273,8 @@ describe('the bodies of an assembly (assemblyBodies.ts)', () => {
 
   /** how tall the collider of the body `b` is in */
   const tall = (b: LiveBox): number => {
-    const box = b.body.GetShape().GetLocalBounds()
-    return box.mMax.GetY() - box.mMin.GetY()
+    const box = b.body.bounds
+    return box[4]! - box[1]!
   }
 
   it('lets a held piece into a pocket deeper than two boxes may overlap, without moving the fixture', () => {

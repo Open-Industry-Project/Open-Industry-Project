@@ -1,4 +1,4 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { clearPackages } from '../core/parts/partRegistry'
 import { PACKAGE_FORMAT } from '../core/parts/partPackage'
@@ -12,7 +12,7 @@ import type { PackageManifest } from './buildPackage'
 import { SimWorld } from './world'
 import { CARGO_KIND_PALLET } from '../core/frame'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 // The smallest conveyor from docs/part-authoring-guide.md: exactly what an external author writes
 // against the SDK.
@@ -243,7 +243,7 @@ describe('custom-part packages (External IDE + SDK model)', () => {
   it('an imported package instantiates and conveys cargo deterministically', () => {
     const pkg = buildPackage(manifest, behaviorSource)
     const run = (): number[] => {
-      const w = new SimWorld(Jolt, sceneWith(pkg, { speed: 1.2 }))
+      const w = new SimWorld(Contacts, sceneWith(pkg, { speed: 1.2 }))
       w.spawnBoxAt(0, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
       for (let i = 0; i < DEFAULT_SIM_HZ * 3; i++) w.step()
       return Array.from(w.frame().positions)
@@ -285,7 +285,7 @@ definePart({
     }
     const pkg = buildPackage(beltManifest, beltBehavior)
     expect(validatePartPackage(pkg)).toEqual([])
-    const w = new SimWorld(Jolt, emptyScene())
+    const w = new SimWorld(Contacts, emptyScene())
     expect(w.spawnFromPackage(pkg, [0, 1, 0], 0, '{}')).toBe(true) // default segments → the bent deck builds
     w.spawnBoxAt(0.4, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1]) // dropped on the flat run
     // ~2 s: enough to convey across the flat run and partway up the incline, before it reaches the top + leaves
@@ -314,7 +314,7 @@ definePart({
 })
 `
     const pkg = buildPackage({ id: 'oip.stop-belt', name: 'Stop Belt', geometry: { kind: 'drawn', conveys: true, bounds: { length: 3, width: 1, top: 0.3 } } }, stopBelt)
-    const w = new SimWorld(Jolt, emptyScene())
+    const w = new SimWorld(Contacts, emptyScene())
     expect(w.spawnFromPackage(pkg, [0, 1, 0], 0, '{}')).toBe(true)
     w.spawnBoxAt(0.5, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
     for (let i = 0; i < DEFAULT_SIM_HZ * 2; i++) w.step()
@@ -325,7 +325,7 @@ definePart({
 
   it("honors the part's own params (reverse drives cargo the other way)", () => {
     const pkg = buildPackage(manifest, behaviorSource)
-    const w = new SimWorld(Jolt, sceneWith(pkg, { speed: 1.2, reverse: true }))
+    const w = new SimWorld(Contacts, sceneWith(pkg, { speed: 1.2, reverse: true }))
     w.spawnBoxAt(0, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
     for (let i = 0; i < DEFAULT_SIM_HZ * 3; i++) w.step()
     expect(w.frame().positions[0]).toBeLessThan(-0.6) // reverse → −X
@@ -357,7 +357,7 @@ definePart({
     const part = (id: string, x: number): SdkPart => ({ id, type: 'part', packageId: pkg.id, position: [x, 1, 0], rotationY: 0, params: { segments: [[4, 0]], width: 1, height: 0.28, speed: 1.5 } } as unknown as SdkPart)
     const scene: SceneJSON = { version: SCENE_VERSION, parts: [part('a', -2.14), part('b', 2.14)], packages: [pkg] } as unknown as SceneJSON
     expect(validateScene(scene).ok).toBe(true)
-    const w = new SimWorld(Jolt, scene)
+    const w = new SimWorld(Contacts, scene)
     w.spawnBoxAt(-1.5, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1]) // dropped on belt 'a', before the seam
     for (let i = 0; i < DEFAULT_SIM_HZ * 3; i++) w.step()
     const f = w.frame()
@@ -380,11 +380,11 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(0, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
     for (let i = 0; i < DEFAULT_SIM_HZ * 3; i++) w.step()
     const x = w.frame().positions[0]
-    w.dispose() // free the Jolt interface (the shared module OOMs if every test leaks one)
+    w.dispose() // free the Contacts interface (the shared module OOMs if every test leaks one)
     expect(x).toBeGreaterThan(0.6) // conveyed +X by the scene custom part's behavior
   })
 
@@ -408,7 +408,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     for (let i = 0; i < DEFAULT_SIM_HZ * 1.5; i++) w.step()
     const f = w.frame()
     w.dispose()
@@ -433,7 +433,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.step()
     const f = w.frame()
     w.dispose()
@@ -467,7 +467,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     for (let i = 0; i < 5; i++) w.step()
     const joints = w.frame().joints
     w.dispose()
@@ -496,7 +496,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(1, 0.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1]) // a box ahead of the pusher's path
     const x0 = w.frame().positions[0] ?? 0
     for (let i = 0; i < 90; i++) w.step()
@@ -532,7 +532,7 @@ describe('custom parts build from a scene (sim builder)', () => {
       })
       expect(res.ok).toBe(true)
       if (!res.ok) return 0
-      const w = new SimWorld(Jolt, res.scene)
+      const w = new SimWorld(Contacts, res.scene)
       w.spawnBoxAt(1, 0.3, 0.6, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1]) // a box parked off-centre at z = 0.6
       const x0 = w.frame().positions[0] ?? 0
       for (let i = 0; i < 90; i++) w.step()
@@ -572,7 +572,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(-0.4, 0.2, -0.25, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1]) // a box parked in the leaf's swing arc
     const start = w.frame().positions
     const [sx, sz] = [start[0] ?? 0, start[2] ?? 0]
@@ -606,7 +606,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.step()
     const clear = w.frame().tags?.cp_1?.blocked // no cargo yet → not blocked
     w.spawnBoxAt(0, 0.3, 1, 0.2, 0.2, 0.2, 0, 10, [1, 0, 0]) // a box directly ahead, at the lens height
@@ -640,7 +640,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.step()
     const before = w.frame().lamps?.cp_1?.cap // untouched → off
     w.usePart('cp_1') // a pilot-mode click
@@ -677,7 +677,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     const before = w.frame().count // no cargo yet (the housing is a kinematic rig body, not counted)
     for (let i = 0; i < 30; i++) w.step() // 0.5 s → ~5 spawns at 10/s
     const after = w.frame().count
@@ -709,7 +709,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(0, 0.5, 0, 0.1, 0.1, 0.1, 0, 10, [1, 1, 1]) // three boxes inside the zone (centre y 0.5)
     w.spawnBoxAt(0.2, 0.5, 0.2, 0.1, 0.1, 0.1, 0, 10, [1, 1, 1])
     w.spawnBoxAt(-0.2, 0.5, -0.2, 0.1, 0.1, 0.1, 0, 10, [1, 1, 1])
@@ -750,7 +750,7 @@ describe('custom parts build from a scene (sim builder)', () => {
       })
       expect(res.ok).toBe(true)
       if (!res.ok) return { before: 0, after: 0 }
-      const w = new SimWorld(Jolt, res.scene)
+      const w = new SimWorld(Contacts, res.scene)
       w.spawnBoxAt(0, 0.5, 0.6, 0.1, 0.1, 0.1, 0, 10, [1, 1, 1]) // parked at z=0.6
       const before = w.frame().count
       w.step()
@@ -790,7 +790,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(0, 1.2, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1]) // a box resting on the deck top (y = 1)
     const x0 = w.frame().positions[0] ?? 0
     for (let i = 0; i < 90; i++) w.step()
@@ -826,7 +826,7 @@ describe('custom parts build from a scene (sim builder)', () => {
       })
       expect(res.ok).toBe(true)
       if (!res.ok) return -1
-      const w = new SimWorld(Jolt, res.scene)
+      const w = new SimWorld(Contacts, res.scene)
       for (let i = 0; i < 20; i++) w.step()
       const count = w.frame().count
       w.dispose()
@@ -863,7 +863,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(-1, 1.2, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1]) // a box on the deck top (y = 1), behind centre
     const x0 = w.frame().positions[0] ?? 0
     for (let i = 0; i < 45; i++) w.step() // ~0.75 s - far enough to convey, short enough to stay on the 3 m bed
@@ -893,7 +893,7 @@ describe('custom parts build from a scene (sim builder)', () => {
     const res = validateScene({ version: SCENE_VERSION, packages: [curve], parts: [{ id: 'cp_1', type: 'part', packageId: 'acme.curve', position: [0, 1, 0], rotationY: 0, params: {} }] })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(R, 1.2, 0, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1]) // a box at the inlet (+X end of the arc), on the deck
     for (let i = 0; i < 75; i++) w.step() // ~1.25 s - sweeps part-way around the quarter turn
     const f = w.frame()
@@ -931,7 +931,7 @@ definePart({
     const res = validateScene({ version: SCENE_VERSION, packages: [pkg], parts: [{ id: 'cp_1', type: 'part', packageId: 'oip.curve-fn', position: [0, 1, 0], rotationY: 0, params: {} }] })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(rc, 1.2, 0, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1]) // a box at the +X inlet, on the arc deck
     for (let i = 0; i < 75; i++) w.step() // ~1.25 s - sweeps part-way around the quarter turn
     const f = w.frame()
@@ -959,7 +959,7 @@ definePart({
     const res = validateScene({ version: SCENE_VERSION, packages: [spur], parts: [{ id: 'cp_1', type: 'part', packageId: 'acme.spur', position: [0, 1, 0], rotationY: 0, params: {} }] })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(-0.6, 1.2, 0.2, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1]) // a box on the sheared bed (off-centre in z)
     const x0 = w.frame().positions[0] ?? 0
     for (let i = 0; i < 45; i++) w.step()
@@ -994,7 +994,7 @@ definePart({
       )
       const res = validateScene({ version: SCENE_VERSION, packages: [tt], parts: [{ id: 'cp_1', type: 'part', packageId: 'acme.chain', position: [0, 1, 0], rotationY: 0, params: { raised } }] })
       expect(res.ok).toBe(true)
-      const w = new SimWorld(Jolt, res.ok ? res.scene : { version: SCENE_VERSION, parts: [] })
+      const w = new SimWorld(Contacts, res.ok ? res.scene : { version: SCENE_VERSION, parts: [] })
       w.spawnBoxAt(0, 1.2, 0, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1]) // a box centred on the deck
       const [x0, z0] = [w.frame().positions[0] ?? 0, w.frame().positions[2] ?? 0]
       for (let i = 0; i < 45; i++) w.step()
@@ -1030,7 +1030,7 @@ definePart({
     const res = validateScene({ version: SCENE_VERSION, packages: [tt], parts: [{ id: 'cp_1', type: 'part', packageId: 'acme.tt', position: [0, 1, 0], rotationY: 0, params: {} }] })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(0.5, 1.2, 0, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1]) // a box on the deck at radius 0.5 on +X
     for (let i = 0; i < 60; i++) w.step() // ~1 s → the deck turns ~1.5 rad
     const f = w.frame()
@@ -1047,7 +1047,7 @@ definePart({
     // deck slews the behavior spins cargo with the platter via the arc field (the linear velocity held at 0 -
     // hold-until-aligned); once settled it conveys along the deck's current forward, a world-space
     // velocity recomputed from the deck angle (the conveys body itself never rotates). This drives the same
-    // structure end-to-end through Jolt: slew 90°, then convey - the box must swing around first, then run −Z.
+    // structure end-to-end through Contacts: slew 90°, then convey - the box must swing around first, then run −Z.
     clearPackages()
     const tt = buildPackage(
       {
@@ -1070,7 +1070,7 @@ definePart({
     const res = validateScene({ version: SCENE_VERSION, packages: [tt], parts: [{ id: 'cp_1', type: 'part', packageId: 'acme.tt2', position: [0, 1, 0], rotationY: 0, params: {} }] })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(0.5, 1.2, 0, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1]) // a box on the lane at radius 0.5 on +X
     for (let i = 0; i < 60; i++) w.step() // ~1 s - the full 90° slew
     const f1 = w.frame()
@@ -1112,7 +1112,7 @@ definePart({
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(0, 2.4, 0, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1]) // dropped between shelf 0 (y 1.6) and shelf 1 (3.2)
     for (let i = 0; i < 120; i++) w.step()
     const y = w.frame().positions[1] ?? 0
@@ -1143,7 +1143,7 @@ definePart({
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(0, 3.5, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1]) // dropped above the elevated deck
     for (let i = 0; i < 120; i++) w.step()
     const y = w.frame().positions[1] ?? 0
@@ -1164,7 +1164,7 @@ definePart({
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     for (let i = 0; i < 20; i++) w.step()
     const f = w.frame()
     w.dispose()
@@ -1195,7 +1195,7 @@ definePart({
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(0, 0.3, 0, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1]) // a box sitting at the gripper
     for (let i = 0; i < 60; i++) w.step() // simTime ~1.0: gripped + lifted ~1 m
     const lifted = w.frame().positions[1] ?? 0
@@ -1232,7 +1232,7 @@ definePart({
       parts: [{ id: 'cp_1', type: 'part', packageId: 'acme.fork', position: [0, 0, 0], rotationY: 0, params: {} }],
     })
     if (!res.ok) throw new Error('fork scene invalid')
-    return new SimWorld(Jolt, res.scene)
+    return new SimWorld(Contacts, res.scene)
   }
   const yOf = (w: SimWorld, id: number): number => {
     const f = w.frame()
@@ -1323,7 +1323,7 @@ definePart({
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     // a box parked ahead in the AGV's path - the chassis kinematic body must follow the live root and shove it
     w.spawnBoxAt(1.5, 0.3, 0, 0.15, 0.15, 0.15, 0, 10, [1, 1, 1])
     const startBox = w.frame().positions[0] ?? 0
@@ -1371,7 +1371,7 @@ definePart({
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(1, 0.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
     const x0 = w.frame().positions[0] ?? 0
     for (let i = 0; i < 90; i++) w.step()
@@ -1402,7 +1402,7 @@ definePart({
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(1, 0.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
     const x0 = w.frame().positions[0] ?? 0
     for (let i = 0; i < 90; i++) w.step()
@@ -1418,7 +1418,7 @@ definePart({
       version: SCENE_VERSION,
       parts: [{ id: 'cp_1', type: 'part', packageId: 'ghost', position: [0, 1, 0], rotationY: 0, params: {} } as SdkPart],
     }
-    const w = new SimWorld(Jolt, scene)
+    const w = new SimWorld(Contacts, scene)
     w.spawnBoxAt(0, 1.3, 0, 0.2, 0.2, 0.2, 0, 10, [1, 1, 1])
     for (let i = 0; i < DEFAULT_SIM_HZ; i++) w.step()
     const x = w.frame().positions[0] ?? 0

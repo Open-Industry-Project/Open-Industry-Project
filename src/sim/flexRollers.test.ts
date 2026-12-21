@@ -4,11 +4,15 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { flexStations } from '../core/conveyor/flexPath'
+import { evalPartGeometry } from '../core/geometry/geometryEval'
+import type { ParamSchema, ParamValue } from '../core/parts/partApi'
 import { flexHingeLimit, flexPathOf, flexPull, withFlexPose } from '../core/parts/partGeometry'
 import type { FlexGrip } from '../core/parts/partGeometry'
 import { clearPackages, registerPackage } from '../core/parts/partRegistry'
+import { resolvePartParams } from '../core/parts/partScript'
 import type { PartInstance } from '../core/types'
 import { buildPackage } from './buildPackage'
+import { archivedBehavior, shippedBehavior } from './shippedParts.node'
 
 // The Flex Conveyor's rollers never clip into each other, however it is pulled. Its rollers are drawn fanned across
 // each rigid section (examples/parts/flex-conveyor geometry: section i's rollers turned from half its infeed hinge
@@ -24,7 +28,7 @@ const ROLLER_D = 0.048 // the generator's ROLLER_R x 2
 function registerFlex(): string {
   const dir = join(repo, 'examples', 'parts', 'flex-conveyor')
   const rig = JSON.parse(readFileSync(join(dir, 'rig.json'), 'utf8')) as { id: string; name: string; geometry: never; materials?: never }
-  const pkg = buildPackage({ id: rig.id, name: rig.name, geometry: rig.geometry, materials: rig.materials }, readFileSync(join(dir, 'behavior.ts'), 'utf8'))
+  const pkg = buildPackage({ id: rig.id, name: rig.name, geometry: rig.geometry, materials: rig.materials }, shippedBehavior('flex-conveyor'))
   registerPackage(pkg)
   return pkg.id
 }
@@ -155,5 +159,71 @@ describe('Flex Conveyor rollers never clip', () => {
       }
     }
     expect(bentMost).toBeGreaterThan(0.2) // the pulls really bent it: this is not a straight bed passing
+  })
+})
+
+// The Flex Conveyor's scissor truss (examples/parts/flex-conveyor): its links are one fixed length, as a real unit's
+// are, so the truss deepens as the bed closes, flattens as it opens, and stands taller on the inside of a bend than
+// the outside. Checked on the lazy-tongs rule of the archived version (scissorBottoms) and on the geometry the part draws.
+describe('Flex Conveyor scissor truss', () => {
+  const dir = join(repo, 'examples', 'parts', 'flex-conveyor')
+  const source = shippedBehavior('flex-conveyor')
+  const reference = archivedBehavior('flex-conveyor')
+  const rig = JSON.parse(readFileSync(join(dir, 'rig.json'), 'utf8')) as { id: string; name: string; geometry: never; materials?: never }
+  const pkg = buildPackage({ id: rig.id, name: rig.name, geometry: rig.geometry, materials: rig.materials }, source)
+  const TOP = -0.024 // the roller axles: the truss's top pivots
+  // The archived ruler gives the pitch and link length independently of the rendered steel.
+  const scissorBottoms = new Function('definePart', `${reference}\n;return scissorBottoms`)(() => {}) as (xs: number[], top: number, link: number) => [number, number][]
+  const LINK = new Function('definePart', `${reference}\n;return SCISSOR_LINK`)(() => {}) as number
+
+  /** the steel drawn for section `i`, its vertices part-local to the section */
+  function sectionSteel(params: Record<string, ParamValue>, i: number, behavior = source): number[] {
+    const parts = evalPartGeometry(behavior, resolvePartParams(pkg.params as ParamSchema, params))!
+    const steel = parts.find((p) => (p as { link?: string }).link === `s${i}` && (p as { material?: string }).material === 'steel')!
+    return (steel as unknown as { desc: { positions: number[] } }).desc.positions
+  }
+  const lowest = (pos: number[], side?: 1 | -1): number => {
+    let min = Infinity
+    for (let v = 0; v < pos.length; v += 3) if (side === undefined || Math.sign(pos[v + 2]!) === side) min = Math.min(min, pos[v + 1]!)
+    return min
+  }
+  const corners = (pos: number[]): string[] =>
+    Array.from({ length: pos.length / 3 }, (_, v) => pos.slice(v * 3, v * 3 + 3).map((n) => n.toFixed(6)).join(' ')).sort()
+  const straight = (length: number): Record<string, ParamValue> => ({ points: [[length / 3, 0], [(2 * length) / 3, 0], [length, 0]], length })
+
+  it('every link is the same length, whatever the rollers do', () => {
+    // roller spacings anywhere from fully collapsed (58 mm) to fully extended (188 mm), uneven as a bend makes them
+    let x = 0
+    const xs = [x]
+    for (let i = 0; i < 40; i++) xs.push((x += 0.058 + ((i * 7919) % 131) / 1000))
+    const b = scissorBottoms(xs, TOP, LINK)
+    expect(b).toHaveLength(xs.length - 2)
+    for (let j = 0; j < b.length; j++) {
+      // bottom pivot j sits under roller j+1, joined to the rollers either side of it
+      for (const t of [xs[j]!, xs[j + 2]!]) expect(Math.hypot(b[j]![0] - t, b[j]![1] - TOP)).toBeCloseTo(LINK, 9)
+    }
+  })
+
+  it('the truss is deep fully collapsed and shallow fully extended, and never flat', () => {
+    // a section with no stand under it (odd, not the last), so its lowest steel is the truss's bottom pivots
+    const closed = lowest(sectionSteel(straight(7.43), 5))
+    const open = lowest(sectionSteel(straight(24), 5))
+    const depth = (length: number) => Math.sqrt(LINK * LINK - (length / (N * K)) ** 2)
+    // the link plates are 30 mm deep, so the drawn bottom is a plate-width below the pivot
+    expect(closed).toBeCloseTo(TOP - depth(7.43), 1)
+    expect(open).toBeCloseTo(TOP - depth(24), 1)
+    expect(open - closed).toBeGreaterThan(0.1)
+    expect(depth(24)).toBeGreaterThan(0.06)
+  })
+
+  it('on a bend the truss stands taller on the inside than the outside', () => {
+    // bending toward -z (a left turn heading +X): the -z side is the inside
+    const points: [number, number][] = [[5, 0], [10, -2], [14, -6]]
+    const length = flexStations(points, N).pitch * N
+    const pos = sectionSteel({ points, length }, 9)
+    const archived = sectionSteel({ points, length }, 9, reference)
+    // the plates are drawn in another order than the archived ones
+    expect(corners(pos)).toEqual(corners(archived))
+    expect(lowest(pos, -1)).toBeLessThan(lowest(pos, 1) - 0.005)
   })
 })

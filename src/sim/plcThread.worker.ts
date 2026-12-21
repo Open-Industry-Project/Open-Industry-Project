@@ -5,7 +5,9 @@
 // First: a program's text becomes generated code here, as it does in the sim worker, so this realm locks down before
 // anything else runs (core/lockdownBoot.ts).
 import '../core/lockdownBoot'
+import { prepareCoreWasm } from '../core/wasmStore'
 import { StError } from '../plc'
+import { prepareProgramCompiler } from '../plc/controllerCompiler'
 import { PlcGroup } from './plcGroup'
 import type { PlcThreadInit, PlcThreadStarted } from './plcThread'
 import { PlcThreadServer, statsOf } from './plcThreadServer'
@@ -15,8 +17,18 @@ function post(msg: PlcThreadStarted): void {
   self.postMessage(msg)
 }
 
-self.onmessage = (e: MessageEvent<PlcThreadInit>) => {
-  const { runs, memory } = e.data
+const coreWasmReady = prepareCoreWasm(['motion', 'axis', 'runtime'])
+void coreWasmReady.catch(() => {})
+
+self.onmessage = ({ data }: MessageEvent<PlcThreadInit>) => {
+  // This worker only restarts the same programs. External modules already contain their code.
+  const ready = data.runs.every(run => run.module)
+    ? coreWasmReady
+    : Promise.all([coreWasmReady, prepareProgramCompiler()])
+  void ready.then(() => serve(data)).catch(error => self.reportError(error))
+}
+
+function serve({ runs, memory }: PlcThreadInit): void {
   let group: PlcGroup
   try {
     group = new PlcGroup(runs)

@@ -1,8 +1,9 @@
 /// <reference types="node" />
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildAuthoredCargoFrame, CARGO_KIND_PALLET } from '../core/frame'
 import { fillHolds } from '../core/heldStock'
@@ -10,9 +11,11 @@ import { clearPackages, getPackage, registerPackage } from '../core/parts/partRe
 import { validateScene } from '../core/scene/scene'
 import { PALLET_SIZE, SCENE_VERSION } from '../core/types'
 import { DEFAULT_PALLET_STANDARD, PALLET_STANDARDS, palletCollider, palletPieces } from '../core/pallet'
+import { apply, fromTRS } from '../core/geometry/affine'
+import { evalPartGeometry, resolvePartParams } from '../core/geometry/geometryEval'
 import { instantiatePartScript } from '../core/parts/partScript'
 import type { PartInstance, SceneJSON, SdkPart } from '../core/types'
-import { authoredZoneCounts } from '../core/zoneCounts'
+import { authoredZoneCounts, memoizeAuthoredZoneCounts } from '../core/zoneCounts'
 import { settleIdlePose } from './idlePose'
 import { buildPackage } from './buildPackage'
 import type { PackageManifest } from './buildPackage'
@@ -24,26 +27,14 @@ import { SimWorld } from './world'
 // standing in its bay) and that it conserves cargo: the magazine holds real pallets, so a pallet loaded into it is
 // the pallet that comes out, nothing a truck loads disappears, and nothing it holds is counted as leaving the line.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 /** a committed example part: its rig.json is the manifest (holds and all) */
 function loadExample(dir: string): { manifest: PackageManifest; behavior: string } {
   const manifest = JSON.parse(readFileSync(join(repo, 'examples', 'parts', dir, 'rig.json'), 'utf8')) as PackageManifest
-  const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.ts'), 'utf8')
+  const behavior = shippedBehavior(dir)
   return { manifest, behavior }
-}
-
-/** The shipped behavior's own per-size table and tine, read from its top level: a second definePart() appended to the
- *  script is the one instantiatePartScript keeps, and it hands those constants out. */
-function shippedDispenser() {
-  const { behavior } = loadExample('pallet-dispenser')
-  const shipped = instantiatePartScript(behavior).def!
-  const probe = instantiatePartScript(`${behavior}\ndefinePart({ step() {}, constants: { SIZES, PITCH, TINE_T, TINE_W, TINE_Y } })`).def as unknown as {
-    constants: { SIZES: Record<string, { length: number; width: number; tip: number; tz: number; gx: number; gz: number }>; PITCH: number; TINE_T: number; TINE_W: number; TINE_Y: number }
-  }
-  const k = probe.constants
-  return { def: shipped, sizes: k.SIZES, pitch: k.PITCH, tineT: k.TINE_T, tineW: k.TINE_W, tineY: k.TINE_Y }
 }
 
 const DECK_Y = 1
@@ -65,7 +56,7 @@ interface Opts {
 
 /** A dispenser standing over a long deck (its top at DECK_Y), so dispensed pallets have room to leave. */
 function dispenserWorld(opts: Opts = {}): SimWorld {
-  return new SimWorld(Jolt, dispenserScene(opts))
+  return new SimWorld(Contacts, dispenserScene(opts))
 }
 function dispenserScene({ params = {}, fill = false, speed = 0, stack = 0, load }: Opts = {}): SceneJSON {
   const { manifest, behavior } = loadExample('pallet-dispenser')
@@ -154,7 +145,7 @@ describe('Pallet Dispenser (SDK part, headless)', () => {
     const scene = dispenserScene({ fill: true })
     const authored = scene.parts.filter((p) => p.parent === 'disp')
     expect(authored).toHaveLength(10) // the capacity: what the stopped scene shows
-    world = new SimWorld(Jolt, scene)
+    world = new SimWorld(Contacts, scene)
     const atStart = pallets(world)
     runFor(world, 10)
     const mag = magazine(world)
@@ -173,6 +164,20 @@ describe('Pallet Dispenser (SDK part, headless)', () => {
   // on what it holds. Fed nothing, it would read every zone empty and park (carriage down on the conveyor, forks out),
   // and a filled magazine would draw its pallets floating over nothing. Fed the authored cargo in its zones, it holds
   // them up.
+  it('reuses held counts until the magazine, package or authored cargo changes', () => {
+    const scene = dispenserScene({ fill: true })
+    const disp = scene.parts.find(p => p.id === 'disp') as SdkPart
+    const pkg = getPackage(disp.packageId)!
+    const cargo = buildAuthoredCargoFrame(scene.parts)
+    const count = memoizeAuthoredZoneCounts()
+    const loaded = count(disp, pkg, cargo)
+    expect(loaded?.held).toBe(10)
+    expect(count(disp, pkg, cargo)).toBe(loaded)
+    expect(count({ ...disp, position: [100, 0, 0] }, pkg, cargo)?.held).toBe(0)
+    expect(count(disp, { ...pkg }, cargo)).not.toBe(loaded)
+    expect(count(disp, pkg, buildAuthoredCargoFrame([]))?.held).toBe(0)
+  })
+
   it('previews, stopped, holding the pallets authored in it, and parked when it has none', () => {
     const scene = dispenserScene({ fill: true })
     const disp = scene.parts.find((p) => p.id === 'disp') as SdkPart
@@ -190,7 +195,7 @@ describe('Pallet Dispenser (SDK part, headless)', () => {
   it('fills to its capacity, and holds what was placed even when that is fewer', () => {
     expect(dispenserScene({ fill: true, params: { capacity: 4 } }).parts.filter((p) => p.parent === 'disp')).toHaveLength(4)
     const three = dispenserScene({ fill: true, params: { capacity: 3 } })
-    world = new SimWorld(Jolt, { ...three, parts: three.parts.map((p) => (p.id === 'disp' ? { ...p, params: { ...p.params, capacity: 10 } } : p)) } as SceneJSON)
+    world = new SimWorld(Contacts, { ...three, parts: three.parts.map((p) => (p.id === 'disp' ? { ...p, params: { ...p.params, capacity: 10 } } : p)) } as SceneJSON)
     runFor(world, 3)
     expect(magazine(world)).toHaveLength(3)
     expect(magazine(world)[0]!.y - DECK_Y).toBeCloseTo(HOLD + PH / 2, 2)
@@ -358,7 +363,7 @@ describe('Pallet Dispenser (SDK part, headless)', () => {
   // A held body left kinematic under a removed rig would hang in the air for the rest of the run.
   it('lets go of its load when it is deleted mid-run, and the pallets fall to the deck', () => {
     const scene = dispenserScene({ params: { stock: 10 }, stack: 3 })
-    world = new SimWorld(Jolt, scene)
+    world = new SimWorld(Contacts, scene)
     runFor(world, 6)
     expect(magazine(world)).toHaveLength(3)
     world.updateScene({ ...scene, parts: scene.parts.filter((p) => p.id !== 'disp') })
@@ -404,49 +409,65 @@ describe('Pallet Dispenser (SDK part, headless)', () => {
     }
   })
 
-  it('keeps its copies of the pallet in step with core/pallet.ts', () => {
-    // part.js can't import core, so it copies the pallet's footprints and pieces; these are the numbers it derives
-    const { sizes, pitch, tineY, def } = shippedDispenser()
+  /** The points of each mesh that the part draws for a pallet size, from the middle of the lowest pallet's underside. */
+  function drawnFor(palletSize: string) {
+    const behavior = shippedBehavior('pallet-dispenser')
+    const params = resolvePartParams(instantiatePartScript(behavior).def!.params, { palletSize })
+    return evalPartGeometry(behavior, params)!.map(({ link, desc: { positions }, instances: [at] = [] }) => {
+      const m = fromTRS(at?.position, at?.quaternion)
+      return { link, points: Array.from({ length: positions.length / 3 }, (_, i) => apply(m, positions.slice(3 * i, 3 * i + 3))) }
+    })
+  }
+  /** The box around each tine. The bar that joins two of them stands 0.71 m from the middle. */
+  function drawnTines(palletSize: string) {
+    return drawnFor(palletSize).filter((m) => m.link === 'forkW' || m.link === 'forkE').flatMap(({ points }) => [-1, 1].map((side) => {
+      const tine = points.filter(([x, , z]) => Math.abs(x) < 0.7 && Math.sign(z) === side)
+      const ends = (f: (...n: number[]) => number) => [0, 1, 2].map((k) => f(...tine.map((p) => p[k]!)))
+      const lo = ends(Math.min), hi = ends(Math.max)
+      // The straight part has no corner before the bar, so the box must reach it.
+      if (lo[0]! > 0) hi[0] = 0.71
+      else lo[0] = -0.71
+      return { lo, hi }
+    }))
+  }
+
+  it('draws its forks for every pallet size in the Inspector', () => {
+    const def = instantiatePartScript(shippedBehavior('pallet-dispenser')).def!
     const palletSize = def.params!.palletSize as { default: string; options: { value: string; label: string }[] }
     expect(palletSize.default).toBe(DEFAULT_PALLET_STANDARD)
     expect(palletSize.options).toEqual(PALLET_STANDARDS.map((s) => ({ value: s.value, label: s.label })))
-    expect(pitch).toBe(PALLET_SIZE[1])
-    // the tines centred in the pocket's height: over the runners, under the deck boards
     const c0 = palletCollider(PALLET_SIZE[0], PALLET_SIZE[2])
-    expect(tineY).toBeCloseTo((c0.runners[0]!.thickness + (PALLET_SIZE[1] - c0.deckThickness)) / 2, 8)
-    expect(Object.keys(sizes)).toEqual(PALLET_STANDARDS.map((s) => s.value))
     for (const std of PALLET_STANDARDS) {
-      const t = sizes[std.value]!
-      expect([t.length, t.width], std.label).toEqual([std.length, std.width])
-      // the tines' |z|: the middle of the fork channel between the centre block and the outer one
+      const tines = drawnTines(std.value)
+      expect(tines, std.label).toHaveLength(4)
       const c = palletCollider(std.length, std.width)
       const zs = [...new Set(c.blocks.map((b) => b.z))].sort((a, b) => a - b)
       const hz = c.blocks[0]!.hz
-      expect(t.tz, std.label).toBeCloseTo((zs[1]! + hz + zs[2]! - hz) / 2, 8)
+      for (const { lo, hi } of tines) {
+        // centred in the pocket's height: over the runners, under the deck boards
+        expect((lo[1]! + hi[1]!) / 2, std.label).toBeCloseTo((c0.runners[0]!.thickness + (PALLET_SIZE[1] - c0.deckThickness)) / 2, 8)
+        // and in the fork channel, between the centre block and the outer one
+        expect(Math.abs(lo[2]! + hi[2]!) / 2, std.label).toBeCloseTo((zs[1]! + hz + zs[2]! - hz) / 2, 8)
+      }
     }
   })
 
   it('sets its tines in the fork channels of every size it offers, clear of every piece of the pallet', () => {
-    // the table and the tine the shipped behavior draws with, held to the pallet as it is now
-    const { sizes, tineT, tineW, tineY } = shippedDispenser()
-    expect(Object.keys(sizes).sort()).toEqual(PALLET_STANDARDS.map((s) => s.value).sort())
     for (const std of PALLET_STANDARDS) {
-      const t = sizes[std.value]!
-      const pieces = palletPieces(std.length, std.width)
-      // a tine, in the pallet's frame (centre origin; the dispenser's datum is the pallet's underside)
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const lo = [sx > 0 ? t.tip : -std.length / 2 - 0.1, tineY - tineT / 2 - PH / 2, sz * t.tz - tineW / 2]
-          const hi = [sx > 0 ? std.length / 2 + 0.1 : -t.tip, tineY + tineT / 2 - PH / 2, sz * t.tz + tineW / 2]
-          for (const piece of pieces) {
-            const hit = [0, 1, 2].every((k) => lo[k]! < piece.center[k]! + piece.half[k]! - 1e-9 && piece.center[k]! - piece.half[k]! < hi[k]! - 1e-9)
-            expect(hit, `${std.label}: tine ${sx},${sz} through a ${piece.kind}`).toBe(false)
-          }
+      for (const { lo, hi } of drawnTines(std.value)) {
+        expect(Math.min(Math.abs(lo[0]!), Math.abs(hi[0]!)), `${std.label}: a tine reaches into the pallet`).toBeLessThan(std.length / 2 - 0.15)
+        for (const piece of palletPieces(std.length, std.width)) {
+          // a piece is measured from the middle of the pallet
+          const center = [piece.center[0], piece.center[1] + PH / 2, piece.center[2]]
+          const hit = [0, 1, 2].every((k) => lo[k]! < center[k]! + piece.half[k]! - 1e-9 && center[k]! - piece.half[k]! < hi[k]! - 1e-9)
+          expect(hit, `${std.label}: a tine from ${lo} to ${hi} through a ${piece.kind}`).toBe(false)
         }
       }
-      // and the guides stand outside the pallet
-      expect(t.gx).toBeGreaterThan(std.length / 2)
-      expect(t.gz).toBeGreaterThan(std.width / 2)
+      // and up to the top of a full magazine, the frame and its guides stand outside the pallets
+      for (const { points } of drawnFor(std.value).filter((m) => !m.link)) {
+        const inside = points.filter(([x, y, z]) => y < HOLD + 10 * PH && Math.abs(x) <= std.length / 2 && Math.abs(z) <= std.width / 2)
+        expect(inside, std.label).toEqual([])
+      }
     }
   })
 

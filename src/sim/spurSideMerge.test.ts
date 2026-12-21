@@ -1,3 +1,4 @@
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
 import { describe, expect, it } from 'vitest'
 import type { SdkPart } from '../core/types'
@@ -29,14 +30,13 @@ const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, 
   string,
   { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }
 >
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
+  const behavior = shippedBehavior(dir)
+  if (!manifest) throw new Error(`no committed part at examples/parts/${dir}`)
   const pkg = buildPackage(
     { id: manifest.id, name: manifest.name, geometry: manifest.geometry, ...(manifest.materials ? { materials: manifest.materials } : {}), ...((manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) },
-    behavior.replace(/\r\n/g, '\n'),
+    behavior,
   )
   registerPackage(pkg)
   return pkg

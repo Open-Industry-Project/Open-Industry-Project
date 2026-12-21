@@ -1,0 +1,124 @@
+import { CARGO_KIND_BOX, CARGO_KIND_PALLET, cargoKindProduct } from '../core/frame'
+import type { PartContext } from '../core/parts/partApi'
+
+type Fields = Record<string, string | number | boolean>
+type Spawn = NonNullable<Parameters<PartContext['spawn']>[0]>
+type Emit = (ctx: PartContext, at: number) => void
+
+function settings(json: string): Fields {
+  try {
+    const value = JSON.parse(json || '{}')
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  } catch { /* Invalid product settings use the product's defaults. */ }
+  return {}
+}
+
+function rgb(hex: string, fallback: number): [number, number, number] {
+  const h = (hex || '').replace('#', '')
+  if (h.length < 6) return [1, 1, 1]
+  const channel = (at: number) => {
+    const n = parseInt(h.slice(at, at + 2), 16)
+    return Number.isFinite(n) ? n / 255 : fallback
+  }
+  return [channel(0), channel(2), channel(4)]
+}
+
+function csv(text: string) {
+  return (text || '').split(',').map(cell => cell.trim()).filter(Boolean)
+}
+
+function mark(text: string) {
+  if (text === 'true' || text === 'false') return text === 'true'
+  if (/^[+-]?0[0-9]/.test(text)) return text // Keep a barcode's leading zeroes.
+  const n = Number(text)
+  return Number.isFinite(n) ? n : text
+}
+
+function labels(attributes: string, values: string): Fields[] {
+  const names = csv(attributes)
+  if (!names.length) return []
+  return csv(values).map(entry => {
+    if (names.length === 1) return { [names[0]!]: mark(entry) }
+    const cells = entry.split('|').map(cell => cell.trim())
+    const row: Fields = {}
+    names.forEach((name, i) => {
+      if (cells[i]) row[name] = mark(cells[i]!)
+    })
+    return row
+  })
+}
+
+// Parse project fields once. ctx.spawn copies the selected fields on each release.
+function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit {
+  const part = p.product as string
+  d[3] = +pallet
+  d[4] = Number(pallet ? p.palletsPerMinute : p.boxesPerMinute)
+  d[5] = +!!p.fixedRate
+  if (pallet) {
+    const request: Spawn = { part, offset: [0, -0.2, 0] }
+    if (part === cargoKindProduct(CARGO_KIND_PALLET)) {
+      request.params = { size: p.palletSize as string }
+      request.color = rgb(p.palletColor as string, 0.5)
+      request.mass = p.mass as number
+    }
+    return ctx => ctx.spawn(request)
+  }
+
+  const colors = csv(p.boxColors as string).filter(hex => hex.length >= 6).map(hex => rgb(hex, 1))
+  const marks = labels(p.mixAttribute as string, p.mixValues as string)
+  const box = part === cargoKindProduct(CARGO_KIND_BOX)
+  const randomSize = box && !!p.randomSize
+  d[6] = +(p.release === 'enable')
+  d[7] = +!!p.keepSpacing
+  d[8] = +!!p.randomColors
+  d[9] = colors.length
+  d[10] = marks.length
+  d[11] = Number(p.turn)
+  d[12] = Number(p.turnSpread)
+  d[13] = +randomSize
+  d[14] = +!!part
+
+  const product = settings(p.productSettings as string)
+  const params: Fields = box
+    ? { length: p.length as number, height: p.height as number, width: p.width as number }
+    : product
+  const request: Spawn = { part, params, offset: [0, -0.4, 0], base: true }
+  if (box) {
+    if (product.cargoModel === 'softParcel') params.cargoModel = 'softParcel'
+    request.mass = p.mass as number
+    if (!colors.length) request.color = rgb(p.boxColor as string, 1)
+  }
+  return (ctx, at) => {
+    if (colors.length) request.color = colors[d[at]!]
+    if (marks.length) request.marks = marks[d[at + 1]!]
+    request.yaw = d[at + 2]
+    if (randomSize) {
+      params.length = d[at + 3]!
+      params.height = d[at + 4]!
+      params.width = d[at + 5]!
+    }
+    ctx.spawn(request)
+  }
+}
+
+/** builtin_feed.rs owns the countdown, latch, counters and PRNG in columns
+ * 15-21. Each of up to eight items uses six words after the header. */
+export function feed(run: (data: Float64Array) => void, seed: number, pallet: boolean) {
+  const d = new Float64Array(22 + 8 * 6)
+  d[15] = seed
+  let emit: Emit | undefined
+  const tick = (ctx: PartContext) => {
+    const p = ctx.params
+    emit ??= bind(d, p, pallet)
+    d[0] = ctx.dt
+    d[1] = +ctx.used()
+    const runTag = p.runTag as string
+    const stopped = !ctx.conveyorRunning(p.conveyorId as string) || (ctx.tagDriven(runTag) && !ctx.readTag(runTag))
+    d[2] = +(!p.disable && !stopped)
+    run(d)
+    for (let i = 0; i < d[21]!; i++) emit(ctx, 22 + i * 6)
+    ctx.display('spawned', d[19]!)
+    if (p.countTag) ctx.writeNumber(p.countTag as string, d[19]!)
+  }
+  return { tick, state: d }
+}

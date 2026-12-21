@@ -1,3 +1,4 @@
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
 // A stack of empty pallets must stand.
 //
@@ -14,31 +15,34 @@ import type { PackageManifest } from '../core/parts/partPackage'
 // runners, core/pallet.ts) starts from them overlapping a little differently, settles ~5 mm per level deeper within
 // 2 s, then holds. The second test is the stack as it actually stands, placed and let settle.
 
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
+import { CARGO_KIND_PALLET, type FrameBeamHit } from '../core/frame'
 import type { PartMaterial, PartPackage, PartPackageGeometry } from '../core/parts/partPackage'
 import { registerPackage } from '../core/parts/partRegistry'
 import { createSdkPart } from '../core/scene/scene'
 import { PALLET_SIZE, SCENE_VERSION } from '../core/types'
-import { PALLET_STANDARDS } from '../core/pallet'
+import { palletCollider, PALLET_STANDARDS, palletStandardSize } from '../core/pallet'
+import { apply, column, dot, fromTRS } from '../core/geometry/affine'
+import type { Vec3 } from '../core/rig/rigPose'
 import type { PartInstance } from '../core/types'
 import { buildPackage } from './buildPackage'
+import type { CargoRegistry } from './cargoRegistry'
 import { SimWorld } from './world'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<
   string,
   { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }
 >
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
+  const behavior = shippedBehavior(dir)
+  if (!manifest) throw new Error(`no committed part at examples/parts/${dir}`)
   const pkg = buildPackage(
     { id: manifest.id, name: manifest.name, geometry: manifest.geometry, ...(manifest.materials ? { materials: manifest.materials } : {}), ...((manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) },
-    behavior.replace(/\r\n/g, '\n'),
+    behavior,
   )
   registerPackage(pkg)
   return pkg
@@ -57,40 +61,65 @@ const SETTLED_LEANING_STACK: readonly (readonly [number, number, number, number,
   [-0.0045, 0.9909, -0.0039, -0.0041, 0, 0.0051],
 ]
 
-type JoltAny = typeof Jolt & Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any -- reaches Jolt classes the typings omit
-interface WorldInternals {
-  boxes: { body: { GetID(): unknown; GetPosition(): { GetX(): number; GetY(): number; GetZ(): number } } }[]
-  bodyInterface: { SetPositionAndRotation(id: unknown, p: unknown, q: unknown, a: unknown): void }
-  system: { GetPhysicsSettings(): { mAllowSleeping: boolean }; SetPhysicsSettings(s: unknown): void }
-}
-
 /** Stands the captured stack up, keeps it awake for `seconds`, and returns how far the top pallet dropped (mm). */
 function topDrop(seconds: number): number {
   const parts: PartInstance[] = SETTLED_LEANING_STACK.map((_, i) => createSdkPart(PALLET_PKG, `p${i}`, [0, PALLET_SIZE[1] * (i + 0.5), 0], 0))
-  const world = new SimWorld(Jolt, { version: SCENE_VERSION, parts, packages: [PALLET_PKG] }, { hz: 60 })
-  const w = world as unknown as WorldInternals
-  const J = Jolt as JoltAny
-  // awake throughout: sleep would only postpone the question to the next wake
-  const ps = w.system.GetPhysicsSettings()
-  ps.mAllowSleeping = false
-  w.system.SetPhysicsSettings(ps)
-  w.boxes.forEach((b, i) => {
-    const [dx, y, dz, qx, qy, qz] = SETTLED_LEANING_STACK[i]!
-    const pos = new J.RVec3(dx, y, dz)
-    const rot = new J.Quat(qx, qy, qz, Math.sqrt(1 - qx * qx - qy * qy - qz * qz))
-    w.bodyInterface.SetPositionAndRotation(b.body.GetID(), pos, rot, J.EActivation_Activate)
-    J.destroy(pos)
-    J.destroy(rot)
+  const world = new SimWorld(Contacts, { version: SCENE_VERSION, parts, packages: [PALLET_PKG] }, { hz: 60 })
+  const boxes = world['boxes']
+  const system = world['system']
+  boxes.forEach((b, i) => {
+    const [dx, dy, dz, qx, qy, qz] = SETTLED_LEANING_STACK[i]!
+    system.place(b.body.id, [dx, dy, dz], [qx, qy, qz, Math.sqrt(1 - qx * qx - qy * qy - qz * qz)])
   })
-  const topOf = (): number => Math.max(...w.boxes.map((b) => b.body.GetPosition().GetY()))
-  const start = topOf()
+  const top = boxes[SETTLED_LEANING_STACK.length - 1]!.body
+  const start = top.position[1]
   let lowest = start
   for (let i = 0; i < 60 * seconds; i++) {
+    for (const box of boxes) system.wake(box.body.id)
     world.step()
-    lowest = Math.min(lowest, topOf())
+    lowest = Math.min(lowest, top.position[1])
   }
   world.dispose()
   return (start - lowest) * 1000
+}
+
+function stackGaps(size: string, hz: number, seconds: number) {
+  const [length, height, width] = palletStandardSize(size)
+  // The outer runners reach all four corners. A tilted runner can sink below the deck even when the centres are far enough apart.
+  const corners = [-1, 1].flatMap(sx => [-1, 1].map(sz => [sx * length / 2, -height / 2, sz * width / 2]))
+  const parts = Array.from({ length: 8 }, (_, i) => {
+    const p = createSdkPart(PALLET_PKG, `p${i}`, [0, height * (i + 0.5) + 0.002 * i, 0], 0)
+    p.params.size = size
+    return p
+  })
+  const world = new SimWorld(Contacts, { version: SCENE_VERSION, parts, packages: [PALLET_PKG] }, { hz })
+  try {
+    // Keep the original order so two pallets cannot swap levels unnoticed.
+    const levels = parts.map(p => world['boxes'].find(b => b.partId === p.id)!.body)
+    let intrusion = 0
+    let settledError = 0
+    let maxDrift = 0
+    for (let step = 1; step <= hz * seconds; step++) {
+      world.step()
+      let normal: Vec3 = [0, 1, 0]
+      let support = 0
+      for (const level of levels) {
+        const position = level.position
+        const pose = fromTRS(position, level.rotation)
+        for (const corner of corners) {
+          const gap = dot(normal, apply(pose, corner)) - support
+          intrusion = Math.max(intrusion, -gap)
+          if (step >= hz) settledError = Math.max(settledError, Math.abs(gap))
+        }
+        maxDrift = Math.max(maxDrift, Math.hypot(position[0], position[2]))
+        normal = column(pose, 1)
+        support = dot(normal, position) + height / 2
+      }
+    }
+    return { intrusion, settledError, maxDrift }
+  } finally {
+    world.dispose()
+  }
 }
 
 describe('a stack of empty pallets', () => {
@@ -101,25 +130,50 @@ describe('a stack of empty pallets', () => {
     expect(topDrop(20)).toBeLessThan(45)
   })
 
-  // measured on the default size: 134.3-134.9 mm per level and the bottom pallet at 67.4 mm, i.e. within a
-  // millimetre of resting on its full height everywhere
   for (const std of PALLET_STANDARDS) {
     it(`${std.label}: rests at its own height per level when stacked and left to settle`, { timeout: 60000 }, () => {
-      const n = 8
-      const parts: PartInstance[] = Array.from({ length: n }, (_, i) => {
-        const p = createSdkPart(PALLET_PKG, `p${i}`, [0, PALLET_SIZE[1] * (i + 0.5) + 0.002 * i, 0], 0)
-        p.params.size = std.value
-        return p
-      })
-      const world = new SimWorld(Jolt, { version: SCENE_VERSION, parts, packages: [PALLET_PKG] }, { hz: 60 })
-      const w = world as unknown as WorldInternals
-      for (let i = 0; i < 60 * 10; i++) world.step()
-      const ys = w.boxes.map((b) => b.body.GetPosition().GetY()).sort((a, b) => a - b)
-      const xz = w.boxes.map((b) => b.body.GetPosition()).map((q) => Math.hypot(q.GetX(), q.GetZ()))
-      world.dispose()
-      expect(ys[0]!).toBeGreaterThan(PALLET_SIZE[1] / 2 - 0.0015)
-      for (let i = 1; i < n; i++) expect(ys[i]! - ys[i - 1]!).toBeGreaterThan(PALLET_SIZE[1] - 0.0015)
-      expect(Math.max(...xz)).toBeLessThan(0.01) // and nothing slid off the stack
+      // A missing contact during the first few steps can disappear by the time the stack settles.
+      for (const hz of [60, 120, 240]) {
+        const stack = stackGaps(std.value, hz, hz === 60 ? 10 : 1)
+        expect(stack.intrusion, `${hz} Hz peak overlap`).toBeLessThan(0.0005)
+        expect(stack.settledError, `${hz} Hz settled gap`).toBeLessThan(0.0015)
+        expect(stack.maxDrift, `${hz} Hz lateral drift`).toBeLessThan(0.01)
+      }
     })
   }
+})
+
+// A running sensor casts its beam against a pallet's own pieces, so a photo-eye at block height reads the blocks and
+// sees through the fork channels, and one at the deck reads the deck.
+describe('a beam across a pallet', () => {
+  type Vec = [number, number, number]
+  interface Inside {
+    cargo: CargoRegistry
+    sensors: { castBeam(origin: Vec, dir: Vec, range: number): FrameBeamHit }
+  }
+
+  it('reads the blocks and the deck, and sees through a fork channel', () => {
+    const w = new SimWorld(Contacts, { version: SCENE_VERSION, parts: [] })
+    try {
+      const inside = w as unknown as Inside
+      const [L, H, W] = PALLET_SIZE
+      const c = palletCollider(L, W, H)
+      // standing on the floor, its underside at y 0
+      inside.cargo.createDynamicBox(0, H / 2, 0, L / 2, H / 2, W / 2, 0, 20, 0.5, CARGO_KIND_PALLET, null)
+      w.step()
+      const y = w.frame().positions[1]! - H / 2 // the underside where it settled
+      const pocket = y + (H - c.deckThickness + Math.max(...c.runners.map((r) => r.thickness))) / 2
+      const outer = Math.max(...c.blocks.map((b) => b.x))
+      const centre = c.blocks.find((b) => b.x === 0 && b.z === 0)!
+      const channelX = (centre.hx + outer - c.blocks.find((b) => b.x === outer)!.hx) / 2
+      const s = inside.sensors
+      expect(s.castBeam([channelX, pocket, -2], [0, 0, 1], 4).hit).toBe(false)
+      const block = s.castBeam([0, pocket, -2], [0, 0, 1], 4)
+      expect(block.hit).toBe(true)
+      expect(block.distance).toBeGreaterThan(2 - W / 2)
+      const deck = s.castBeam([channelX, y + H - c.deckThickness / 2, -2], [0, 0, 1], 4)
+      expect(deck.hit).toBe(true)
+      expect(deck.distance).toBeCloseTo(2 - W / 2, 2)
+    } finally { w.dispose() }
+  })
 })

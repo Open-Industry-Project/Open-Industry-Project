@@ -1,4 +1,4 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { validateScene } from '../core/scene/scene'
 import type { PartInstance } from '../core/types'
@@ -12,7 +12,7 @@ import type { LiveBox } from './worldTypes'
 // jar a labelled one. The item is the same item: it stays where it was and keeps moving as it was, keeps its marks
 // and its age, and is not counted as finished. Left alone: an item already that product, and one a hand holds.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 const DECK_Y = 1
 const H = 0.16
@@ -60,14 +60,14 @@ function world(script: string, parts: PartInstance[]): SimWorld {
     ],
   })
   if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-  return new SimWorld(Jolt, res.scene)
+  return new SimWorld(Contacts, res.scene)
 }
 
 const boxes = (w: SimWorld): LiveBox[] => (w as unknown as { boxes: LiveBox[] }).boxes
 const steps = (w: SimWorld, n: number): void => {
   for (let i = 0; i < n; i++) w.step()
 }
-const x = (b: LiveBox): number => b.body.GetPosition().GetX()
+const x = (b: LiveBox): number => b.body.position[0]
 
 describe('ctx.become', () => {
   it('turns the item in the zone into the product, where it stands and moving as it was, with its marks and age', () => {
@@ -91,8 +91,8 @@ describe('ctx.become', () => {
     // where the jar was (a step's ride on), still riding the deck
     expect(x(labelled!) - before).toBeGreaterThan(-0.002)
     expect(x(labelled!) - before).toBeLessThan(0.02)
-    const v = labelled!.body.GetLinearVelocity()
-    expect(v.GetX()).toBeCloseTo(SPEED, 1)
+    const v = labelled!.body.linear
+    expect(v[0]).toBeCloseTo(SPEED, 1)
     // the same item: its marks and its age carried over, and nothing counted as finished
     expect(marksOf(labelled!)?.scanned).toBe(true)
     expect(labelled!.spawnTime).toBe(born)

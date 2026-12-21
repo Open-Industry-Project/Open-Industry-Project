@@ -28,7 +28,7 @@ export function runStimuli(log: RunLog, duration = log.end / log.hz) {
         uses.push({ at, part: input.partId, ...(input.link !== undefined ? { link: input.link } : {}) })
         break
       case 'freezeBody': case 'holdBody': case 'moveBody': case 'setHoldTarget': case 'setPilotBody':
-      case 'setForces': case 'forceTag': case 'writePlcVars':
+      case 'setForces': case 'forceTag': case 'writePlcVars': case 'controlMachinePlc':
         actions.push({ at, ...input })
         break
       case 'runProgram':
@@ -38,7 +38,7 @@ export function runStimuli(log: RunLog, duration = log.end / log.hz) {
       case 'setDrivenTags':
         if (step > 0) skip('Test uses the current output ownership')
         break
-      case 'update': case 'updatePatch': case 'rebindProgram': case 'stopProgram': case 'setScanPeriod':
+      case 'update': case 'updatePatch': case 'reloadPackage': case 'rebindProgram': case 'applyProgram': case 'stopProgram': case 'setScanPeriod':
         skip('Test uses the current scene, wiring and program settings')
         break
       case 'adopt': case 'grabBody': case 'setGrabbedPose': case 'releaseBody':

@@ -1,20 +1,20 @@
 /// <reference types="vite/client" />
+import { shippedBehavior } from './shippedParts.node'
 import { afterEach, describe, expect, it } from 'vitest'
 import { create, destroy, stepDirect } from './embeddedBehavior'
 import type { BehaviorOutput } from './embeddedBehavior'
 
 // The committed push-button behavior (examples/parts/push-button), driven directly through the embeddable
-// runtime (no Jolt/world). Pins the lamp source, which is declared rather than inferred: inferring it (lit from
+// runtime (no Contacts/world). Pins the lamp source, which is declared rather than inferred: inferring it (lit from
 // `lampTag` when bound, else echoing the press) leaves two real devices unauthorable, a plain unlit button and a
 // lamp lit by anything other than this button's own press. On real
 // 22 mm gear the light block is a separate module with its own terminals; `lampSource` makes that circuit
 // declared. The press-side behaviour (depress, momentary pulse, NC output) must be untouched by all four.
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
-const SOURCE = BEHAVIORS['../../examples/parts/push-button/behavior.ts']!.replace(/\r\n/g, '\n')
+const SOURCE = shippedBehavior('push-button')
 
 const DT = 1 / 60
 
-describe('push button behavior - the lamp is its own circuit', () => {
+describe('push button behavior', () => {
   let h = 0
   afterEach(() => {
     if (h > 0) destroy(h)
@@ -71,5 +71,67 @@ describe('push button behavior - the lamp is its own circuit', () => {
     const out = tick()
     expect(out.tags['Stop']).toBe(true)
     expect(out.lamps['cap']).toBe(true)
+  })
+
+  describe('emergency stop', () => {
+    // Rotate the cap around the head axis, 45 mm above the link origin.
+    function run(startStruck = false) {
+      open({ emergencyStop: true, startStruck, momentary: true, normallyClosed: false, tag: 'EStop', lampSource: 'off' })
+      let out: BehaviorOutput | undefined
+      return (used = false) => {
+        if (used || !out?.idle) out = tick(used)
+        return { pose: out.subPoses.cap!, tag: out.tags.EStop }
+      }
+    }
+
+    it('latches in when struck, turns while still in, then springs out and turns back', () => {
+      const tick = run()
+      expect(tick().tag).toBe(true) // released: the normally-closed contact is made
+      const struck = tick(true)
+      expect(struck.tag).toBe(false) // the contact opens on the strike itself...
+      expect(struck.pose.position![2]).toBeLessThan(0)
+      expect(struck.pose.position![2]).toBeGreaterThan(-0.007) // ...while the head is drawn going in, not jumped
+      let held = struck
+      for (let i = 0; i < 120; i++) { held = tick(); expect(held.tag).toBe(false) } // latched: it stays in on its own
+      // far enough in to see it come back out (8 mm on a 0.1 m head could not be seen retracting)
+      expect(held.pose.position![2]).toBeCloseTo(-0.007, 6)
+
+      let turned = 0, twistTicks = 0, s = tick(true)
+      while (s.tag === false) {
+        twistTicks++
+        const turn = s.pose.rotation?.[2] ?? 0
+        expect(turn).toBeLessThanOrEqual(0) // clockwise seen from the front, the way the face arrow points
+        turned = Math.min(turned, turn)
+        expect(s.pose.position![2]).toBeLessThan(0) // still in while it turns
+        // the head's own axis (0, 0.045) stays put: R(turn) * axis + offset = axis
+        const [px, py] = s.pose.position!
+        expect(-0.045 * Math.sin(turn) + px).toBeCloseTo(0, 9)
+        expect(0.045 * Math.cos(turn) + py).toBeCloseTo(0.045, 9)
+        s = tick()
+        expect(twistTicks).toBeLessThan(120)
+      }
+      expect(turned).toBeLessThan(-0.5) // it really turned, ~43 degrees, before the contact made
+      // ...and promptly: the head is out within 0.6 s of the Use (0.8 s read as sluggish in the running sim)
+      expect(twistTicks / 60).toBeLessThanOrEqual(0.6)
+      // out: the head comes the whole way back out, as a motion, within a tenth of a second or so
+      const outDepths: number[] = []
+      for (let i = 0; i < 9; i++) { outDepths.push(s.pose.position![2]); s = tick() }
+      expect(outDepths.some((d) => d < -0.001 && d > -0.006)).toBe(true) // a frame part-way out
+      expect(s.pose.position![2]).toBe(0)
+      for (let i = 0; i < 30; i++) s = tick()
+      expect(s.pose.rotation).toBeUndefined() // and back at rest
+      expect(s.tag).toBe(true)
+    })
+
+    it('set to start struck, it opens its contact from the first tick of a run', () => {
+      expect(run(true)().tag).toBe(false) // struck: the normally-closed contact is open, so the line cannot start
+    })
+
+    it('ignores the momentary and normally-closed switches it overrides', () => {
+      const tick = run() // the run sets momentary on and normallyClosed off, the settings an E-stop may not have
+      expect(tick().tag).toBe(true) // normally closed regardless
+      tick(true)
+      for (let i = 0; i < 60; i++) expect(tick().tag).toBe(false) // latched, not a 0.3 s pulse
+    })
   })
 })

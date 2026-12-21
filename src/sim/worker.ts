@@ -2,39 +2,49 @@
 
 // First: part behaviors step in this worker, so it locks down before anything else runs (core/lockdownBoot.ts)
 import '../core/lockdownBoot'
+import { prepareCoreWasm } from '../core/wasmStore'
 import type { BreakpointHit, FlowBreakpoints } from '../core/flow/flowFacts'
 import { ConditionMonitor } from '../core/flow/conditions'
-import { memoryTable, watchHas, type WatchValue } from '../core/watchTable'
+import { memoryTable } from '../core/watchTable'
 import { subscribePartDiagnostics } from '../core/parts/partDiagnostics'
 import { clearPackages, listPackages } from '../core/parts/partRegistry'
 import { NO_SANDBOX, partSandboxActive } from '../core/parts/partSandbox'
 import { setPartCallBeacon } from '../core/parts/partScript'
-import { DEFAULT_SIM_HZ } from '../core/types'
+import { prepareMessageScripts } from './scriptCompiler'
 import { SimulationEngine } from './engine'
 import { StError } from '../plc'
-import { catchUpSteps } from './catchUp'
-import { joltThreadsMode, joltThreadsWanted } from './joltThreads'
+import { installCompiler } from '../plc/rustCompiler'
+import { wasmCompiler } from '../plc/rustCompilerWasm'
+import { Command, type StepHost } from './runHost'
+import initContacts from './contactModule'
 import { WATCH_HZ } from './plcHost'
 import { PlcGroup, samePrograms, type PlcRun } from './plcGroup'
 import type { PlcFrameSent, PlcFrameWire } from './plcHost'
 import { PlcThread, PlcThreadFault, plcThreadWanted, startPlcThread, type PlcThreadWorker } from './plcThread'
-import type { WatchPlan } from '../plc/types'
-import type { MainToWorker, WorkerToMain } from './protocol'
-import { FrameWireEncoder, RecordEncoder } from './frameWire'
+import type { FrameWatch } from './plcWatchPlan'
+import type { MainToWorker, NativeResume, SimulationRuntime, WorkerToMain } from './protocol'
+import { resumeInputs } from './nativeResume'
+import { workerRefresh } from './workerRefresh'
+import { CargoWireEncoder } from './cargoWire'
+import { changesRigLayout, FrameWireEncoder, RecordEncoder } from './frameWire'
 import { PoseCursor } from '../core/cargoChanges'
-import { directInput, interventionNote } from './runInputs'
+import { directInput, hasMachinePlc, interventionNote } from './runInputs'
 import type { Intervention } from '../core/flow/interventions'
 import { runStimuli } from './runStimuli'
 import { inputPage, type RunLog } from './runLog'
 import type { SimWorld } from './world'
-import type { JoltModule } from './world'
+import { ContactLoader } from './contactLoader'
+
+installCompiler(wasmCompiler())
+
+let runtime: SimulationRuntime
+let restoring = false
 
 // the page's loop-tick counter ('beacon'); null where memory cannot be shared, and a paused loop sends 'alive' instead
 let progress: Int32Array | null = null
 // how often a paused loop without the counter sends 'alive': well inside the page watchdog's SIM_HANG_MS
 const ALIVE_MS = 1000
 
-let joltPromise: Promise<JoltModule> | null = null
 let engine: SimulationEngine | null = null
 // interventions not yet shipped (core/flow/interventions.ts), and whether this run's capture cutoff has been sent
 let interventions: Intervention[] = []
@@ -54,8 +64,9 @@ function endParked(): void {
 /** Detach the program. `keep`: its run ended as asked, so its controller is kept for the next run. Otherwise a
  *  controller on its own worker is ended with it. */
 function dropPlc(keep = false): void {
+  finishTrace?.(true)
   const plc = engine?.releaseController()
-  previousHost = null
+  conditions.resetEdges()
   // (a module still in a scan may never leave it, so it is not kept)
   const settled = !(plc instanceof PlcThread && plcRuns?.some((r) => r.module)) || (keep && plc.settle())
   if (plc && keep && plcRuns && settled) {
@@ -81,50 +92,42 @@ function takeParked(runs: readonly PlcRun[]): PlcGroup | PlcThread | null {
   if (kept.plc instanceof PlcThread) kept.plc.stop()
   return null
 }
-let intervalId: ReturnType<typeof setInterval> | null = null
+let schedule: ReturnType<StepHost['schedule']> | undefined
+let wake: { stop(): void } | undefined
 let paused = false
 const conditions = new ConditionMonitor()
 const loggedHits: { hit: BreakpointHit; time: number }[] = []
 function logHit(hit: BreakpointHit): void {
+  if (restoring) return
   const w = engine!.world
   loggedHits.push({ hit, time: w.stepCount / w.hz })
 }
-let variable: string | undefined
-let previousValue: WatchValue | undefined
-let previousHost: PlcGroup | PlcThread | null = null
 
 function configureBreakpoints(config?: FlowBreakpoints): void {
-  if (variable !== config?.variable) previousValue = undefined
   conditions.configure(config?.conditions)
-  variable = config?.variable
   if (config) engine?.world.setFlowBreakpoints(config, logHit)
 }
 
 function sampleBreakpoints(w: SimWorld): BreakpointHit | undefined {
   const plc = engine?.controller
   const t = w.stepCount / w.hz
-  if ((!variable && !conditions.needsWatch) || !plc) return conditions.step(t, undefined, logHit)
-  const plan = plc.watchPlan()
-  plan?.refresh?.()
-  const watch = plan ? memoryTable(plan.layout, plc instanceof PlcThread ? plc.watchBytes() : plan.memory) : plc.snapshot().watch
-  const hit = conditions.step(t, watch, logHit)
-  if (!variable) return hit
-  const after = watch && watchHas(watch, variable) ? watch[variable] : undefined
-  const before = previousHost === plc ? previousValue : undefined
-  previousHost = plc
-  previousValue = after
-  if (hit) return hit
-  if (before !== undefined && after !== undefined && !Object.is(before, after)) {
-    return { kind: 'variable', variable, before, after, t: w.stepCount / w.hz }
-  }
+  if (!conditions.needsWatch || !plc) return conditions.step(t, undefined, logHit)
+  const watch = plc instanceof PlcThread ? memoryTable(plc.watchPlan().layout, plc.watchBytes()) : plc.watchValues()
+  return conditions.step(t, watch, logHit)
 }
 // sim-clock multiplier (a time-scale factor): the loop accrues scaled time so the
 // world runs more/fewer fixed steps (at its own rate) per real second. Persists across start/stop;
 // the controller re-pushes the authoritative value on each start.
 let timeScale = 1
+// A wait for a module cannot split a tick around later messages. Stop and
+// restart invalidate the pending publication but keep its recording ordered.
+const coreWasmReady = prepareCoreWasm()
+void coreWasmReady.catch(() => {})
 let queue: Promise<void> = Promise.resolve()
+let generation = 0
+let rigLayout = 0
 // cumulative physics step-cost counters for the current run (reset on each 'start'), shipped
-// with every frame so perf probes can window-diff them (e2e/threaded-jolt-bench.mjs)
+// with every frame so perf probes can window-diff them
 let stepMsTotal = 0
 let stepMsMax = 0
 let stepsDone = 0
@@ -132,27 +135,12 @@ let stepsDone = 0
 let frameMsTotal = 0
 let framesDone = 0
 // interleaved PLC scan cost (plc.interleave): the third consumer of this thread's step budget,
-// kept out of stepMsTotal so the bench's step numbers stay Jolt-only
+// kept out of stepMsTotal so the bench's step numbers stay physics-only
 let plcMsTotal = 0
 
 // Messages that change what a frame shows without a step: a teleported body, cargo added or removed by a
 // live edit, a promotion adopting a body. While paused, the loop publishes their result unstepped.
-const HELD_EDITS = new Set<MainToWorker['type']>(['update', 'updatePatch', 'adopt', 'moveBody', 'setGrabbedPose'])
-// a held edit landed while paused and no frame has shown it yet
-let heldDirty = false
-// Step requests not yet done, oldest first. The paused loop runs them on its next tick, so a step queued behind an
-// edit sees it. `left` counts down a request by steps; `until` ends one at a sim time instead.
-interface StepRequest {
-  left: number
-  until?: number
-  seq?: number
-  done: number
-}
-let stepQueue: StepRequest[] = []
-// how long one paused tick may spend stepping before it posts a frame and yields: a long request (seconds of sim
-// time) then still feeds the view and the hang watchdog (sim/client.ts) while it runs
-const STEP_TICK_BUDGET_MS = 40
-
+const HELD_EDITS = new Set<MainToWorker['type']>(['update', 'updatePatch', 'reloadPackage', 'adopt', 'moveBody', 'setGrabbedPose'])
 self.onmessage = (e: MessageEvent<MainToWorker>) => {
   if (e.data.type === 'beacon') {
     // at once, not queued: it must be in place before any part code runs. A script is named by the package whose
@@ -164,9 +152,14 @@ self.onmessage = (e: MessageEvent<MainToWorker>) => {
     })
     return
   }
+  if (e.data.type === 'start' || e.data.type === 'stop') generation++
+  const owner = generation
   queue = queue.then(async () => {
-    await handle(e.data)
-    if (paused && HELD_EDITS.has(e.data.type)) heldDirty = true
+    await coreWasmReady
+    await handle(e.data, owner)
+    if (paused && HELD_EDITS.has(e.data.type)) schedule?.command(Command.Dirty)
+  }).catch((error: unknown) => {
+    self.postMessage({ type: 'error', message: error instanceof Error ? error.message : String(error) } satisfies WorkerToMain)
   })
 }
 
@@ -179,6 +172,41 @@ function post(msg: WorkerToMain, transfer: Transferable[] = []): void {
   self.postMessage(msg, transfer)
 }
 
+let finishTrace: ((stopped: boolean) => void) | undefined
+
+/** Start and end at controller boundaries. The timer only closes the window.
+ * All measurements happen on the controller that owns the scans. */
+function traceTags({ seq, names, seconds }: Extract<MainToWorker, { type: 'traceTags' }>): void {
+  const fail = (error: string) => post({ type: 'traced', seq, result: { error } })
+  const plc = engine?.controller
+  if (!engine || !plc) return fail('No running PLC program')
+  if (finishTrace) return fail('A PLC trace is already running')
+  if (!names.length || names.length > 64 || !Number.isFinite(seconds) || seconds <= 0 || seconds > 30)
+    return fail('Choose 1 to 64 PLC variables and a trace duration of at most 30 seconds')
+  const world = engine.world
+  const time = () => world.stepCount / world.hz
+  try {
+    if (!plc.startTrace(names, time())) return fail('Cannot trace this selection. Try fewer variables or shorter names.')
+  } catch (error) {
+    return fail(String(error))
+  }
+  const finish = (stopped: boolean) => {
+    if (finishTrace !== finish) return
+    finishTrace = undefined
+    clearTimeout(timer)
+    try {
+      const result = plc.stopTrace()
+      if (!result) return fail('The PLC could not return the trace')
+      post({ type: 'traced', seq, result: { ...result, to: time(),
+        ...(stopped && { stopped: 'The program stopped or was replaced before the window ended' }) } })
+    } catch (error) {
+      fail(String(error))
+    }
+  }
+  finishTrace = finish
+  const timer = setTimeout(() => { queue = queue.then(() => finish(false)) }, seconds * 1000)
+}
+
 /** a PLC compile/runtime fault as a protocol message, with the ST source position when known */
 // the variable table rides a frame WATCH_HZ times a second, not on every one (PlcHost.snapshot says why); a
 // program just attached sends it at once, so nothing waits a tenth of a second for its first values
@@ -186,8 +214,10 @@ let watchSentAt = -Infinity
 let watchSentFor: PlcGroup | PlcThread | null = null
 // counts the programs whose table was sent. A program's keys never change, so the number names a key set.
 let watchKeys = 0
-// where the attached program's watch values are in its memory, when its memory is one buffer (PlcGroup.watchPlan)
-let watchPlan: WatchPlan | null = null
+let watchPlan: FrameWatch | null = null
+function frameWatch(host: PlcGroup | PlcThread): FrameWatch | null {
+  return host instanceof PlcThread ? { layout: host.watchPlan().layout, bytes: () => host.watchBytes() } : host.frameWatch()
+}
 /** The frame's PLC state. A copy of the program's memory it carries goes into `transfer`, to be handed over, not cloned. */
 // The program's inputs and outputs are a value per tag, on every frame: 73 KB on an 800-part line, where a frame
 // changes a few of them. They cross as far as they changed (frameWire.ts RecordEncoder), from whole for each program
@@ -221,14 +251,14 @@ function plcFrameWhole(host: PlcGroup | PlcThread, force: boolean, transfer: Tra
   const first = watchSentFor !== host
   if (first) {
     watchKeys++
-    watchPlan = host.watchPlan()
+    watchPlan = frameWatch(host)
   }
   watchSentAt = now
   watchSentFor = host
   if (watchPlan) {
     // the bytes, and the layout with the first of them: the main thread reads a value where it is (core/watchTable.ts)
     // (a controller on its own worker hands over a copy taken between two scans)
-    const watchBytes = host instanceof PlcThread ? host.watchBytes() : watchPlan.memory.slice(0)
+    const watchBytes = watchPlan.bytes()
     transfer.push(watchBytes)
     return { ...host.snapshot({ watch: false }), watchBytes, watchKeys, ...(first ? { watchLayout: watchPlan.layout } : {}) }
   }
@@ -243,79 +273,59 @@ function plcFaultMsg(err: unknown): WorkerToMain {
     : { type: 'plcFault', message: String(err instanceof Error ? err.message : err) }
 }
 
-// Which Jolt build to load. '/wasm-multithread' = SIMD + pthreads, Jolt's job system fanned out over real
-// threads: on a line of 4,100 moving boxes it cut the physics step from 44 ms to 10.5 ms. It is loaded on a
-// machine with enough cores (joltThreads.ts). pthreads need SharedArrayBuffer, which only exists in a cross-origin
-// isolated context (COOP/COEP), so a non-isolated context loads the single-thread build rather than failing init.
-// '/wasm' = the single-thread SIMD build with a separate .wasm file (vs the bare 'jolt-physics' = 'wasm-compat',
-// which is SIMD-off and base64-embedded; SIMD ships in every target browser, Safari since 16.4).
-// ?joltthreads asks for the threaded build whatever the core count, ?joltthreads=0 for the single-thread one
-// (passed as the Worker's `name` by SimClient; a worker's own location.search is the script URL, not the page).
-// name tokens (set by SimClient): 'jolt[-threads|-nothreads][-raw][-perfparts]'
-const threadsMode = joltThreadsMode(self.name)
-// ?joltraw - bench-only raw-solver mode: SimWorld skips the contact listener
-// and disables sleeping, so an A/B of identical scenes measures pure solver scaling.
+// ?physicsraw isolates the contact solver for benchmarks.
 const benchRaw = self.name.includes('-raw')
-const threaded = joltThreadsWanted(threadsMode, navigator.hardwareConcurrency ?? 0, globalThis.crossOriginIsolated === true)
 // ?perfparts - opt into the O(parts) profiling timers (per-part script/rig cost + the beams/zones
 // sub-phases). Off by default: a worker performance.now() is ~350 ns and these fire per part per step,
 // so with them on ~1.4 us of every part's reported script cost is the measurement itself.
 const perfParts = self.name.includes('-perfparts')
 // ?plcthread - put the controller on a worker of its own whatever the program's size, or (?plcthread=0) never
 // (plcThread.ts plcThreadWanted). Without it the controller goes there wherever it can.
-// ?plcengine=walker - compile every program on the walker (sim/client.ts), and on this worker: the controller's own
-// worker compiles for itself, on the typed engine. The walker is loaded only when asked for, so no other run
-// carries it, and a program waits for it before it is compiled (runProgram).
-const walkerEngine = self.name.includes('-walker')
-const walkerReady: Promise<void> | null = walkerEngine ? import('../plc/walker').then((m) => void m.setScanEngine('walker')) : null
-const plcThreadMode = walkerEngine || self.name.includes('-noplcthread') ? 'off' : self.name.includes('-plcthread') ? 'on' : 'auto'
+const plcThreadMode = self.name.includes('-noplcthread') ? 'off' : self.name.includes('-plcthread') ? 'on' : 'auto'
 const spawnPlcThread = (): PlcThreadWorker => new Worker(new URL('./plcThread.worker.ts', import.meta.url), { type: 'module', name: 'plc' }) as unknown as PlcThreadWorker
 
-function getJolt(): Promise<JoltModule> {
-  if (!joltPromise) {
-    joltPromise = (async () => {
-      if (threadsMode === 'on' && !threaded)
-        console.warn('[sim] ?joltthreads requested but this context is not cross-origin isolated (missing COOP/COEP headers?) - using the single-thread Jolt build')
-      const initJolt = threaded
-        ? (await import('jolt-physics/wasm-multithread')).default
-        : (await import('jolt-physics/wasm')).default
-      // the multithread entry ships its own (structurally identical) declaration of the API
-      const jolt = (await initJolt()) as unknown as JoltModule
-      post({
-        type: 'ready',
-        joltVariant: threaded ? 'wasm-multithread' : 'wasm',
-        crossOriginIsolated: globalThis.crossOriginIsolated === true,
-        hardwareConcurrency: navigator.hardwareConcurrency ?? 0,
-        conveyorListener: benchRaw ? 'none' : 'native',
-      })
-      return jolt
-    })()
-    // a failed init must not poison every later start
-    joltPromise.catch(() => {
-      joltPromise = null
-    })
+const contacts = new ContactLoader(async () => {
+  const module = await initContacts()
+  post({
+    type: 'ready',
+    physicsVariant: 'rust-wasm',
+    crossOriginIsolated: globalThis.crossOriginIsolated === true,
+    hardwareConcurrency: navigator.hardwareConcurrency ?? 0,
+    conveyorListener: benchRaw ? 'none' : 'native',
+  })
+  return module
+})
+
+async function warm(signatures?: string[]): Promise<void> {
+  if (signatures && !benchRaw && (await import('./beltProject')).mayCompile(signatures)) {
+    await import('./factoryPhysics')
+    return
   }
-  return joltPromise
+  await contacts.load()
 }
 
-async function handle(msg: MainToWorker): Promise<void> {
+async function handle(msg: MainToWorker, owner: number): Promise<void> {
   try {
-    const jolt = await getJolt()
+    const preparation = prepareMessageScripts(msg)
+    if (preparation) await preparation
+    if (changesRigLayout(msg.type)) rigLayout++
     if (msg.type === 'forgetRun') {
       engine?.forgetRun()
       retainedRun = null
     } else if (msg.type === 'sendRun') {
       const log = engine?.readRun() ?? retainedRun
       if (msg.stimuli) msg.port.postMessage(log && runStimuli(log, msg.stimuli.duration))
-      else msg.port.postMessage(msg.offset === undefined ? { log, threaded } : log && inputPage(log, msg.offset))
+      else msg.port.postMessage(msg.offset === undefined ? { log } : log && inputPage(log, msg.offset))
       msg.port.close()
+    } else if (msg.type === 'recordWatch') {
+      engine?.recordScans(msg.names, delta => post({ type: 'scanChanges', delta, epoch: msg.epoch }))
     } else if (msg.type === 'endCapture') {
       engine?.endCapture()
     } else if (msg.type === 'readRun') {
       post({ type: 'runLog', seq: msg.seq, log: engine?.readRun() ?? retainedRun })
     } else if (msg.type === 'warmup') {
-      // getJolt() above compiled the Jolt WASM; nothing else to do - the next
-      // Play skips the cold start
+      // Idle downloads never hold up Play or end a run on failure.
+      void warm(msg.signatures).catch(err => console.warn('[sim] Warmup failed', err))
     } else if (msg.type === 'start') {
       retainedRun = null
       stopLoop()
@@ -325,42 +335,66 @@ async function handle(msg: MainToWorker): Promise<void> {
       paused = false
       stepMsTotal = stepMsMax = stepsDone = frameMsTotal = framesDone = plcMsTotal = 0
       resetFrameWire()
-      stepQueue = [] // the client drops its waiters on start and stop: nothing to answer
+
       // This worker outlives its runs. A run knows only the packages its scene hands it (SimWorld registers them), so
       // a part whose package the scene lacks fails the same way on every run, not just when no earlier run had it.
       clearPackages()
       if (msg.sandboxed && !partSandboxActive()) throw new Error(NO_SANDBOX)
-      engine = new SimulationEngine(jolt, msg.scene, {
-        benchRaw, perfParts, hz: msg.hz, recordTags: true,
-        recordInputs: !!msg.recordInputs && !walkerEngine && !benchRaw,
+      rigLayout = msg.nativeLayoutId ?? rigLayout
+      const resume = msg.nativeResume
+      runtime = { kind: 'compatibility', reason: msg.compatibilityReason ?? (resume ? 'handoff' : 'scene') }
+      if (resume?.frozen) retainedRun = { ...resume.frozen, scene: msg.scene, hz: msg.hz, physics: resume.guided ? 'industrial' : 'rust' }
+      const physicsPlan = benchRaw || (resume && !resume.guided) ? undefined : (await import('./factoryPhysics')).factoryPlan({ scene: msg.scene })
+      if (resume?.guided && !physicsPlan) throw Error('Unable to restore the guided layout')
+      const source = physicsPlan ? contacts : await contacts.load()
+      engine = new SimulationEngine(source, msg.scene, {
+        physicsPlan, benchRaw, perfParts, hz: msg.hz,
+        recordInputs: !!msg.recordInputs && !benchRaw && !resume?.frozen,
         onScan(ms) { plcMsTotal += ms },
         onPlcFault(error) {
           dropPlc()
           post(plcFaultMsg(error))
         },
       })
+      // A handoff replays the original inputs. Rust already published that history.
+      let forwardTags = !resume
+      engine.world.recordTagChanges(true, changes => {
+        if (forwardTags && owner === generation) post({ type: 'tagChanges', changes, rigLayout })
+      })
+      schedule = scheduleRun(engine, owner)
+      schedule.command(Command.Scale, timeScale)
       interventions = []
       cutSent = false
       conditions.configure()
       loggedHits.length = 0
-      previousValue = undefined
-      configureBreakpoints(msg.breakpoints)
+      if (resume) {
+        await restoreNativeRun(engine, schedule, resume)
+        forwardTags = true
+      } else configureBreakpoints(msg.breakpoints)
       // ...but don't step it yet when the caller says it has more to send. Ownership ('setDrivenTags') and
       // the program ('runProgram') are separate messages, and a behavior that ticks before they arrive reads
       // an unfurnished world (see 'beginStepping' in protocol.ts for what goes wrong).
-      if (!msg.deferStepping) startLoop()
+      if (!msg.deferStepping && owner === generation) startLoop()
     } else if (msg.type === 'beginStepping') {
       // idempotent, and a no-op once the world is gone: a stop between 'start' and here must take precedence
-      if (engine && intervalId === null) startLoop()
+      if (engine && !wake && owner === generation) startLoop()
     } else if (directInput(msg)) {
       if (engine) {
-        engine.input(msg)
+        if (msg.type === 'controlMachinePlc') {
+          // A command sent during reattachment may name a PLC that is no longer running here.
+          if (!plcRuns || !hasMachinePlc(plcRuns, msg.name)) return
+          // A paused restart has no later frame to replace the old watch values.
+          watchSentAt = -Infinity
+        }
         const { world } = engine
+        const pending = world.prepareInput(msg)
+        if (pending) await pending
+        engine.input(msg)
         const note = interventionNote(msg, world.stepCount / world.hz)
         if (note) {
           interventions.push(note)
           // a paused run posts it on its next tick, so the mark shows before the next step
-          if (paused) heldDirty = true
+          if (paused) schedule?.command(Command.Dirty)
         }
       }
     } else if (msg.type === 'flowBreakpoints') {
@@ -368,12 +402,10 @@ async function handle(msg: MainToWorker): Promise<void> {
     } else if (msg.type === 'setPaused') {
       // hold the world but stop stepping; the loop keeps running so resume is instant
       paused = msg.paused
-      // a resume ends the steps still queued. Pausing again while paused (the page hiding) keeps them.
-      if (!paused) endSteps(stepQueue.splice(0), true)
+      schedule?.command(Command.Pause, Number(paused))
     } else if (msg.type === 'step') {
-      const req: StepRequest = { left: msg.steps ?? 1, done: 0, ...(msg.until !== undefined ? { until: msg.until } : {}), ...(msg.seq !== undefined ? { seq: msg.seq } : {}) }
-      if (paused && engine) stepQueue.push(req)
-      else endSteps([req], true)
+      if (schedule) schedule.command(Command.Step, msg.steps ?? 1, msg.until, msg.seq)
+      else if (msg.seq !== undefined) post({ type: 'stepped', seq: msg.seq, steps: 0, simTime: 0, interrupted: true })
     } else if (msg.type === 'inspectCargo') {
       if (engine) {
         const { world } = engine
@@ -386,6 +418,9 @@ async function handle(msg: MainToWorker): Promise<void> {
     } else if (msg.type === 'setTimeScale') {
       // applied live by the running loop on its next tick
       timeScale = msg.scale
+      schedule?.command(Command.Scale, timeScale)
+    } else if (msg.type === 'traceTags') {
+      traceTags(msg)
     } else if (msg.type === 'resetScanTimes') {
       engine?.controller?.resetScanTimes()
     } else if (msg.type === 'runProgram') {
@@ -393,7 +428,6 @@ async function handle(msg: MainToWorker): Promise<void> {
       // compiled this source for validation, so a failure is a backstop - report it and stay detached.
       try {
         if (!engine) return
-        if (walkerReady) await walkerReady
         // On a worker of its own when that gains something (plcThread.ts); the compile is awaited there, and the
         // messages behind this one wait with it. A program it cannot take (null) is compiled here.
         const kept = takeParked(msg.runs)
@@ -416,15 +450,23 @@ async function handle(msg: MainToWorker): Promise<void> {
         dropPlc()
         post(plcFaultMsg(err))
       }
+    } else if (msg.type === 'applyProgram') {
+      const accepted = engine?.applyProgram(msg.source, msg.warm) ?? false
+      if (accepted && plcRuns) {
+        plcRuns = plcRuns.map(run => ({ ...run, source: msg.source }))
+        // The layout is unchanged but the local controller now reads another arena.
+        if (watchSentFor && watchSentFor === engine?.controller) watchPlan = frameWatch(watchSentFor)
+      }
+      if (msg.seq !== undefined) post({ type: 'programApplied', seq: msg.seq, accepted })
     } else if (msg.type === 'stopProgram') {
       dropPlc(true)
       engine?.input(msg)
     } else {
       msg satisfies { type: 'stop' | 'beacon' }
-      retainedRun = engine?.readRun() ?? null
+      retainedRun = engine?.readRun() ?? retainedRun
       stopLoop()
       paused = false
-      stepQueue = []
+
       dropPlc(true)
       engine?.dispose()
       engine = null
@@ -433,9 +475,9 @@ async function handle(msg: MainToWorker): Promise<void> {
   } catch (err) {
     stopLoop()
     paused = false
-    stepQueue = []
+
     dropPlc()
-    // free the Jolt world and its behaviors; a throw from the teardown must not hide the error that got us here
+    // free the physics world and its behaviors; a throw from the teardown must not hide the error that got us here
     try {
       engine?.dispose()
     } catch (disposeErr) {
@@ -447,141 +489,188 @@ async function handle(msg: MainToWorker): Promise<void> {
   }
 }
 
+/** Commands, signal delivery and delayed module loads share the worker's queue.
+ * Rust decides how many steps to take and when a snapshot is visible. */
 function startLoop(): void {
-  // the world's own rate: startLoop only ever follows a fresh engine ('start'), which fixes it
-  const hz = engine?.world.hz ?? DEFAULT_SIM_HZ
-  const stepMs = 1000 / hz
-  let last = performance.now()
-  let acc = 0
-  // set while paused; consumed on the first step after a resume to resync the clock
-  let wasPaused = false
+  const active = schedule!
+  active.command(Command.Start)
   let aliveAt = 0
-  intervalId = setInterval(() => {
+  const owner = generation
+  let scheduled = false
+  function signal() {
+    if (owner !== generation || active !== schedule) return
     if (progress) Atomics.add(progress, 0, 1)
-    const run = engine
-    if (!run) return
-    const w = run.world
-    // paused: keep the loop alive but don't step; bump `last` so time doesn't accrue
-    if (paused) {
-      last = performance.now()
-      const justPaused = !wasPaused
-      wasPaused = true
-      if (!progress && last - aliveAt >= ALIVE_MS) {
-        aliveAt = last
-        post({ type: 'alive' })
-      }
-      if (stepQueue.length > 0) {
-        heldDirty = false // the stepped frame shows any held edit too
-        try {
-          const ended: StepRequest[] = []
-          let hit: BreakpointHit | undefined
-          const t0 = performance.now()
-          while (stepQueue.length > 0) {
-            const req = stepQueue[0]!
-            if (req.until !== undefined ? w.stepCount / hz + 1e-9 >= req.until : req.left <= 0) {
-              ended.push(stepQueue.shift()!)
-              continue
-            }
-            if (performance.now() - t0 >= STEP_TICK_BUDGET_MS) break
-            hit = advance(run)
-            req.left--
-            req.done++
-            if (hit) break
-          }
-          postFrame(w, true, true, hit)
-          endSteps(ended, false)
-          if (hit) {
-            endSteps([stepQueue.shift()!], false, hit)
-            endSteps(stepQueue.splice(0), true)
-          }
-        } catch (err) {
-          stopLoop()
-          post({ type: 'error', message: err instanceof Error ? err.message : String(err) })
-        }
-        return
-      }
-      // Nothing steps, but a held edit still changed the world: a gizmo drag teleports a body, a live
-      // edit adds or removes cargo, a promotion adopts one. Publish that unstepped, or the view, the
-      // gizmo anchor and every live pick keep reading the pre-pause frame - the dragged box stays
-      // put under a gizmo that won't follow, then jumps to where it was dropped the moment Play resumes.
-      // A run just paused sends its variable table too: the last one sent is up to 1/WATCH_HZ old, which at 8x is
-      // 0.8 s of sim time, and it is what every reader would show until the resume.
-      const table = justPaused && run.controller !== null && w.stepCount > 0
-      if (heldDirty || table) {
-        heldDirty = false
-        try {
-          postFrame(w, true, table)
-        } catch (err) {
-          stopLoop()
-          post({ type: 'error', message: err instanceof Error ? err.message : String(err) })
-        }
-      }
-      return
+    else if ((paused || scheduled) && performance.now() - aliveAt >= ALIVE_MS) {
+      aliveAt = performance.now()
+      post({ type: 'alive' })
     }
-    try {
-      const now = performance.now()
-      if (wasPaused) {
-        // First step after a resume (typically a tab refocus). While the tab was hidden this
-        // interval was throttled to ~1s, so (now - last) from the last paused tick would accrue
-        // that whole gap here and lurch physics forward. Resync the clock so physics resumes
-        // from the refocus instant with zero accrued backlog. The PLC scan interleaves on the
-        // fixed step dt inside this loop (PlcHost), so it is co-timed by construction: no steps
-        // accrued means no scans accrued. See controller.onAppOnScreen / docs/sim-clock.md.
-        last = now
-        acc = 0
-        wasPaused = false
-      }
-      // scale real elapsed time by the speed multiplier: >1 accrues faster (more steps
-      // per tick → fast-forward), <1 slower (fewer → slow-motion). Each step still feeds
-      // Jolt the world's fixed dt, so the solver stays stable at any speed.
-      acc += (now - last) * timeScale
-      last = now
-      // catch-up cap (anti death-spiral): ~50 ms of real-time headroom, scaled by the speed and the step
-      // rate, so a sped-up or faster-stepping world can still run its extra steps but a machine that can't
-      // keep up sheds backlog instead of spiralling (sim/catchUp.ts says why it must scale with the rate)
-      const maxSteps = catchUpSteps(timeScale, hz)
-      let steps = 0
-      while (acc >= stepMs && steps < maxSteps) {
-        const hit = advance(run)
-        if (hit) {
-          paused = true
-          wasPaused = true
-          postFrame(w, true, true, hit)
-          return
-        }
-        acc -= stepMs
-        steps++
-      }
-      if (acc >= stepMs) acc = 0
-      if (steps === 0) return
-      postFrame(w, false)
-    } catch (err) {
+    if (scheduled) return
+    scheduled = true
+    queue = queue.then(() => {
+      if (owner === generation && active === schedule) return active.pump()
+    }).catch(err => {
       stopLoop()
       post({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+    }).finally(() => {
+      scheduled = false
+      if (owner === generation && active === schedule) arm()
+    })
+  }
+  const { nextWake, refreshBackup } = active.clock
+  let refresh = NaN, interval = NaN
+  let expected = 0, backup = 0, coarseUntil = 0
+  let timer: ReturnType<typeof setTimeout>
+  // A coarse timer can be up to 16 ms late. While this persists, let a
+  // matching display wake the worker first. Rust still counts elapsed time.
+  const display = workerRefresh((end, elapsed) => {
+    interval = elapsed
+    refresh = end
+    const now = performance.now()
+    if (paused || now >= coarseUntil) return false
+    const fallback = refreshBackup(end, interval)
+    if (!(fallback > now)) return false
+    backup = fallback
+    if (!scheduled) {
+      clearTimeout(timer)
+      signal()
     }
-  }, 8)
+    return true
+  })
+  // Two samples per second track drift without waking every frame.
+  const sampleDisplay = () => {
+    if (!paused) display.sample()
+  }
+  function alarm() {
+    backup = 0
+    const now = performance.now()
+    if (!paused && now >= coarseUntil && now - expected > 4) {
+      coarseUntil = now + 8000
+      sampleDisplay()
+    }
+    signal()
+  }
+  function arm() {
+    const now = performance.now()
+    const deadline = backup > now && !paused
+      ? Math.max(backup, nextWake(NaN, NaN))
+      : nextWake(refresh, interval)
+    // Round up to avoid an early timer and a second wait for the same step.
+    const delay = Math.max(0, Math.ceil(deadline - now))
+    expected = now + delay
+    timer = setTimeout(alarm, delay)
+  }
+  arm()
+  sampleDisplay()
+  // A queued command or deferred module may outlast several steps. Keep the
+  // watchdog alive without re-entering the unfinished pump.
+  const pulse = setInterval(() => {
+    if (scheduled) signal()
+    sampleDisplay()
+  }, ALIVE_MS)
+  wake = { stop() {
+    clearTimeout(timer)
+    clearInterval(pulse)
+    display.stop()
+  } }
 }
 
-/** answer the step requests that asked for an answer (a `seq`) */
-function endSteps(reqs: readonly StepRequest[], interrupted: boolean, breakpoint?: BreakpointHit): void {
-  const world = engine?.world
-  const simTime = world ? world.stepCount / world.hz : 0
-  for (const r of reqs) {
-    if (r.seq === undefined) continue
-    post({ type: 'stepped', seq: r.seq, simTime, steps: r.done, ...(breakpoint ? { breakpoint } : {}), ...(interrupted ? { interrupted: true as const } : {}) })
+type StepHit = BreakpointHit | undefined
+
+/** A live edit can require the SDK host. Replay through the scheduler so
+ * its clock reaches the same step as the world before accepting edits. */
+async function restoreNativeRun(run: SimulationEngine, active: NonNullable<typeof schedule>, resume: NativeResume) {
+  const w = run.world
+  let aliveAt = performance.now()
+  async function advance(target: number) {
+    if (w.stepCount === target) return
+    if (target < w.stepCount || target > resume.end) throw Error('Unordered native run log')
+    active.command(Command.Step, target - w.stepCount)
+    while (w.stepCount < target) {
+      await active.pump()
+      if (performance.now() - aliveAt >= ALIVE_MS) {
+        post({ type: 'alive' })
+        aliveAt = performance.now()
+      }
+    }
+  }
+  restoring = paused = true
+  try {
+    active.command(Command.Start)
+    active.command(Command.Pause, 1)
+    let change = 0
+    async function through(target: number) {
+      while (change < resume.breakpointChanges.length) {
+        const next = resume.breakpointChanges[change]!
+        if (next.step > target) break
+        await advance(next.step)
+        configureBreakpoints(next.config)
+        change++
+      }
+      await advance(target)
+    }
+    for (const { step, input } of resumeInputs(resume.inputs)) {
+      await through(step)
+      run.input(input)
+      if (input.type === 'runProgram') plcRuns = input.runs
+    }
+    await through(resume.end)
+    if (w.stateHash() !== resume.finalWorld) throw Error('Native run diverged during transfer at step ' + resume.end)
+    if ((run.controller?.stateHash() ?? null) !== resume.finalPlc) throw Error('Native PLC diverged during transfer at step ' + resume.end)
+    w.drainTagChanges()
+    w.drainFlowFacts()
+    paused = resume.paused
+    active.command(Command.Pause, Number(paused))
+    if (paused) active.command(Command.Dirty)
+  } finally {
+    restoring = false
   }
 }
 
-function advance(run: SimulationEngine): BreakpointHit | undefined {
+function scheduleRun(run: SimulationEngine, owner: number) {
   const w = run.world
-  const before = plcMsTotal
-  const start = performance.now()
-  // A paused step and a watched variable must see the current scan only.
-  run.step(!paused && !variable && !conditions.needsWatch)
+  let before = 0
+  let start = 0
+  let hit: StepHit
+  let publishedHit: StepHit
+  return run.host.schedule(w.hz, {
+    start() {
+      before = plcMsTotal
+      start = performance.now()
+      hit = undefined
+    },
+    // A paused step or a watched variable must see the current scan only.
+    overlap: () => !paused && !conditions.needsWatch,
+    breakpoint(step) {
+      if (w.stepCount !== step) throw Error('World and runtime steps diverged')
+      stepsDone = step
+      if (restoring) {
+        // Advance edge, hold and zone state without publishing old hits.
+        sampleBreakpoints(w)
+        w.takeFlowBreakpoint()
+        return false
+      }
+      hit = finishStep(w, start, before)
+      if (hit) paused = true
+      return !!hit
+    },
+    hasController: () => run.controller !== null,
+    publish(held, fullWatch) {
+      if (!restoring && owner === generation) postFrame(w, held, fullWatch, hit)
+      publishedHit = hit
+      hit = undefined
+    },
+    reply(seq, steps, interrupted, stopped) {
+      if (owner !== generation) return
+      post({ type: 'stepped', seq, simTime: w.stepCount / w.hz, steps,
+        ...(stopped && publishedHit ? { breakpoint: publishedHit } : {}), ...(interrupted ? { interrupted: true as const } : {}) })
+    },
+  })
+}
+
+function finishStep(w: SimWorld, start: number, before: number): StepHit {
   const dt = performance.now() - start - (plcMsTotal - before)
   stepMsTotal += dt
   if (dt > stepMsMax) stepMsMax = dt
-  stepsDone++
   const change = sampleBreakpoints(w)
   const physical = w.takeFlowBreakpoint()
   return change?.kind === 'condition' ? change : physical ?? change
@@ -590,10 +679,12 @@ function advance(run: SimulationEngine): BreakpointHit | undefined {
 // partIds + dressings go out only when they changed (frameWire.ts); reset whenever the world is rebuilt or
 // dropped, so a new world's first frame carries both in full
 const frameWire = new FrameWireEncoder()
+const cargoWire = new CargoWireEncoder()
 const publishedPoses = new PoseCursor()
 const sharedFrames = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined'
 function resetFrameWire(): void {
   frameWire.reset()
+  cargoWire.reset()
   plcIoSentFor = null
 }
 
@@ -607,10 +698,16 @@ function postFrame(w: SimWorld, held: boolean, fullWatch = false, breakpoint?: B
   const plcTransfer: Transferable[] = []
   const tf = performance.now()
   const { frame: f, records } = w.publicationFrame(sharedFrames, frameWire)
-  if (!sharedFrames) plcTransfer.push(f.ids.buffer as ArrayBuffer)
+  if (!sharedFrames) {
+    plcTransfer.push(f.ids.buffer as ArrayBuffer)
+    if (records.rigs) plcTransfer.push(records.rigs.poses.buffer as ArrayBuffer)
+  }
+  // The parcel views occupy one transferable block, even for a shared pose frame.
+  if (f.deformations?.length) plcTransfer.push(f.deformations[0]!.positions.buffer as ArrayBuffer)
   const poseRows = publishedPoses.read(f)
   const flowFacts = w.drainFlowFacts()
   const tagChanges = w.drainTagChanges()
+  engine?.drainScans()
   const notes = interventions.splice(0)
   // once, when input capture stops: replay is exact only up to there
   const cut = !cutSent ? engine?.cutoff : undefined
@@ -622,14 +719,10 @@ function postFrame(w: SimWorld, held: boolean, fullWatch = false, breakpoint?: B
       type: 'frame',
       count: f.count,
       simTime: f.simTime,
-      ids: f.ids,
-      positions: f.positions,
-      quats: f.quats,
-      halfExtents: f.halfExtents,
-      colors: f.colors,
-      kinds: f.kinds,
-      caps: f.caps!,
+      ...cargoWire.encode(f, sharedFrames),
       poseRows,
+      rigLayout,
+      ...(f.deformations ? { deformations: f.deformations } : {}),
       ...frameWire.encode(f.partIds, f.dressings, f.shapes, f.shapeRefs, f.loads),
       ...records,
       ...(held ? { paused: true as const } : {}),
@@ -641,17 +734,16 @@ function postFrame(w: SimWorld, held: boolean, fullWatch = false, breakpoint?: B
       ...(tagChanges.length > 0 ? { tagChanges } : {}),
       ...(notes.length > 0 ? { interventions: notes } : {}),
       ...(cut ? { replayCut: { reason: cut.reason, t: cut.step / w.hz } } : {}),
-      stepStats: { totalMs: stepMsTotal, steps: stepsDone, maxMs: stepMsMax, frameTotalMs: frameMsTotal, frames: framesDone, plcTotalMs: plcMsTotal, ...(plc ? { plcSplit: { ...plc.perf } } : {}), ...(plc instanceof PlcThread ? { plcThread: true as const } : {}), ...(plc && plcKept ? { plcKept: true as const } : {}), worstStep: { ...w.worstStep }, overBudgetSteps: w.overBudgetSteps, ...(w.physicsErrors.steps > 0 ? { physicsErrors: { ...w.physicsErrors } } : {}), ...(w.perfParts ? { worstScriptCall: { ...w.worstScriptCall } } : {}), phases: { ...w.phaseMs, ...w.scriptPerf() }, scriptMsByPart: Object.fromEntries(w.scriptMsByPart), rigMsByPart: Object.fromEntries(w.rigMsByPart), ...w.bodyStats() },
+      stepStats: { runtime, totalMs: stepMsTotal, steps: stepsDone, maxMs: stepMsMax, frameTotalMs: frameMsTotal, frames: framesDone, plcTotalMs: plcMsTotal, ...(plc ? { plcSplit: { ...plc.perf } } : {}), ...(plc instanceof PlcThread ? { plcThread: true as const } : {}), ...(plc && plcKept ? { plcKept: true as const } : {}), worstStep: { ...w.worstStep }, overBudgetSteps: w.overBudgetSteps, ...(w.physicsErrors.steps > 0 ? { physicsErrors: { ...w.physicsErrors } } : {}), ...(w.perfParts ? { worstScriptCall: { ...w.worstScriptCall } } : {}), phases: { ...w.phaseMs, ...w.scriptPerf() }, scriptMsByPart: Object.fromEntries(w.scriptMsByPart), rigMsByPart: Object.fromEntries(w.rigMsByPart), ...w.bodyStats() },
     },
     plcTransfer,
   )
 }
 
 function stopLoop(): void {
-  if (intervalId !== null) {
-    clearInterval(intervalId)
-    intervalId = null
-  }
+  wake?.stop()
+  wake = undefined
+  schedule = undefined
 }
 
 export {}

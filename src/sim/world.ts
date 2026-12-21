@@ -1,22 +1,29 @@
-import { physicsCapacity, PhysicsStep } from './physicsStep'
-import { PartExecution } from './partExecution'
-import type Jolt from 'jolt-physics'
+import type { ProbeFrame } from '../core/project/projectProbe'
+import { motionTrig } from '../core/motionTrig'
+import { capturePhysics } from './physicsCheckpoint'
+import { captureOutputs } from './partCheckpoint'
+import type { CheckpointDecline } from './checkpointIssue'
+import { ContactLoader } from './contactLoader'
+import { ContactWorld, type ContactOptions } from './contactWorld'
+import { PhysicsStep, type PhysicsPlan } from './physicsStep'
+import { stepWorld, type WorldPhases } from './runHost'
+import { transferLine } from './lineTransfer'
+import { applyInput, type Direct } from './runInputs'
+import { applyPackageEdit, type PackageEdit } from './scenePatch'
+import type { Body } from './rigidWorld'
 import { CARGO_KIND_BOX, cargoFriction, cargoRefKey, cargoView, kindSpawnRef, partQuat } from '../core/frame'
 import { unitPieces } from '../core/frame'
-import type { BoxFrame, FrameDressing } from '../core/frame'
+import type { BoxFrame } from '../core/frame'
 import type { CargoPiece } from '../core/cargoBody'
-import type { BreakpointHit, FlowBreakpoints, FlowFact } from '../core/flow/flowFacts'
+import { FlowFactTracker, type BreakpointHit, type FlowBreakpoints, type FlowFact } from '../core/flow/flowFacts'
 import type { TagChange } from '../core/live/tagChanges'
-import type { Measurements, SimCore } from '../core/simCore'
+import type { TagBatch } from './tagLog'
+import { lineMeasurements, type Measurements, type SimCore } from '../core/simCore'
 import { hexToRgb } from '../core/math'
 import { bedOf, faceHandleOfPkg, pathHandleOfPkg, rigInclineRad, sdkSpurCorners } from '../core/parts/partGeometry'
 import type { SpurConveyorView } from '../core/parts/partGeometry'
-import { beltGuardWalls } from '../core/guards/beltGuards'
-import { curvedGuardWalls } from '../core/guards/curvedGuards'
-import { sweptGuardWalls } from '../core/guards/sweptGuards'
-import { functionStaticHulls, functionStaticWalls } from '../core/guards/functionGuards'
-import { rotateXZ } from '../core/transforms'
-import { resolvePartParams } from '../core/geometry/geometryEval'
+import { addDrawnColliders } from './partColliders'
+import { resolvePartParams, rigUsesSquash } from '../core/geometry/geometryEval'
 import { clearPartDiagnostics, reportPartDiagnostic } from '../core/parts/partDiagnostics'
 import type { ParamValue } from '../core/parts/partApi'
 import { conveyorSpeedParams } from '../core/conveyor/conveyorDirection'
@@ -32,10 +39,13 @@ import { beltDeckSubsLocal, conveyorDeckSubs } from '../core/geometry/collisionS
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
 import type { BeltSegmentSpec } from '../core/types'
 import type { PartPackage, RigGeometry } from '../core/parts/partPackage'
-import { isCargoPackage, rigJointsJson, subPosedLinkNames } from '../core/parts/partPackage'
+import { isCargoPackage, rigJointsJson } from '../core/parts/partPackage'
+import { PackagePlacements, reloadComponentPart } from './componentReload'
+import { compileDevice } from './deviceCompiler'
 import * as behavior from './embeddedBehavior'
 import { getPackage, registerNewScenePackages, registerScenePackages } from '../core/parts/partRegistry'
-import { arrayInstanceDeltas, linkHalfExtents, pitchCapMessage, posableArraysJson, qApply, qMul, rigWorldPoses } from '../core/rig/rigPose'
+import { isOipScript } from '../core/parts/oipSource'
+import { linkHalfExtents, pitchCapMessage, posableArraysJson } from '../core/rig/rigPose'
 import { partRootQuat, partTilted } from '../core/rig/partRoot'
 import type { Quat, RigParams } from '../core/rig/rigPose'
 import type { Vec3 } from '../core/rig/rigPose'
@@ -59,33 +69,25 @@ import {
 import { BehaviorBus } from './behaviorBus'
 import type { FrameWireEncoder } from './frameWire'
 import { BUILDING_FRICTION, GROUND_FRICTION } from './bodyFactory'
-import { ConveyorSeams } from './conveyorSeams'
-import { BodyHolds } from './bodyHolds'
 import { buildingBoxes, groundHalfExtent } from './buildingColliders'
-import { CargoFlow } from './cargoFlow'
-import { CargoRegistry } from './cargoRegistry'
+import { EditWake } from './cargoWake'
 import { DECK_AXES } from './conveyorContacts'
-import { ConveyorFacets } from './conveyorFacets'
-import { deckCurves, type DeckPose } from './deckCurve'
-import { joltWorkerLimit } from './joltThreads'
-import { DrivenContacts } from './drivenContacts'
-import { SimFlowFacts } from './flowFacts'
-import { hashWorld } from './stateHash'
+import { attachRigConveyors } from './rigConveyors'
+import { hashBytes } from '../core/replayState'
+import { hashWorld } from './replayState'
 import { buildFrame } from './frameBuild'
 import { partOutputs } from './partFrames'
-import { LAYER_ASSEMBLY, LAYER_HELD_PIECE, LAYER_MOVING, LAYER_NON_MOVING, NUM_BROAD_PHASE_LAYERS, NUM_OBJECT_LAYERS } from './layers'
-import { BodyTableFull, PartBodies } from './partBodies'
-import { PilotCapsule } from './pilotCapsule'
-import { buildRigBodies, linkMovesAtRuntime } from './rigBuild'
+import { InvalidBody } from './rigidWorld'
+import { buildRigBodies } from './rigBuild'
 import type { RigBodySink } from './rigBuild'
-import { RigDriver } from './rigDriver'
-import { SensorRegistry } from './sensorRegistry'
-import { LoadCells } from './loadCells'
-import { cargoContacts, spawnOverlaps, stallContacts } from './cargoContacts'
+import { publishRigPoses, RigPoseReader, type RigPoseRequest } from './rigPoseReader'
+import { MotionReader, type MotionRequests } from './motionReader'
+import { ZoneWatches } from './zoneWatches'
+import { cargoContacts } from './cargoContacts'
 import { behaviorRecord, marksOf, partPackageRev, partSignature } from './worldTypes'
-import type { BehaviorRecord, BodyHolder, JoltModule, KinematicScratch, LiveBox, PartGroup, RigBody, StepClock, UnitLoad } from './worldTypes'
+import type { BehaviorRecord, ContactModule, LiveBox, PartGroup, RigBody, RigInstance, StepClock, UnitLoad } from './worldTypes'
 
-export type { JoltModule } from './worldTypes'
+export type { ContactModule } from './worldTypes'
 
 /** the part's bundle of neighbour-derived inputs a builder may need (resolveScene); mirrors buildPart's arg. */
 interface PartBuildContext {
@@ -101,19 +103,6 @@ interface PartBuildContext {
 type PartBuilder = (world: SimWorld, part: PartInstance, ctx: PartBuildContext) => void
 
 const CULL_Y = -5
-/** one 60 Hz frame: a step() slower than this is a visible hitch whatever the average says (overBudgetSteps) */
-const STEP_BUDGET_MS = 1000 / 60
-// Resting penetration the solver tolerates (Jolt default 0.02). Lowered so cargo
-// rests ~flush on the deck instead of sunk ~2 cm; kept >> contact scale so stacks
-// don't jitter. See the 'rests flush and stacks stably' test.
-const PENETRATION_SLOP = 0.005
-// Cast a cargo body along its path when it falls further in a step than speculative contacts reach (2 cm), as well as
-// when it moves 0.75 of its inner radius (forked Jolt, PhysicsSettings::mLinearCastOnFall). Without it a 0.3 m box
-// landing at 1.2 m/s or faster sank into the deck for a step: 13 mm from a 0.5 m drop, 25 mm from 1 m
-// (cargoLanding.test.ts). A lower threshold for every motion did the same for a fall, but also cast cargo riding over a
-// seam or a bend, which then caught on the next section's edge (seamRide.test.ts). Only cargo is cast
-// (EMotionQuality_LinearCast, bodyFactory.ts).
-const CARGO_CAST_ON_FALL = true
 /** Coerce a `function`-belt's `segments` param (a numberList → number[][] of [length, tiltDeg] rows) to
  *  BeltSegmentSpec[], or null when it's absent/empty/malformed (the part is then treated as a flat deck). */
 function parseBeltSegments(v: unknown): BeltSegmentSpec[] | null {
@@ -127,7 +116,7 @@ function parseBeltSegments(v: unknown): BeltSegmentSpec[] | null {
 }
 
 /**
- * The running physics world: one Jolt system, the scene's parts built into it, and the step that drives them. It is
+ * The running physics world: one Rust factory, the scene's parts built into it, and the step that drives them. It is
  * the composition root of src/sim's run-time owners - the conveyor facet table, the part bodies, the cargo registry,
  * the holds, the pilot's capsule, the sensors, the rigs, the behavior bus and the cargo flow, each of which keeps its
  * own state - and wires each to the others it needs. What stays here is what ties them together: building a part
@@ -146,60 +135,41 @@ export class SimWorld implements SimCore<BoxFrame> {
     ['part', (w, p, c) => w.addSdkPart(p as SdkPart, c.ctx?.openings, c.ctx?.extents, c.ctx?.structConn, c.ctx?.guardRun)],
   ])
 
-  private readonly J: JoltModule
-  private readonly joltInterface: Jolt.JoltInterface
-  private readonly system: Jolt.PhysicsSystem
-  private readonly bodyInterface: Jolt.BodyInterface
-  /** every conveyor body's surface-velocity entries + the contact listener that reads them (conveyorFacets.ts) */
-  private readonly facets: ConveyorFacets
-  /** which conveyor bodies meet at a seam, for the engine (conveyorSeams.ts) */
-  private readonly seams: ConveyorSeams
-  /** the live cargo - bodies, unit loads, dressings - and the per-step caches over it (cargoRegistry.ts) */
-  private readonly cargo: CargoRegistry
-  /** who holds each cargo body, and the pilot's carry (bodyHolds.ts) */
-  private readonly holds: BodyHolds
-  /**
-   * Read-only views of what the two owners above keep, for the step loops here and for tests that look inside the
-   * world (unitLoad, palletDispenser, stretchWrapper, ... reach `boxes`, `units` and `holders` through a cast):
-   * the same objects, never a copy, so a read is as cheap as reading a field of the world.
-   */
-  private readonly boxes: readonly LiveBox[]
-  private readonly units: ReadonlySet<UnitLoad>
-  private readonly dressings: ReadonlyMap<number, ReadonlyMap<string, FrameDressing>>
-  private readonly holders: ReadonlyMap<number, BodyHolder>
-  private readonly axisY: Jolt.Vec3
-  /** reusable kinematic-pose temporaries (worldTypes KinematicScratch), shared with the holds */
-  private readonly kin: KinematicScratch
+  private get J() { return this.source instanceof ContactLoader ? this.source.current : this.source }
+  /** @internal test hook */
+  private get system() { return this.physics.contacts.system }
+  private get bodyInterface() { return this.system }
+  private get facets() { return this.physics.contacts.facets }
+  private get seams() { return this.physics.contacts.seams }
+  private get cargo() { return this.physics.contacts.cargo }
+  private get holds() { return this.physics.contacts.holds }
+  private get boxes() { return this.physics.contacts.boxes }
+  private get units() { return this.physics.contacts.units }
+  private get holders() { return this.physics.contacts.holders }
+  private get rigDriver() { return this.physics.contacts.rigDriver }
+  private get sensors() { return this.physics.contacts.sensors }
+  private get loadCells() { return this.physics.contacts.loadCells }
+  private get bodies() { return this.physics.contacts.bodies }
+  private get partGroups() { return this.physics.contacts.partGroups }
+  private get flow() { return this.physics.contacts.flow }
+  private get flowFacts() { return this.physics.contacts.flowFacts }
+  private get driven() { return this.physics.contacts.driven }
+  private get pilot() { return this.physics.contacts.pilot }
+  private get parts() { return this.physics.contacts.parts }
   /** the attached behaviors, the tag bus, pending uses and the conveyor speeds (behaviorBus.ts) */
-  private readonly bus = new BehaviorBus()
+  private readonly bus: BehaviorBus
+  private readonly placements = new PackagePlacements()
   // The behavior instances of the part being rebuilt at a new pose, in attach order. Its build takes them instead
   // of creating new ones, so the script keeps its state: a spawner dragged during a run would otherwise start over
   // on every drag frame and drop its first item each time.
   private movedBehaviors: number[] = []
   /** the bus's conveyor speeds, read-only: the frame's source, and what conveyorComms / sdkConveyorParity
    *  tests reach through a cast */
-  private readonly conveyorSpeeds: ReadonlyMap<string, number> = this.bus.conveyorSpeeds
-  /** the custom rig parts: link bodies driven from FK each step, and their grippers (rigDriver.ts) */
-  private readonly rigDriver: RigDriver
-  /** the sensing parts' beams and zones, and the casts/counts over the cargo (sensorRegistry.ts) */
-  private readonly sensors: SensorRegistry
-  /** the rigs' load-cell links and what they read (loadCells.ts, ctx.weight) */
-  private readonly loadCells: LoadCells
-  /** every part's bodies, filed by part, and the constructors that file them (partBodies.ts) */
-  private readonly bodies: PartBodies
-  /** the part groups, read-only (PartBodies.groups): updateScene's reconcile reads them, and sdkConveyorParity
-   *  reaches them through a cast */
-  private readonly partGroups: ReadonlyMap<string, PartGroup>
+  private readonly conveyorSpeeds: Pick<ReadonlyMap<string, number>, 'get'>
+  private readonly zones: ZoneWatches
+  private readonly tracker?: FlowFactTracker
   /** the scene as authored (parts + their parents): what an authored unit load's membership is read from */
-  private sceneParts: readonly PartInstance[] = []
-  /** spawns, despawns (the line's completions), product state and authored unit loads (cargoFlow.ts) */
-  private readonly flow: CargoFlow
-  /** what physically happened to the cargo, collected after every step (sim/flowFacts.ts); null when turned off */
-  private readonly flowFacts: SimFlowFacts | null
-  /** the overlaps of what the sim moves directly, for the flow facts; null when they are turned off */
-  private readonly driven: DrivenContacts | null
-  /** the kinematic capsule that lets the pilot's body shove cargo (pilotCapsule.ts) */
-  private readonly pilot: PilotCapsule
+  private scene: SceneJSON
   /** the step counter (stepCount), shared with the cargo registry's step-keyed caches */
   private readonly clock: StepClock = { step: 0 }
   /** how many physics steps this world has taken: 0 until its parts have run once and published their tags */
@@ -210,21 +180,19 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  Everything here that turns steps into seconds reads it (or `dt`) - never DEFAULT_SIM_HZ, which is
    *  only what a scene that names no rate runs at. */
   readonly hz: SimRate
-  /** one step of sim time, s (1 / hz): the Jolt step, the behaviors' ctx.dt, a kinematic move's dt */
+  /** one step of sim time, s (1 / hz): the contact step, the behaviors' ctx.dt, a kinematic move's dt */
   private readonly dt: number
   /** cumulative per-phase step() cost since world build (all ms) - shipped as StepStats.phases so
    *  probes can window-diff where step time goes. beams/zones are subsets of behaviors (the sensing
    *  casts happen inside tickBehaviors); the remaining phases partition step() end to end. */
-  readonly phaseMs = { cull: 0, behaviors: 0, beams: 0, zones: 0, script: 0, drives: 0, facets: 0, solver: 0, flow: 0 }
+  get phaseMs() { return this.physics.phaseMs }
   /** The single slowest step() since world build, split by the same phases. Averages hide a stall: one 180 ms
    *  step in a thousand moves the mean by 0.2 ms and is a visible freeze. `step` is its stepCount, `boxes` the
    *  cargo count going in. Only written on a new maximum, so the cost is one compare per step. */
-  readonly worstStep = { ms: 0, step: -1, boxes: 0, cull: 0, behaviors: 0, drives: 0, facets: 0, solver: 0 }
-  /** steps whose step() alone overran one 60 Hz frame (STEP_BUDGET_MS) */
-  overBudgetSteps = 0
-  /** Steps on which the engine ran out of room in a contact table and dropped contacts for that step, and every
-   *  EPhysicsUpdateError flag seen (physicsErrorNames). Cargo can fall through a deck on such a step, so a run that
-   *  has any says so (StatsOverlay, bench-sim). A build without the flags (stock jolt-physics) counts none. */
+  get worstStep() { return this.physics.worstStep }
+  /** steps whose step() alone overran one 60 Hz frame */
+  get overBudgetSteps() { return this.physics.overBudgetSteps }
+  /** Physics errors accumulated across steps for diagnostics. */
   get physicsErrors() { return this.physics.errors }
   /** per-part cumulative cost (ms since world build), keyed by part id ('#anon' for keyless attaches):
    *  script = this part's behavior.stepDirect body, rig = its RigDriver.drive iteration (FK + kinematic
@@ -240,145 +208,84 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  8 of them per step, ~2.8 us, most of its reported cost. That overhead makes the per-part script floor
    *  look flat and body-independent. Probes turn it on; shipping runs leave it off. */
   perfParts = false
-  private readonly parts: PartExecution
   private readonly physics: PhysicsStep
   private disposed = false
 
-  /** benchRaw (?joltraw, bench-only): skip the contact listener entirely and disable sleeping, so
-   *  e2e/threaded-jolt-bench.mjs can measure pure solver scaling. Conveyor carry, ghost-collision
-   *  gating and sensors are dead in this mode.
-   *  hz: the scene's physics step rate; absent steps at DEFAULT_SIM_HZ; anything else goes through toSimRate.
+  /** hz: the scene's physics step rate; absent steps at DEFAULT_SIM_HZ; anything else goes through toSimRate.
    *  flowFacts: false skips collecting flow facts (sim/flowFacts.ts): the A/B lever that shows they cost little and
    *  change nothing. */
-  constructor(jolt: JoltModule, scene: SceneJSON, opts: { benchRaw?: boolean; benchWorkers?: number; perfParts?: boolean; hz?: number; flowFacts?: boolean; wakeAllParts?: boolean; castAllBeams?: boolean } = {}) {
-    const J = jolt
-    this.J = J
+  constructor(private readonly source: ContactModule | ContactLoader, scene: SceneJSON, opts: ContactOptions & { physicsPlan?: PhysicsPlan; signalMode?: 'indexed' | 'reference'; perfParts?: boolean; hz?: number; flowFacts?: boolean } = {}) {
+    // The worker owns its registry. Flow layout and builders both resolve the embedded packages.
+    registerScenePackages(scene.packages)
+    this.scene = scene
     this.hz = toSimRate(opts.hz)
+    this.bus = new BehaviorBus(opts.signalMode, () => this.clock.step / this.hz)
+    this.conveyorSpeeds = this.bus.conveyorSpeeds
     this.dt = 1 / this.hz
+    this.zones = new ZoneWatches(this.clock, this.hz)
+    if (opts.flowFacts !== false) this.tracker = new FlowFactTracker(scene.parts)
     // fresh run, fresh behavior-runtime perf counters (module-global, like this world's own phaseMs)
     this.perfParts = opts.perfParts === true
     behavior.setPerfEnabled(this.perfParts)
     behavior.resetPerfStats()
-    const benchRaw = opts.benchRaw === true
-
-    const workers = joltWorkerLimit(globalThis.navigator?.hardwareConcurrency ?? 4, opts.benchWorkers)
-    const settings = new J.JoltSettings()
-    const capacity = physicsCapacity(scene.parts.length, settings)
-    settings.mMaxBodies = capacity.bodies
-    settings.mMaxContactConstraints = capacity.contacts
-    const objectFilter = new J.ObjectLayerPairFilterTable(NUM_OBJECT_LAYERS)
-    objectFilter.EnableCollision(LAYER_NON_MOVING, LAYER_MOVING)
-    objectFilter.EnableCollision(LAYER_MOVING, LAYER_MOVING)
-    // the two assembly layers are moving cargo that collides as LAYER_MOVING does, but that a held piece passes
-    // through a load that takes pieces, and through another held piece (assemblyBodies.ts)
-    for (const layer of [LAYER_ASSEMBLY, LAYER_HELD_PIECE]) {
-      objectFilter.EnableCollision(LAYER_NON_MOVING, layer)
-      objectFilter.EnableCollision(LAYER_MOVING, layer)
+    const options: ContactOptions = {
+      physicsRegion: opts.physicsRegion, benchRaw: opts.benchRaw, benchReferenceSensors: opts.benchReferenceSensors,
+      wakeAllParts: opts.wakeAllParts, castAllBeams: opts.castAllBeams,
     }
-    objectFilter.EnableCollision(LAYER_ASSEMBLY, LAYER_ASSEMBLY)
-    const bpInterface = new J.BroadPhaseLayerInterfaceTable(NUM_OBJECT_LAYERS, NUM_BROAD_PHASE_LAYERS)
-    const bpNonMoving = new J.BroadPhaseLayer(LAYER_NON_MOVING)
-    const bpMoving = new J.BroadPhaseLayer(LAYER_MOVING)
-    bpInterface.MapObjectToBroadPhaseLayer(LAYER_NON_MOVING, bpNonMoving)
-    bpInterface.MapObjectToBroadPhaseLayer(LAYER_MOVING, bpMoving)
-    bpInterface.MapObjectToBroadPhaseLayer(LAYER_ASSEMBLY, bpMoving)
-    bpInterface.MapObjectToBroadPhaseLayer(LAYER_HELD_PIECE, bpMoving)
-    J.destroy(bpNonMoving)
-    J.destroy(bpMoving)
-    settings.mObjectLayerPairFilter = objectFilter
-    settings.mBroadPhaseLayerInterface = bpInterface
-    settings.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(
-      bpInterface,
-      NUM_BROAD_PHASE_LAYERS,
-      objectFilter,
-      NUM_OBJECT_LAYERS,
-    )
-    settings.mMaxWorkerThreads = workers
-    this.joltInterface = new J.JoltInterface(settings)
-    J.destroy(settings)
-    this.system = this.joltInterface.GetPhysicsSystem()
-    this.bodyInterface = this.system.GetBodyInterface()
-
-    // Cargo dropped onto a deck settles into the penetration slop; Jolt's 0.02 m
-    // default leaves boxes visibly sunk ~2 cm into the belt. Tighten it so cargo
-    // rests near-flush - still well above the scale where the solver would jitter
-    // resting/stacked contacts (validated by the 'rests flush and stacks stably' test).
-    const physicsSettings = this.system.GetPhysicsSettings()
-    physicsSettings.mPenetrationSlop = PENETRATION_SLOP
-    physicsSettings.mLinearCastOnFall = CARGO_CAST_ON_FALL
-    if (benchRaw) physicsSettings.mAllowSleeping = false
-    this.system.SetPhysicsSettings(physicsSettings)
-
-    this.axisY = new J.Vec3(0, 1, 0)
-    this.kin = { pos: new J.RVec3(0, 0, 0), quat: new J.Quat(0, 0, 0, 1) }
-    this.facets = new ConveyorFacets(J, this.system, { benchRaw, capacity: capacity.facets })
-    this.bodies = new PartBodies(J, this.bodyInterface, this.axisY, this.facets)
-    this.seams = new ConveyorSeams(J, this.system)
-    this.partGroups = this.bodies.groups
-    // The run-time owners, wired to each other through the narrow parts they need. None makes a Jolt object as it
-    // is constructed (the cargo snapshot and the pilot's capsule come on first use), so their order here is only
-    // the order of their dependencies. The cargo list is the registry's to fill; the holds, sensors, rigs and flow
-    // read it, and so does everything here (`boxes`).
-    const boxes: LiveBox[] = []
-    this.holds = new BodyHolds(J, this.bodyInterface, this.axisY, this.kin, boxes, this.partGroups, (id, pos, rot) => this.cargo.placeBody(id, pos, rot), (box) => this.cargo.relayer(box))
-    this.pilot = new PilotCapsule(J, this.bodyInterface, this.axisY, this.kin)
-    this.cargo = new CargoRegistry(J, this.system, this.bodyInterface, this.axisY, this.clock, this.hz, boxes, this.holds, this.partGroups)
-    this.sensors = new SensorRegistry(this.cargo, boxes, this.holds, this.pilot, this.clock, this.hz)
-    this.loadCells = new LoadCells(J, this.system, this.bodyInterface, this.cargo, boxes, this.holds, this.dt)
-    this.rigDriver = new RigDriver(this.bodyInterface, this.kin, this.dt, this.cargo, this.holds, this.sensors, this.rigMsByPart)
-    this.flow = new CargoFlow(this.cargo, boxes, this.holds, this.sensors, this.rigDriver.rigs, this.partGroups, this.cargo.dressings, this.clock, this.hz)
-    this.rigDriver.gripTargets = (picked) => this.flow.gripTargets(picked)
-    const contactSources = () => this.contactSources()
-    this.driven = opts.flowFacts === false ? null : new DrivenContacts(this.J, contactSources, this.rigDriver.moved, this.holds, boxes)
-    const driven = this.driven
-    this.flowFacts =
-      opts.flowFacts === false
-        ? null
-        : new SimFlowFacts(scene.parts, this.cargo, boxes, this.holds, this.sensors, this.bus, this.clock, this.hz,
-            (box, conveyor) => stallContacts(this.J, contactSources(), box, conveyor), (spawned) => spawnOverlaps(this.J, contactSources(), spawned),
-            driven ? () => driven.hits() : undefined)
-    this.physics = new PhysicsStep(this.joltInterface, this.facets)
-    this.parts = new PartExecution({
-      bus: this.bus, sensors: this.sensors, loadCells: this.loadCells, rigDriver: this.rigDriver,
-      pilot: this.pilot, cargo: this.cargo, flow: this.flow, flowFacts: this.flowFacts, bodyInterface: this.bodyInterface,
-      wakeAllParts: opts.wakeAllParts === true, castAllBeams: opts.castAllBeams === true,
-      phaseMs: this.phaseMs, scriptMsByPart: this.scriptMsByPart, worstScriptCall: this.worstScriptCall,
+    this.physics = new PhysicsStep(() => new ContactWorld(this.J, this.scene.parts.length, {
+      bus: this.bus, clock: this.clock, hz: this.hz, dt: this.dt, zones: this.zones, tracker: this.tracker,
+      phaseMs: this.phaseMs, rigMsByPart: this.rigMsByPart, scriptMsByPart: this.scriptMsByPart,
+      worstScriptCall: this.worstScriptCall,
+    }, options), {
+      clock: this.clock, hz: this.hz, dt: this.dt,
+      loader: source instanceof ContactLoader ? source : undefined,
+      perfParts: () => this.perfParts, disposed: () => this.disposed,
+      prepareCargo: () => this.prepareCargo(), needContacts: () => this.needContacts(),
     })
-    this.boxes = boxes
-    this.units = this.cargo.units
-    this.dressings = this.cargo.dressings
-    this.holders = this.holds.holders
-
-    this.bodies.fitGround(groundHalfExtent(scene.parts, GROUND_SIZE / 2), GROUND_FRICTION)
-
-    // The sim runs in a worker with its own module state, so the scene's embedded custom-part packages
-    // must be registered here for the 'part' builder to resolve them (the main-thread registry that
-    // feeds rendering is a separate instance). Idempotent replace, so re-registering on rebuild is fine.
-    registerScenePackages(scene.packages)
-    this.sceneParts = scene.parts
-    // the tracker finds conveyors through the registry, which in a fresh worker is empty until the line above: read
-    // the parts again now, or the first run's facts name no conveyor at all (a drop reads as "over no conveyor")
-    this.flowFacts?.tracker.setParts(scene.parts)
-    this.driven?.setParts(scene.parts)
-
-    // a part whose build throws fails the whole world; free what was made here, since the worker that catches the
-    // error outlives the run and never sees this object
     try {
-      const resolved = resolveScene(scene.parts, 'sim')
-      for (const part of scene.parts)
-        this.buildPart(part, resolved.get(part.id))
-      this.seams.sync(scene.parts, this.partGroups)
+      this.physics.line = opts.physicsPlan?.(scene, { hz: this.hz, clock: this.clock, tracker: this.tracker,
+        sensors: this.zones, tagLog: this.bus.tagLog })
+      if (this.physics.line) {
+        for (const part of scene.parts) clearPartDiagnostics(part.id)
+      } else {
+        this.buildContactBodies()
+      }
     } catch (e) {
       this.dispose()
       throw e
     }
+  }
 
-    this.system.OptimizeBroadPhase()
+  private buildContactBodies(authored?: ReadonlySet<string>): void {
+    this.physics.prepare()
+    const parts = this.scene.parts
+    this.bodies.fitGround(groundHalfExtent(parts, GROUND_SIZE / 2), GROUND_FRICTION)
+    this.driven?.setParts(parts)
+    const resolved = resolveScene(parts, 'sim')
+    for (const part of parts) this.buildPart(part, resolved.get(part.id), authored?.has(part.id))
+    this.seams.sync(parts, this.partGroups)
+  }
+
+  /** Free manipulation and live edits can introduce contacts outside the
+   * compiled layout. Build their bodies once, without replaying the run. */
+  private needContacts(): void {
+    const line = this.physics.line
+    if (!line || this.physics.prepared) return
+    try {
+      this.buildContactBodies(line.authored)
+      const pins = transferLine(line, { bodies: this.bodyInterface, bus: this.bus,
+        facets: this.facets, cargo: this.cargo, flow: this.flow, parts: this.bodies, rigs: this.rigDriver })
+      this.physics.release()
+      for (const id of pins) this.pinBody(id, true)
+    } catch (e) {
+      this.dispose()
+      throw e
+    }
   }
 
   /** A behavior instance for the part being built: the one it had before a move, else a new one (0 = failed). */
   private createBehavior(source: string, paramsJson: string, jointsJson?: string, arraysJson?: string, geometry?: RigGeometry): number {
-    return this.movedBehaviors.shift() ?? behavior.create(source, paramsJson, jointsJson, arraysJson, geometry)
+    return this.movedBehaviors.shift() ?? behavior.create(source, paramsJson, jointsJson, arraysJson, geometry, this.bus.mode, compileDevice)
   }
 
   /** Rebuild a part whose signature changed. When only its pose differs, its behavior instances carry over. */
@@ -391,6 +298,14 @@ export class SimWorld implements SimCore<BoxFrame> {
       (was as { packageId?: string }).packageId === (part as { packageId?: string }).packageId &&
       group.sigRev === partPackageRev(part) &&
       (was.params === part.params || JSON.stringify(was.params) === JSON.stringify(part.params))
+    const prior = group.behaviors?.length === 1 ? group.behaviors[0] : undefined
+    // A moved program keeps its handle, but its new record still needs to
+    // claim the old instruction rows and the completed local feedback image.
+    const keepLogic = moved && prior && behavior.deviceSpec(prior.handle)?.ops.some(op => op.kind === 'logic')
+    const reload = (!moved || keepLogic) && was?.type === 'part' && part.type === 'part' &&
+      was.packageId === part.packageId && prior ? this.bus.plan.prepareReload(this.bus, prior) : undefined
+    const keepImage = moved && prior && part.type === 'part' && !behavior.sensorOnly(prior.handle) &&
+      isOipScript(getPackage(part.packageId)?.behavior ?? '')
     if (moved) {
       this.movedBehaviors = group.behaviors!.map((b) => b.handle)
       this.bus.detach(group.behaviors!)
@@ -399,6 +314,17 @@ export class SimWorld implements SimCore<BoxFrame> {
     this.destroyPart(part.id)
     try {
       this.buildPart(part, ctx)
+      if (reload || keepImage) {
+        const records = this.partGroups.get(part.id)?.behaviors
+        if (records?.length === 1) {
+          const next = records[0]!
+          if (keepImage) {
+            const { tags, joints, lamps, values, displays, subPoses, copySpeeds } = prior
+            Object.assign(next, { tags, joints, lamps, values, displays, subPoses, copySpeeds })
+          }
+          reload?.(next)
+        }
+      }
     } finally {
       // any the new build did not take
       for (const handle of this.movedBehaviors) behavior.destroy(handle)
@@ -407,7 +333,7 @@ export class SimWorld implements SimCore<BoxFrame> {
   }
 
   /** build the physics bodies for one part, registering them under its id */
-  private buildPart(part: PartInstance, ctx?: ResolvedContext): void {
+  private buildPart(part: PartInstance, ctx?: ResolvedContext, restoringCargo = false): void {
     const sigKey = simResolvedKey(part.id, ctx)
     const group: PartGroup = {
       signature: partSignature(part, sigKey),
@@ -421,6 +347,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     // a (re)build starts this part's runtime diagnostics fresh - anything still wrong re-reports
     clearPartDiagnostics(part.id)
     this.bodies.begin(part.id, group)
+    this.placements.add(group)
     // Track any speed-bearing part's commanded speed so a spawner can interlock against it ("pause when conveyor
     // stopped"). A conveyor reads stopped until its behavior first commands a speed: its speed param says how fast
     // it would run, not that it runs. Seeded with the param, a spawner dropped one item on the first step onto a
@@ -437,98 +364,47 @@ export class SimWorld implements SimCore<BoxFrame> {
       // dispatch table mirrors render/parts/registry.ts; types with no physics
       // bodies (sensors, controls, manipulators, floor_marking, group) have no
       // entry and fall through as a no-op.
-      const builder = SimWorld.partBuilders.get(part.type)
+      // Authored cases are restored from current poses after static bodies exist.
+      const builder = restoringCargo ? undefined : SimWorld.partBuilders.get(part.type)
       builder?.(this, part, { ctx })
       fileAttached()
     } catch (e) {
-      if (!(e instanceof BodyTableFull)) throw e
+      if (!(e instanceof InvalidBody)) throw e
       fileAttached()
       this.bodies.end()
-      // take down what the part had built, then file it bodiless under the same signature: it builds again on its
-      // next edit or the next run, not on every scene update while the world stays full
       this.destroyPart(part.id)
       this.bodies.begin(part.id, { signature: group.signature, sigPart: group.sigPart, sigKey: group.sigKey, sigRev: group.sigRev, bodies: [], conveyorKeys: [], boxIds: [] })
-      reportPartDiagnostic({ source: 'build', partId: part.id, message: 'the physics world holds as many bodies as it can, so this part was built without collision. Stop clears the cargo that filled it.' })
+      reportPartDiagnostic({ source: 'build', partId: part.id, message: e.message })
     } finally {
       this.bodies.end()
     }
   }
 
-  /** One fixed step. `afterParts` is called once the parts have run: from there to the end of the step nothing
-   *  writes a tag, so a controller on another worker starts the next scan there (sim/plcThread.ts). */
-  step(afterParts?: () => void): void {
-    const t0 = performance.now()
-    const boxesIn = this.boxes.length
-    this.prepareCargo()
-    const t1 = performance.now()
-    const called = this.parts.run(this.clock.step, this.hz, this.dt, this.perfParts)
-    const t2 = performance.now()
-    afterParts?.()
-    // flow facts read the rows as the behaviors just sensed them (the same snapshot) and the beams they were handed
-    this.flowFacts?.step()
-    const tf = this.flowFacts ? performance.now() : t2
-    this.driveMotion()
-    const t3 = performance.now()
-    this.physics.syncSurfaces(called)
-    const t4 = performance.now()
-    this.physics.solve(this.dt)
-    const p = this.phaseMs
-    p.cull += t1 - t0
-    p.behaviors += t2 - t1
-    p.flow += tf - t2
-    p.drives += t3 - tf
-    p.facets += t4 - t3
-    const t5 = performance.now()
-    p.solver += t5 - t4
-    const ms = t5 - t0
-    if (ms > STEP_BUDGET_MS) this.overBudgetSteps++
-    const w = this.worstStep
-    if (ms > w.ms) {
-      w.ms = ms
-      w.step = this.clock.step
-      w.boxes = boxesIn
-      w.cull = t1 - t0
-      w.behaviors = t2 - t1
-      w.drives = t3 - t2
-      w.facets = t4 - t3
-      w.solver = t5 - t4
-    }
-    this.cargo.endStep()
-    this.clock.step++
+  get phases(): WorldPhases { return this.physics }
+
+  /** Standalone callers use the same phase order as a run with a controller.
+   * After parts have published their tags a threaded scan can overlap physics. */
+  step(afterParts?: () => void): void | Promise<void> {
+    return stepWorld(this.phases, this.clock.step, afterParts)
   }
 
   private prepareCargo(): void {
     this.cargo.beginStep()
-    if (this.flow.seedDue) this.flow.seedAuthoredUnits(this.sceneParts)
-    // Cull cargo that has fallen off the world (SDK sinks remove in-zone cargo via CargoFlow.fulfillDespawns).
-    // Heights come from the batched pose snapshot - one WASM
-    // crossing for every body, shared with beams via the step snapshot (CargoRegistry.stepSnapshot) - instead of two
-    // getters per box. Downward iteration keeps row i aligned with boxes[i] across removals, and a
-    // removal bumps boxesRev so any later consumer re-snapshots rather than reading shifted rows.
+    if (this.flow.seedDue) this.flow.seedAuthoredUnits(this.scene.parts)
+    // Rust checks the sensing snapshot and returns descending rows so removing
+    // one product leaves all pending row indices valid.
     const cargo = this.cargo
-    const boxes = this.boxes
     const cullSnap = cargo.stepSnapshot()
-    const moved = cargo.cullChanges()
-    for (let j = (moved?.length ?? boxes.length) - 1; j >= 0; j--) {
-      const i = moved ? moved.rows[j]! : j
-      const box = boxes[i]
-      if (!box) continue
-      const y = cullSnap[i * 7 + 1] as number
-      if (y < CULL_Y) {
-        if (this.flowFacts) {
-          const p = box.body.GetPosition()
-          this.flowFacts.culled(box, p.GetX(), y, p.GetZ())
-        }
-        cargo.removeBox(i)
+    const fallen = cargo.fallenRows(CULL_Y)
+    if (!fallen) return
+    for (const i of fallen) {
+      if (this.flowFacts) {
+        const box = this.boxes[i]!
+        const p = box.body.position
+        this.flowFacts.culled(box, p[0], cullSnap[i * 7 + 1]!, p[2])
       }
+      cargo.removeBox(i)
     }
-  }
-
-  private driveMotion(): void {
-    this.holds.drive()
-    this.pilot.drive(this.dt)
-    this.rigDriver.drive(this.perfParts)
-    this.flow.snapAssemblies() // after the grippers: a piece one let go of this step is loose now
   }
 
   /** PLC→part: hold the latest ST tag values so the next tickBehaviors feeds them to behaviors as inputs.
@@ -537,18 +413,21 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  is the change signal). */
   setBehaviorInputTags(tags: Record<string, number | boolean | string>): void {
     this.bus.setInputTags(tags)
+    this.physics.line?.setBehaviorInputTags(this.bus.tags)
   }
 
   /** PLC→part from the links to PLCs outside the app (the main thread's setTags): a layer of its own beside the
    *  program's, so a run with both keeps both (sim/behaviorBus.ts). */
   setBehaviorLinkTags(tags: Record<string, number | boolean | string>): void {
     this.bus.setLinkTags(tags)
+    this.physics.line?.setBehaviorInputTags(this.bus.tags)
   }
 
-  /** Log every tag change between the parts and the controllers, at its step (core/live/tagChanges.ts), until turned
-   *  off. Only a caller that drains the log turns it on: the app's sim worker, which ships it with each frame. */
-  recordTagChanges(on: boolean): void {
-    this.bus.recordTagChanges(on)
+  /** Record each change at its step. The receiver handles dense bursts
+   * before the next drain, which delivers the remaining changes. */
+  recordTagChanges(on: boolean, send?: TagBatch): void {
+    if (this.physics.line) this.physics.line.recordTagChanges(on, send)
+    else this.bus.recordTagChanges(on, send)
   }
 
   /** the tag changes logged since the last call, oldest first */
@@ -560,23 +439,43 @@ export class SimWorld implements SimCore<BoxFrame> {
    *  PLC scan's %I source (PlcHost.interleave). Same order + last-wins as frame().tags, and the
    *  same partId gate, so the scan reads exactly what a main-thread controller would. */
   behaviorTagWrites(): Record<string, number | boolean | string> {
-    return this.bus.tagWrites()
+    return this.physics.line?.behaviorTagWrites() ?? this.bus.tagWrites()
   }
 
-  get behaviorTagRevision(): number { return this.bus.tagRevision }
+  behaviorSignals() { return this.physics.line?.behaviorSignals() ?? this.bus.outputSignals() }
+
+  get behaviorTagRevision(): number {
+    const line = this.physics.line
+    // A worker may keep the previous image only within one layout.
+    return line ? -1 - line.behaviorSignals().revision : this.bus.tagRevision
+  }
 
   /** {@link behaviorTagWrites} as one write at a time, with no table built (BehaviorBus.eachTagWrite). */
   eachBehaviorTagWrite(put: (name: string, value: number | boolean | string) => void): void {
-    this.bus.eachTagWrite(put)
+    const line = this.physics.line
+    if (!line) return this.bus.eachTagWrite(put)
+    const image = line.behaviorSignals()
+    for (let i = 0; i < image.names.length; i++) {
+      const value = image.read(i)
+      if (value !== undefined) put(image.names[i]!, value)
+    }
   }
 
   /** Output ownership: hold the global tag keys the attached controller drives (ctx.tagDriven). */
   setBehaviorDrivenTags(tags: string[]): void {
+    const eyes = this.physics.line?.eyes
+    if (eyes && tags.some(tag => eyes.has(tag))) this.needContacts()
     this.bus.setDrivenTags(tags)
+    this.physics.line?.setBehaviorDrivenTags(tags)
   }
 
   /** C-interaction: register a pilot-mode "use" on a custom interactive part; ctx.used() reads true next tick. */
   usePart(partId: string, link?: string): void {
+    const line = this.physics.line
+    if (line) {
+      if (line.accepts(partId)) line.usePart(partId)
+      return
+    }
     this.bus.use(partId, link)
   }
 
@@ -584,100 +483,6 @@ export class SimWorld implements SimCore<BoxFrame> {
   dispense(partId: string, link: string): void {
     // a part that waits for its inputs is called for it: the request is not one of them
     for (const b of this.bus.behaviors) if (b.partId === partId && behavior.requestDispense(b.handle, link)) this.bus.poke(partId)
-  }
-
-  // C-convey: build a static conveyor body for each `conveys` (box) link of a rig - a powered deck whose top
-  // carries cargo. The behavior's setSurfaceVelocity drives the (first) link's ConveyorEntry, so a belt's deck
-  // conveys exactly like the deck-geometry path, but inside a rich rig (frame, guards, …).
-  // Returns the deck bodies by link name.
-  private attachRigConveyors(rec: BehaviorRecord, part: SdkPart, geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, scale: number, bodies: RigBody[], inclineRad = 0, behaviorSource?: string): Map<string, Jolt.Body> {
-    const built = new Map<string, Jolt.Body>()
-    // a box deck, or a frame with a collision box: a deck that draws nothing, its look attached from geometry()
-    const decks = geo.links.filter((l) => l.conveys && (l.shape.kind === 'box' || (l.shape.kind === 'frame' && typeof l.collision === 'object')))
-    if (decks.length === 0) return built
-    const partQuat = partRootQuat(part)
-    const tilted = partTilted(part)
-    const rest = rigWorldPoses(geo, {}, undefined, scale, part.params as RigParams, inclineRad)
-    // an inclined deck tilts about the rig root: the FK already lifted lp.pos + rolled lp.quat, so the static
-    // box gets the full world orientation (partYaw ∘ link tilt) and the surface velocity gets the deck tangent
-    // {cos, sin}; tickBehaviors then carries cargo up the grade (× commanded speed), same path as a tilted belt run.
-    const tan = inclineRad !== 0 ? { x: Math.cos(inclineRad), y: Math.sin(inclineRad) } : undefined
-    const friction = conveyorSurfaceFriction(part) // its friction param's grip, else its declared surface's
-    const subPosed = subPosedLinkNames(behaviorSource)
-    const curvePoses: (DeckPose | null)[] = []
-    for (const link of decks) {
-      const lp = rest.get(link.name)
-      if (!lp) continue
-      if (link.array?.posable) {
-        // a posable conveying array (a cross-belt sorter's carriers): one kinematic deck per copy, each with its own
-        // entry, posed by RigDriver.drive like any posable instance and run only by setSurfaceSpeed(speed, link, i)
-        const he = linkHalfExtents(link, part.params as RigParams)
-        const copies: NonNullable<BehaviorRecord['copyDecks']>[number] = { link: link.name, entries: [], bodies: [], was: [] }
-        const dq = qMul(partQuat, lp.quat) // the row's world orientation
-        const wp = qApply(partQuat, lp.pos)
-        arrayInstanceDeltas(link.array, part.params as RigParams, undefined, link.showParam).forEach((delta, i) => {
-          // built at its rest place in the row; the driver poses it from the first step
-          const d = qApply(dq, delta)
-          const body = this.bodies.addKinematicBoxQuat(he[0], he[1], he[2], [part.position[0] + wp[0] + d[0], part.position[1] + wp[1] + d[1], part.position[2] + wp[2] + d[2]], dq, friction)
-          const entry: Extract<ConveyorEntry, { kind: 'linear' }> = { kind: 'linear', vx: 0, vy: 0, vz: 0 }
-          this.bodies.registerConveyorBody(body, [entry], DECK_AXES)
-          copies.entries.push(entry)
-          copies.bodies.push(body)
-          copies.was.push(false)
-          bodies.push({ name: link.name, body, id: body.GetID(), instance: i, rest: delta })
-        })
-        ;(rec.copyDecks ??= []).push(copies)
-        continue
-      }
-      const wp = qApply(partQuat, lp.pos)
-      const he = linkHalfExtents(link, part.params as RigParams) // resolved box half-extents (C-paramgeo aware)
-      const cx = part.position[0] + wp[0], cy = part.position[1] + wp[1], cz = part.position[2] + wp[2]
-      const dq = qMul(partQuat, lp.quat) // world deck orientation: part yaw ∘ bed tilt
-      // A deck whose link rides a joint (the chain transfer's `lift`) must physically move with it, not sit
-      // static at rest height; otherwise the pop-up is cosmetic and cargo riding a higher surface (a host roller
-      // bed, or fed above the deck) rolls straight over it. Build it kinematic and register it in the rig's
-      // `bodies` so RigDriver.drive re-poses it each tick from FK: it then both lifts cargo (kinematic push) and
-      // carries it (surface velocity). A plain (unjointed) belt/roller deck stays static: a moving body would
-      // shove its cargo (buildRigBodies skips conveys links for exactly that reason).
-      // ...and so must one the behavior poses with setSubPose, or a deck under a posed link (a shuttle's top)
-      const jointDriven = linkMovesAtRuntime(geo, link.name, subPosed)
-      // One body at the declared box. Conveying is scoped to the running surface by the facet axes
-      // below, not by geometry: the listener drives only contacts on the deck's top face, and treats
-      // a contact on a side as the wall it is. One body works because the listener can keep a
-      // contact's collision and drop its conveying; with only accept-or-disable it would take a thin inset
-      // slab in a proud plain housing: two bodies per deck, a 5 mm notch at every junction.
-      // A deck whose link is turned in the part (a side belt standing on its edge, a deck tipped onto a slope or yawed
-      // across the bed) is built at that turn, as a jointed one is: its running face is its local +Y wherever that
-      // points. Built from the part's yaw alone, the turn was dropped without a word.
-      const turned = tilted || Math.abs(lp.quat[0]) > 1e-9 || Math.abs(lp.quat[1]) > 1e-9 || Math.abs(lp.quat[2]) > 1e-9
-      const body = jointDriven
-        ? this.bodies.addKinematicBoxQuat(he[0], he[1], he[2], [cx, cy, cz], dq, friction)
-        : tan || turned
-          ? this.bodies.addStaticBoxQuat(he[0], he[1], he[2], cx, cy, cz, { x: dq[0], y: dq[1], z: dq[2], w: dq[3] }, friction)
-          : this.bodies.addStaticBox(he[0], he[1], he[2], cx, cy, cz, part.rotationY, friction)
-      const entry: ConveyorEntry = { kind: 'linear', vx: 0, vy: 0, vz: 0, ...(tan ? { tan } : {}) }
-      // The box is axis-aligned within the body, so its running surface is local +Y and cargo runs
-      // along local +X - the same convention the compound facets follow (runningSurfaceNormal).
-      this.bodies.registerConveyorBody(body, [entry], DECK_AXES)
-      // every conveying deck is driven each tick (linear or arc): a belt has one, a curved conveyor's fanned
-      // segments many, all sharing the behavior's surface/arc command.
-      ;(rec.conveyorEntries ??= []).push(entry)
-      ;(rec.deckBodies ??= []).push(body)
-      ;(rec.deckLinks ??= []).push(link.name)
-      // where it rests, for the curve its neighbours may lay it in; a deck a joint moves lies in none
-      curvePoses.push(jointDriven ? null : { c: [cx, cy, cz], q: dq, hx: he[0] })
-      built.set(link.name, body)
-      // a joint-driven deck is re-posed each tick by RigDriver.drive (the body centre is the link origin).
-      if (jointDriven) bodies.push({ name: link.name, body, id: body.GetID() })
-    }
-    // decks laid end to end along a curve turn their cargo with it (deckCurve.ts)
-    const curves = deckCurves(curvePoses)
-    if (curves.some((c) => c !== null)) rec.deckCurves = curves
-    // Seed the interlock speed at 0 (stopped) so a spawner referencing this conveyor (ctx.conveyorRunning) holds
-    // until the conveyor's behavior first commands a non-zero speed - a real-but-not-yet-ticked conveyor reads
-    // "stopped", not "unknown" (which a dangling id reads). Overwritten each tick by tickBehaviors.
-    this.bus.setConveyorSpeed(part.id, 0)
-    return built
   }
 
   /** the new box's frame id, or -1 when the physics system has no room left for another body */
@@ -692,6 +497,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     mass = BOX_MASS,
     color: [number, number, number] = [1, 1, 1],
   ): number {
+    this.needContacts()
     // a box of its size, as a kind-only spawn is (core/frame.ts kindSpawnRef), so selecting it makes it that box
     const ref = kindSpawnRef(CARGO_KIND_BOX, [hx * 2, hy * 2, hz * 2])
     const own = { key: cargoRefKey(ref.packageId, ref.params), product: ref.packageId, params: ref.params as Record<string, ParamValue> }
@@ -702,22 +508,23 @@ export class SimWorld implements SimCore<BoxFrame> {
    * Attach a custom-part behavior script to a deck body. The script's `setSurfaceVelocity` output is
    * applied to a live conveyor entry each tick, so cargo resting on `body` is conveyed by whatever the
    * script computes. Returns false if the script failed to compile (see embeddedBehavior.error()).
-   * This is the runtime seam for user-authored parts - the same contract runs in native via QuickJS.
+   * JavaScript parts run in a web worker in the browser and in the desktop app's embedded Chromium.
    */
   attachBehavior(
-    body: Jolt.Body,
+    body: Body,
     source: string,
     paramsJson: string,
     position: [number, number, number],
     forward: [number, number, number],
   ): boolean {
+    this.needContacts()
     return this.attachBehaviorRecord(body, source, paramsJson, position, forward, null) !== null
   }
 
   // Core attach: compile the script and wire it to a live conveyor entry on `body`. Returns the record
   // (so a keyed caller can track it) or null if the script failed to compile.
   private attachBehaviorRecord(
-    body: Jolt.Body,
+    body: Body,
     source: string,
     paramsJson: string,
     position: [number, number, number],
@@ -748,11 +555,12 @@ export class SimWorld implements SimCore<BoxFrame> {
     paramsJson = '{}',
     friction = CONVEYOR_FRICTION,
   ): boolean {
+    this.needContacts()
     const [x, y, z] = position
     const hy = 0.05
     const body = this.bodies.addStaticBox(length / 2, hy, width / 2, x, y - hy, z, rotationY, friction)
     // the part's local +X (flow) axis rotated into world space about Y
-    const forward: [number, number, number] = [Math.cos(rotationY), 0, -Math.sin(rotationY)]
+    const forward: [number, number, number] = [motionTrig.cos(rotationY), 0, -motionTrig.sin(rotationY)]
     return this.attachBehavior(body, source, paramsJson, position, forward)
   }
 
@@ -775,14 +583,15 @@ export class SimWorld implements SimCore<BoxFrame> {
     paramsJson = '{}',
     friction = BELT_FRICTION,
   ): 'built' | 'no-runs' | 'script-failed' {
+    this.needContacts()
     const subs = beltDeckSubsLocal(segments, height, width)
     if (subs.length === 0) return 'no-runs'
     const [x, y, z] = position
     // a path bed's surface grip: the caller passes the part's declared surface (a belt, as the belt conveyor is)
     const body = this.bodies.addCompoundConveyor(subs, x, y, z, rotationY, friction)
-    // (the deck only; the side-guard static walls are built by addSdkPart → addCustomBeltGuards, which also
+    // (the deck only; the side-guard static walls are built by addDrawnColliders, which also
     // folds in neighbour-derived openings - the one place guards are built on both the lone and clustered path.)
-    const forward: [number, number, number] = [Math.cos(rotationY), 0, -Math.sin(rotationY)]
+    const forward: [number, number, number] = [motionTrig.cos(rotationY), 0, -motionTrig.sin(rotationY)]
     const handle = this.createBehavior(source, paramsJson)
     if (handle <= 0) return 'script-failed'
     // the same entry objects addCompoundConveyor registered in the conveyors map - driving them per tick
@@ -810,7 +619,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     const body = this.bodies.addCompoundConveyor(subs, x, y, z, part.rotationY, friction)
     const handle = this.createBehavior(pkg.behavior, JSON.stringify(part.params))
     if (handle <= 0) return false
-    const forward: [number, number, number] = [Math.cos(part.rotationY), 0, -Math.sin(part.rotationY)]
+    const forward: [number, number, number] = [motionTrig.cos(part.rotationY), 0, -motionTrig.sin(part.rotationY)]
     // drive the same entry objects addCompoundConveyor registered (in place), like the belt/flat-deck path
     const entries: ConveyorEntry[] = []
     const seen = new Set<ConveyorEntry>()
@@ -825,6 +634,7 @@ export class SimWorld implements SimCore<BoxFrame> {
    * the geometry kind is unsupported or the behavior failed to compile.
    */
   spawnFromPackage(pkg: PartPackage, position: [number, number, number], rotationY: number, paramsJson = '{}'): boolean {
+    this.needContacts()
     if (pkg.geometry.kind === 'drawn' && pkg.geometry.conveys) {
       // a procedural (geometry()) conveying bed. A belt-shaped one declares a `path` handle on its segments
       // numberList: build the bent per-segment deck so cargo rides its inclines (spawnScriptedBeltConveyor).
@@ -883,7 +693,7 @@ export class SimWorld implements SimCore<BoxFrame> {
         const own = view.body
           ? { key: view.body.key, pieces: view.body.pieces, product: part.packageId, params: view.body.params }
           : { key: cargoRefKey(part.packageId, part.params), product: part.packageId, params: part.params as Record<string, ParamValue> }
-        const id = this.createDynamicBox(px, py, pz, view.halfExtents[0], view.halfExtents[1], view.halfExtents[2], partQuat(part), view.mass, friction, view.kind, true, part.id, hexToRgb(view.color), own, view.caps)
+        const id = this.createDynamicBox(px, py, pz, view.halfExtents[0], view.halfExtents[1], view.halfExtents[2], partQuat(part), view.mass, friction, view.kind, true, part.id, hexToRgb(view.color), own, view.caps, view.softParcel)
         // a product starts the run carrying its authored attributes, as its marks
         const born = id >= 0 ? this.boxes[this.boxes.length - 1] : undefined
         if (born) born.product = part.packageId
@@ -897,7 +707,7 @@ export class SimWorld implements SimCore<BoxFrame> {
     if (pkg.unit) {
       // a unit load that stacks itself (core/frame unitPieces): its pallet and cases, as cargo bodies of its own, filed
       // on its part group so a rebuild or a delete takes them with it. Seeded (joined, dressed, marked) at the next step.
-      for (const piece of unitPieces(this.sceneParts, part)) {
+      for (const piece of unitPieces(this.scene.parts, part)) {
         const view = cargoView(piece)
         if (!view) continue
         const [px, py, pz] = piece.position
@@ -908,7 +718,7 @@ export class SimWorld implements SimCore<BoxFrame> {
             : view.body
               ? { key: view.body.key, pieces: view.body.pieces, product: piece.packageId, params: view.body.params }
               : { key: cargoRefKey(piece.packageId, piece.params), product: piece.packageId, params: piece.params as Record<string, ParamValue> }
-        const id = this.createDynamicBox(px, py, pz, view.halfExtents[0], view.halfExtents[1], view.halfExtents[2], partQuat(piece), view.mass, friction, view.kind, true, null, hexToRgb(view.color), own, view.caps)
+        const id = this.createDynamicBox(px, py, pz, view.halfExtents[0], view.halfExtents[1], view.halfExtents[2], partQuat(piece), view.mass, friction, view.kind, true, null, hexToRgb(view.color), own, view.caps, view.softParcel)
         const born = id >= 0 ? this.boxes[this.boxes.length - 1] : undefined
         if (born) {
           born.ownerId = part.id
@@ -939,47 +749,22 @@ export class SimWorld implements SimCore<BoxFrame> {
       // emit none, harmless)
       if (spawned) {
         const rec = this.bus.last()
-        if (rec) rec.partId = part.id
+        if (rec) {
+          rec.partId = part.id
+          rec.squash = {}
+        }
       } else this.reportAttachFailure(part)
-      // Its guards come from wherever the bed family says they do (core/conveyor/conveyorBeds.ts BedGuardSource),
-      // which is also what guardRuns.ts reads: a bed whose guards merge must be named so in one place, or the
-      // builder and the resolver walk different lists. A bed with no declaration of its own is read as drawing
-      // its own guards, the same coarse static colliders a non-conveying function part gets, so cargo can't
-      // leave its bed.
-      switch (bed?.guardWalls ?? 'authored') {
-        case 'belt':
-          this.addCustomBeltGuards(part, openings, extents, guardRun)
-          break
-        case 'curve':
-          this.addCustomCurvedGuards(part, guardRun)
-          break
-        case 'sweep':
-          this.addCustomSweptGuards(part, guardRun)
-          break
-        case 'authoredMerging':
-          // the host's snap extents folded in, so a merged junction's guard colliders reach the host wall like
-          // the visual
-          this.addFunctionStaticColliders(part, pkg, { extents, openings, guardRun })
-          break
-        case 'authored':
-          this.addFunctionStaticColliders(part, pkg, { openings })
-          break
-        case 'rigLinks':
-        case 'none':
-          break
-      }
+      addDrawnColliders(this.bodies, part, pkg, bed?.guardWalls, openings, extents, guardRun)
     } else if (pkg.geometry.kind === 'drawn') {
       // a non-conveying function part: realize its declared solids, collision:'box' submeshes as AABB
       // boxes, collision:'hull' ones as convex hulls (the general collision channel; a conveying belt
       // instead gets the finer path-aware guard walls in spawnFromPackage). Neither declared ⇒ nothing solid.
-      this.addFunctionStaticColliders(part, pkg)
+      addDrawnColliders(this.bodies, part, pkg)
       // Its behavior runs like any other part's, with no body and no joints: a drawn sign or lamp reads and
       // writes its tags.
       if (!this.attachJointBehavior(part.id, pkg.behavior, JSON.stringify(part.params), part.position, part.rotationY)) this.reportAttachFailure(part)
     } else if (pkg.geometry.kind === 'rig') {
-      // rig: a joint-emitting behavior + a kinematic collision body per link. tickBehaviors captures the
-      // joints, RigDriver.drive runs FK (shared with the renderer) and MoveKinematic's each body so the
-      // links both push cargo and animate the visual identically.
+      // The rig and renderer use the same joint transforms for each link.
       const rec = this.attachJointBehavior(part.id, pkg.behavior, JSON.stringify(part.params), part.position, part.rotationY, rigJointsJson(pkg.geometry), posableArraysJson(pkg.geometry), pkg.geometry)
       if (!rec) this.reportAttachFailure(part)
       if (rec) {
@@ -992,18 +777,20 @@ export class SimWorld implements SimCore<BoxFrame> {
         // top-connected stair retracts its top handrail. Colliders build from the same cut links the renderer
         // rebuilds its meshes from (structureCutGeo), so the physical footprint can't drift from the visual.
         const geo = structConn ? structureCutGeo(pkg.geometry, part.id, params, structConn) : pkg.geometry
+        if (rigUsesSquash(geo, pkg.behavior, params)) rec.squash = {}
         const scale = typeof params.scale === 'number' && params.scale > 0 ? params.scale : 1
         const inclineRad = rigInclineRad(geo, params)
-        const bodies = this.buildRigBodies(geo, part.position, part.rotationY, scale, params as RigParams, pkg.params, inclineRad, openings, extents, guardRun, partTilted(part) ? partRootQuat(part) : undefined)
+        const bodies = this.buildRigBodies(geo, part.position, part.rotationY, scale, params as RigParams, pkg.params, inclineRad, openings, extents, guardRun, partTilted(part) ? partRootQuat(part) : undefined,
+          this.physics.line?.jointPose(part.id))
         for (const link of geo.links) {
           const capped = pitchCapMessage(link, params as RigParams)
           if (capped) reportPartDiagnostic({ source: 'geometry', partId: part.id, packageId: pkg.id, message: capped })
         }
-        this.rigDriver.add({ rec, geo, pkg, pos: part.position, rotationY: part.rotationY, ...(partTilted(part) ? { rootQuat: partRootQuat(part) } : {}), scale, params: params as RigParams, inclineRad, bodies, grips: new Map(), emptied: new Set() })
+        this.rigDriver.add({ rec, geo, pkg, pos: part.position, rotationY: part.rotationY, ...(partTilted(part) ? { rootQuat: partRootQuat(part) } : {}), scale, params: params as RigParams, inclineRad, bodies, grips: new Map() })
         this.sensors.collectBeams(resolved, geo, scale, params)
         this.sensors.collectZones(resolved, geo, scale)
-        const decks = this.attachRigConveyors(rec, resolved, geo, scale, bodies, inclineRad, pkg.behavior)
-        const cells: { name: string; body: Jolt.Body; he: Vec3 }[] = []
+        const decks = attachRigConveyors(this.bodies, this.bus, rec, resolved, geo, scale, bodies, inclineRad, pkg.behavior)
+        const cells: { name: string; body: Body; he: Vec3 }[] = []
         for (const link of geo.links) {
           if (!link.loadCell) continue
           const body = decks.get(link.name) ?? bodies.find((rb) => rb.name === link.name)?.body
@@ -1020,65 +807,6 @@ export class SimWorld implements SimCore<BoxFrame> {
   private reportAttachFailure(part: SdkPart): void {
     const msg = behavior.error()
     if (msg) reportPartDiagnostic({ source: 'compile', partId: part.id, packageId: part.packageId, message: msg })
-  }
-
-  /** Static side-guard walls for a belt-like custom part, resolved from its package params. */
-  private addCustomBeltGuards(part: SdkPart, neighbor?: GuardOpenings, extents?: GuardExtents, guardRun?: GuardRun): void {
-    const pkg = getPackage(part.packageId)
-    if (!pkg) return
-    // Walls (with the neighbour openings + this part's own snap extents already folded in, and collinear
-    // chords already collapsed) come from beltGuardWalls - the same enumeration guardRuns.ts reads, so a
-    // merge decision keyed by wall applies to the wall the resolver meant.
-    for (const w of beltGuardWalls(part, pkg, neighbor, extents)) {
-      // Merged run: this wall butts a collinear neighbour's, so the run's owner emits one box covering both
-      // and every other member emits nothing. Two bodies meeting at the seam would ram cargo riding the
-      // wall, because enhanced internal edge removal does not span separate bodies.
-      const override = guardRun?.walls[w.key]
-      const spans = override ?? [[-w.halfLen, w.halfLen] as [number, number]]
-      for (const [lo, hi] of spans) {
-        if (hi - lo <= 1e-4) continue
-        // span midpoint along the wall's own local +X, rotated into world by the wall's orientation
-        const mid = (lo + hi) / 2
-        const d = qApply(w.quat, [mid, 0, 0])
-        this.bodies.addStaticBoxQuat((hi - lo) / 2, w.hy, w.hz, w.pos[0] + d[0], w.pos[1] + d[1], w.pos[2] + d[2], { x: w.quat[0], y: w.quat[1], z: w.quat[2], w: w.quat[3] }, 0)
-      }
-    }
-  }
-
-  /** Static inner/outer side-guard walls for an SDK curved conveying part (curved belt/roller): the collision
-   *  twin of the built-in addCurvedSideGuards, but driven by the arc bed's view
-   *  instead of a built-in part type, so cargo can't leave the band. Self-gates out for a non-curved part (the
-   *  belt path builds those). SDK arc convention: P(t) = (r·cos t, 0, −r·sin t), the box yaw = t + π/2. */
-  private addCustomCurvedGuards(part: SdkPart, guardRun?: GuardRun): void {
-    // Walls come from core/guards/curvedGuards.ts, the same enumeration guardRuns.ts reads, so a merge decision
-    // keyed by wall applies to the box the resolver meant. Only the straight tangent stubs can ever merge (the
-    // arc chords turn, and sameWall's parallel test drops them), which is what a butted straight meets.
-    for (const w of curvedGuardWalls(part)) {
-      const override = guardRun?.walls[w.key]
-      const spans = override ?? [[-w.halfLen, w.halfLen] as [number, number]]
-      for (const [lo, hi] of spans) {
-        if (hi - lo <= 1e-4) continue
-        const d = qApply(w.quat, [(lo + hi) / 2, 0, 0])
-        this.bodies.addStaticBoxQuat((hi - lo) / 2, w.hy, w.hz, w.pos[0] + d[0], w.pos[1] + d[1], w.pos[2] + d[2], { x: w.quat[0], y: w.quat[1], z: w.quat[2], w: w.quat[3] }, 0)
-      }
-    }
-  }
-  /** Static side-guard walls for a swept conveying part: the collision twin of the rail the part draws along its
-   *  own centreline, cut into one box per deck wedge so a rail that turns and climbs follows the deck instead of
-   *  boxing in the whole helix. Self-gates out for a deck that declares no guard toggle. */
-  private addCustomSweptGuards(part: SdkPart, guardRun?: GuardRun): void {
-    // Walls come from core/guards/sweptGuards.ts, the same enumeration guardRuns.ts reads, so a merge decision
-    // keyed by wall applies to the box the resolver meant. Only a straight row's walls can merge; a curved
-    // row's turn, and sameWall's parallel test drops them.
-    for (const w of sweptGuardWalls(part)) {
-      const override = guardRun?.walls[w.key]
-      const spans = override ?? [[-w.halfLen, w.halfLen] as [number, number]]
-      for (const [lo, hi] of spans) {
-        if (hi - lo <= 1e-4) continue
-        const d = qApply(w.quat, [(lo + hi) / 2, 0, 0])
-        this.bodies.addStaticBoxQuat((hi - lo) / 2, w.hy, w.hz, w.pos[0] + d[0], w.pos[1] + d[1], w.pos[2] + d[2], { x: w.quat[0], y: w.quat[1], z: w.quat[2], w: w.quat[3] }, 0)
-      }
-    }
   }
 
   /** Build an SDK spur's parallelogram hull deck (the centre-origin twin of addSpurConveyor's) and attach its
@@ -1098,126 +826,241 @@ export class SimWorld implements SimCore<BoxFrame> {
       return pts
     }
     const body = this.bodies.addStaticHull(prism(), px, py, pz, part.rotationY, friction)
-    const forward: [number, number, number] = [Math.cos(part.rotationY), 0, -Math.sin(part.rotationY)]
+    const forward: [number, number, number] = [motionTrig.cos(part.rotationY), 0, -motionTrig.sin(part.rotationY)]
     return this.attachBehavior(body, pkg.behavior, JSON.stringify(part.params), part.position, forward)
-  }
-
-  /** Realize a `function`-geometry part's declared solids - the general collision channel. Each
-   *  collision:'box' submesh becomes a static AABB box (the submesh's local AABB, yaw-placed at the part
-   *  pose); each collision:'hull' one becomes a convex hull (addFunctionStaticHulls), the channel for a
-   *  solid whose AABB would be a lie. Used both for a non-conveying function part and for a conveying one that
-   *  isn't belt-like/curved (the spur's side guards), where the path-aware guard builders don't apply. The box
-   *  channel is coarse for a very non-boxy solid, but a real wall, and the only one a guard merge can span.
-   *  `extents` (snap extents) and `openings` (as `guardGaps`) are folded into the params first, so a merged
-   *  mover's guard colliders reach the host wall plane exactly like its rendered rails/guards (a spur extends to
-   *  it, a flush straight/belt retracts to it), and a diverter's gap is open in the collider too. Each fold is a
-   *  no-op for a part that does not declare its param. */
-  private addFunctionStaticColliders(part: SdkPart, pkg: PartPackage, facts: { extents?: GuardExtents; openings?: GuardOpenings; guardRun?: GuardRun } = {}): void {
-    const { extents, openings, guardRun } = facts
-    this.addFunctionStaticHulls(part, pkg)
-    // walls come from the shared enumeration guardRuns.ts also reads, so a merge override keyed by wall
-    // applies to the box the resolver meant (core/guards/functionGuards.ts)
-    for (const w of functionStaticWalls(part, pkg, extents, openings)) {
-      // Merged run: a sideGuard box butting a collinear neighbour's guard (a spur butted to a roller) is
-      // emitted once by the run's owner covering both, and skipped by every other member. Two bodies meeting
-      // at the seam would ram cargo riding the wall.
-      const override = guardRun?.walls[w.key]
-      const spans = override ?? [[-w.hx, w.hx] as [number, number]]
-      for (const [lo, hi] of spans) {
-        if (hi - lo <= 1e-4) continue
-        // span midpoint along the box's own local +X, then the whole local offset rotated into world
-        const r = rotateXZ(w.localCx + (lo + hi) / 2, w.localCz, part.rotationY)
-        this.bodies.addStaticBox((hi - lo) / 2, w.hy, w.hz, part.position[0] + r.x, part.position[1] + w.localCy, part.position[2] + r.z, part.rotationY, w.friction ?? 0)
-      }
-    }
-  }
-
-  /** Realize each `collision: 'hull'` submesh of a `function`-geometry part as a static convex hull at the
-   *  part pose: the channel for a solid an AABB would misrepresent (a round pillar, a wedge/ramp). The hull points
-   *  are the submesh's own vertices, so the collider is the visible surface; addStaticHull composes them with the
-   *  part's position + yaw exactly like the box channel. Unlike guards these never merge across parts, so there
-   *  is no run/override to consult. Friction is the submesh's declared surface (MeshPart.friction: a slide chute's
-   *  plate), else the building shell's - a hulled solid is scenery cargo bumps into or slides down, not a guard rail
-   *  it should skate along frictionlessly. */
-  private addFunctionStaticHulls(part: SdkPart, pkg: PartPackage): void {
-    for (const h of functionStaticHulls(part, pkg)) {
-      this.bodies.addStaticHull(h.points, part.position[0], part.position[1], part.position[2], part.rotationY, h.friction ?? BUILDING_FRICTION)
-    }
   }
 
   /** Attach a behavior with no deck body or conveyor entry (a rig's, or a drawn part's that conveys nothing),
    *  tracked by part id for the frame. */
   private attachJointBehavior(partId: string, source: string, paramsJson: string, position: [number, number, number], rotationY: number, jointsJson?: string, arraysJson?: string, geometry?: RigGeometry): BehaviorRecord | null {
-    const handle = this.createBehavior(source, paramsJson, jointsJson, arraysJson, geometry)
+    const handle = this.physics.line?.takeControl?.(partId) ?? this.createBehavior(source, paramsJson, jointsJson, arraysJson, geometry)
     if (handle <= 0) return null
-    const rec = behaviorRecord(handle, position, [Math.cos(rotationY), 0, -Math.sin(rotationY)], null, { partId, joints: {} })
+    const rec = behaviorRecord(handle, position, [motionTrig.cos(rotationY), 0, -motionTrig.sin(rotationY)], null, { partId, joints: {} })
+    // Function geometry and robot tools can declare compression in their mesh output.
+    if (!geometry) rec.squash = {}
     this.bus.add(rec)
     return rec
   }
 
   // One kinematic box (LAYER_MOVING) per link at its rest world pose (rigBuild buildRigBodies), made by this
   // world's own constructors so each body is filed in the part group being built.
-  private buildRigBodies(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, pos: [number, number, number], rotationY: number, scale = 1, params: RigParams = {}, paramSpecs?: PartPackage['params'], inclineRad = 0, openings?: GuardOpenings, extents?: GuardExtents, guardRun?: GuardRun, rootQuat?: Quat): RigBody[] {
+  private buildRigBodies(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, pos: [number, number, number], rotationY: number, scale = 1, params: RigParams = {}, paramSpecs?: PartPackage['params'], inclineRad = 0, openings?: GuardOpenings, extents?: GuardExtents, guardRun?: GuardRun, rootQuat?: Quat, initial?: Record<string, number>): RigBody[] {
     const sink: RigBodySink = {
+      bodyId: body => body.id,
       kinematicBoxQuat: (hx, hy, hz, p, q, friction) => this.bodies.addKinematicBoxQuat(hx, hy, hz, p, q, friction),
       kinematicCylinderQuat: (r, hh, p, q, friction) => this.bodies.addKinematicCylinderQuat(r, hh, p, q, friction),
       staticBox: (hx, hy, hz, x, y, z, rotY, friction) => this.bodies.addStaticBox(hx, hy, hz, x, y, z, rotY, friction),
       staticBoxQuat: (hx, hy, hz, p, q, friction) => this.bodies.addStaticBoxQuat(hx, hy, hz, p[0], p[1], p[2], { x: q[0], y: q[1], z: q[2], w: q[3] }, friction),
       registerConveyor: (body, entries) => this.bodies.registerConveyorBody(body, entries),
     }
-    return buildRigBodies(sink, geo, pos, rotationY, scale, params, paramSpecs, inclineRad, openings, extents, guardRun, rootQuat)
+    return buildRigBodies(sink, geo, pos, rotationY, scale, params, paramSpecs, inclineRad, openings, extents, guardRun, rootQuat, initial)
+  }
+
+  /** Wait before applying an input that can introduce general contact.
+   * Pure controller commands and line gestures stay synchronous. */
+  prepareInput(msg: Direct): Promise<ContactModule> | undefined {
+    const line = this.physics.line
+    if (!line || !(this.source instanceof ContactLoader) || this.source.ready) return
+    switch (msg.type) {
+      case 'setDrivenTags':
+        if (!msg.tags.some(tag => line.eyes.has(tag))) return
+        break
+      case 'moveBody': case 'freezeBody': case 'holdBody':
+        if (!line.authored.has(msg.partId)) return
+        break
+      case 'setPilotBody':
+        if (!msg.position) return
+        break
+      case 'adopt': case 'grabBody': case 'update': case 'updatePatch': case 'reloadPackage': break
+      default: return
+    }
+    return this.source.load()
+  }
+
+  applyInput(controller: Parameters<typeof applyInput>[2], message: Direct): void {
+    applyInput(this, this.scene, controller, message)
+  }
+
+  /** An experiment can branch from a compiled tick without rebuilding the
+   * input prefix. The new world retains its ability to accept live edits. */
+  captureLocal(): (() => SimWorld) | null {
+    const saved = this.physics.line?.capturePlan()
+    if (!saved) return null
+    const { source, hz } = this
+    const flowFacts = !!this.tracker
+    const restore = this.bus.captureInputs()
+    const restoreZones = this.zones.capture()
+    return () => {
+      const copy = new SimWorld(source, saved.scene, { hz, flowFacts, physicsPlan: saved.physicsPlan })
+      restore(copy.bus)
+      restoreZones(copy.zones)
+      copy.physics.rustSteps = copy.stepCount
+      return copy
+    }
+  }
+
+  /** A project test has a fixed scene and saves its controller separately. */
+  captureContactTrial() {
+    const point = this.captureFixedPhysics()
+    if (!point) return null
+    const { scene, hz } = this
+    const flowFacts = !!this.tracker
+    return {
+      dispose: point.dispose,
+      restore() {
+        const world = new SimWorld(point.J, scene, { hz, flowFacts })
+        try {
+          point.restore(world)
+          return world
+        } catch (error) {
+          world.dispose()
+          throw error
+        }
+      },
+    }
+  }
+
+  /** Restore published rows and solver state without running a parts phase. */
+  captureFixedPhysics(decline?: CheckpointDecline) {
+    if (this.placements.layoutChanged) { decline?.({ reason: 'input', input: 'reloadPackage' }); return null }
+    if (this.physics.line) { decline?.({ reason: 'layout' }); return null }
+    if (this.cargo.parcels.any) { decline?.({ reason: 'parcel' }); return null }
+    if (this.cargo.motion.mixed) { decline?.({ reason: 'region' }); return null }
+    if (this.pilot.body) { decline?.({ reason: 'pilot' }); return null }
+    const restoreParts = this.bus.behaviors.length ? this.bus.plan.captureParts(this.bus.behaviors, decline) : undefined
+    if (restoreParts === null) return null
+    const restoreRigs = this.rigDriver.capture(decline)
+    if (!restoreRigs) return null
+    const { tags, driven } = this.bus.schedule.lastInputs()
+    const restoreOutputs = captureOutputs(this.bus)
+    const restoreInputs = this.bus.captureInputs()
+    const restoreZones = this.zones.capture()
+    const history = this.tracker?.fixedLineHistory()
+    const state = capturePhysics({ J: this.J, system: this.system, cargo: this.cargo, flow: this.flow, clock: this.clock })
+    return {
+      J: state.J, dispose: state.dispose,
+      restore(target: SimWorld) {
+        state.restore({ J: target.J, system: target.system, cargo: target.cargo, flow: target.flow, clock: target.clock })
+        target.setBehaviorDrivenTags(driven)
+        target.setBehaviorInputTags({ ...tags })
+        restoreOutputs(target.bus, target.cargo)
+        restoreParts?.(target.bus, () => target.parts.bindCheckpoint())
+        restoreRigs(target.rigDriver)
+        restoreZones(target.zones)
+        if (history) target.tracker!.restoreFixedLineHistory(history)
+        // Writes made after the last completed step are pending for the next scan.
+        restoreInputs(target.bus)
+      },
+    }
+  }
+
+  componentState(): string {
+    return this.physics.line?.componentState() ?? this.bus.plan.snapshot(this.bus)
   }
 
   stateHash(): number {
-    return hashWorld(this.stepCount, this.cargo.stepSnapshot(), this.boxes, this.bus.behaviors, this.conveyorSpeeds)
+    if (this.physics.line) return this.physics.line.stateHash()
+    let hash = hashWorld(this.stepCount, this.cargo, this.bus.behaviors, this.conveyorSpeeds)
+    if (this.cargo.parcels.active) {
+      for (const { positions, id } of this.cargo.parcels.borrow()) {
+        hash = hashBytes(new Uint8Array(positions.buffer, positions.byteOffset, positions.byteLength), hash ^ id)
+      }
+    }
+    return hash
   }
 
   publicationFrame(shared: boolean, encoder: FrameWireEncoder) {
-    const frame = this.cargoFrame(shared)
-    return { frame, records: encoder.encodeParts(this.bus, frame.marks) }
+    if (this.physics.line) return this.physics.line.publication(shared, encoder)
+    const frame = this.cargoFrame(shared, true)
+    const records = encoder.encodeParts(this.bus, frame.marks, true)
+    const commands = records.joints ?? records.recordPatches?.joints?.set
+    if (commands) records.rigs = publishRigPoses(commands, id => this.partGroups.get(id)?.rigs?.[0], shared)
+    return { frame, records }
+  }
+
+  /** Index in the local solver instance. Valid only until this world is disposed. */
+  get contactWorldId(): number | undefined {
+    return this.disposed || this.physics.line ? undefined : this.system.world
+  }
+
+  /** Borrowed with the matching contact world for compiling solver bindings. */
+  get contactRigs(): readonly RigInstance[] {
+    return this.disposed || this.physics.line ? [] : this.rigDriver.rigs
+  }
+
+  /** Borrow the initial solver bindings for export before the first step. */
+  initialBindings() {
+    if (this.contactWorldId === undefined || this.stepCount) throw Error('Expected a fresh contact world')
+    return {
+      behaviors: this.bus.behaviors, boxes: this.boxes, contactRigs: this.contactRigs,
+      sources: this.physics.contacts.contactSources(),
+      cargo: this.cargo as Pick<typeof this.cargo, 'shapeRefs' | 'cargoShape'>,
+      facets: this.facets as Pick<typeof this.facets, 'slotsFor'>,
+      sensors: this.sensors as Pick<typeof this.sensors, 'beamsOf' | 'zonesOf'>,
+      loadCells: this.loadCells as Pick<typeof this.loadCells, 'bindingsOf'>,
+    }
+  }
+
+  /** Each reader tracks its own last publication, including across a part reload. */
+  bindRigPoses(requests: readonly RigPoseRequest[]): RigPoseReader {
+    return new RigPoseReader(requests, id => this.disposed ? undefined
+      : this.physics.line ? this.physics.line.findRig(id) : this.partGroups.get(id)?.rigs?.[0])
+  }
+
+  bindMotion(requests: MotionRequests): Pick<MotionReader, 'read'> {
+    const reader = this.physics.line?.bindMotion(requests)
+    if (!reader) return this.bindContactMotion(requests)
+    let contacts: MotionReader | undefined
+    return { read: () => this.physics.line ? reader.read() : (contacts ??= this.bindContactMotion(requests)).read() }
+  }
+
+  private bindContactMotion(requests: MotionRequests): MotionReader {
+    return new MotionReader(requests, this.bindRigPoses(requests.links), this.cargo, this.bus, () => {
+      if (this.disposed) throw new Error('Simulation has been disposed')
+      return this.clock.step / this.hz
+    })
+  }
+
+  get cargoCount(): number { return this.physics.line?.count ?? this.boxes.length }
+
+  probeFrame(parts: readonly string[]): ProbeFrame {
+    if (this.physics.line) return this.physics.line.probeFrame(parts)
+    const frame = this.cargo.probeFrame(this.clock.step / this.hz)
+    if (!parts.length) return frame
+    const { byId, unique } = this.bus.partIndex()
+    const records = unique ? parts.flatMap(id => byId.get(id) ?? []) : this.bus.behaviors
+    return Object.assign(frame, partOutputs(records, this.conveyorSpeeds, this.bus.conveyorMotion))
   }
 
   frame(shared = false): BoxFrame {
-    return Object.assign(this.cargoFrame(shared), partOutputs(this.bus.behaviors, this.conveyorSpeeds))
+    return this.physics.line?.snapshot(shared) ?? Object.assign(this.cargoFrame(shared), partOutputs(this.bus.behaviors, this.conveyorSpeeds, this.bus.conveyorMotion))
   }
 
-  private cargoFrame(shared: boolean): BoxFrame {
-    // one WASM call for all pos+quats, kept as the next step's snapshot (frameSnapshot)
-    return buildFrame(this.cargo.frameTemplate, this.cargo.listRev, this.boxes, this.cargo.frameSnapshot(), this.units, this.dressings, this.clock.step / this.hz, this.cargo.shapeRefs, shared)
+  private cargoFrame(shared: boolean, publication = false): BoxFrame {
+    const c = this.cargo
+    c.frameSnapshot()
+    const frame = buildFrame(c.frameTemplate, c.listRev, this.boxes, c, this.units, c.dressings.snapshot(),
+      this.clock.step / this.hz, c.shapeRefs, shared, publication)
+    if (this.cargo.parcels.active) frame.deformations = this.cargo.parcels.takeFrame()
+    return frame
   }
 
   /** each cargo row's marks (ctx.mark, markHit, product attributes), index-aligned with frame(); null for a row with
    *  none. The frame carries marks only for authored parts, and a test's `marked` filter reads spawned cargo too */
   cargoMarks(): (Readonly<Record<string, number | boolean | string>> | null)[] {
-    return this.boxes.map((b) => marksOf(b))
-  }
-
-  private contactSources() {
-    return {
-      system: this.system, boxes: this.boxes, groups: this.bodies.groups, ground: this.bodies.ground,
-      rev: this.bodies.rev, cargoRev: this.cargo.listRev,
-    }
+    return this.physics.line?.cargoMarks() ?? this.boxes.map((b) => marksOf(b))
   }
 
   /** What each cargo body touches, by frame id (cargoContacts.ts). For a test run's snapshots only: it runs a
    *  collision query per body. */
   cargoContacts(): Map<number, string[]> {
-    return cargoContacts(this.J, this.contactSources())
+    return this.physics.line?.cargoContacts() ?? cargoContacts(this.physics.contacts.contactSources())
   }
 
   /** Each cargo row's frame id and linear velocity in m/s (x, y, z), index-aligned with frame(). A unit load's pieces
    *  read the load's body, so a piece on a spinning load shows the load's centre velocity. */
   cargoVelocities(): { ids: Uint32Array; velocities: Float32Array } {
-    const ids = new Uint32Array(this.boxes.length)
-    const velocities = new Float32Array(this.boxes.length * 3)
-    for (const [i, b] of this.boxes.entries()) {
-      const v = b.body.GetLinearVelocity()
-      ids[i] = b.id
-      velocities[i * 3] = v.GetX()
-      velocities[i * 3 + 1] = v.GetY()
-      velocities[i * 3 + 2] = v.GetZ()
-    }
-    return { ids, velocities }
+    return this.physics.line?.cargoVelocities() ?? this.cargo.velocities()
   }
 
   /** cumulative stepDirect cost split from the behavior runtime - merged into StepStats.phases
@@ -1229,10 +1072,14 @@ export class SimWorld implements SimCore<BoxFrame> {
   /** Live body counts for perf probes (worker frame step-stats): total bodies incl. statics, and awake
    *  rigid bodies - plus how many behavior scripts and rigs the per-step loops actually iterate, so a
    *  probe can turn the phase totals into per-part costs. */
-  bodyStats(): { bodies: number; active: number; behaviorCount: number; rigCount: number } {
+  bodyStats(): { rustSteps?: number; bodies: number; active: number; behaviorCount: number; rigCount: number } {
+    const line = this.physics.line
+    if (line) return { rustSteps: this.physics.rustSteps, bodies: line.count, active: line.active,
+      behaviorCount: line.deviceCount, rigCount: line.rigCount }
     return {
-      bodies: this.system.GetNumBodies(),
-      active: this.system.GetNumActiveBodies(this.J.EBodyType_RigidBody),
+      ...(this.physics.rustSteps && { rustSteps: this.physics.rustSteps }),
+      bodies: this.system.count,
+      active: this.system.activeCount,
       behaviorCount: this.bus.behaviors.length,
       rigCount: this.rigDriver.rigs.length,
     }
@@ -1240,18 +1087,25 @@ export class SimWorld implements SimCore<BoxFrame> {
 
   /** Aggregate twin measurements derived from the deterministic sim state. See core/simCore.ts. */
   measurements(): Measurements {
-    const simSeconds = this.clock.step / this.hz
-    const spawnedTotal = this.cargo.spawnedTotal
-    const perMin = (n: number): number => (simSeconds > 0 ? (n / simSeconds) * 60 : 0)
-    return {
-      simSeconds,
-      spawnedTotal,
-      completedTotal: this.flow.completed,
-      liveCount: this.boxes.length,
-      throughputPerMin: perMin(this.flow.completed),
-      spawnThroughputPerMin: perMin(spawnedTotal),
-      avgCycleSeconds: this.flow.completed > 0 ? this.flow.cycleSeconds / this.flow.completed : 0,
+    return this.physics.line?.measurements() ?? lineMeasurements(this.clock.step / this.hz, this.cargo.spawnedTotal, this.boxes.length,
+      this.flow.completed, this.flow.cycleSeconds)
+  }
+
+  /** The recorded scene remains the starting version. Later edits build on
+   * the current packages, including changes made before a checkpoint. */
+  reloadPackage(edit: PackageEdit): SceneJSON {
+    if (this.disposed) return this.scene
+    this.needContacts()
+    const { previous, pkg, scene } = applyPackageEdit(this.scene, edit)
+    registerScenePackages([pkg])
+    if (previous === pkg || this.placements.reload(this.bus, previous, pkg)) this.scene = scene
+    else {
+      // An authored cargo body may survive a definition change with its old
+      // shape. A fresh world would build that body from the new definition.
+      this.placements.layoutChanged = true
+      this.updateScene(scene)
     }
+    return this.scene
   }
 
   /**
@@ -1261,6 +1115,7 @@ export class SimWorld implements SimCore<BoxFrame> {
    */
   updateScene(scene: SceneJSON, syncPackages = false): void {
     if (this.disposed) return
+    this.needContacts()
     // Part hot-reload (running-sim half): a package was edited (HMR / authoring), so refresh the worker's
     // registry from the scene's embedded packages - the caller embedded fresh registry copies. registerPackage
     // only bumps a package's rev when its content actually changed, and partSignature folds that rev in, so
@@ -1274,14 +1129,16 @@ export class SimWorld implements SimCore<BoxFrame> {
     // fails to spawn and a dragged-in cargo box renders invisible. Never replaces a known package, so it's
     // safe on every ordinary update (the syncPackages path above owns hot-reload replacement).
     else registerNewScenePackages(scene.packages)
-    this.sceneParts = scene.parts
-    this.flowFacts?.tracker.setParts(scene.parts)
+    this.scene = scene
+    this.tracker?.setParts(scene.parts)
     this.driven?.setParts(scene.parts)
     const incoming = new Set(scene.parts.map((p) => p.id))
     const resolved = resolveScene(scene.parts, 'sim')
+    const wake = new EditWake(this.cargo)
     let structural = false
     for (const id of [...this.partGroups.keys()]) {
       if (!incoming.has(id)) {
+        wake.include(this.partGroups.get(id))
         this.destroyPart(id)
         structural = true
       }
@@ -1291,6 +1148,7 @@ export class SimWorld implements SimCore<BoxFrame> {
       const ctx = resolved.get(part.id)
       if (!group) {
         this.buildPart(part, ctx)
+        wake.include(this.partGroups.get(part.id))
         structural = true
       } else if (this.isLiveCargo(part, group)) {
         // an authored/promoted box or pallet already has a dynamic body whose
@@ -1307,11 +1165,15 @@ export class SimWorld implements SimCore<BoxFrame> {
         // the same part object (a patched update keeps untouched parts' identity), neighbours and package
         // rev as last time cannot have a different signature - skip the stringify
         if (group.sigPart === part && group.sigKey === sigKey && group.sigRev === sigRev) continue
-        if (group.signature !== partSignature(part, sigKey)) {
+        const signature = partSignature(part, sigKey)
+        if (group.signature !== signature && !reloadComponentPart(this.bus, group, part, sigKey)) {
           // signature mismatch (pose/params/neighbours/stair-cut - or a custom part's package rev) → rebuild
+          wake.include(group)
           this.rebuildPart(group, part, ctx)
+          wake.include(this.partGroups.get(part.id))
           structural = true
         } else {
+          group.signature = signature
           group.sigPart = part
           group.sigKey = sigKey
           group.sigRev = sigRev
@@ -1319,42 +1181,40 @@ export class SimWorld implements SimCore<BoxFrame> {
       }
     }
     // a building grown, moved or added mid-run takes the floor with it
-    if (this.bodies.fitGround(groundHalfExtent(scene.parts, GROUND_SIZE / 2), GROUND_FRICTION)) structural = true
-    // a static body that moved out from under a sleeping box won't wake it on its
-    // own; keep cargo responsive so it follows the geometry being edited
-    if (structural) {
+    const groundChanged = this.bodies.fitGround(groundHalfExtent(scene.parts, GROUND_SIZE / 2), GROUND_FRICTION)
+    if (structural || groundChanged) {
       this.seams.sync(scene.parts, this.partGroups)
-      for (const box of this.boxes) this.bodyInterface.ActivateBody(box.body.GetID())
+      wake.apply(this.bodyInterface, groundChanged)
     }
   }
 
   /** The flow facts added or updated since the last call (the worker ships them on each frame; protocol.ts). A fact
    *  that is still unfolding (a stall) comes again under its id when it ends. */
   drainFlowFacts(): FlowFact[] {
-    return this.flowFacts?.tracker.drain() ?? []
+    return this.tracker?.drain() ?? []
   }
 
   setFlowBreakpoints(config: FlowBreakpoints, log?: (hit: BreakpointHit) => void): void {
-    this.sensors.onZoneLog = log
-    this.sensors.watchZone(config.zone, config.zones)
-    if (this.flowFacts) {
-      this.flowFacts.tracker.onLog = log
-      this.flowFacts.tracker.breakpoints = config
+    this.zones.onZoneLog = log
+    this.zones.watchZones(config.zones)
+    if (this.tracker) {
+      this.tracker.onLog = log
+      this.tracker.breakpoints = config
     }
   }
 
   takeFlowBreakpoint(): BreakpointHit | undefined {
-    const zone = this.sensors.zoneHit
-    this.sensors.zoneHit = undefined
-    return this.flowFacts?.tracker.takeBreakpoint() ?? zone
+    const zone = this.zones.zoneHit
+    this.zones.zoneHit = undefined
+    return this.tracker?.takeBreakpoint() ?? zone
   }
 
   /** Every flow fact of this run so far, and how many were not kept past the cap. `finish` closes what is still going
    *  (a stall), as the end of a run does: call it once, when nothing will step again. */
   flowFactsOf(opts?: { finish?: boolean }): { facts: readonly FlowFact[]; overflow: number } {
-    if (!this.flowFacts) return { facts: [], overflow: 0 }
-    if (opts?.finish) this.flowFacts.finish()
-    return { facts: this.flowFacts.facts(), overflow: this.flowFacts.tracker.overflow }
+    if (!this.tracker) return { facts: [], overflow: 0 }
+    if (opts?.finish) this.tracker.finish(this.clock.step / this.hz)
+    return { facts: this.tracker.facts(), overflow: this.tracker.overflow }
   }
 
   /** @internal test hook: remove cargo row `index` (CargoRegistry.removeBox) */
@@ -1390,27 +1250,19 @@ export class SimWorld implements SimCore<BoxFrame> {
    */
   moveBody(partId: string, position: [number, number, number], rotation: [number, number, number, number] | null): void {
     if (this.disposed) return
+    if (this.physics.line && !this.physics.line.authored.has(partId)) return
+    this.needContacts()
     const group = this.partGroups.get(partId)
     if (!group) return
-    const J = this.J
-    const pos = new J.RVec3(position[0], position[1], position[2])
-    const zero = new J.Vec3(0, 0, 0)
     for (const boxId of group.boxIds) {
       const box = this.cargo.slots.get(boxId)
       if (!box) continue
       this.takeOut(box) // a hand moving one piece takes it out of its load
-      const id = box.body.GetID()
-      if (rotation === null) {
-        this.cargo.placeBody(id, pos, null)
-      } else {
-        const rot = new J.Quat(rotation[0], rotation[1], rotation[2], rotation[3])
-        this.cargo.placeBody(id, pos, rot)
-        J.destroy(rot)
-      }
-      this.bodyInterface.SetLinearAndAngularVelocity(id, zero, zero)
+      if (box.soft) this.cargo.parcels.take(box)
+      const id = box.body.id
+      this.cargo.placeBody(id, position, rotation)
+      this.bodyInterface.velocity(id, [0, 0, 0])
     }
-    J.destroy(pos)
-    J.destroy(zero)
   }
 
   /**
@@ -1423,6 +1275,8 @@ export class SimWorld implements SimCore<BoxFrame> {
    */
   freezeBody(partId: string, frozen: boolean): void {
     if (this.disposed) return
+    if (this.physics.line && !this.physics.line.authored.has(partId)) return
+    this.needContacts()
     const group = this.partGroups.get(partId)
     if (!group) return
     for (const boxId of [...group.boxIds]) {
@@ -1444,6 +1298,7 @@ export class SimWorld implements SimCore<BoxFrame> {
    */
   pinBody(bodyId: number, pinned: boolean): boolean {
     if (this.disposed) return false
+    if (this.physics.line) return this.physics.line.pinBody(bodyId, pinned)
     const box = this.cargo.slots.get(bodyId)
     if (!box) return false
     const holder = this.holders.get(bodyId)
@@ -1468,6 +1323,8 @@ export class SimWorld implements SimCore<BoxFrame> {
    */
   holdBody(partId: string, held: boolean): void {
     if (this.disposed) return
+    if (this.physics.line && !this.physics.line.authored.has(partId)) return
+    this.needContacts()
     const group = this.partGroups.get(partId)
     if (!group) return
     if (!held) {
@@ -1482,13 +1339,14 @@ export class SimWorld implements SimCore<BoxFrame> {
     // seed the target at the body's current pose so it doesn't lurch before the
     // first setHoldTarget arrives
     const box = this.cargo.slots.get(group.boxIds[0]!)
-    const p = box?.body.GetPosition()
-    if (p) this.holds.holdTarget(partId, p.GetX(), p.GetY(), p.GetZ())
+    const p = box?.body.position
+    if (p) this.holds.holdTarget(partId, p[0], p[1], p[2])
     else this.holds.holdTarget(partId, 0, 0, 0)
   }
 
   /** update where a pilot-held part should chase to (its hold point in front of the camera) */
   setHoldTarget(partId: string, position: [number, number, number], rotationY: number): void {
+    if (this.disposed || this.physics.line) return
     this.holds.setHoldTarget(partId, position, rotationY)
   }
 
@@ -1501,6 +1359,8 @@ export class SimWorld implements SimCore<BoxFrame> {
    */
   setPilotBody(position: [number, number, number] | null): void {
     if (this.disposed) return
+    if (this.physics.line && !position) return
+    this.needContacts()
     this.pilot.set(position)
   }
 
@@ -1512,7 +1372,9 @@ export class SimWorld implements SimCore<BoxFrame> {
    * gripper's own search does.
    */
   grabBody(bodyId: number): void {
-    if (this.disposed || this.holders.has(bodyId)) return
+    if (this.disposed) return
+    this.needContacts()
+    if (this.holders.has(bodyId)) return
     const box = this.cargo.slots.get(bodyId)
     if (box) this.takeOut(box) // a bare grab by body id takes one piece out of its load
     if (box) this.holds.claim(box, { kind: 'grip', rig: null, gripper: '' })
@@ -1520,20 +1382,21 @@ export class SimWorld implements SimCore<BoxFrame> {
 
   /** set a grabbed body's full kinematic pose (gripper transform) each step */
   setGrabbedPose(bodyId: number, position: [number, number, number], quat: [number, number, number, number]): void {
-    if (this.disposed) return
+    if (this.disposed || this.physics.line) return
     this.holds.setGrabbedPose(bodyId, position, quat)
   }
 
   /** release a grabbed body back to dynamic (gravity takes over from where it sits); only a grip - a body the
    *  pilot or a pin holds is theirs to release */
   releaseBody(bodyId: number): void {
-    if (this.disposed || this.holders.get(bodyId)?.kind !== 'grip') return
+    if (this.disposed || this.physics.line || this.holders.get(bodyId)?.kind !== 'grip') return
     this.holds.letGo(bodyId)
   }
 
   /** bind an existing live body to a newly-authored part so updateScene leaves it be */
   adopt(bodyId: number, partId: string): void {
     if (this.disposed) return
+    this.needContacts()
     const box = this.cargo.slots.get(bodyId)
     if (!box) return
     this.cargo.adopt(box, partId)
@@ -1543,6 +1406,7 @@ export class SimWorld implements SimCore<BoxFrame> {
   private destroyPart(id: string): void {
     const group = this.partGroups.get(id)
     if (!group) return
+    this.placements.remove(group)
     // its grippers let go first: a body still held by a removed rig stays kinematic and can't be grabbed again
     for (const rig of group.rigs ?? []) this.holds.releaseRig(rig)
     this.bodies.destroyBodies(group)
@@ -1563,23 +1427,8 @@ export class SimWorld implements SimCore<BoxFrame> {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    const J = this.J
-    this.cargo.removeAll()
-    this.pilot.remove()
-    this.bodies.destroyAll()
-    this.facets.clear()
-    this.bus.destroyAll()
-    this.rigDriver.clear() // bodies are torn down via their part group; just drop the stale refs
-    this.sensors.clear()
-    this.loadCells.clear()
-    this.loadCells.dispose()
-    this.seams.dispose()
-    this.cargo.dispose()
-    J.destroy(this.joltInterface)
-    this.facets.dispose()
-    J.destroy(this.axisY)
-    J.destroy(this.kin.pos)
-    J.destroy(this.kin.quat)
+    this.placements.clear()
+    this.physics.dispose()
   }
 
   /** four static perimeter walls + the interior column grid; visibility booleans are viewing aids only */
@@ -1603,8 +1452,9 @@ export class SimWorld implements SimCore<BoxFrame> {
     color: [number, number, number] = [1, 1, 1],
     own?: { key: string; pieces?: readonly CargoPiece[]; product: string; params: Readonly<Record<string, ParamValue>> },
     caps?: number,
+    softParcel?: boolean,
   ): number {
-    const id = this.cargo.createDynamicBox(x, y, z, hx, hy, hz, rotation, mass, friction, kind, partId, color, own, caps)
+    const id = this.cargo.createDynamicBox(x, y, z, hx, hy, hz, rotation, mass, friction, kind, partId, color, own, caps, softParcel)
     if (id < 0) return -1
     if (cargoPart) this.bodies.fileBox(id)
     return id

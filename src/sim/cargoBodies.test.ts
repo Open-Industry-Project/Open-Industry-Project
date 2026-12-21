@@ -2,8 +2,11 @@
 // collider is its links, and a cylinder link stays round. These pin what that is for: a drum on its side rolls where a
 // box of the same size slides to a stop, a drum stands on its end, and a spawner makes drums as their own shape.
 
-import initJolt from 'jolt-physics'
-import type Jolt from 'jolt-physics'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import initContacts from './contactModule'
+import type { Body } from './rigidWorld'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CARGO_CAP_FORK_POCKETS, CARGO_CAP_HEAVY, CARGO_CAP_LOAD_BASE, CARGO_CAP_SEPARATE_CONTACTS, CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_PART, CARGO_KIND_TOTE, capsOfKind, cargoSeatOn, cargoView } from '../core/frame'
 import { clearPackages, registerPackage } from '../core/parts/partRegistry'
@@ -12,10 +15,12 @@ import { createSdkPart } from '../core/scene/scene'
 import { SCENE_VERSION } from '../core/types'
 import type { PartInstance } from '../core/types'
 import { buildPackage } from './buildPackage'
+import { libraryPart } from './shippedParts.node'
 import { validatePart } from './validatePart'
 import { SimWorld } from './world'
 
-const J = await initJolt()
+const J = await initContacts()
+const HERE = dirname(fileURLToPath(import.meta.url))
 
 const R = 0.29 // a 200 l drum: 0.58 m across, 0.88 m tall
 const H = 0.88
@@ -49,22 +54,17 @@ interface LiveBody {
   partId: string | null
   kind: number
   shapeKey?: string
-  body: Jolt.Body
+  body: Body
 }
 const live = (w: SimWorld, id: string): LiveBody => (w as unknown as { boxes: LiveBody[] }).boxes.find((x) => x.partId === id)!
 const pos = (w: SimWorld, id: string): [number, number, number] => {
-  const p = live(w, id).body.GetPosition()
-  return [p.GetX(), p.GetY(), p.GetZ()]
+  const p = live(w, id).body.position
+  return [p[0], p[1], p[2]]
 }
 function shove(w: SimWorld, id: string, vz: number): void {
-  const bi = (w as unknown as { bodyInterface: Jolt.BodyInterface }).bodyInterface
-  const v = new J.Vec3(0, 0, vz)
-  bi.SetLinearVelocity(live(w, id).body.GetID(), v)
-  // A velocity set on an awake body leaves its sleep timer running, and after half a second at rest the body sleeps
-  // within the step and loses the shove. At 60 Hz the settle above happens to end asleep, which SetLinearVelocity
-  // wakes with a fresh timer; at 120 Hz it ends awake and the drum stopped dead.
-  bi.ResetSleepTimer(live(w, id).body.GetID())
-  J.destroy(v)
+  const body = live(w, id).body
+  body.system.velocity(body.id, [0, 0, vz], body.angular)
+  body.system.wake(body.id)
 }
 
 describe('cargo with its own body', () => {
@@ -99,17 +99,22 @@ describe('cargo with its own body', () => {
     // it rests on its curve: its centre one radius up
     expect(pos(world, 'drum')[1]).toBeCloseTo(R, 2)
     expect(live(world, 'drum').kind).toBe(CARGO_KIND_PART)
-    shove(world, 'drum', 2)
-    shove(world, 'crate', 2)
+    const speed = 2
+    shove(world, 'drum', speed)
+    shove(world, 'crate', speed)
     for (let i = 0; i < 60 * 2; i++) world.step()
     const rolled = pos(world, 'drum')[2]
     const slid = pos(world, 'crate')[2]
-    // measured: the crate slides 0.35 m before friction stops it; the drum rolls 2.57 m, at the 4.2 rad/s of rolling
-    expect(slid).toBeLessThan(0.8)
+    // A sliding crate stops after v²/(2μg). Allow one step of travel for discrete braking.
+    const friction = Math.sqrt(0.5 * 0.6) // crate and floor
+    const stop = speed ** 2 / (2 * friction * 9.81)
+    expect(Math.abs(slid - stop)).toBeLessThan(speed / 60)
+    expect(Math.hypot(...live(world, 'crate').body.linear)).toBeLessThan(0.01)
     expect(rolled).toBeGreaterThan(2)
-    // and it is rolling, not sliding: it turns about its own axis (X)
-    const w = live(world, 'drum').body.GetAngularVelocity()
-    expect(Math.abs(w.GetX())).toBeGreaterThan(1)
+    // For rolling along +Z the point on the floor has speed vz - ωx R.
+    const body = live(world, 'drum').body
+    expect(body.linear[2]).toBeGreaterThan(1)
+    expect(Math.abs(body.linear[2] - body.angular[0] * R)).toBeLessThan(0.02)
   })
 
   it('stands on its end when it is upright, and stays there', { timeout: 60000 }, () => {
@@ -128,28 +133,58 @@ describe('cargo with its own body', () => {
     expect([...keys][0]).toMatch(/^acme\.drum-side\|/)
   })
 
-  // Jolt frees a shape with the last body that uses it. A line whose sink removed every carton of one product then
-  // built the next carton on the freed collider, and the step after it read a body record something else had
-  // overwritten ("memory access out of bounds", and a world that never finished disposing).
   it('keeps the shared collider when the last body of its shape is removed', { timeout: 60000 }, () => {
     const drum = load(drumManifest(true))
     const parts = [0, 1].map((i) => createSdkPart(drum, `d${i}`, [i * 1.2, R + 0.01, 0], 0))
     world = new SimWorld(J, { version: SCENE_VERSION, parts, packages: [drum] }, { hz: 60 })
-    const shape = live(world, 'd0').body.GetShape()
-    // Jolt.js holds the last shape result it handed out, and so a reference to that shape, until the next one
-    const other = new J.StaticCompoundShapeSettings()
-    const at = new J.Vec3(0, 0, 0)
-    const turn = new J.Quat(0, 0, 0, 1)
-    const half = new J.Vec3(0.1, 0.1, 0.1)
-    other.AddShapeShape(at, turn, new J.BoxShape(half, 0.01), 0)
-    other.Create()
-    for (const o of [other, at, turn, half]) J.destroy(o)
-    // the two bodies, and the cache
-    expect(shape.GetRefCount()).toBe(3)
-    const cargo = (world as unknown as { cargo: { removeBox(index: number): void } }).cargo
+    const shape = live(world, 'd0').body.shape
+    expect(live(world, 'd1').body.shape).toBe(shape)
+    const cargo = world['cargo']
+    const key = live(world, 'd0').shapeKey!
+    expect(cargo['partShapes'].get(key)).toBe(shape)
     cargo.removeBox(1)
     cargo.removeBox(0)
-    expect(shape.GetRefCount()).toBe(1)
+    expect(cargo['partShapes'].get(key)).toBe(shape)
+    world.updateScene({version: SCENE_VERSION, parts: [], packages: [drum]})
+    world.updateScene({version: SCENE_VERSION, parts, packages: [drum]})
+    expect(live(world, 'd0').body.shape).toBe(shape)
+    world.step()
+    expect(live(world, 'd0').body.position[1]).toBeCloseTo(R + 0.01, 2)
+  })
+
+  it('IBC tote: a pallet base, forks can take it, it bears a load', { timeout: 60000 }, () => {
+    const ibc = libraryPart('containers', 'ibc-tote')
+    registerPackage(ibc)
+    const v = cargoView(createSdkPart(ibc, 'i', [0, 1, 0], 0))!
+    expect(v.caps).toBe(CARGO_CAP_FORK_POCKETS | CARGO_CAP_HEAVY | CARGO_CAP_LOAD_BASE)
+    const toteH = v.halfExtents[1] * 2
+    // a second tote on top of the first: the base's blocks stand on the lower tank's top
+    const parts: PartInstance[] = [createSdkPart(ibc, 'low', [0, toteH / 2 + 0.005, 0], 0), createSdkPart(ibc, 'high', [0, toteH * 1.5 + 0.02, 0], 0)]
+    world = new SimWorld(J, { version: SCENE_VERSION, parts, packages: [ibc] }, { hz: 60 })
+    for (let i = 0; i < 60 * 3; i++) world.step()
+    expect(pos(world, 'low')[1]).toBeCloseTo(toteH / 2, 2)
+    // measured: both rest 0.1 mm below their nominal height, the upper on the lower's tank top, not sinking into it
+    expect(Math.abs(pos(world, 'high')[1] - toteH * 1.5)).toBeLessThan(0.01)
+  })
+
+  it('a nesting rig bin: one seated on another by the nesting rule stays seated, foot in the rim', { timeout: 60000 }, () => {
+    const at = join(HERE, 'fixtures', 'nesting-bin')
+    const manifest = JSON.parse(readFileSync(join(at, 'manifest.json'), 'utf8')) as PackageManifest
+    const bin = buildPackage(manifest, readFileSync(join(at, 'behavior.oips'), 'utf8'))
+    registerPackage(bin)
+    const v = cargoView(createSdkPart(bin, 'b', [0, 1, 0], 0))!
+    expect(v.caps).toBe(CARGO_CAP_SEPARATE_CONTACTS)
+    expect(v.nestDepth).toBeGreaterThan(0)
+    const binH = v.halfExtents[1] * 2
+    const low = createSdkPart(bin, 'low', [0, binH / 2, 0], 0)
+    const seat = cargoSeatOn(createSdkPart(bin, 'high', [0, 1, 0], 0), low)!
+    expect(seat[1]).toBeCloseTo(binH * 1.5 - v.nestDepth!, 5)
+    world = new SimWorld(J, { version: SCENE_VERSION, parts: [low, createSdkPart(bin, 'high', seat, 0)], packages: [bin] }, { hz: 60 })
+    for (let i = 0; i < 60 * 3; i++) world.step()
+    // measured: seated to within 0.05 mm, centred
+    const high = pos(world, 'high')
+    expect(Math.abs(high[1] - seat[1])).toBeLessThan(0.005)
+    expect(Math.hypot(high[0], high[2])).toBeLessThan(0.005)
   })
 })
 

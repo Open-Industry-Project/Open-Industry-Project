@@ -1,6 +1,8 @@
 // Product state and unit loads, the stateless half: a piece's marks, the load standing in a zone, a film web's
 // path, and composing a unit's pieces into the pose rows. CargoRegistry (cargoRegistry.ts) holds the units, dressings and rows themselves.
+import { resolveRigPoses } from './rigKinematics'
 import { fitLoad, webCorner, wrapAnchor, wrapLoad, wrapReach } from '../core/cargoWrap'
+import type { CargoChanges } from '../core/cargoChanges'
 import type { CargoRegistry } from './cargoRegistry'
 import type { FilmBox, WrapBody } from '../core/cargoWrap'
 import { CARGO_CAP_LOAD_BASE } from '../core/frame'
@@ -29,9 +31,11 @@ function wrapBodyAt(boxes: readonly LiveBox[], snap: Float32Array, i: number): W
 
 /** {@link wrapBodies} again into `bodies`, which was read for the rows `was`: an entry for the same body keeps its
  *  arrays and takes the new pose, and `was` becomes `boxes` */
-export function refreshWrapBodies(bodies: WrapBody[], was: LiveBox[], boxes: readonly LiveBox[], snap: Float32Array): void {
+export function refreshWrapBodies(bodies: WrapBody[], was: LiveBox[], boxes: readonly LiveBox[], snap: Float32Array, changed?: CargoChanges): void {
   const n = boxes.length
-  for (let i = 0; i < n; i++) {
+  const count = changed?.length ?? n
+  for (let j = 0; j < count; j++) {
+    const i = changed ? changed.rows[j]! : j
     const box = boxes[i]!
     const o = i * 7
     const b = bodies[i]
@@ -60,6 +64,16 @@ export function refreshWrapBodies(bodies: WrapBody[], was: LiveBox[], boxes: rea
   was.length = n
 }
 
+/** Reactive sensors compare readings by identity. A changed mark needs a new
+ * object even when the load is clamped at exactly the same distance. */
+export function writeMarks(target: UnitLoad | LiveBox, marks: Readonly<Record<string, CargoMarkValue>>): void {
+  for (const k of Object.keys(marks)) {
+    if (target.marks?.[k] === marks[k]) continue
+    target.marks = { ...target.marks, ...marks }
+    return
+  }
+}
+
 /** leave marks on a piece: on its unit when it is joined (so they apply to the whole load), else on the piece. A
  *  mark of a declared product attribute must be of its kind; one that is not is refused and reported against the
  *  machine that made it (`by`), rather than turning an authored boolean into a string mid-run. */
@@ -77,8 +91,7 @@ export function markPiece(box: LiveBox, marks: Readonly<Record<string, CargoMark
       ok[k] = v
     }
   }
-  if (box.unit) Object.assign(box.unit.marks, ok)
-  else box.marks = { ...(box.marks ?? {}), ...ok }
+  writeMarks(box.unit ?? box, ok)
 }
 
 /** the attribute kinds that bind a unit's marks: every piece's declared ones (a unit load's own come with Step 2) */
@@ -150,13 +163,13 @@ export function loadInZone(
     let dy = 0
     for (let i = 0; i < boxes.length; i++) dy = Math.max(dy, Math.abs(snap[i * 7 + 1]! - y))
     const r = wrapReach(anchor, dy)
-    if (r !== null) candidates = grid.rowsNear(snap, x - r, z - r, x + r, z + r)
+    if (r !== null) candidates = grid.rowsNear(x - r, z - r, x + r, z + r)
   }
   if (grid && candidates && cache) {
     const saved = cache.read(grid.listRev, a, candidates, snap)
     if (saved) return saved
   }
-  const w = wrapLoad(a, { length: boxes.length, poses: snap, candidates, bodyAt: (i) => i === a ? anchor : wrapBodyAt(boxes, snap, i) }, pallet)
+  const w = wrapLoad(a, { length: boxes.length, poses: snap, candidates, boxes }, pallet)
   const fit = { anchor, rows: [a, ...(w?.members ?? [])], box: w ? w.box : pallet ? null : fitLoad(0, [], [anchor], false) }
   if (grid && candidates && cache) cache.save(grid.listRev, a, candidates, snap, fit)
   return fit
@@ -182,10 +195,10 @@ export function filmWeb(
   film: FrameDressing,
 ): FrameDressing['web'] | null {
   const rig = rigs.find((r) => r.rec === b)
-  const li = rig?.poseBuf ? rigLinkIndex(rig.geo).get(web.link) : undefined
-  if (!rig?.poseBuf || li === undefined) return null
+  const li = rig?.applied ? rigLinkIndex(rig.geo).get(web.link) : undefined
+  if (!rig || li === undefined) return null
   const o = li * POSE_STRIDE
-  const p = rig.poseBuf
+  const p = rig.poseBuf ?? resolveRigPoses(rig)
   const d = qApply([p[o + 3]!, p[o + 4]!, p[o + 5]!, p[o + 6]!], web.offset)
   const roll: [number, number] = [p[o]! + d[0], p[o + 2]! + d[2]]
   const y0 = p[o + 1]! + d[1]
@@ -199,29 +212,4 @@ export function filmWeb(
   const corner = webCorner(film, r, [r[0] - q[0], r[1] - q[1]])
   const w = qApply(anchor.quat, [corner[0], 0, corner[1]])
   return { from: roll, to: [anchor.pos[0] + w[0], anchor.pos[2] + w[2]], y0, y1: y0 + web.height }
-}
-
-/** Expand one rigid body's pose into its consecutive cargo rows. */
-export function composeUnitRows(boxes: readonly LiveBox[], out: Float32Array, start: number, end: number, poses: Float32Array, at: number): void {
-  const ux = poses[at + 3]!, uy = poses[at + 4]!, uz = poses[at + 5]!, uw = poses[at + 6]!
-  for (let i = start; i < end; i++) {
-    const local = boxes[i]!.local!
-    // qApply(unit, local.p) and qMul(unit, local.q), written out: this runs for every piece every step, and the
-    // tuple-returning helpers would allocate three arrays a row
-    const o = i * 7
-    const p = local.p
-    const px = p[0], py = p[1], pz = p[2]
-    const tx = 2 * (uy * pz - uz * py)
-    const ty = 2 * (uz * px - ux * pz)
-    const tz = 2 * (ux * py - uy * px)
-    out[o] = poses[at]! + px + uw * tx + (uy * tz - uz * ty)
-    out[o + 1] = poses[at + 1]! + py + uw * ty + (uz * tx - ux * tz)
-    out[o + 2] = poses[at + 2]! + pz + uw * tz + (ux * ty - uy * tx)
-    const q = local.q
-    const bx = q[0], by = q[1], bz = q[2], bw = q[3]
-    out[o + 3] = ux * bw + uw * bx + uy * bz - uz * by
-    out[o + 4] = uy * bw + uw * by + uz * bx - ux * bz
-    out[o + 5] = uz * bw + uw * bz + ux * by - uy * bx
-    out[o + 6] = uw * bw - ux * bx - uy * by - uz * bz
-  }
 }

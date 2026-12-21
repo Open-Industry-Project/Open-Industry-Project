@@ -2,12 +2,15 @@
 // such as a program's timers and counters, a body's velocity and what it touches. All times are read in one replay,
 // which stops at the first checkpoint past the last of them.
 
-import { watchHas, watchKeysOf, type WatchValue } from '../core/watchTable'
+import { shellReader, type ShellBounds } from '../core/cargoSnapshot'
+import type { CheckpointIssue } from './checkpointIssue'
+import type { BoxFrame } from '../core/frame'
+import { watchKeysOf, type WatchValue } from '../core/watchTable'
 import type { PlcGroup } from './plcGroup'
-import { reproduce, type ReplayReport } from './reproduce'
+import { reproduce, type ReplayReport, type ReplayVisit } from './reproduce'
 import type { RunInput } from './runInputs'
 import type { RunLog } from './runLog'
-import type { JoltModule, SimWorld } from './world'
+import type { ProjectFactory, ProjectWorld } from './projectPhysics'
 
 /** What to read at each time. Absent parts of `include` are left out of the answer. */
 export interface StateProbe {
@@ -34,7 +37,7 @@ const INTERVENTIONS_SHOWN = 40
 
 type Value = number | boolean | string | null
 const plain = (v: WatchValue | undefined): Value => (v === undefined ? null : typeof v === 'bigint' ? String(v) : (v as Value))
-const round = (v: number) => Math.round(v * 1e4) / 1e4
+const round = (v: number) => Math.round(v * 1e4) / 1e4 + 0
 
 /** the names containing `match`, at most LISTED of them, and how many matched when that was more */
 function listed(names: readonly string[], match: string | undefined, read: (name: string) => Value) {
@@ -50,31 +53,43 @@ function listed(names: readonly string[], match: string | undefined, read: (name
 
 function plcState(plc: PlcGroup | null, probe: StateProbe) {
   if (!plc) return null
-  const shot = plc.snapshot()
-  const watch = shot.watch as Readonly<Record<string, WatchValue>>
+  const names = probe.variables
+  // A compact array answers indexed reads without listing its elements.
+  const shot = names?.length ? plc.snapshot({ watch: false }) : plc.snapshot()
   const named: Record<string, Value> = {}
   const missing: string[] = []
-  for (const name of probe.variables ?? []) {
-    if (watchHas(watch, name)) named[name] = plain(watch[name])
-    else missing.push(name)
+  if (names?.length) {
+    const values = plc.readTags(names)
+    for (const [i, name] of names.entries()) {
+      const value = values[i]
+      if (value === undefined) missing.push(name)
+      else named[name] = plain(value)
+    }
   }
   const record = (r: Readonly<Record<string, Value>>) => listed(Object.keys(r), probe.match, (k) => r[k] ?? null)
+  const watch = shot.watch
+  const selection = watch
+    ? { listed: listed(watchKeysOf(watch), probe.match, (k) => plain(watch[k])) }
+    : { variables: named }
   return {
-    ...(probe.variables?.length ? { variables: named } : { listed: listed(watchKeysOf(watch), probe.match, (k) => plain(watch[k])) }),
+    ...selection,
     ...(missing.length ? { missing } : {}),
+    ...(shot.machinePlcs && { machinePlcs: shot.machinePlcs.slice(0, LISTED) }),
+    ...(shot.machinePlcs && shot.machinePlcs.length > LISTED && { machinePlcCount: shot.machinePlcs.length }),
     inputs: record(shot.inputs),
     outputs: record(shot.outputs),
   }
 }
 
-function cargoState(world: SimWorld, probe: StateProbe) {
+function cargoState(world: ProjectWorld, probe: StateProbe) {
   const frame = world.frame()
   const { ids, velocities } = world.cargoVelocities()
   const contacts = world.cargoContacts()
   const wanted = probe.cargo ? new Set(probe.cargo) : null
   const vel = new Map<number, number>()
   for (let i = 0; i < ids.length; i++) vel.set(ids[i]!, i)
-  const bodies: { id: number; part?: string; position: number[]; rotation: number[]; velocity: number[] | null; touching: string[] }[] = []
+  const shell = shellReader(frame)
+  const bodies: { id: number; part?: string; position: number[]; rotation: number[]; shellBounds?: ShellBounds; velocity: number[] | null; touching: string[] }[] = []
   let total = 0
   for (let i = 0; i < frame.count; i++) {
     const id = frame.ids[i]!
@@ -87,6 +102,7 @@ function cargoState(world: SimWorld, probe: StateProbe) {
       ...(part ? { part } : {}),
       position: Array.from(frame.positions.subarray(3 * i, 3 * i + 3), round),
       rotation: Array.from(frame.quats.subarray(4 * i, 4 * i + 4), round),
+      ...shell?.(id),
       velocity: v === undefined ? null : Array.from(velocities.subarray(3 * v, 3 * v + 3), round),
       touching: contacts.get(id) ?? [],
     })
@@ -95,7 +111,7 @@ function cargoState(world: SimWorld, probe: StateProbe) {
   return { count: frame.count, bodies, ...(total > CARGO_SHOWN ? { shown: CARGO_SHOWN } : {}), ...(absent.length ? { absent } : {}) }
 }
 
-function partsState(world: SimWorld, probe: StateProbe) {
+function partsState(world: ProjectWorld, probe: StateProbe) {
   const f = world.frame()
   if (!probe.parts?.length) {
     const tags = f.tags ?? {}
@@ -129,9 +145,11 @@ function target(input: RunInput): string {
     case 'setTags': return Object.keys(input.tags).join(', ')
     case 'setForces': return Object.keys(input.forces).join(', ') || '(released)'
     case 'writePlcVars': return Object.keys(input.values).join(', ')
+    case 'controlMachinePlc': return `${input.name} ${input.action}`
     case 'updatePatch': return input.changes.map(([, p]) => p.id).join(', ')
+    case 'reloadPackage': return input.pkg.id
     case 'setScanPeriod': return `${input.periodSec * 1000} ms`
-    case 'runProgram': return input.runs.map((r) => r.controller ?? 'default controller').join(', ')
+    case 'runProgram': return input.runs.map((r) => r.machinePlc ?? r.controller ?? 'default controller').join(', ')
     default: return ''
   }
 }
@@ -164,6 +182,7 @@ export interface StateAtTime {
   time: number
   step: number
   verified?: boolean
+  plc?: ReturnType<typeof plcState>
   [read: string]: unknown
 }
 
@@ -176,26 +195,45 @@ export interface StateAtResult {
   states: StateAtTime[]
 }
 
-export function stateAt(jolt: JoltModule | null, log: RunLog, probe: StateProbe): StateAtResult {
+export interface ReplaySample extends StateAtResult {
+  fallback?: CheckpointIssue
+  frame?: BoxFrame
+  worldHash?: number
+  plcHash?: number | null
+}
+
+type ReadTimeline = (report: ReplayReport, visit: ReplayVisit) => { step: number }
+
+export function probeSteps(log: RunLog, probe: StateProbe) {
   if (!probe.times.length || probe.times.length > MAX_TIMES) throw new Error(`Ask for 1 to ${MAX_TIMES} times`)
   const steps = [...new Set(probe.times.map((t) => Math.round(t * log.hz)))].sort((a, b) => a - b)
   const endTime = log.end / log.hz
-  if (steps[0]! < 0 || steps[steps.length - 1]! > log.end) {
+  if (steps.some(step => !Number.isSafeInteger(step) || step < 0 || step > log.end)) {
     throw new Error(`Exact replay covers 0 to ${endTime} s${log.cutoff ? ` (recording stopped: ${log.cutoff})` : ''}`)
   }
+  return steps
+}
+
+export function stateAt(create: ProjectFactory | null, log: RunLog, probe: StateProbe, timeline?: ReadTimeline): ReplaySample {
+  const steps = probeSteps(log, probe)
+  const endTime = log.end / log.hz
   if (!probeReplays(probe)) {
     return { hz: log.hz, endTime, states: steps.map((step) => ({ time: step / log.hz, step, interventions: interventions(log, step, probe.window ?? 5) })) }
   }
-  if (!jolt) throw new Error('Replay needs the physics engine')
+  if (!create && !timeline) throw new Error('Replay needs the physics engine')
   const last = steps[steps.length - 1]!
   // the checkpoint that vouches for the last state read, or the end, whose hash is compared too
   const stopAt = log.checks.find((c) => c.step >= last)?.step ?? log.end
   const states: StateAtTime[] = []
   const report: ReplayReport = {}
-  const result = reproduce(jolt, log, report, true, {
+  let sample: Pick<ReplaySample, 'frame' | 'worldHash' | 'plcHash'> | undefined
+  const visit: ReplayVisit = {
     steps,
     stopAt,
     at(step, world, plc) {
+      // The worker keeps stepping through the next check before it publishes this frame.
+      if (timeline && step === last)
+        sample = { frame: structuredClone(world.frame()), worldHash: world.stateHash(), plcHash: plc?.stateHash() ?? null }
       const inc = probe.include
       states.push({
         time: step / log.hz,
@@ -203,22 +241,33 @@ export function stateAt(jolt: JoltModule | null, log: RunLog, probe: StateProbe)
         ...(inc.plc ? { plc: plcState(plc, probe) } : {}),
         ...(inc.cargo ? { cargo: cargoState(world, probe) } : {}),
         ...(inc.parts ? { parts: partsState(world, probe) } : {}),
-        ...(inc.interventions ? { interventions: interventions(log, step, probe.window ?? 5) } : {}),
       })
     },
-  })
-  // A difference is found at a checkpoint, and began after the checkpoint before it: a state read up to that one
-  // is vouched for.
+  }
+  const result = timeline ? timeline(report, visit) : reproduce(create!, log, report, true, visit)
+  return verifiedSamples(log, probe, states, report, result.step, sample)
+}
+
+/** A checkpoint vouches for the interval before it. Keep later samples
+ * visible with verified=false when a recording diverges. */
+export function verifiedSamples(log: RunLog, probe: StateProbe, states: StateAtTime[], report: ReplayReport,
+  step: number, sample?: Pick<ReplaySample, 'frame' | 'worldHash' | 'plcHash'>): ReplaySample {
+  const endTime = log.end / log.hz
+  const last = states.at(-1)!.step
   const differs = Math.min(report.firstPlcDifference ?? Infinity, report.firstWorldDifference ?? Infinity)
   let sound = -1
   for (const c of log.checks) if (c.step < differs) sound = c.step
-  if (differs === Infinity) sound = result.step
-  for (const s of states) s.verified = s.step <= sound
+  if (differs === Infinity) sound = step
+  for (const s of states) {
+    s.verified = s.step <= sound
+    if (probe.include.interventions) s.interventions = interventions(log, s.step, probe.window ?? 5)
+  }
   return {
     hz: log.hz,
     endTime,
     ...(log.cutoff ? { cutoff: log.cutoff } : {}),
     ...(differs !== Infinity ? { divergedBy: differs / log.hz } : {}),
     states,
+    ...(last <= sound && sample),
   }
 }

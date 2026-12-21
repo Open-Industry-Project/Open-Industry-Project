@@ -1,17 +1,17 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, it } from 'vitest'
+import { shippedBehavior } from './shippedParts.node'
 import { create, destroy, stepDirect } from './embeddedBehavior'
 import { IdleUseSession } from './idlePose'
 import type { BehaviorOutput } from './embeddedBehavior'
 
 // The committed stack-light behavior (examples/parts/stack-light), driven directly through the embeddable
-// runtime (no Jolt/world). Pins output ownership (ctx.tagDriven) on the lamp bitmask: the tag lights the
+// runtime (no Contacts/world). Pins output ownership (ctx.tagDriven) on the lamp bitmask: the tag lights the
 // tower only while a controller actually drives it, and the authored 'value' param applies any other time, where
 // a hand Use/click runs a lamp test (every tier briefly, then the pattern back) without changing the pattern.
 // Gating on the truthiness of the tag name would not do: merely typing a tag would put it in the dead-tag state,
 // every lamp dark and hand Use inert. Same seam as the diverter/blade stop/chain transfer (src/plc/DEVICE-IO.md).
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
-const SOURCE = BEHAVIORS['../../examples/parts/stack-light/behavior.ts']!.replace(/\r\n/g, '\n')
+const SOURCE = shippedBehavior('stack-light')
 
 const DT = 1 / 60
 

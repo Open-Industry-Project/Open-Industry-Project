@@ -1,8 +1,9 @@
 /// <reference types="node" />
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { buildAuthoredCargoFrame, CARGO_KIND_PALLET } from '../core/frame'
 import type { FrameDressing } from '../core/frame'
@@ -19,7 +20,7 @@ import { SimWorld } from './world'
 // the top case, the carriage finds that top with an eye that rides it, the arm parks beside the column when it is
 // done, and it wraps a load once. A pallet authored as already wrapped carries the same film before Run and after.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 function loadExample(dir: string): { manifest: PackageManifest; behavior: string } {
@@ -31,7 +32,7 @@ function loadExample(dir: string): { manifest: PackageManifest; behavior: string
     assets?: PackageManifest['assets']
     materials?: PackageManifest['materials']
   }
-  const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.ts'), 'utf8')
+  const behavior = shippedBehavior(dir)
   return { manifest: { id: rig.id, name: rig.name, category: rig.category, geometry: rig.geometry, assets: rig.assets, materials: rig.materials }, behavior }
 }
 
@@ -70,7 +71,7 @@ function wrapperScene(wrapperParams: Record<string, unknown>, cargo: PartInstanc
         bounds: { length: 1.4, width: 5, top: 0.1 },
       },
     },
-    'definePart({ step(ctx) { ctx.setSurfaceVelocity({ x: 0, y: 0, z: 0 }) } })',
+    'definePart({ step() {} })',
   )
   const res = validateScene({
     version: SCENE_VERSION,
@@ -101,8 +102,29 @@ function productState(w: SimWorld): { units: number; bodiesPerUnit: number[]; pa
 }
 
 describe('stretch wrapper', () => {
+  it('resumes the moving film web on the first step of a fork', () => {
+    const original = new SimWorld(Contacts, wrapperScene({ autoWrap: true }, load(0)))
+    try {
+      for (let i = 0; i < 600 && !palletWrap(original)?.web; i++) original.step()
+      expect(palletWrap(original)?.web).toBeDefined()
+      const point = original.captureContactTrial()!
+      try {
+        const copy = point.restore()
+        try {
+          for (let i = 0; i < 30; i++) {
+            original.step()
+            copy.step()
+            expect(palletWrap(original)?.web).toBeDefined()
+            expect(palletWrap(copy)).toEqual(palletWrap(original))
+            expect(copy.stateHash()).toBe(original.stateHash())
+          }
+        } finally { copy.dispose() }
+      } finally { point.dispose() }
+    } finally { original.dispose() }
+  })
+
   it('wraps the load in its station once: the film climbs with the carriage, stops at the top case, and the arm parks', () => {
-    const w = new SimWorld(Jolt, wrapperScene({ autoWrap: true }, load(0)))
+    const w = new SimWorld(Contacts, wrapperScene({ autoWrap: true }, load(0)))
     let maxLift = 0
     let armTurned = 0
     let lastArm = 0
@@ -171,7 +193,7 @@ describe('stretch wrapper', () => {
   it('runs one cycle per start edge while a program drives it, and says done until the load leaves', () => {
     // the load stands downstream of centre, far enough that its leading cases block the station eye (0.53 m out), as a
     // load stopped on that eye does
-    const w = new SimWorld(Jolt, wrapperScene({ startTag: 'WrapStart', busyTag: 'WrapBusy', doneTag: 'WrapDone', inPositionTag: 'WrapInPos' }, load(-0.12)))
+    const w = new SimWorld(Contacts, wrapperScene({ startTag: 'WrapStart', busyTag: 'WrapBusy', doneTag: 'WrapDone', inPositionTag: 'WrapInPos' }, load(-0.12)))
     w.setBehaviorDrivenTags(['WrapStart'])
     const tag = (name: string): unknown => w.frame().tags?.['wrap']?.[name]
     w.setBehaviorInputTags({ WrapStart: false })
@@ -191,7 +213,7 @@ describe('stretch wrapper', () => {
   }, 60000)
 
   it('brakes the arm and holds the cycle while its enable is down, then finishes the wrap from there', () => {
-    const w = new SimWorld(Jolt, wrapperScene({ startTag: 'WrapStart', enableTag: 'WrapEnable', busyTag: 'WrapBusy', doneTag: 'WrapDone' }, load(-0.12)))
+    const w = new SimWorld(Contacts, wrapperScene({ startTag: 'WrapStart', enableTag: 'WrapEnable', busyTag: 'WrapBusy', doneTag: 'WrapDone' }, load(-0.12)))
     w.setBehaviorDrivenTags(['WrapStart', 'WrapEnable'])
     const tag = (name: string): unknown => w.frame().tags?.['wrap']?.[name]
     const joints = (): Record<string, number> => w.frame().joints?.['wrap'] ?? {}
@@ -242,7 +264,7 @@ describe('stretch wrapper', () => {
     const idle = buildAuthoredCargoFrame(scene.parts).dressings
     expect(idle).toHaveLength(1)
     expect(idle![0]!.max[1]).toBeCloseTo(LOAD_TOP_LOCAL + 0.006, 5)
-    const w = new SimWorld(Jolt, scene)
+    const w = new SimWorld(Contacts, scene)
     w.step()
     const run = palletWrap(w)!
     for (const k of [0, 1, 2] as const) {
@@ -282,7 +304,7 @@ describe('stretch wrapper', () => {
       zMax = Math.max(zMax, idle.positions[i * 3 + 2]! + 0.3)
     }
     expect(zMax - zMin).toBeGreaterThan(0.99)
-    const w = new SimWorld(Jolt, scene)
+    const w = new SimWorld(Contacts, scene)
     w.step()
     const f = w.frame()
     expect(f.count).toBe(16)
@@ -312,7 +334,7 @@ describe('stretch wrapper', () => {
     const ul: PartInstance = { id: 'ul', type: 'part', packageId: 'oip.unit-load', position: [0, DECK_Y, 0], rotationY: 0, params: { wrapped: true, courses: 3 } }
     const scene = wrapperScene({ autoWrap: false }, [ul, ...load(0).map((p) => ({ ...p, parent: 'ul' }))])
     expect(buildAuthoredCargoFrame(scene.parts).count).toBe(9)
-    const w = new SimWorld(Jolt, scene)
+    const w = new SimWorld(Contacts, scene)
     w.step()
     expect(w.frame().count).toBe(9)
     expect(productState(w).bodiesPerUnit).toEqual([9])
@@ -362,7 +384,7 @@ describe('film web on a turntable', () => {
       parts: [{ id: 'wrap', type: 'part', packageId: 'acme.turntable-wrapper', position: [0, DECK_Y, 0], rotationY: 0, params: {} }, ...load(0)],
     })
     if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     const webs: NonNullable<FrameDressing['web']>[] = []
     for (let s = 0; s < 10 * 60; s++) {
       w.step()
@@ -421,7 +443,7 @@ describe('a load joined on a pallet', () => {
       ],
     })
     if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     const inner = w as unknown as { boxes: { partId: string | null; load: string | null }[] }
     const palletLoad = () => inner.boxes.find((b) => b.partId === 'pal')!.load
     for (let s = 0; s < 20; s++) w.step()
@@ -454,7 +476,7 @@ function packLoad(layers: number): PartInstance[] {
 describe('stretch wrapper film on a small load', () => {
   for (const layers of [2, 3]) {
     it(`wraps a ${layers}-layer stack of packs on a big pallet within 3 cm of the packs, and it leaves wrapped`, () => {
-      const w = new SimWorld(Jolt, wrapperScene({ autoWrap: true }, packLoad(layers), [packPkg]))
+      const w = new SimWorld(Contacts, wrapperScene({ autoWrap: true }, packLoad(layers), [packPkg]))
       for (let s = 0; s < 55 * 60; s++) w.step()
       const film = palletWrap(w)
       expect(film).toBeDefined()

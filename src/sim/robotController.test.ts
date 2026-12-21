@@ -1,3 +1,4 @@
+import { shippedBehavior } from './shippedParts.node'
 import { describe, expect, it } from 'vitest'
 import { parseUrdf } from '../core/urdf'
 import { urdfToRig } from '../core/urdfRig'
@@ -389,14 +390,14 @@ describe('an arm with a hand of its own on its flange', () => {
 })
 
 describe('the clamp gripper in the sim', () => {
-  it('closes its pads onto the load it holds, narrower than its tool size', async () => {
-    const { default: initJolt } = await import('jolt-physics')
+  it('closes to the case width, carries it through a quarter turn and leaves it when released', async ({ onTestFinished }) => {
+    const { default: initContacts } = await import('./contactModule')
     const { readFileSync } = await import('node:fs')
     const { buildPackage } = await import('./buildPackage')
     const { SimWorld } = await import('./world')
     const { validateScene } = await import('../core/scene/scene')
     const { SCENE_VERSION } = await import('../core/types')
-    const Jolt = await initJolt()
+    const Contacts = await initContacts()
     // one yawing arm whose tool0 points straight down, its grip point 0.2 m up: inside a 0.4 m case on the floor
     const urdf = parseUrdf(`<robot name="clamp">
       <link name="base"/><link name="arm"/><link name="tool0"/>
@@ -408,23 +409,50 @@ describe('the clamp gripper in the sim', () => {
     const robot = buildPackage({ id: 'user.clamp', name: 'clamp', geometry: rig.geometry, materials: ROBOT_TOOL_MATERIALS }, robotBehavior('clamp', rig.robot!, arm, { tools: true }))
     const boxDir = new URL('../../examples/parts/box/', import.meta.url)
     const boxRig = JSON.parse(readFileSync(new URL('rig.json', boxDir), 'utf8')) as { id: string; name: string; geometry: never }
-    const box = buildPackage({ id: boxRig.id, name: boxRig.name, geometry: boxRig.geometry }, readFileSync(new URL('behavior.ts', boxDir), 'utf8'))
+    const box = buildPackage({ id: boxRig.id, name: boxRig.name, geometry: boxRig.geometry }, shippedBehavior('box'))
     const scene = validateScene({
       version: SCENE_VERSION,
       packages: [robot, box],
       parts: [
-        { id: 'r', type: 'part', packageId: robot.id, position: [0, 0, 0], rotationY: 0, params: { tool: 'gripper', toolSizeX: 0.5, gripperTag: 'G' } },
-        { id: 'b', type: 'part', packageId: box.id, position: [0.5, 0.2, 0], rotationY: 0, params: { length: 0.42, width: 0.3, height: 0.4 } },
+        { id: 'r', type: 'part', packageId: robot.id, position: [0, 0, 0], rotationY: 0, params: {
+          tool: 'gripper', toolSizeX: 0.5, gripperTag: 'G', commandTag: 'Cmd', executeTag: 'Exec',
+          waypoints: [[0], [90]], speed: 60, accel: 360,
+        } },
+        { id: 'b', type: 'part', packageId: box.id, position: [0.5, 0.2, 0.05], rotationY: 0, params: { length: 0.42, width: 0.3, height: 0.4 } },
       ],
     } as never)
     if (!scene.ok) throw new Error(scene.errors.join('; '))
-    const w = new SimWorld(Jolt as never, scene.scene)
-    w.setBehaviorInputTags({ G: true })
-    for (let i = 0; i < 60; i++) w.step()
-    const joints = w.frame().joints?.r ?? {}
-    w.dispose()
+    const w = new SimWorld(Contacts as never, scene.scene, { hz: 60 })
+    onTestFinished(() => w.dispose())
+    const advance = (steps: number) => {
+      for (let i = 0; i < steps; i++) w.step()
+      return w.frame()
+    }
+    w.setBehaviorInputTags({ G: true, Cmd: 1, Exec: false })
     // the pads stand toolSizeX apart at 0; the case reaches 0.21 either side, so each closes 0.04 in
-    expect(joints.toolGrip).toBeCloseTo(0.21 - 0.25, 3)
+    expect(advance(60).joints?.r?.toolGrip).toBeCloseTo(0.21 - 0.25, 3)
+    w.setBehaviorInputTags({ G: true, Cmd: 1, Exec: true })
+    // At 60°/s with 360°/s² ramps, the 90° move takes 100 ticks. The case starts 5 cm off centre.
+    const mid = advance(50)
+    const yaw = mid.joints!.r!.yaw!
+    expect(Math.abs(yaw - Math.PI / 4)).toBeLessThan(0.02) // one tick of travel
+    expect(mid.positions[0]).toBeCloseTo(0.5 * Math.cos(yaw) + 0.05 * Math.sin(yaw), 3)
+    expect(mid.positions[2]).toBeCloseTo(0.05 * Math.cos(yaw) - 0.5 * Math.sin(yaw), 3)
+    const placed = advance(70)
+    expect(placed.joints?.r?.yaw).toBeCloseTo(Math.PI / 2, 5)
+    expect(placed.positions[0]).toBeCloseTo(0.05, 3)
+    expect(placed.positions[1]).toBeCloseTo(0.2, 2)
+    expect(placed.positions[2]).toBeCloseTo(-0.5, 3)
+    const q = placed.quats
+    expect(qApply([q[0]!, q[1]!, q[2]!, q[3]!], [1, 0, 0])[2]).toBeCloseTo(-1, 5)
+
+    w.setBehaviorInputTags({ G: false, Cmd: 0, Exec: false })
+    advance(30)
+    w.setBehaviorInputTags({ G: false, Cmd: 0, Exec: true })
+    const home = advance(120)
+    expect(home.joints?.r?.yaw).toBeCloseTo(0, 5)
+    expect(home.positions[0]).toBeCloseTo(0.05, 2)
+    expect(home.positions[2]).toBeCloseTo(-0.5, 2)
   })
 
   // The sim reports a hold a step or two after the grip closes, inside the time a checked Grip waits for it.
@@ -432,13 +460,13 @@ describe('the clamp gripper in the sim', () => {
     { name: 'passes a checked Grip that closed on a case', withCase: true },
     { name: 'faults a checked Grip that closed on nothing', withCase: false },
   ])('$name', async ({ withCase }) => {
-    const { default: initJolt } = await import('jolt-physics')
+    const { default: initContacts } = await import('./contactModule')
     const { readFileSync } = await import('node:fs')
     const { buildPackage } = await import('./buildPackage')
     const { SimWorld } = await import('./world')
     const { validateScene } = await import('../core/scene/scene')
     const { SCENE_VERSION } = await import('../core/types')
-    const Jolt = await initJolt()
+    const Contacts = await initContacts()
     const urdf = parseUrdf(`<robot name="clamp">
       <link name="base"/><link name="arm"/><link name="tool0"/>
       <joint name="yaw" type="revolute"><parent link="base"/><child link="arm"/><origin xyz="0 0 ${0.2 + TOOL_GRIP_Y}"/><axis xyz="0 0 1"/><limit lower="-3" upper="3"/></joint>
@@ -449,7 +477,7 @@ describe('the clamp gripper in the sim', () => {
     const robot = buildPackage({ id: 'user.clamp', name: 'clamp', geometry: rig.geometry, materials: ROBOT_TOOL_MATERIALS }, robotBehavior('clamp', rig.robot!, arm, { tools: true }))
     const boxDir = new URL('../../examples/parts/box/', import.meta.url)
     const boxRig = JSON.parse(readFileSync(new URL('rig.json', boxDir), 'utf8')) as { id: string; name: string; geometry: never }
-    const box = buildPackage({ id: boxRig.id, name: boxRig.name, geometry: boxRig.geometry }, readFileSync(new URL('behavior.ts', boxDir), 'utf8'))
+    const box = buildPackage({ id: boxRig.id, name: boxRig.name, geometry: boxRig.geometry }, shippedBehavior('box'))
     const jobs = [[1, ROBOT_OP.grip, 1, 1], [1, ROBOT_OP.setOutput, 0, 1]]
     const scene = validateScene({
       version: SCENE_VERSION,
@@ -460,7 +488,7 @@ describe('the clamp gripper in the sim', () => {
       ],
     } as never)
     if (!scene.ok) throw new Error(scene.errors.join('; '))
-    const w = new SimWorld(Jolt as never, scene.scene)
+    const w = new SimWorld(Contacts as never, scene.scene)
     w.setBehaviorInputTags({ X: false })
     w.step()
     w.setBehaviorInputTags({ X: true })

@@ -4,7 +4,7 @@
     "composite": true,
     "rootDir": ".",
     "outDir": "../../.types/sim",
-    "lib": ["ES2022", "WebWorker"]
+    "lib": ["ES2022", "ES2024.SharedMemory", "WebWorker"]
   },
   "references": [{ "path": "../core" }, { "path": "../plc" }],
   "include": ["./**/*.ts"]

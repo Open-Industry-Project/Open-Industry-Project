@@ -1,10 +1,10 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SCENE_VERSION, DEFAULT_SIM_HZ } from '../core/types'
 import type { SdkPart, SceneJSON } from '../core/types'
 import { registerPackage, unregisterPackage } from '../core/parts/partRegistry'
 import { buildPackage } from './buildPackage'
-import { create, destroy, step } from './embeddedBehavior'
+import { stepSnapshot, testPart } from './fixtures/behavior'
 import { SimWorld } from './world'
 
 // The device-IO bus for custom parts: PLC tags flow into a behavior (ctx.readTag/readNumber) and the tags it
@@ -12,15 +12,12 @@ import { SimWorld } from './world'
 // This covers the SDK boundary (embeddedBehavior) and the worker-side world bridge end-to-end (the worker
 // postMessage transport + the controller's ST round-trip are thin and type-checked separately).
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 describe('numeric + bool tags at the SDK boundary (embeddedBehavior)', () => {
-  const run = (src: string, tags: Record<string, number | boolean>): { tags: Record<string, number | boolean> } => {
-    const h = create(src, '{}')
-    expect(h).toBeGreaterThan(0)
-    const out = JSON.parse(step(h, JSON.stringify({ simTime: 0, tags }), 1 / DEFAULT_SIM_HZ))
-    destroy(h)
-    return out
+  const run = (src: string, tags: Record<string, number | boolean>) => {
+    const h = testPart(src)
+    return stepSnapshot(h, { simTime: 0, tags }, 1 / DEFAULT_SIM_HZ)
   }
 
   it('readNumber/writeNumber carry numeric tags through the boundary', () => {
@@ -110,7 +107,7 @@ describe('custom-part ↔ PLC tag bridge (world end-to-end)', () => {
 
   it('PLC tags drive the joint and the part writes its done feedback back', () => {
     const { scene, id } = armScene()
-    world = new SimWorld(Jolt, scene)
+    world = new SimWorld(Contacts, scene)
 
     // idle, not executing: parked at 0, done = true
     world.setBehaviorInputTags({ cmd: 1.5, ex: false })
@@ -131,15 +128,5 @@ describe('custom-part ↔ PLC tag bridge (world end-to-end)', () => {
     f = world.frame()
     expect(f.joints?.[id]?.j1).toBeCloseTo(1.5, 2)
     expect(f.tags?.[id]?.done).toBe(true)
-  })
-
-  it('the vacuum tag drives the gripper bag', () => {
-    const { scene, id } = armScene()
-    world = new SimWorld(Jolt, scene)
-    world.setBehaviorInputTags({ grip: true })
-    world.step()
-    // grip state is kept on the rig record; a closed gripper is reflected by the behavior reading the tag.
-    // (the joints channel shows the behavior ran; the grip carry itself is covered by rig grip tests)
-    expect(world.frame().joints?.[id]).toBeDefined()
   })
 })

@@ -1,9 +1,14 @@
+import { physicsHints, webCompatibilityReason } from './physicsSignature'
 import type { RunLog } from './runLog'
+import { isCargoPackage, type PartPackage } from '../core/parts/partPackage'
+import { scriptOnlyChange } from '../core/parts/partReload'
 import type { BoxFrame } from '../core/frame'
-import { PoseStream } from '../core/cargoChanges'
+import { PoseStream, type NativeLinks, type NativeBeams } from '../core/cargoChanges'
 import { FlowFactLog } from '../core/flow/flowFactLog'
 import type { TagChange } from '../core/live/tagChanges'
+import type { ScanDelta } from '../core/live/scanHistory'
 import { InterventionLog } from '../core/flow/interventions'
+import type { MachinePlcAction } from '../core/machinePlc'
 import { clearPartDiagnostics, notePartDiagnosticsDropped, reportPartDiagnostic } from '../core/parts/partDiagnostics'
 import { partSandboxActive } from '../core/parts/partSandbox'
 import { PART_CALL_BEACON_BYTES, readPartCallBeacon } from '../core/parts/partScript'
@@ -11,20 +16,22 @@ import { DEFAULT_SIM_HZ } from '../core/types'
 import { markKeySet } from '../core/watchKeys'
 import { memoryTable, type WatchLayout } from '../core/watchTable'
 import type { SceneJSON, SimRate } from '../core/types'
-import type { WiredBindings } from '../plc/link/plcLink'
+import type { LocalPlcLink, WiredBindings } from '../plc/link/plcLink'
+import { nativePorts } from './nativePlcPlan'
 import type { PlcRun } from './plcGroup'
 import type { TagValue } from '../plc/types'
 import type { PlcFrameState } from './plcHost'
-import { joltThreadsToken } from './joltThreads'
-import { scenePatch } from './scenePatch'
-import type { MainToWorker, StepStats, WorkerToMain } from './protocol'
+import { applyPackageEdit, scenePatch } from './scenePatch'
+import type { MainToWorker, SimulationRuntime, StepStats, TraceReply, WorkerToMain } from './protocol'
 import { SimClockRate } from './simClockRate'
-import { FrameWireDecoder, RecordDecoder } from './frameWire'
+import { CargoWireDecoder } from './cargoDecode'
+import { changesRigLayout, FrameWireDecoder, RecordDecoder, withProcessImage } from './frameDecode'
 
 /** how a {@link SimClient.stepBy} request ended (protocol.ts 'stepped') */
 export type StepDone = Omit<Extract<WorkerToMain, { type: 'stepped' }>, 'type' | 'seq'>
 /** each cargo body's velocity and contacts (protocol.ts 'cargoDetail') */
 export type CargoDetail = Omit<Extract<WorkerToMain, { type: 'cargoDetail' }>, 'type' | 'seq'>
+type Reply = StepDone | CargoDetail | RunLog | TraceReply | boolean | null
 
 /** an attached ST program faulting in the worker (runtime scan fault / backstop compile failure) */
 export interface PlcFault {
@@ -35,7 +42,7 @@ export interface PlcFault {
 }
 
 /** How long a running world may show no sign of life before the worker is taken to be stuck: the first frame waits
- *  on the world build (and, cold, the Jolt compile). After it, a running loop sends frames many times a second, and a
+ *  on the world build (and, cold, the physics compile). After it, a running loop sends frames many times a second, and a
  *  paused one, which sends none, ticks its loop counter (or, without shared memory, sends 'alive'). */
 export const SIM_HANG_FIRST_FRAME_MS = 30_000
 export const SIM_HANG_MS = 10_000
@@ -45,6 +52,8 @@ const DISPENSE_ON_START_MS = 3000
 
 export class SimClient {
   onFrame: (frame: BoxFrame) => void = () => {}
+  /** The first live frame of a run and any later change of host. */
+  onRuntimeChange: (runtime: SimulationRuntime) => void = () => {}
   onError: (message: string) => void = (m) => console.error('[sim]', m)
   /** The worker sent no frame for too long and was ended; `part` names the part it was running, when it was in one.
    *  The client is stopped already, and the next start makes a fresh worker. */
@@ -65,16 +74,16 @@ export class SimClient {
   /** the running program's held forces, last set by {@link setForces} */
   forces: Readonly<Record<string, number | boolean | string>> = {}
 
-  /** which Jolt build the worker initialized (set on its ready message); null until then.
-   *  'wasm-multithread' in a cross-origin isolated context on a machine with enough cores (joltThreads.ts). */
-  joltInfo: {
-    variant: 'wasm' | 'wasm-multithread'
+  /** Set once the worker needs full contact simulation. */
+  physicsInfo: {
+    nativeWorld?: true
+    variant: 'rust-wasm' | 'rust-native'
     crossOriginIsolated: boolean
     hardwareConcurrency: number
     conveyorListener: 'native' | 'none'
   } | null = null
   /** cumulative physics step-cost counters for the current run, updated every frame; consumers
-   *  window-diff two reads (e2e/threaded-jolt-bench.mjs, StatsOverlay's `phys` line). null until
+   *  window-diff two reads (StatsOverlay's `phys` line). null until
    *  the first frame. */
   stepStats: StepStats | null = null
   /** The current run's flow facts (core/flow/flowFacts.ts), by fact id, as the worker reported them: a fact that unfolds (a
@@ -87,8 +96,9 @@ export class SimClient {
   /** when input capture stopped in this run, so its replay is exact only to `t`; null while capture goes on */
   replayCut: { reason: NonNullable<RunLog['cutoff']>; t: number } | null = null
   onReplayCut: () => void = () => {}
-  /** each frame's tag changes between the parts and the controllers, at their steps (core/live/tagChanges.ts) */
+  /** Step-timed changes between parts and controllers. Dense batches can precede the frame. */
   onTagChanges: (changes: readonly TagChange[]) => void = () => {}
+  onScanChanges: (batch: ScanDelta) => void = () => {}
 
   setIgnoredEvents(rules: FlowFactLog['ignored']): void {
     if (rules === this.flowFacts.ignored) return
@@ -103,6 +113,11 @@ export class SimClient {
   /** the last `partIds` / `dressings` the worker sent: it omits them while unchanged (frameWire.ts), and every
    *  frame handed on re-attaches these, so consumers still see a complete BoxFrame */
   private readonly frameWire = new FrameWireDecoder()
+  private readonly cargoWire = new CargoWireDecoder()
+  private rigLayout = 0
+  private firstRunLayout = 0
+  private nativeLayout?: { id: number; links: NativeLinks; beams?: NativeBeams }
+  private pauseRevision = 0
   private framePoses = new PoseStream()
   /** The step rate the running world was built at; null while stopped. A world keeps the rate it started
    *  with, and the document's rate can move under a live run (a peer's edit in a room), so a surface that
@@ -116,11 +131,9 @@ export class SimClient {
    *  the controller re-pushes on the next start) so the clock always measures against the target. */
   private requestedScale = 1
 
-  // Spawned lazily: the worker bundle (Jolt) is ~3.5 MB and is only needed once
-  // the user runs the sim, so keeping it off the initial page load lets the
-  // viewport/building paint first. prewarm() pulls it in on idle so the first
-  // Play is still instant.
+  // The editor warms the worker on idle, after the viewport starts painting.
   private worker: Worker | null = null
+  private linkedWorld = false
   private _running = false
   /** a magazine request made while stopped, for the run that starts next (dispense) */
   private dispenseOnStart: { partId: string; link: string; at: number } | null = null
@@ -134,51 +147,85 @@ export class SimClient {
   private lastAliveAt = 0
   private framed = false
   private watchdog: ReturnType<typeof setInterval> | null = null
-  /** callers waiting on a 'stepped' or 'cargoDetail' answer, by seq; each gets null when the run ends first */
-  private readonly waiters = new Map<number, (msg: StepDone | CargoDetail | RunLog | null) => void>()
+  private readonly waiters = new Map<number, { done: (reply: Reply) => void; trace: boolean }>()
   private nextSeq = 1
   /** the key set of the program whose table arrived last (core/watchKeys.ts), by the worker's number for it */
   private watchKeySet: { of: number; set: object; layout: WatchLayout | null } | null = null
 
   /** create + wire the worker on first use; idempotent */
-  private ensureWorker(): Worker {
-    if (this.worker) return this.worker
-    // ?joltthreads asks for the multithreaded Jolt build and ?joltthreads=0 for the single-thread one, where the
-    // worker would otherwise choose by core count (joltThreads.ts); ?joltraw is the bench-only
-    // "raw solver" mode (no contact listener, no sleeping - see SimWorld). The flags ride
-    // the Worker `name` because a worker's own location is the script URL - it can't see the page query.
+  private ensureWorker(scene?: SceneJSON, controllerModule = false) {
+    // The worker script URL does not include the page's query parameters.
     const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
     // ?perfparts additionally enables the O(parts) profiling timers (per-part script/rig cost, the beams
     // and zones sub-phases) - off by default because a worker performance.now() is ~350 ns and they run
     // per part per step, inflating the very numbers they report.
     // ?plcthread puts the controller on a worker of its own whatever the program's size, ?plcthread=0 keeps it on
-    // the sim worker (sim/plcThread.ts). Without either it goes there wherever it can.
+    // the sim worker (sim/plcThread.ts). Both options explicitly select that worker.
     const plcThread = !params?.has('plcthread') ? '' : params.get('plcthread') === '0' ? '-noplcthread' : '-plcthread'
-    // ?plcengine=walker runs the program on the walker, the typed engine's reference (plc/walker.ts), to tell a
-    // fault of a device's WebAssembly engine from one of the program
-    const walker = params?.get('plcengine') === 'walker' ? '-walker' : ''
-    const name = `jolt${joltThreadsToken(params)}${params?.has('joltraw') ? '-raw' : ''}${params?.has('perfparts') ? '-perfparts' : ''}${plcThread}${walker}`
-    const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name })
-    if (typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated === true) {
+    const name = `oip${params?.has('physicsraw') ? '-raw' : ''}${params?.has('perfparts') ? '-perfparts' : ''}${plcThread}`
+    const native = (globalThis as { __oipNative?: { token: string } }).__oipNative
+    const compatibilityReason = native ? undefined : webCompatibilityReason(params, scene, controllerModule)
+    const linked = compatibilityReason === undefined
+    if (this.worker && this.linkedWorld === linked) return { worker: this.worker, compatibilityReason }
+    // Play can follow a different project or a change to the program since idle warmup.
+    if (this.worker) this.releaseWorker()
+    this.linkedWorld = linked
+    this.rigLayout = 0
+    this.watchKeySet = null
+    const worker = linked
+      ? new Worker(new URL('./native.worker.ts', import.meta.url), { type: 'module', name })
+      : new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name })
+    let id: string
+    if (!native && linked) worker.postMessage({ type: 'connectWeb' })
+    if (native) {
+      id = crypto.randomUUID()
+      const root = '/__native/' + native.token + '/sim/'
+      worker.postMessage({ type: 'connect', root, id })
+      const terminate = worker.terminate.bind(worker)
+      Object.defineProperty(worker, 'terminate', { value: () => {
+        terminate()
+        void fetch(root + 'close/' + id, { method: 'POST', keepalive: true, mode: 'same-origin' }).catch(() => {})
+      } })
+    } else if (typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated === true) {
       this.beacon = new SharedArrayBuffer(PART_CALL_BEACON_BYTES)
       this.progress = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
       worker.postMessage({ type: 'beacon', buffer: this.beacon, progress: this.progress.buffer as SharedArrayBuffer } satisfies MainToWorker)
     }
-    worker.onmessage = (e: MessageEvent<WorkerToMain>) => {
+    worker.onmessage = (e: MessageEvent<WorkerToMain | { type: 'nativeSession'; id: string }>) => {
+      if (worker !== this.worker) return
       const msg = e.data
-      if (msg.type === 'ready') {
-        this.joltInfo = {
-          variant: msg.joltVariant,
+      if (native && msg.type === 'nativeSession') {
+        id = msg.id
+        this.watchKeySet = null
+      } else if (msg.type === 'ready') {
+        this.physicsInfo = {
+          ...(msg.nativeWorld ? { nativeWorld: true } : {}),
+          variant: msg.physicsVariant,
           crossOriginIsolated: msg.crossOriginIsolated,
           hardwareConcurrency: msg.hardwareConcurrency,
           conveyorListener: msg.conveyorListener,
         }
+      } else if (msg.type === 'scanChanges') {
+        if (msg.epoch === this.replayEpoch) this.onScanChanges(msg.delta)
+      } else if (msg.type === 'tagChanges') {
+        if (msg.rigLayout >= this.firstRunLayout) this.onTagChanges(msg.changes)
       } else if (msg.type === 'frame') {
+        // A reused worker can finish the previous run after Play. Keep delayed
+        // frames from before edits within this run, including their tag history.
+        if (msg.rigLayout !== undefined && msg.rigLayout < this.firstRunLayout) return
         // the worker sends these two only when they changed (protocol.ts 'frame'); keep the last copy before
         // the not-running early-out below, so a frame dropped here can't leave the cache a frame behind
-        this.frameWire.accept(msg)
+        const patches = this.frameWire.accept(msg)
+        const columns = this.cargoWire.accept(msg)
+        if (msg.nativeLinks && msg.nativeLayout && msg.rigLayout === this.rigLayout && this._running) {
+          this.nativeLayout = { id: msg.nativeLayout, links: Object.assign(Object.create(null), msg.nativeLinks), beams: msg.nativeBeams }
+        }
         this.lastAliveAt = performance.now()
         this.framed = true
+        const previous = this.stepStats?.runtime
+        const runtime = msg.stepStats.runtime
+        // A live handoff can reuse the same Watch number for different variables.
+        if (previous?.kind !== runtime?.kind) this.watchKeySet = null
         this.stepStats = msg.stepStats
         const armed = this.flowFacts.breakpoints
         if (msg.flowFacts || msg.breakpoint || msg.flowOverflow || msg.loggedHits) {
@@ -199,9 +246,8 @@ export class SimClient {
           // the table itself, or a copy of the program's memory to read it from (core/watchTable.ts); neither on a
           // frame between two sends, where the last one stands
           const { watchBytes, watchLayout, watchKeys, inputs: inputsSent, outputs: outputsSent, ioKept, ioPatches, ...plc } = msg.plc
-          // the inputs and outputs cross as far as they changed (frameWire.ts): these are the whole of each
-          const inputs = this.plcInputs.accept(inputsSent, ioPatches?.inputs, ioKept?.includes('inputs') === true) ?? {}
-          const outputs = this.plcOutputs.accept(outputsSent, ioPatches?.outputs, ioKept?.includes('outputs') === true) ?? {}
+          const inputs = this.plcInputs.capture(inputsSent, ioPatches?.inputs, ioKept?.includes('inputs') === true)
+          const outputs = this.plcOutputs.capture(outputsSent, ioPatches?.outputs, ioKept?.includes('outputs') === true)
           if (watchKeys !== undefined && this.watchKeySet?.of !== watchKeys) this.watchKeySet = { of: watchKeys, set: {}, layout: null }
           if (watchLayout && this.watchKeySet) this.watchKeySet.layout = watchLayout
           const layout = this.watchKeySet?.layout
@@ -209,42 +255,57 @@ export class SimClient {
           if (watch && watchKeys !== undefined && this.watchKeySet) markKeySet(watch, this.watchKeySet.set)
           // `watchScans`: the scans run when the table was taken, which a frame without a table leaves as it was (the
           // worker copies the table between two scans and counts them in the same frame: sim/worker.ts plcFrameWhole)
-          this.plcState = { ...plc, inputs, outputs, watch: watch ?? this.plcState?.watch ?? {}, watchScans: watch ? plc.scansRun : (this.plcState?.watchScans ?? plc.scansRun) }
+          this.plcState = withProcessImage({
+            ...plc, watch: watch ?? this.plcState?.watch ?? {},
+            watchScans: watch ? plc.scansRun : (this.plcState?.watchScans ?? plc.scansRun),
+          }, inputs, outputs)
         } else this.plcState = null
         if (!this._running) {
+          this.framePoses.releasePublication()
           this.framePoses = new PoseStream()
           return
         }
+        if (runtime && previous?.kind !== runtime.kind) this.onRuntimeChange(runtime)
         // a paused frame advanced no sim time: sampling it would measure real time passing with the sim still
         if (!msg.paused) this.clock.sample(performance.now(), msg.simTime, this.requestedScale)
         const frame: BoxFrame = {
           count: msg.count,
-          ids: msg.ids,
-          positions: msg.positions,
-          quats: msg.quats,
-          halfExtents: msg.halfExtents,
-          colors: msg.colors,
-          kinds: msg.kinds,
-          caps: msg.caps,
+          ids: columns.ids,
+          positions: columns.positions,
+          quats: columns.quats,
+          halfExtents: columns.halfExtents,
+          colors: columns.colors,
+          kinds: columns.kinds,
+          caps: columns.caps,
           partIds: this.frameWire.partIds,
           simTime: msg.simTime,
+          ...(msg.deformations ? { deformations: msg.deformations } : {}),
           // (the records by part, each the last copy where the frame did not change it: frameWire.ts)
           ...this.frameWire.records,
           ...(this.frameWire.dressings ? { dressings: this.frameWire.dressings } : {}),
           ...(this.frameWire.shapes ? { shapes: this.frameWire.shapes, shapeRefs: this.frameWire.shapeRefs } : {}),
           ...(this.frameWire.loads ? { loads: this.frameWire.loads } : {}),
         }
-        this.framePoses.publish(frame, msg.partIdsKept && !msg.shapes && !msg.shapeRefsNew ? msg.poseRows : undefined)
+        // A frame queued before an edit or pause may arrive after the command.
+        const current = msg.rigLayout === this.rigLayout
+        const live = current && msg.nativeLive === this.pauseRevision && !msg.paused && !msg.breakpoint &&
+          this.nativeLayout?.id === msg.nativeLayout ? this.nativeLayout : undefined
+        this.framePoses.publish(frame, msg.partIdsKept && !msg.shapes && !msg.shapeRefsNew ? msg.poseRows : undefined,
+          patches ?? {}, current ? msg.rigs : undefined, msg.nativePublication, live?.links, live?.beams, msg.nativeStream)
         this.frameTap?.(frame)
         this.onFrame(frame)
         if (msg.breakpoint) this.onBreakpoint()
       } else if (msg.type === 'alive') {
         this.lastAliveAt = performance.now()
-      } else if (msg.type === 'stepped' || msg.type === 'cargoDetail' || msg.type === 'runLog') {
-        const done = this.waiters.get(msg.seq)
+      } else if (msg.type === 'stepped' || msg.type === 'cargoDetail' || msg.type === 'runLog' || msg.type === 'programApplied' || msg.type === 'traced') {
+        const waiter = this.waiters.get(msg.seq)
         this.waiters.delete(msg.seq)
-        done?.(msg.type === 'runLog' ? msg.log : msg)
+        waiter?.done(msg.type === 'runLog' ? msg.log : msg.type === 'programApplied' ? msg.accepted : msg.type === 'traced' ? msg.result : msg)
       } else if (msg.type === 'error') {
+        this.framePoses.releasePublication()
+        this.nativeLayout = undefined
+        // A native pipe failure is terminal for this worker. Play must open a new one.
+        if (this.linkedWorld) this.endHungWorker()
         this.onError(msg.message)
       } else if (msg.type === 'plcFault') {
         this.plcState = null
@@ -270,18 +331,18 @@ export class SimClient {
       }
     }
     this.worker = worker
-    return worker
+    return { worker, compatibilityReason }
   }
 
-  /**
-   * Spawn the worker and compile Jolt ahead of time without starting a sim, so
-   * the first Play has no cold-start. Safe to call during idle after the scene
-   * has rendered; a no-op once the worker exists.
-   */
-  prewarm(): void {
-    if (this.worker) return
-    this.ensureWorker().postMessage({ type: 'warmup' })
+  /** Idle warmup passes one signature per part definition.
+   * An explicit warmup without a scene also prepares general contact. */
+  prewarm(scene?: SceneJSON, controllerModule = false): void {
+    if (this.worker && (this._running || this.physicsInfo)) return
+    const { worker } = this.ensureWorker(scene, controllerModule)
+    worker.postMessage({ type: 'warmup', signatures: !this.linkedWorld && scene ? physicsHints(scene) : undefined })
   }
+
+  get linkedReplay(): boolean { return this.linkedWorld }
 
   get running(): boolean {
     return this._running
@@ -296,23 +357,33 @@ export class SimClient {
    * frame 1 reading its authored state instead of the program's (protocol.ts, 'beginStepping'). A caller
    * that passes it MUST call beginStepping, or the world never steps; put it in a `finally`.
    */
-  start(scene: SceneJSON, hz: SimRate = DEFAULT_SIM_HZ, opts?: { deferStepping?: boolean; recordInputs?: boolean }): void {
+  start(scene: SceneJSON, hz: SimRate = DEFAULT_SIM_HZ, opts?: { deferStepping?: boolean; recordInputs?: boolean; controllerModule?: boolean }): void {
     if (this._running) return
     this.replayEpoch++
     this._running = true
+    this.pauseRevision = 0
     this.runHz = hz
+    this.stepStats = null
     this.plcState = null // fresh world: no program until the controller's attach lands
+    // A reused worker can assign the new program the same watch number as
+    // the last reload. Release that name index and any retained I/O banks.
+    this.watchKeySet = null
+    this.plcInputs.accept(undefined, undefined, false)
+    this.plcOutputs.accept(undefined, undefined, false)
     this.flowFacts.clear()
     this.interventions.clear()
     this.replayCut = null
     this.clock.reset()
-    this.ensureWorker()
+    const { compatibilityReason } = this.ensureWorker(scene, opts?.controllerModule)
     this.lastSent = scene
-    this.post({ type: 'start', recordInputs: opts?.recordInputs, breakpoints: this.flowFacts.activeBreakpoints, scene, hz, deferStepping: opts?.deferStepping, sandboxed: partSandboxActive() })
+    this.rememberPackages(scene.packages)
+    this.firstRunLayout = this.rigLayout + 1
+    this.post({ type: 'start', nativeLayoutId: this.firstRunLayout, recordInputs: opts?.recordInputs, breakpoints: this.flowFacts.activeBreakpoints, scene, hz,
+      deferStepping: opts?.deferStepping, sandboxed: partSandboxActive(), compatibilityReason })
     const ask = this.dispenseOnStart
     this.dispenseOnStart = null
     if (ask && performance.now() - ask.at < DISPENSE_ON_START_MS) this.post({ type: 'dispense', partId: ask.partId, link: ask.link })
-    this.armWatchdog()
+    if (!opts?.deferStepping) this.armWatchdog()
   }
 
   /**
@@ -322,10 +393,10 @@ export class SimClient {
    * A hidden page's timers are throttled and its frames may lag, so a hidden page restarts the clock instead of judging.
    */
   private armWatchdog(): void {
+    if (this.watchdog !== null) return
     this.lastAliveAt = performance.now()
     this.observedTicks = this.progress ? Atomics.load(this.progress, 0) : 0
     this.framed = false
-    if (this.watchdog !== null) return
     this.watchdog = setInterval(() => {
       if (!this._running) return
       const now = performance.now()
@@ -352,8 +423,10 @@ export class SimClient {
   }
 
   /** End a worker that stopped answering. A stuck worker never reads 'stop', so it is terminated; the next start
-   *  spawns a fresh one (and compiles Jolt again). */
+   *  spawns a fresh one (and compiles physics again). */
   private endHungWorker(): void {
+    this.framePoses.releasePublication()
+    this.nativeLayout = undefined
     this.disarmWatchdog()
     this._running = false
     this.flowFacts.clearPause()
@@ -361,8 +434,14 @@ export class SimClient {
     this.plcState = null
     this.clock.reset()
     this.lastSent = null
+    this.releaseWorker()
+  }
+
+  private releaseWorker(): void {
+    this.sentPackages.clear()
     this.worker?.terminate()
     this.worker = null
+    this.physicsInfo = null
     this.beacon = null
     this.progress = null
     this.dropWaiters()
@@ -372,6 +451,8 @@ export class SimClient {
   beginStepping(): void {
     if (!this._running) return
     this.post({ type: 'beginStepping' })
+    // A deferred world cannot send a first frame while the page loads the PLC compiler.
+    this.armWatchdog()
   }
 
   /** push a live scene edit into the running world (boxes keep flowing). `syncPackages` marks the embedded
@@ -382,12 +463,36 @@ export class SimClient {
     const prev = this.lastSent
     this.lastSent = scene
     const patch = !syncPackages && prev ? scenePatch(prev, scene) : null
+    if (patch && !patch.changes.length && !patch.packages) return
+    this.rememberPackages(patch ? patch.packages : scene.packages)
     if (patch) this.post({ type: 'updatePatch', ...patch })
     else this.post({ type: 'update', scene, syncPackages })
   }
 
+  reloadPackage(pkg: PartPackage): void {
+    if (!this._running || !this.lastSent) return
+    // New library variants arrive with their first placement. A full package
+    // reload would move even an unrelated running line to the script worker.
+    // A product can be generated without ever appearing in the authored scene.
+    if (!this.sentPackages.has(pkg.id) && !isCargoPackage(pkg) && !pkg.unit &&
+        !this.lastSent.parts.some(p => p.type === 'part' && p.packageId === pkg.id)) return
+    this.sentPackages.add(pkg.id)
+    const { scene, previous } = applyPackageEdit(this.lastSent, pkg)
+    this.lastSent = scene
+    const { id, behavior, sdk, origin } = pkg
+    const edit = previous && scriptOnlyChange(previous, pkg) ? { id, behavior, sdk, origin } : pkg
+    this.post({ type: 'reloadPackage', pkg: edit })
+  }
+
   /** the scene the worker last received whole or reassembled, which an 'updatePatch' applies over */
   private lastSent: SceneJSON | null = null
+
+  // The worker keeps a registration after its last placement is removed.
+  // It still needs edits before the next placement of that definition.
+  private readonly sentPackages = new Set<string>()
+  private rememberPackages(packages: SceneJSON['packages']): void {
+    if (packages) for (const pkg of packages) this.sentPackages.add(pkg.id)
+  }
 
   /** bind an existing live body to a newly-authored part id (spawner-box promotion) */
   adopt(bodyId: number, partId: string): void {
@@ -447,6 +552,8 @@ export class SimClient {
   setPaused(paused: boolean): void {
     this.clock.reset() // real time passes while paused and the sim doesn't: not a stall
     if (!this._running) return
+    this.pauseRevision++
+    this.framePoses.releasePublication()
     if (!paused) this.flowFacts.clearPause()
     this.post({ type: 'setPaused', paused })
   }
@@ -472,6 +579,10 @@ export class SimClient {
     if (this._running) this.post({ type: 'endCapture' })
   }
 
+  recordWatch(names: string[], recordTags?: boolean) {
+    if (this._running) this.post({ type: 'recordWatch', names, epoch: this.replayEpoch, recordTags })
+  }
+
   private replayEpoch = 0
   get runEpoch(): number { return this.replayEpoch }
 
@@ -490,23 +601,41 @@ export class SimClient {
     this.worker.postMessage({ type: 'sendRun', port, offset, stimuli } satisfies MainToWorker, [port])
   }
 
+  applyProgram(source: string, warm = false): Promise<boolean | null> {
+    return this.ask(seq => ({ type: 'applyProgram', source, seq, ...(warm && { warm }) })) as Promise<boolean | null>
+  }
+
   readRun(): Promise<RunLog | null> {
     return this.ask(seq => ({ type: 'readRun', seq })) as Promise<RunLog | null>
   }
 
-  private ask(msg: (seq: number) => MainToWorker): Promise<StepDone | CargoDetail | RunLog | null> {
+  traceTags(names: string[], seconds: number): Promise<TraceReply | null> {
+    return this.ask(seq => ({ type: 'traceTags', names, seconds, seq })) as Promise<TraceReply | null>
+  }
+
+  private ask(msg: (seq: number) => MainToWorker): Promise<Reply> {
     const seq = this.nextSeq++
     const request = msg(seq)
     if (request.type === 'readRun' ? !this.worker : !this._running) return Promise.resolve(null)
     return new Promise((resolve) => {
-      this.waiters.set(seq, resolve)
+      if (request.type === 'traceTags') {
+        // Stop returns the partial trace. Bound the wait if the worker dies during shutdown.
+        const timeout = setTimeout(() => {
+          this.waiters.delete(seq)
+          resolve({ error: 'The PLC trace timed out' })
+        }, request.seconds * 1000 + 15000)
+        this.waiters.set(seq, { trace: true, done: result => { clearTimeout(timeout); resolve(result) } })
+      } else this.waiters.set(seq, { trace: false, done: resolve })
       this.post(request)
     })
   }
 
-  private dropWaiters(): void {
-    for (const done of this.waiters.values()) done(null)
-    this.waiters.clear()
+  private dropWaiters(stopping = false): void {
+    for (const [seq, waiter] of this.waiters) {
+      if (stopping && waiter.trace) continue
+      this.waiters.delete(seq)
+      waiter.done(null)
+    }
   }
 
   /** scale the sim clock (slow-motion <1, fast-forward >1); applied live while running.
@@ -562,10 +691,13 @@ export class SimClient {
    *  worker compiles them and interleaves their scans between physics steps. Validate each source main-side first
    *  (LocalPlcLink throws StError); a worker-side failure comes back as onPlcFault. Dropped while not running: the
    *  controller re-attaches on every Play, so there is nothing to catch up. */
-  runProgram(runs: PlcRun[]): void {
+  runProgram(runs: PlcRun[], links?: LocalPlcLink | LocalPlcLink[]): void {
     this.plcState = null // stale state from a previous program must not show under the new one
     if (!this._running || runs.length === 0) return
-    this.post({ type: 'runProgram', runs })
+    // The editor has already checked and wired this source. Reuse just the
+    // port names for native startup, leaving all controller state in Rust.
+    const ports = this.linkedWorld && links && !runs.some(r => r.module) ? nativePorts(Array.isArray(links) ? links : [links]) : undefined
+    this.post(ports ? { type: 'runProgram', runs, nativePorts: ports } : { type: 'runProgram', runs })
     if (Object.keys(this.forces).length > 0) this.post({ type: 'setForces', forces: this.forces })
   }
 
@@ -580,6 +712,12 @@ export class SimClient {
   writePlcVars(values: Record<string, TagValue>): void {
     if (!this._running) return
     this.post({ type: 'writePlcVars', values })
+  }
+
+  /** Operate one simulated controller without changing the project or the other PLCs. */
+  controlMachinePlc(name: string, action: MachinePlcAction): void {
+    if (!this._running) return
+    this.post({ type: 'controlMachinePlc', name, action })
   }
 
   /** re-bind one controller's program (none: the default one's) to the scene's wiring after an edit, keeping its state */
@@ -613,29 +751,37 @@ export class SimClient {
 
   stop(): void {
     if (!this._running) return
+    this.framePoses.releasePublication()
+    this.nativeLayout = undefined
     this._running = false
     this.flowFacts.clearPause()
     this.runHz = null
     this.plcState = null // the worker drops its program with the world ('stop' handler); `forces` stay for the next run
     this.clock.reset()
     this.lastSent = null
+    this.sentPackages.clear()
     this.post({ type: 'stop' })
     this.disarmWatchdog()
-    this.dropWaiters()
+    this.dropWaiters(true)
   }
 
   dispose(): void {
+    this.framePoses.releasePublication()
+    this.nativeLayout = undefined
     this.disarmWatchdog()
-    this.worker?.terminate()
-    this.worker = null
     this.lastSent = null
-    this.dropWaiters()
+    this.releaseWorker()
   }
 
   private post(msg: MainToWorker): void {
     this.postTap?.(msg)
     // every caller but start()/prewarm() guards on _running, and those ensure the
     // worker first, so a null worker here means "not running" → nothing to send
+    if (changesRigLayout(msg.type)) {
+      this.rigLayout++
+      this.nativeLayout = undefined
+      this.framePoses.releasePublication()
+    }
     this.worker?.postMessage(msg)
   }
 }

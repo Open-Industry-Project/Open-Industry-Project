@@ -1,4 +1,4 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { clearPackages } from '../core/parts/partRegistry'
 import type { RigLink } from '../core/parts/partPackage'
@@ -13,7 +13,7 @@ import { SimWorld } from './world'
 // A posable array (array.posable): a row of identical solids whose count follows a param and which the behavior
 // moves one by one, ctx.setSubPose(link, pose, i). The carriers of a sorter, a slat conveyor or a bucket elevator.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 /** a row of 0.2 m carriers at a 0.5 m pitch along X, as many as fit `length` */
 const carriers: RigLink = {
@@ -79,7 +79,7 @@ function world(links: RigLink[], source: string, length = 2): SimWorld {
   const res = validateScene({ version: SCENE_VERSION, packages: [pkg], parts: [{ id: 'cp_1', type: 'part', packageId: pkg.id, position: [0, 0, 0], rotationY: 0, params: { length } }] })
   expect(res.ok).toBe(true)
   if (!res.ok) throw new Error('scene')
-  return new SimWorld(Jolt, res.scene)
+  return new SimWorld(Contacts, res.scene)
 }
 
 /** x of the one box after `steps` steps, starting at (x, 0.3, z) */

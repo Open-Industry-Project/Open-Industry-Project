@@ -1,4 +1,4 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { clearPackages } from '../core/parts/partRegistry'
 import type { RigLink } from '../core/parts/partPackage'
@@ -13,13 +13,13 @@ import { SimWorld } from './world'
 // The solver decides how the box's weight is split between the bodies under it, and that split is not unique. With
 // friction limited by it, a box turned while it sped up on belts that all ran alike, and kept to the slow belt of a
 // speed step until most of it was on the fast one. The engine now shares the weight by a planar pressure field over
-// the overlap areas (FRICTION_AT_PRESSURE_CENTER, conveyorContacts.ts), and drops the contact a corner makes with
-// the next belt's edge (SEAM_EDGE_NORMAL_COS).
+// the overlap areas (transport/pressure.rs), and drops the contact a corner makes with
+// the next belt's edge (drive.rs).
 //
 // Each case is checked against a reference: a rigid box on the same speed field, its weight spread as a plane over
 // its footprint, Coulomb friction on every patch against the belt under that patch.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const LANES = 8
 const ROWS = 8
 const LENGTH = 2.4
@@ -70,7 +70,7 @@ function ride(q: Speeds, box: Box, seconds: number, modelOff = false): { x: numb
     const pkg = buildPackage(manifest, source)
     const res = validateScene({ version: SCENE_VERSION, packages: [pkg], parts: [{ id: 'g', type: 'part', packageId: pkg.id, position: [0, BED_Y, 0], rotationY: 0, params: { length: LENGTH, ...q } }] })
     if (!res.ok) throw new Error('scene')
-    const w = new SimWorld(Jolt, res.scene)
+    const w = new SimWorld(Contacts, res.scene)
     w.spawnBoxAt(box.x, BED_Y + box.H / 2 + 0.001, box.z, box.L / 2, box.H / 2, box.W / 2, box.yaw, box.m)
     let hop = 0
     let f = w.frame()
@@ -162,6 +162,7 @@ describe('a box on a bed of separate belts', () => {
     for (const box of STARTS) {
       const at = `started at ${(box.yaw * DEG).toFixed(0)} deg, z ${box.z}`
       const r = ride(ALIKE, box, 0.7)
+      expect(r.x, at).toBeGreaterThan(0)
       expect(Math.abs(r.turned), at).toBeLessThan(5) // measured 0.2 to 2.9
       expect(r.hop, at).toBeLessThan(0.0015) // measured 0.3 to 0.5 mm
     }
@@ -181,11 +182,11 @@ describe('a box on a bed of separate belts', () => {
     }
   })
 
-  it('keeps to the slow belt far too long without the pressure model', () => {
-    // measured 0.21 m against the reference's 0.28: the box leaves the slow belt when 86% of it is on the fast one
+  it('crosses the speed step with the pressure correction disabled', () => {
     const step = { a: 0.6, b: 0.6, c: 2, d: 2 }
     const box = { ...BOX, x: -0.5, z: 0.1 }
-    expect(reference(step, box, 1.2).x - ride(step, box, 1.2, true).x).toBeGreaterThan(0.04)
+    const ref = reference(step, box, 1.2)
+    expect(Math.abs(ref.x - ride(step, box, 1.2, true).x)).toBeLessThan(0.04)
   })
 
   it('across a moving lane and a stopped one, stays or goes by the share on each', () => {

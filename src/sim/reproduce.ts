@@ -1,73 +1,45 @@
 import { clearPackages } from '../core/parts/partRegistry'
-import { PlcGroup } from './plcGroup'
-import { SimulationEngine } from './engine'
+import { replayInto, type ReplayReport, type ReplayVisit as WorldVisit } from './replayRun'
+import { factoryPlan } from './factoryPhysics'
+import { SimulationEngine, type EngineCheckpoint } from './engine'
 import type { RunLog } from './runLog'
-import type { SimWorld, JoltModule } from './world'
+import type { ProjectFactory, ProjectWorld } from './projectPhysics'
+import type { ContactModule } from './world'
+
+export type { ReplayReport } from './replayRun'
+export type ReplayVisit = WorldVisit<ProjectWorld>
 
 /** Run in an isolated, locked-down realm with its own package registry. Only accepts internal worker logs. */
-export function reproduce(jolt: JoltModule, log: RunLog, report?: ReplayReport, compare = false, visit?: ReplayVisit) {
+export function reproduce(create: ProjectFactory, log: RunLog, report?: ReplayReport, compare = false, visit?: ReplayVisit) {
   if (!Number.isSafeInteger(log.end) || log.end < 0) throw new Error('Invalid replay length')
   if (visit && !(visit.stopAt <= log.end)) throw new Error('Invalid replay stop')
   clearPackages()
-  const engine = new SimulationEngine(jolt, log.scene, { hz: log.hz })
-  const { world } = engine
-  let next = 0
-  let checked = 0
-  let visited = 0
+  const engine = create(log.scene, { hz: log.hz })
   try {
-    for (;;) {
-      const step = world.stepCount
-      const plc = engine.controller
-      // the state after `step` steps, before the inputs that arrived after it
-      while (visit && visit.steps[visited] === step) visit.at(visit.steps[visited++]!, world, plc instanceof PlcGroup ? plc : null)
-      if (visit && step === visit.stopAt && step < log.end) return { step, mismatch: null, checked, stopped: true }
-      while (log.inputs[next]?.step === step) {
-        const { input } = log.inputs[next++]!
-        engine.input(input)
-      }
-      if (step === log.end) break
-      const check = log.checks[checked]
-      if (check?.step === step + 1) {
-        const advanced = engine.step(false, hash => {
-          if (hash === check.plc) return true
-          if (report && compare) report.firstPlcDifference ??= check.step
-          return compare
-        })
-        if (!advanced) return { step: check.step, mismatch: 'plc', checked }
-        if (world.stateHash() !== check.world) {
-          if (!compare) return { step: check.step, mismatch: 'world', checked }
-          if (report) report.firstWorldDifference ??= check.step
-        }
-        checked++
-      } else engine.step()
-    }
-    if (next !== log.inputs.length || checked !== log.checks.length) throw new Error('Unconsumed replay data')
-    const finalMatches = world.stateHash() === log.finalWorld
-    if (report) {
-      if (!finalMatches) report.firstWorldDifference ??= log.end
-      const { facts, overflow } = world.flowFactsOf({ finish: true })
-      report.events = facts.slice(0, 50)
-      report.omitted = overflow + facts.length - report.events.length
-      report.counts = {}
-      for (const f of facts) report.counts[f.kind] = (report.counts[f.kind] ?? 0) + 1
-    }
-    return { step: log.end, mismatch: finalMatches ? null : 'world', checked }
+    return replayInto(engine, log, report, compare, visit)
   } finally {
     engine.dispose()
   }
 }
 
-/** Steps to read the replayed state at, in increasing order, and the step to stop at (at most the log's end). */
-export interface ReplayVisit {
-  steps: readonly number[]
-  stopAt: number
-  at(step: number, world: SimWorld, plc: PlcGroup | null): void
-}
-
-export interface ReplayReport {
-  firstPlcDifference?: number
-  firstWorldDifference?: number
-  counts?: Record<string, number>
-  events?: import('../core/flow/flowFacts').FlowFact[]
-  omitted?: number
+/** Restore an internal checkpoint in an isolated simulation realm. The caller
+ * owns the returned engine and can append new inputs at the restored tick. */
+export function resumeCheckpoint(contacts: ContactModule, checkpoint: EngineCheckpoint): SimulationEngine {
+  if (checkpoint.version !== 1) throw new Error('Unsupported checkpoint version')
+  const log = structuredClone(checkpoint.log)
+  if (log.cutoff || !Number.isSafeInteger(log.end) || log.end < 0) throw new Error('Invalid checkpoint log')
+  const physicsPlan = log.physics === 'industrial' ? factoryPlan({ scene: log.scene }) : undefined
+  const engine = new SimulationEngine(contacts, log.scene, { ...checkpoint.settings, physicsPlan, hz: log.hz, recordInputs: true })
+  try {
+    const result = replayInto(engine, log)
+    if (result.mismatch) throw new Error(`Checkpoint diverged at step ${result.step} (${result.mismatch})`)
+    if ((engine.controller?.stateHash() ?? null) !== checkpoint.plc) throw new Error('Checkpoint controller mismatch')
+    if (engine.world.componentState() !== checkpoint.components) throw new Error('Checkpoint component mismatch')
+    if (engine.cutoff) throw new Error('Restored recording exceeded its budget')
+    engine.world.drainFlowFacts()
+    return engine
+  } catch (error) {
+    engine.dispose()
+    throw error
+  }
 }

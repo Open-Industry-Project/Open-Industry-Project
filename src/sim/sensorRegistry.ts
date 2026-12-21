@@ -2,27 +2,55 @@
 // sink's detection zones (measured when the part is built), the beam cast that feeds `input.beams` and the zone count
 // that feeds ctx.zone / zoneAge / marked. The geometry tests themselves are cargoSensing.ts's; this keeps what they
 // are cast from and reads the cargo through the registry's step caches. SimWorld owns one.
-import { zoneKey, type BreakpointHit, type FlowBreakpoints, type ZoneBreakpoint } from '../core/flow/flowFacts'
+import { geometry } from '../core/cargoGeometry'
+import type { ZoneWatches } from './zoneWatches'
 import type { FrameBeamHit, ZoneMix, ZoneTally } from '../core/frame'
 import { cargoKindName } from '../core/frame'
 import type { PartPackage } from '../core/parts/partPackage'
 import type { ParamValue } from '../core/parts/partApi'
-import type { Quat, Vec3 } from '../core/rig/rigPose'
+import type { Vec3 } from '../core/rig/rigPose'
 import type { SdkPart } from '../core/types'
 import type { BodyHolds } from './bodyHolds'
 import type { CargoRegistry } from './cargoRegistry'
 import { GRID_MIN_ROWS } from './cargoRegistry'
-import { bodyInZone, castBeamRows, PILOT_BODY_RADIUS, rigBeams, rigZones } from './cargoSensing'
+import { beamReading, bodyInZone, castBeamRows, PILOT_BODY_RADIUS, rigBeams, rigZones } from './cargoSensing'
 import type { BeamBounds, BeamEmitter, ZoneBox } from './cargoSensing'
+import { NativeSensors } from './nativeSensors'
+import { ParcelBeams } from './parcelBeams'
 import type { PilotCapsule } from './pilotCapsule'
 import { marksOf } from './worldTypes'
-import type { LiveBox, StepClock } from './worldTypes'
+import type { LiveBox, RigInstance, StepClock } from './worldTypes'
 
-function tally(into: Record<string, ZoneTally>, key: string, age: number, held: boolean): void {
-  const t = (into[key] ??= { n: 0, age: 0 })
-  t.n++
-  t.age += age
-  if (held) t.held = (t.held ?? 0) + 1
+/** Shared only during one poll. A cache hit never needs a sorted candidate list. */
+class SensorRegion {
+  end = 0
+  snap!: Float32Array
+  revision = Infinity
+  private near: readonly number[] | null | undefined
+  private x0 = 0
+  private z0 = 0
+  private x1 = 0
+  private z1 = 0
+
+  reset(snap: Float32Array): void {
+    this.snap = snap
+    this.near = null
+    this.revision = Infinity
+  }
+
+  cover(cargo: CargoRegistry, x0: number, z0: number, x1: number, z1: number): void {
+    this.x0 = x0
+    this.z0 = z0
+    this.x1 = x1
+    this.z1 = z1
+    this.near = undefined
+    this.revision = cargo.regionRevision(x0, z0, x1, z1)
+  }
+
+  candidates(cargo: CargoRegistry): readonly number[] | null {
+    if (this.near === undefined) this.near = cargo.rowsNear(this.x0, this.z0, this.x1, this.z1)
+    return this.near
+  }
 }
 
 function rowInZone(z: ZoneBox, snap: Float32Array, i: number, box: LiveBox): boolean {
@@ -30,24 +58,19 @@ function rowInZone(z: ZoneBox, snap: Float32Array, i: number, box: LiveBox): boo
   return bodyInZone(z, snap[o]!, snap[o + 1]!, snap[o + 2]!, snap[o + 3]!, snap[o + 4]!, snap[o + 5]!, snap[o + 6]!, box.hx, box.hy, box.hz)
 }
 
-interface ZoneWatch {
-  rule: ZoneBreakpoint
-  key?: string
-  occupants: Set<number>
-  arrivals: Set<number>
-}
-
 export class SensorRegistry {
-  /** scratch tuples for castBeam's OBB tests - no per-box garbage on the hot loop (single-threaded worker,
-   *  consumed synchronously by rayObb) */
-  private readonly beamScratch = { pos: [0, 0, 0] as Vec3, quat: [0, 0, 0, 1] as Quat, half: [0, 0, 0] as Vec3 }
+  /** counts the changes to which parts have beams and zones: what a part senses with is looked up again after one */
+  rev = 0
+  private readonly beamQueries = new WeakMap<BeamEmitter, {
+    origin: Vec3; dir: Vec3; range: number; revision: number; box: LiveBox | null; distance: number
+  }>()
   // C-sensing: world-space beam rays per sensor part. Each tick tickBehaviors casts them against cargo and feeds the
   // nearest hit to the behavior as `input.beams`. Measured at the rest pose when the part is built; a beam on a
   // link that moves (a photo-eye on a wrapper's film carriage) is re-aimed from the link's pose each time
   // RigDriver.drive poses the rig, so it is cast from where the link stood at the end of the last step.
-  /** counts the changes to which parts have beams and zones: what a part senses with is looked up again after one */
-  rev = 0
   private readonly beamsByPartId = new Map<string, BeamEmitter[]>()
+  private readonly zoneQueries = new WeakMap<ZoneBox, { revision: number; rows: number[] }>()
+  private readonly zoneScratch: number[] = []
   // C-despawn: precomputed world-space detection/removal zones per part (sinks are static). Each tick counts cargo
   // inside (→ ctx.zone) and removes it on ctx.despawn.
   private readonly zonesByPartId = new Map<string, ZoneBox[]>()
@@ -71,7 +94,23 @@ export class SensorRegistry {
     private readonly pilot: PilotCapsule,
     private readonly clock: StepClock,
     private readonly hz: number,
-  ) {}
+    private readonly zones: ZoneWatches,
+    native = false,
+  ) {
+    if (native) this.native = new NativeSensors(cargo, pilot)
+  }
+
+  readonly native?: NativeSensors
+  private active?: NativeSensors
+  private parcels?: ParcelBeams
+
+  beginParts(moved: readonly RigInstance[]) {
+    if (!this.native) return
+    this.native.prepare(this.rev, this.beamsByPartId, moved)
+    this.active = this.native
+  }
+
+  endParts() { this.active = undefined }
 
   // C-sensing: the world-space ray (origin + unit dir) for each beam link of a sensor rig, at its rest pose. A static
   // sensor keeps it for the part's lifetime; a beam on a moving link is re-aimed by RigDriver.drive.
@@ -86,11 +125,8 @@ export class SensorRegistry {
   collectZones(part: SdkPart, geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, scale: number): void {
     const zones = rigZones(part, geo, scale)
     if (zones.length) this.zonesByPartId.set(part.id, zones)
+    for (const zone of zones) this.zoneQueries.set(zone, { revision: -1, rows: [] })
     this.rev++
-  }
-
-  get beamPartCount(): number {
-    return this.beamsByPartId.size
   }
 
   /** a part's beam emitters (live: RigDriver.drive re-aims them in place), or undefined when it has none */
@@ -103,31 +139,117 @@ export class SensorRegistry {
     return this.zonesByPartId.get(partId)
   }
 
+  private readonly batch = new SensorRegion()
+  private readonly single = new SensorRegion()
+  private readonly zoneRegion = new SensorRegion()
+
+  /** Adjacent rays within one attachment can share a lookup. Keep separate
+   * arrays intact and combine individual rays with the same floor footprint. */
+  beamCandidates(emitters: readonly BeamEmitter[], first: number): SensorRegion {
+    const batch = this.batch
+    if (this.active) {
+      batch.end = emitters.length
+      return batch
+    }
+    const link = emitters[first]!.link
+    const cargo = this.cargo
+    const snap = cargo.stepSnapshot()
+    batch.reset(snap)
+    let end = first + 1
+    if (link !== undefined) while (end < emitters.length && emitters[end]!.link === link) end++
+    else {
+      const a = emitters[first]!
+      while (end < emitters.length) {
+        const b = emitters[end]!
+        if (b.link !== undefined || a.origin[0] !== b.origin[0] || a.origin[2] !== b.origin[2] ||
+            a.dir[0] * a.range !== b.dir[0] * b.range || a.dir[2] * a.range !== b.dir[2] * b.range) break
+        end++
+      }
+    }
+    batch.end = end
+    if (this.boxes.length < GRID_MIN_ROWS) return batch
+    cargo.ensureRowGrid()
+    const reach = cargo.maxRowRadius + 1e-6
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (let i = first; i < (link === undefined ? first + 1 : end); i++) {
+      const { origin, dir, range } = emitters[i]!
+      const ox = origin[0], oz = origin[2]
+      const ex = ox + dir[0] * range, ez = oz + dir[2] * range
+      x0 = Math.min(x0, ox, ex)
+      x1 = Math.max(x1, ox, ex)
+      z0 = Math.min(z0, oz, ez)
+      z1 = Math.max(z1, oz, ez)
+    }
+    batch.cover(cargo, x0 - reach, z0 - reach, x1 + reach, z1 + reach)
+    return batch
+  }
+
+  /** Active presence rows share the grid and snapshot until a cargo edit. */
+  presenceBatch(): Float32Array | null {
+    if (this.active || this.pilot.body || this.boxes.length < GRID_MIN_ROWS || this.cargo.parcels.active) return null
+    const snap = this.cargo.stepSnapshot()
+    this.cargo.ensureRowGrid()
+    return this.cargo.gridRefitAll ? snap : null
+  }
+
+  castPresence(snap: Float32Array, e: BeamEmitter, bounds: BeamBounds | undefined, prev?: FrameBeamHit): FrameBeamHit {
+    if (!bounds || bounds.ranges.length !== 1 || bounds.origins[0] !== e.origin || bounds.dirs[0] !== e.dir || bounds.ranges[0] !== e.range) {
+      return this.castBeam(e.origin, e.dir, e.range, prev, e)
+    }
+    const r = this.cargo.maxRowRadius + 1e-6
+    const rows = this.cargo.rowsNear(bounds.x0 - r, bounds.z0 - r, bounds.x1 + r, bounds.z1 + r)
+    return castBeamRows(e.origin, e.dir, e.range, this.boxes, snap, rows, null, this.lastBeamHit, prev)
+  }
+
   // Cast one world beam against every cargo box; return the nearest hit (or a clear result at full range).
   // `prev` is the beam's last reading, returned as it is when the beam reads the same (castBeamRows).
-  castBeam(origin: Vec3, dir: Vec3, range: number, prev?: FrameBeamHit): FrameBeamHit {
+  castBeam(origin: Vec3, dir: Vec3, range: number, prev?: FrameBeamHit, emitter?: BeamEmitter, batch?: SensorRegion): FrameBeamHit {
     const cargo = this.cargo
-    const snap = cargo.stepSnapshot() // one batched read per tick shared by every beam
-    // only the rows near the beam (rowsNear): the segment's box, widened by the largest body's bounding radius,
-    // which is exactly as far as castBeamRows' sphere prefilter lets a body's centre sit off the beam
-    if (this.boxes.length >= GRID_MIN_ROWS) cargo.ensureRowGrid(snap)
-    const reach = cargo.maxRowRadius + 1e-6
-    const ox = origin[0]
-    const oz = origin[2]
-    const ex = ox + dir[0] * range
-    const ez = oz + dir[2] * range
-    const near = cargo.rowsNear(snap, Math.min(ox, ex) - reach, Math.min(oz, ez) - reach, Math.max(ox, ex) + reach, Math.max(oz, ez) + reach)
-    return castBeamRows(origin, dir, range, this.boxes, snap, near, this.beamScratch, this.pilot.body, this.lastBeamHit, prev)
+    if (this.active && emitter) return this.active.cast(emitter, this.lastBeamHit, prev)
+    const snap = batch ? batch.snap : cargo.stepSnapshot()
+    const region = batch ?? this.single
+    if (!batch) region.reset(snap)
+    if (cargo.parcels.active) {
+      const parcels = this.parcels ??= new ParcelBeams()
+      const rows = region.candidates(cargo)
+      parcels.update(cargo)
+      return castBeamRows(origin, dir, range, this.boxes, snap, rows, this.pilot.body, this.lastBeamHit, prev, parcels)
+    }
+    if (!batch && this.boxes.length >= GRID_MIN_ROWS) {
+      cargo.ensureRowGrid()
+      const reach = cargo.maxRowRadius + 1e-6
+      const ox = origin[0], oz = origin[2]
+      const ex = ox + dir[0] * range, ez = oz + dir[2] * range
+      const x0 = Math.min(ox, ex) - reach, z0 = Math.min(oz, ez) - reach
+      const x1 = Math.max(ox, ex) + reach, z1 = Math.max(oz, ez) + reach
+      // With every region invalid, cast directly without reading or writing the hit cache.
+      if (cargo.gridRefitAll) {
+        const rows = cargo.rowsNear(x0, z0, x1, z1)
+        return castBeamRows(origin, dir, range, this.boxes, snap, rows, this.pilot.body, this.lastBeamHit, prev)
+      }
+      region.cover(cargo, x0, z0, x1, z1)
+    }
+    const pilot = this.pilot.body
+    let q = emitter && !pilot ? this.beamQueries.get(emitter) : undefined
+    if (q && q.origin === origin && q.dir === dir && q.range === range && q.revision >= region.revision) {
+      return beamReading(q.box, q.distance, range, this.lastBeamHit, prev)
+    }
+    const near = region.candidates(cargo)
+    if (!near || !emitter || pilot) return castBeamRows(origin, dir, range, this.boxes, snap, near, pilot, this.lastBeamHit, prev)
+    const reading = castBeamRows(origin, dir, range, this.boxes, snap, near, null, this.lastBeamHit, prev)
+    if (!q) this.beamQueries.set(emitter, q = { origin, dir, range, revision: -1, box: null, distance: 0 })
+    q.origin = origin
+    q.dir = dir
+    q.range = range
+    q.box = this.lastBeamHit.box
+    q.distance = reading.distance
+    q.revision = cargo.changes.revision
+    return reading
   }
 
   // what nothingNear reads of the step: kept while the step and the cargo list are the same
   private nearStep = -1
   private nearRev = -1
-  private nearMaxR = 0
-  /** Radius of the last successful nothingNear query. */
-  get beamReach(): number {
-    return this.boxes.length < GRID_MIN_ROWS ? this.nearMaxR : this.cargo.maxRowRadius + 1e-6
-  }
   private nearPilot: { x: number; z: number } | null = null
 
   /** True when no cargo body and no pilot can be on any of these beams on this step, so each reads clear at its full
@@ -139,9 +261,10 @@ export class SensorRegistry {
    *
    *  The grid looks up the footprint widened by the largest radius. A candidate's own
    *  bounding sphere must reach the beams' box in three dimensions. */
-  nothingNear(emitters: readonly BeamEmitter[], rec: { beamBounds?: BeamBounds }): boolean {
+  nothingNear(emitters: readonly BeamEmitter[], rec: { beamBounds?: BeamBounds; beamList?: FrameBeamHit[] }): boolean {
+    if (this.active) return this.active.clearAgain(emitters, rec.beamList)
     const cargo = this.cargo
-    const snap = cargo.stepSnapshot()
+    if (cargo.parcels.active) return false
     const n = emitters.length
     let bounds = rec.beamBounds
     let fresh = bounds !== undefined && bounds.ranges.length === n
@@ -175,24 +298,13 @@ export class SensorRegistry {
       return false
     }
     const b = bounds!
-    const boxes = this.boxes
-    const rows = boxes.length
     if (this.nearStep !== this.clock.step || this.nearRev !== cargo.listRev) {
       this.nearStep = this.clock.step
       this.nearRev = cargo.listRev
-      if (rows < GRID_MIN_ROWS) {
-        let maxRSq = 0
-        for (let i = 0; i < rows; i++) {
-          const box = boxes[i]!
-          const rSq = box.hx * box.hx + box.hy * box.hy + box.hz * box.hz
-          if (rSq > maxRSq) maxRSq = rSq
-        }
-        this.nearMaxR = Math.sqrt(maxRSq) + 1e-6
-      }
       const body = this.pilot.body
       if (body) {
-        const p = body.GetPosition()
-        this.nearPilot = { x: p.GetX(), z: p.GetZ() }
+        const p = body.position
+        this.nearPilot = { x: p[0], z: p[2] }
       } else this.nearPilot = null
     }
     const pilot = this.nearPilot
@@ -200,134 +312,131 @@ export class SensorRegistry {
       const r = PILOT_BODY_RADIUS + 1e-6
       if (pilot.x >= b.x0 - r && pilot.x <= b.x1 + r && pilot.z >= b.z0 - r && pilot.z <= b.z1 + r) return false
     }
-    if (rows >= GRID_MIN_ROWS) return cargo.noRowsNear(snap, b) === true
-    const reach = this.nearMaxR
-    const x0 = b.x0 - reach
-    const x1 = b.x1 + reach
-    const z0 = b.z0 - reach
-    const z1 = b.z1 + reach
-    if (!(x1 - x0 < Infinity && z1 - z0 < Infinity)) return false // a beam that is not finite: cast it
-    for (let i = 0; i < rows; i++) {
-      const o = i * 7
-      const cx = snap[o] as number
-      const cz = snap[o + 2] as number
-      if (cx >= x0 && cx <= x1 && cz >= z0 && cz <= z1) return false
-    }
-    return true
+    return cargo.noRowsNear(b)
   }
 
-  private readonly watches = new Map<string, Map<string, ZoneWatch[]>>()
-  zoneHit?: Extract<BreakpointHit, { kind: 'zone' }>
-  onZoneLog?: (hit: Extract<BreakpointHit, { kind: 'zone' }>) => void
-
-  private triggerZone(watch: ZoneWatch, cargo: number, t: number, z: ZoneBox): void {
-    const { rule } = watch
-    const hit: Extract<BreakpointHit, { kind: 'zone' }> = {
-      kind: 'zone', zoneKey: watch.key, exit: rule.exit, part: rule.part, link: z.name, cargo, t, at: [z.cx, z.cy, z.cz],
+  /** Cache only geometry. Occupant ages, holds, marks and breakpoints are
+   * evaluated in row order on every poll, even when no body moved. */
+  private occupants(z: ZoneBox, snap: Float32Array): number[] {
+    const cargo = this.cargo
+    const rev = cargo.changes.revision
+    const saved = this.zoneQueries.get(z)
+    if (saved && (saved.revision === rev || cargo.changes.since(saved.revision)?.length === 0)) {
+      saved.revision = rev
+      return saved.rows
     }
-    if (rule.logOnly) this.onZoneLog?.(hit)
-    else this.zoneHit ??= hit
-  }
 
-  watchZone(zone: FlowBreakpoints['zone'], zones: readonly ZoneBreakpoint[] = []): void {
-    const prior = new Map<string, ZoneWatch>()
-    for (const links of this.watches.values()) {
-      for (const group of links.values()) for (const w of group) prior.set(zoneKey(w.rule), w)
+    let near: readonly number[] | Uint32Array | null = null
+    let count = this.boxes.length
+    const native = this.active
+    if (native || count >= GRID_MIN_ROWS) {
+      cargo.ensureRowGrid()
+      // An overlapping body can have its centre up to one bounding radius outside the zone.
+      const grow = z.overlap ? cargo.maxRowRadius : 0
+      const reach = z.inv ? Math.hypot(z.hx, z.hy, z.hz) : 0
+      const ex = (z.inv ? reach : Math.abs(z.hx * z.cos) + Math.abs(z.hz * z.sin) + 1e-6) + grow
+      const ez = (z.inv ? reach : Math.abs(z.hx * z.sin) + Math.abs(z.hz * z.cos) + 1e-6) + grow
+      const region = this.zoneRegion
+      region.reset(snap)
+      region.cover(cargo, z.cx - ex, z.cz - ez, z.cx + ex, z.cz + ez)
+      if (saved && saved.revision >= region.revision) {
+        saved.revision = rev
+        return saved.rows
+      }
+      if (native) {
+        count = native.zoneRows(z, ex, ez)
+        near = cargo.grid.rows
+      } else {
+        near = region.candidates(cargo)
+        if (near) count = near.length
+      }
     }
-    this.watches.clear()
-    for (const rule of zone ? [zone, ...zones] : zones) {
-      let links = this.watches.get(rule.part)
-      if (!links) this.watches.set(rule.part, links = new Map())
-      let group = links.get(rule.link)
-      if (!group) links.set(rule.link, group = [])
-      const key = zoneKey(rule)
-      const old = prior.get(key)
-      group.push({ rule, key: zone === rule ? undefined : key, occupants: old?.occupants ?? new Set(), arrivals: old?.arrivals ?? new Set() })
-    }
-  }
 
-  private nearZone(z: ZoneBox, snap: Float32Array): readonly number[] | null {
-    // only the rows standing in the floor cells under the zone's footprint (rowsNear), else all of them
-    // a tilted zone's footprint is bounded by its half diagonal
-    // a zone that counts by overlap holds a body whose centre is up to that body's bounding radius outside it
-    if (z.overlap && this.boxes.length >= GRID_MIN_ROWS) this.cargo.ensureRowGrid(snap)
-    const grow = z.overlap ? this.cargo.maxRowRadius : 0
-    const reach = z.inv ? Math.hypot(z.hx, z.hy, z.hz) : 0
-    const ex = (z.inv ? reach : Math.abs(z.hx * z.cos) + Math.abs(z.hz * z.sin) + 1e-6) + grow
-    const ez = (z.inv ? reach : Math.abs(z.hx * z.sin) + Math.abs(z.hz * z.cos) + 1e-6) + grow
-    return this.cargo.rowsNear(snap, z.cx - ex, z.cz - ez, z.cx + ex, z.cz + ez)
+    const query = count <= 64 ? saved : undefined
+    if (saved && !query) saved.revision = -1
+    const rows = query?.rows ?? this.zoneScratch
+    const refine = !native || z.inv
+    let length = 0
+    for (let k = 0; k < count; k++) {
+      const i = near ? near[k]! : k
+      if (!refine || rowInZone(z, snap, i, this.boxes[i]!)) rows[length++] = i
+    }
+    if (rows.length !== length) rows.length = length
+    if (query) query.revision = rev
+    return rows
   }
 
   /** Product operations also see held cargo. Copy matches since removals can reuse the grid's scratch rows. */
   rowsInZone(z: ZoneBox): number[] {
-    const snap = this.cargo.stepSnapshot()
-    const near = this.nearZone(z, snap)
-    const count = near ? near.length : this.boxes.length
-    const rows: number[] = []
-    for (let k = 0; k < count; k++) {
-      const i = near ? near[k]! : k
-      if (rowInZone(z, snap, i, this.boxes[i]!)) rows.push(i)
-    }
-    return rows
+    return this.occupants(z, this.cargo.stepSnapshot()).slice()
   }
 
   // Count the cargo a zone holds (→ ctx.zone()), leaving their summed age in lastZoneAge.
   countZone(z: ZoneBox, part?: string): number {
-    const watching = part && this.watches.size ? this.watches.get(part)?.get(z.name) : undefined
-    if (watching) for (const watch of watching) watch.arrivals.clear()
-    let n = 0
-    let age = 0
-    let marks: Record<string, number> | null = null
-    let mix: ZoneMix | null = null
+    const watching = this.zones.beginZone(part, z)
     const now = this.clock.step / this.hz
-    const boxes = this.boxes
-    const holds = this.holds
-    // zone polls run per behavior per tick - read the batched snapshot rows, not per-box WASM getters
-    const snap = this.cargo.stepSnapshot()
-    const near = this.nearZone(z, snap)
-    const rows = near ? near.length : boxes.length
-    for (let k = 0; k < rows; k++) {
-      const i = near ? near[k]! : k
-      const box = boxes[i]
-      if (!box || holds.personHeld(box)) continue
-      if (rowInZone(z, snap, i, box)) {
-        if (watching) for (const watch of watching) {
-          const { rule } = watch
-          if (rule.cargo !== undefined && box.id !== rule.cargo) continue
-          watch.arrivals.add(box.id)
-          if (!rule.exit && !watch.occupants.has(box.id)) this.triggerZone(watch, box.id, now, z)
-        }
-        n++
-        const a = now - box.spawnTime
-        age += a
-        mix ??= { products: {}, kinds: {} }
-        const held = holds.gripHeld(box)
-        tally(mix.products, box.product, a, held)
-        // a unit load counts once under its own product, where its anchor stands
-        if (box.load) tally(mix.products, box.load, a, held)
-        tally(mix.kinds, cargoKindName(box.kind), a, held)
-        const mk = box.marks || box.unit ? marksOf(box) : null
-        if (mk) {
-          for (const k in mk) {
-            const v = mk[k]
-            if (v !== false && v !== 0 && v !== '') (marks ??= {})[k] = (marks[k] ?? 0) + 1
-          }
-        }
-      }
+    const rows = this.occupants(z, this.cargo.stepSnapshot())
+    this.lastZoneAge = 0
+    this.lastZoneMarks = null
+    this.lastZoneMix = null
+    if (!rows.length) {
+      if (watching) this.zones.finishZone(watching, z, now)
+      return 0
     }
-    if (watching) for (const watch of watching) {
-      if (watch.rule.exit) for (const cargo of watch.occupants) {
-        if (watch.arrivals.has(cargo)) continue
-        this.triggerZone(watch, cargo, now, z)
-        if (!watch.rule.logOnly) break
-      }
-      const last = watch.occupants
-      watch.occupants = watch.arrivals
-      watch.arrivals = last
+
+    // Names stay on the host. Each row supplies its identity, birth time,
+    // holder and the numeric labels that should receive its count and age.
+    const products = new Map<string, number>()
+    const kinds = new Map<string, number>()
+    const marks = new Map<string, number>()
+    let labels = 0
+    const input: number[] = []
+    const label = (group: Map<string, number>, key: string) => {
+      let index = group.get(key)
+      if (index === undefined) group.set(key, index = labels++)
+      input.push(index)
     }
-    this.lastZoneAge = age
-    this.lastZoneMarks = marks
-    this.lastZoneMix = mix
+    for (const i of rows) {
+      const box = this.boxes[i]!
+      const holder = this.holds.personHeld(box) ? 2 : +this.holds.gripHeld(box)
+      const start = input.length
+      input.push(box.id, box.spawnTime, holder, 0)
+      if (holder === 2) continue
+      label(products, box.product)
+      if (box.load) label(products, box.load)
+      label(kinds, cargoKindName(box.kind))
+      const mk = box.marks || box.unit ? marksOf(box) : null
+      if (mk) for (const key in mk) {
+        const v = mk[key]
+        if (v !== false && v !== 0 && v !== '') label(marks, key)
+      }
+      input[start + 3] = input.length - start - 4
+    }
+    const at = labels * 3 + 1
+    const d = geometry.data(at + input.length)
+    d.set(input, at)
+    const n = geometry.wasm.zone_counts(now, labels)
+    const totals = (group: Map<string, number>) => {
+      const out: Record<string, ZoneTally> = {}
+      for (const [name, index] of group) {
+        const i = 1 + index * 3
+        const tally: ZoneTally = { n: d[i]!, age: d[i + 1]! }
+        if (d[i + 2]) tally.held = d[i + 2]!
+        out[name] = tally
+      }
+      return out
+    }
+    this.lastZoneAge = d[0]!
+    if (n) this.lastZoneMix = { products: totals(products), kinds: totals(kinds) }
+    if (marks.size) {
+      const out: Record<string, number> = {}
+      for (const [key, index] of marks) out[key] = d[1 + index * 3]!
+      this.lastZoneMarks = out
+    }
+    if (watching) {
+      for (const id of d.slice(at, at + n)) this.zones.visitZone(watching, z, id, now)
+      this.zones.finishZone(watching, z, now)
+    }
     return n
   }
 

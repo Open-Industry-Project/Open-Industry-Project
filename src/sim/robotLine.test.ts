@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { shippedBehavior } from './shippedParts.node'
 import { describe, expect, it } from 'vitest'
 import type { RigGeometry } from '../core/parts/partPackage'
 import { rigJointsJson } from '../core/parts/partPackage'
@@ -7,14 +8,15 @@ import type { ParamValue } from '../core/parts/partApi'
 import { ROBOT_MOVE, ROBOT_OP } from '../core/robot/robotController'
 import { IK_REACHED, robotDeclOfScript, robotKinematics, solveRobotIkKeeping } from '../core/robot/robotIk'
 import { robotLineSolver, robotPathRow } from '../core/robot/robotLine'
-import { qApply, rigWorldPoses, type RigParams } from '../core/rig/rigPose'
+import { robotPatternOf, robotPatternOffset } from '../core/robot/robotPattern'
+import { qApply, rigWorldPoses, type RigParams, type Vec3 } from '../core/rig/rigPose'
 import { create, destroy, stepDirect } from './embeddedBehavior'
 
 // A straight-line move, run through the six-axis robot's real behavior with the rig handed to the runtime as the sim
 // hands it: lowering 0.32 m into a case, the grip point keeps to the vertical line, where a joint move between the
 // same two waypoints strays from it.
 
-const SOURCE = readFileSync(new URL('../../examples/parts/six-axis-robot/behavior.ts', import.meta.url), 'utf8')
+const SOURCE = shippedBehavior('six-axis-robot')
 const GEOMETRY = (JSON.parse(readFileSync(new URL('../../examples/parts/six-axis-robot/rig.json', import.meta.url), 'utf8')) as { geometry: RigGeometry }).geometry
 const DT = 1 / 60
 const DEG = Math.PI / 180
@@ -56,20 +58,24 @@ function lower(corner: number, waypoints: number[][], extra: object = {}) {
   const params = { ...BASE, pose: [ABOVE], waypoints, jobs: [[1, ROBOT_OP.move, 1, corner, 100]], ...extra }
   const h = create(SOURCE, JSON.stringify(params), rigJointsJson(GEOMETRY), undefined, GEOMETRY)
   expect(h).toBeGreaterThan(0)
-  const start = toolAt(native(ABOVE)).grip
+  const start = toolAt(native(ABOVE))
   let drift = 0
+  let orientationDrift = 0
   let ticks = 0
   const tick = (exec: boolean) => {
     const out = stepDirect(h, { simTime: 0, tags: { Cmd: 1, Exec: exec } }, DT)!
-    const g = toolAt(out.joints).grip
-    drift = Math.max(drift, Math.hypot(g[0] - start[0], g[2] - start[2]))
+    const tool = toolAt(out.joints)
+    drift = Math.max(drift, Math.hypot(tool.grip[0] - start.grip[0], tool.grip[2] - start.grip[2]))
+    for (const axis of ['approach', 'face'] as const) {
+      for (let i = 0; i < 3; i++) orientationDrift = Math.max(orientationDrift, Math.abs(tool[axis][i]! - start[axis][i]!))
+    }
     return out
   }
   tick(false)
   let out = tick(true)
   for (; ticks < 60 * 20 && out.tags.Done !== true && out.tags.Fault !== true; ticks++) out = tick(true)
   destroy(h)
-  return { out, drift, end: toolAt(out.joints), seconds: ticks * DT }
+  return { out, drift, orientationDrift, end: toolAt(out.joints), seconds: ticks * DT }
 }
 
 describe('a straight-line move', () => {
@@ -81,9 +87,7 @@ describe('a straight-line move', () => {
     expect(straight.drift).toBeLessThan(0.001)
     const start = toolAt(native(ABOVE))
     expect(straight.end.grip[1]).toBeCloseTo(start.grip[1] - 0.32, 3)
-    // the tool keeps its orientation all the way down
-    straight.end.approach.forEach((v, i) => expect(v).toBeCloseTo(start.approach[i]!, 3))
-    straight.end.face.forEach((v, i) => expect(v).toBeCloseTo(start.face[i]!, 3))
+    expect(straight.orientationDrift).toBeLessThan(0.0005)
 
     // the joint move between the same two waypoints is not straight, so the first check is not vacuous
     const joint = lower(0, waypoints)
@@ -143,5 +147,83 @@ describe('a straight-line move', () => {
       expect(Math.hypot(g[0] - start[0], g[2] - start[2])).toBeLessThan(0.001)
       expect(g[1]).toBeCloseTo(start[1] - (0.32 * k) / 40, 3)
     }
+  })
+})
+
+// A Move in pattern, run through the six-axis robot's real behavior with the rig handed to the runtime as the sim
+// hands it: the PLC sends a slot on the index tag, and the grip lands that slot's offset from the taught point with
+// the tool turned as taught.
+describe('a robot pattern', () => {
+  const WAYPOINTS = [
+    [0, -45, 90, 25, 75, 0], // 0 home
+    [0, -5, 55, 0, 80, 0], // 1 the first slot
+  ]
+
+  it('counts slots along X, then Z, then up a layer, turned about the vertical', () => {
+    const p = robotPatternOf({ pattern: [[3, 2, 2, 300, 250, 200, 0]] })!
+    expect(robotPatternOffset(p, 0)).toEqual([0, 0, 0])
+    expect(robotPatternOffset(p, 4)).toEqual([0.3, 0, 0.25])
+    expect(robotPatternOffset(p, 6)).toEqual([0, 0.2, 0])
+    expect(robotPatternOffset(p, 12)).toBeNull()
+    const turned = robotPatternOffset(robotPatternOf({ pattern: [[2, 1, 1, 300, 0, 0, 90]] })!, 1)!
+    expect(turned[0]).toBeCloseTo(0, 12)
+    expect(turned[2]).toBeCloseTo(-0.3, 12)
+    expect(robotPatternOf({ pattern: [[0, 1, 1, 0, 0, 0, 0]] })).toBeNull()
+  })
+
+  it("moves the grip to the index tag's slot with the tool as taught, and faults on a slot out of reach", () => {
+    const params = {
+      commandTag: 'Cmd',
+      indexTag: 'Slot',
+      executeTag: 'Exec',
+      doneTag: 'Done',
+      faultTag: 'Fault',
+      waypoints: WAYPOINTS,
+      pattern: [[3, 2, 2, 150, 120, 100, 0]],
+      jobs: [[1, ROBOT_OP.movePattern, 1, 0, 100]],
+    }
+    const h = create(SOURCE, JSON.stringify(params), rigJointsJson(GEOMETRY), undefined, GEOMETRY)
+    expect(h).toBeGreaterThan(0)
+    const tick = (tags: Record<string, number | boolean>) => stepDirect(h, { simTime: 0, tags }, DT)!
+    const run = (slot: number) => {
+      tick({ Cmd: 1, Slot: slot, Exec: false })
+      let out = tick({ Cmd: 1, Slot: slot, Exec: true })
+      for (let i = 0; i < 60 * 20 && out.tags.Done !== true && out.tags.Fault !== true; i++) out = tick({ Cmd: 1, Slot: slot, Exec: true })
+      return out
+    }
+    const patternResolved = resolvePartParams(def!.params, params as unknown as Record<string, ParamValue>)
+    const patternKin = robotKinematics(GEOMETRY, SOURCE, patternResolved)!
+    const patternToolAt = (joints: Record<string, number>) => {
+      const poses = rigWorldPoses(GEOMETRY, joints, undefined, 1, patternResolved as RigParams)
+      const tool = poses.get(patternKin.approach!.link)!
+      return { grip: poses.get(patternKin.end)!.pos, approach: qApply(tool.quat, patternKin.approach!.axis), face: qApply(tool.quat, [1, 0, 0]) }
+    }
+    const taught = patternToolAt(Object.fromEntries(patternKin.joints.map((j, i) => [j.name, (WAYPOINTS[1]![i]! * Math.PI) / 180])))
+    const near = (a: Vec3, b: Vec3, d: number) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, d))
+
+    // slot 10: along X 1, along Z 1, layer 1
+    const out = run(10)
+    expect(out.tags.Done).toBe(true)
+    const at = patternToolAt(out.joints)
+    near(at.grip, [taught.grip[0] + 0.15, taught.grip[1] + 0.1, taught.grip[2] + 0.12], 3)
+    near(at.approach, taught.approach, 2)
+    near(at.face, taught.face, 2)
+
+    // a grid pitched 3 m apart puts slot 1 out of the arm's reach: the step fails, the arm stays at slot 10
+    destroy(h)
+    const pose = [patternKin.joints.map(j => out.joints[j.name]! * 180 / Math.PI)]
+    const far = create(SOURCE, JSON.stringify({ ...params, pose, pattern: [[2, 1, 1, 3000, 0, 0, 0]] }), rigJointsJson(GEOMETRY), undefined, GEOMETRY)
+    const tickFar = (tags: Record<string, number | boolean>) => stepDirect(far, { simTime: 0, tags }, DT)!
+    let o = tickFar({ Cmd: 1, Slot: 1, Exec: false })
+    near(patternToolAt(o.joints).grip, at.grip, 4)
+    let failure: string | undefined
+    for (let i = 0; i < 10; i++) {
+      o = tickFar({ Cmd: 1, Slot: 1, Exec: true })
+      failure ??= o.robotFailed
+      for (const j of patternKin.joints) expect(o.joints[j.name]).toBeCloseTo(out.joints[j.name]!, 6)
+    }
+    expect(o.tags.Fault).toBe(true)
+    expect(failure).toMatch(/slot 1 is out of reach/)
+    destroy(far)
   })
 })

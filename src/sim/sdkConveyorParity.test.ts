@@ -1,9 +1,11 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { clearPackages, registerPackage } from '../core/parts/partRegistry'
 import type { PartPackage } from '../core/parts/partPackage'
+import { validateScene } from '../core/scene/scene'
 import { ARC_END_EXT, BELT_FRICTION, CONVEYOR_FRICTION, FRAME_WALL_THICKNESS, GUARD_COLLISION_THICKNESS, GUARD_HEIGHT, SCENE_VERSION, DEFAULT_SIM_HZ } from '../core/types'
 import type { SdkPart, PartInstance, SceneJSON } from '../core/types'
+import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
 import { PACKAGE_FORMAT } from '../core/parts/partPackage'
 
@@ -15,7 +17,7 @@ import { PACKAGE_FORMAT } from '../core/parts/partPackage'
 //  - a spawner interlocked on an SDK curved conveyor must see its arc drive as "running" (omega, not sv);
 //  - an SDK curved conveyor's guard colliders must include the straight ARC_END_EXT tangent stubs the visual has.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 // ---------- test packages (registered raw) ----------
 
@@ -152,8 +154,8 @@ function scene(...parts: PartInstance[]): SceneJSON {
 // ---------- sim introspection (the deck/guard bodies a part built) ----------
 
 interface BodyLike {
-  GetFriction(): number
-  GetPosition(): { GetX(): number; GetY(): number; GetZ(): number }
+  friction: number
+  position: [number,number,number]
 }
 function partBodies(w: SimWorld, id: string): BodyLike[] {
   const groups = (w as unknown as { partGroups: Map<string, { bodies: BodyLike[] }> }).partGroups
@@ -161,12 +163,12 @@ function partBodies(w: SimWorld, id: string): BodyLike[] {
 }
 /** the part's running-surface friction: guards are friction 0, so the max over its bodies is the deck's */
 function deckFrictionOf(w: SimWorld, id: string): number {
-  return Math.max(...partBodies(w, id).map((b) => b.GetFriction()))
+  return Math.max(...partBodies(w, id).map((b) => b.friction))
 }
 function hasBodyAt(w: SimWorld, id: string, x: number, y: number, z: number, tol = 1e-3): boolean {
   return partBodies(w, id).some((b) => {
-    const p = b.GetPosition()
-    return Math.abs(p.GetX() - x) < tol && Math.abs(p.GetY() - y) < tol && Math.abs(p.GetZ() - z) < tol
+    const p = b.position
+    return Math.abs(p[0] - x) < tol && Math.abs(p[1] - y) < tol && Math.abs(p[2] - z) < tol
   })
 }
 
@@ -180,7 +182,7 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
 
   it('a lone SDK belt deck gets BELT_FRICTION, not roller friction', () => {
     registerPackage(sdkBeltPkg())
-    world = new SimWorld(Jolt, scene(sdkPart('b1', 'test.belt', [0, 1, 0], { segments: [[4, 0]], width: 0.6, height: 0.5, speed: 1.5 })))
+    world = new SimWorld(Contacts, scene(sdkPart('b1', 'test.belt', [0, 1, 0], { segments: [[4, 0]], width: 0.6, height: 0.5, speed: 1.5 })))
     expect(deckFrictionOf(world, 'b1')).toBeCloseTo(BELT_FRICTION, 6)
   })
 
@@ -188,7 +190,7 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
     registerPackage(curvedPkg('test.curve', 'belt'))
     registerPackage(curvedPkg('test.curveroller', 'frame'))
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(
         sdkPart('cb', 'test.curve', [0, 1, 0], { innerRadius: 0.5, width: 1.524, sweepDeg: 90, speed: 2 }),
         sdkPart('cr', 'test.curveroller', [10, 1, 0], { innerRadius: 0.5, width: 1.524, sweepDeg: 90, speed: 2 }),
@@ -202,7 +204,7 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
     registerPackage(sdkBeltPkg())
     // SDK belt 'a' (front end at world x = 2.0) butted by the SDK belt 'b' (back end at 2.25 − pulley 0.25)
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(sdkBelt('a', -2.25, 0), sdkPart('b', 'test.belt', [2.25, 2, 0], { segments: [[4, 0]], width: 0.6, height: 0.5, speed: 1.5 })),
     )
     expect(deckFrictionOf(world, 'a')).toBeCloseTo(BELT_FRICTION, 6)
@@ -213,7 +215,7 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
     registerPackage(spurPkg())
     registerPackage(sdkBeltPkg())
     // spur 'a' (id < 'b') centre-origin at x=4: its back end butts the belt's front end at x = 2.0
-    world = new SimWorld(Jolt, scene(sdkPart('a', 'test.spur', [4, 2, 0], { length: 4, width: 0.6, speed: 1.5 }), sdkBelt('b', -2.25, 0, 0)))
+    world = new SimWorld(Contacts, scene(sdkPart('a', 'test.spur', [4, 2, 0], { length: 4, width: 0.6, speed: 1.5 }), sdkBelt('b', -2.25, 0, 0)))
     world.spawnBoxAt(0, 2.3, 0, 0.15, 0.15, 0.15)
     for (let i = 0; i < DEFAULT_SIM_HZ * 2; i++) world.step()
     const f = world.frame()
@@ -226,7 +228,7 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
   it('an SDK curved conveyor records its arc drive as a nonzero interlock speed (a spawner interlock sees it running)', () => {
     registerPackage(curvedPkg('test.curve', 'belt'))
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(sdkPart('curve', 'test.curve', [0, 1, 0], { innerRadius: 0.5, width: 1.524, sweepDeg: 90, speed: 2 })),
     )
     world.step()
@@ -239,7 +241,7 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
   it("an SDK curved conveyor's guard colliders include the straight tangent stubs at both ends", () => {
     registerPackage(curvedPkg('test.curve', 'belt'))
     const part = sdkPart('c', 'test.curve', [0, 2, 0], { innerRadius: 0.5, width: 1.524, sweepDeg: 90, speed: 2 })
-    world = new SimWorld(Jolt, scene(part))
+    world = new SimWorld(Contacts, scene(part))
     // Guard-wall stub radii are face-based: the rail's face sits at the bed edge ± FRAME_WALL_THICKNESS (the
     // straight convention, and where this part's visual guard is drawn), so the box centre is a further
     // half-thickness away from the bed. A box centre on the face radius would lean both rails into the bed,
@@ -264,7 +266,7 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
     // 45° front splay, width 1.0: the +Z edge reaches x = 1 + tan45·0.5 = 1.5, half a metre past the
     // rectangle a flat length×width fallback deck would cover. Drop a box entirely inside the overhang
     // triangle (x ∈ [1.02, 1.22]); a flat deck would let it fall straight through to the floor.
-    world = new SimWorld(Jolt, scene(sdkPart('sp', 'test.sdkspur', [0, 2, 0], { length: 2, width: 1.0, angleFrontDeg: 45, angleBackDeg: 0, speed: 0 })))
+    world = new SimWorld(Contacts, scene(sdkPart('sp', 'test.sdkspur', [0, 2, 0], { length: 2, width: 1.0, angleFrontDeg: 45, angleBackDeg: 0, speed: 0 })))
     world.spawnBoxAt(1.12, 2.3, 0.38, 0.1, 0.1, 0.1)
     for (let i = 0; i < DEFAULT_SIM_HZ * 2; i++) world.step()
     const f = world.frame()
@@ -283,7 +285,7 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
     const sp = sdkPart('sp', 'test.sdkspur', [0, 0.75, 0], { length: 2, width: 0.6, angleFrontDeg: 0, angleBackDeg: 0, speed: 1.5 })
     const feed = sdkPart('feed', 'test.spur', [0, 0.44, -1.2], { length: 2, width: 0.6, speed: 1 })
     feed.rotationY = -Math.PI / 2
-    world = new SimWorld(Jolt, scene(sp, feed))
+    world = new SimWorld(Contacts, scene(sp, feed))
     world.spawnBoxAt(0, 0.59, -1.8, 0.15, 0.15, 0.15) // rests on the feeder (bottom 0.44), rides +Z into the flank
     const x0 = world.frame().positions[0]!
     let maxAbsDx = 0
@@ -304,7 +306,7 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
     const host = sdkPart('host', 'test.spur', [2, 0.75, 0], { length: 4, width: 0.6, speed: 0 })
     const sp = sdkPart('sp', 'test.sdkspur', [2, 0.75, 1.41], { length: 2, width: 0.6, angleFrontDeg: 0, angleBackDeg: 0, speed: 0 })
     sp.rotationY = Math.PI / 2
-    world = new SimWorld(Jolt, scene(host, sp))
+    world = new SimWorld(Contacts, scene(host, sp))
     // extended guard run −1..1.1 → box centre local (x 0.05, y 0.15, z ±0.325); at rot 90° the world
     // centre is (2 ± 0.325, 0.9, 1.41 − 0.05). An unextended guard would sit at world z = 1.41 exactly -
     // that z is what this test is about; the lateral ±0.325 is incidental.
@@ -314,5 +316,61 @@ describe('SDK conveyor sim parity (friction / clusters / interlock / curved guar
     // 0.300 - growth is outward-only, which is the whole contract (core/geometry/collisionShapes.ts).
     expect(hasBodyAt(world, 'sp', 2 - 0.325, 0.9, 1.36)).toBe(true)
     expect(hasBodyAt(world, 'sp', 2 + 0.325, 0.9, 1.36)).toBe(true)
+  })
+})
+
+// A `conveys` link turned inside its part (not under a joint) is built at that turn: its collider and its running
+// face follow the link, as a jointed deck's do. Built from the part's yaw alone, a deck yawed across the bed kept its
+// collider along the part's x, so cargo at its far end fell through.
+describe('a conveys link turned inside its part', () => {
+  afterEach(() => clearPackages())
+
+  const DECK_Y = 1
+
+  /** a 4 m deck yawed 90 degrees in its part (its +x along the world's -z), run along its own +x */
+  const turned = buildPackage(
+    {
+      id: 'acme.turned',
+      name: 'Turned',
+      geometry: {
+        kind: 'rig',
+        links: [{ name: 'deck', shape: { kind: 'box', size: [4, 0.1, 1] }, offset: [0, -0.05, 0], rotation: [0, Math.PI / 2, 0], conveys: true }],
+        joints: [],
+        bounds: { length: 1, width: 4, top: 0.05 },
+      },
+    },
+    "definePart({ step(ctx) { ctx.setSurfaceSpeed(ctx.readNumber('v')) } })",
+  )
+
+  function turnedWorld(): SimWorld {
+    const res = validateScene({
+      version: SCENE_VERSION,
+      packages: [turned],
+      parts: [{ id: 'deck', type: 'part', packageId: 'acme.turned', position: [0, DECK_Y, 0], rotationY: 0, params: {} }],
+    })
+    if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
+    const w = new SimWorld(Contacts, res.scene)
+    w.spawnBoxAt(0, DECK_Y + 0.2, 1.5, 0.2, 0.2, 0.2) // near the deck's far end along the world's +z
+    return w
+  }
+
+  function pose(w: SimWorld): [number, number, number] {
+    const f = w.frame()
+    return [f.positions[0]!, f.positions[1]!, f.positions[2]!]
+  }
+
+  it('holds cargo where the turned deck is, and carries it along the deck', () => {
+    const w = turnedWorld()
+    try {
+      w.setBehaviorInputTags({ v: 0 })
+      for (let i = 0; i < 60; i++) w.step()
+      expect(pose(w)[1]).toBeGreaterThan(DECK_Y) // resting on the deck, not fallen through
+      const before = pose(w)
+      w.setBehaviorInputTags({ v: 0.5 })
+      for (let i = 0; i < 60; i++) w.step()
+      const after = pose(w)
+      expect(after[2] - before[2]).toBeLessThan(-0.3) // along the deck's +x, which is the world's -z
+      expect(Math.abs(after[0] - before[0])).toBeLessThan(0.05)
+    } finally { w.dispose() }
   })
 })

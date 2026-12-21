@@ -1,5 +1,6 @@
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { SCENE_VERSION } from '../core/types'
 import type { PartInstance, SceneJSON, SdkPart } from '../core/types'
@@ -11,7 +12,7 @@ import { SimWorld } from './world'
 
 // A carton riding flat -> incline -> flat on three roller conveyors, joined the way the incline end-mate seats
 // them (docs/conveyor-incline.md). A roller bed is rigid, so a grade change is two separate decks meeting at an
-// angle: a concave joint at the foot, a convex crest at the top. Nothing here merges those decks, and Jolt's
+// angle: a concave joint at the foot, a convex crest at the top. Nothing here merges those decks, and Contacts's
 // internal-edge smoothing does not span separate bodies, which is how an unmerged guard seam kicks cargo
 // (guardRunMerge.test.ts). So the joints were measured first. At 1 m/s, a 0.3 x 0.4 x 0.3 m box:
 //
@@ -32,17 +33,16 @@ import { SimWorld } from './world'
 // the carton slips back on the rollers: friction, not a snag, and the right lesson (use a belt), so it is
 // pinned too, even though the Inspector allows a roller 30 degrees.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<
   string,
   { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }
 >
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const m = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
+  const behavior = shippedBehavior(dir)
   if (!m || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
-  const pkg = buildPackage({ id: m.id, name: m.name, geometry: m.geometry, ...(m.materials ? { materials: m.materials } : {}), ...((m as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (m as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) }, behavior.replace(/\r\n/g, '\n'))
+  const pkg = buildPackage({ id: m.id, name: m.name, geometry: m.geometry, ...(m.materials ? { materials: m.materials } : {}), ...((m as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (m as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) }, behavior)
   registerPackage(pkg)
   return pkg
 }
@@ -72,7 +72,7 @@ function ride(tiltDeg: number, shift = 0): Ride {
   const topX = L * c
   const topY = Y + L * s
   const parts = [roller('a', -L / 2, Y, 0), roller('b', (L / 2) * c, Y + (L / 2) * s, tiltDeg), roller('c', topX + L / 2, topY, 0)]
-  const world = new SimWorld(Jolt, { version: SCENE_VERSION, parts: parts as PartInstance[] } as SceneJSON)
+  const world = new SimWorld(Contacts, { version: SCENE_VERSION, parts: parts as PartInstance[] } as SceneJSON)
   world.spawnBoxAt(-2.4 + shift, Y + HY + 0.01, 0, 0.15, HY, 0.15)
   const zoneOf = (x: number): string | null =>
     Math.abs(x) < 0.35 ? 'foot' : Math.abs(x - topX) < 0.35 ? 'crest' : x > topX + 0.6 && x < topX + 2.2 ? 'discharge' : null

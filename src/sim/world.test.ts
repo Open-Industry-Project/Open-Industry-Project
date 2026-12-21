@@ -1,5 +1,6 @@
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { CARGO_KIND_BOX, CARGO_KIND_PALLET } from '../core/frame'
 import { quatFromYXZ } from '../core/math'
@@ -13,7 +14,7 @@ import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
 import type { CargoRegistry } from './cargoRegistry'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const SLOW = { timeout: 60000 }
 
 // The Roller / Belt conveyors are custom parts (examples/parts/{roller-conveyor,belt-conveyor}); the conveyor
@@ -24,15 +25,14 @@ const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, 
   string,
   { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[]; assets?: PartAsset[] }
 >
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
+  const behavior = shippedBehavior(dir)
+  if (!manifest) throw new Error(`no committed part at examples/parts/${dir}`)
   const pkg = buildPackage(
     // assets too: a material's texture (the chain transfer's link photo) references one by id
     { id: manifest.id, name: manifest.name, geometry: manifest.geometry, ...(manifest.materials ? { materials: manifest.materials } : {}), ...((manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}), ...(manifest.assets ? { assets: manifest.assets } : {}) },
-    behavior.replace(/\r\n/g, '\n'),
+    behavior,
   )
   registerPackage(pkg)
   return pkg
@@ -107,46 +107,19 @@ function recordStep(world: SimWorld, xs: number[], ys: number[], zs?: number[]):
 }
 
 describe('SimWorld conveying', () => {
-  it('box accelerates to roller speed', () => {
-    const world = new SimWorld(Jolt, scene(roller('c1', 0, 0.75, 0, 3, 0.5)))
-    world.spawnBoxAt(-1.3, 0.97, 0, 0.15, 0.2, 0.15)
-    const xs: number[] = []
-    const ys: number[] = []
-    for (let i = 0; i < 180; i++) recordStep(world, xs, ys)
-    const vx = (xs[179]! - xs[149]!) * (DEFAULT_SIM_HZ / 30)
-    expect(vx).toBeGreaterThan(0.4)
-    expect(vx).toBeLessThan(0.6)
-    expect(xs[179]!).toBeGreaterThan(xs[0]!)
-    world.dispose()
-  })
-
-  it('reverse speed conveys -x', () => {
-    const world = new SimWorld(Jolt, scene(roller('c1', 0, 0.75, 0, 3, -0.5)))
-    world.spawnBoxAt(1.3, 0.97, 0, 0.15, 0.2, 0.15)
-    const xs: number[] = []
-    const ys: number[] = []
-    for (let i = 0; i < 180; i++) recordStep(world, xs, ys)
-    const vx = (xs[179]! - xs[149]!) * (DEFAULT_SIM_HZ / 30)
-    expect(vx).toBeLessThan(-0.4)
-    expect(vx).toBeGreaterThan(-0.6)
-    expect(xs[179]!).toBeLessThan(xs[0]!)
-    world.dispose()
-  })
-
-  it('belt conveys at belt speed', () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 3, 0.5)))
-    world.spawnBoxAt(-1.3, 0.97, 0, 0.15, 0.2, 0.15)
-    const xs: number[] = []
-    const ys: number[] = []
-    for (let i = 0; i < 180; i++) recordStep(world, xs, ys)
-    const vx = (xs[179]! - xs[149]!) * (DEFAULT_SIM_HZ / 30)
-    expect(vx).toBeGreaterThan(0.4)
-    expect(vx).toBeLessThan(0.6)
-    const bottom = ys[179]! - 0.2
-    expect(bottom).toBeGreaterThan(0.75 - 0.06)
-    expect(bottom).toBeLessThan(0.75 + 0.06)
-    world.dispose()
-  })
+  for (const [makeBed, speed] of [[roller, 0.5], [roller, -0.5], [belt, 0.5]] as const) {
+    it(`carries the box at ${speed} m/s on the ${makeBed.name}`, ({ onTestFinished }) => {
+      const world = new SimWorld(Contacts, scene(makeBed('c1', 0, 0.75, 0, 3, speed)))
+      onTestFinished(() => world.dispose())
+      world.spawnBoxAt(-1.3 * Math.sign(speed), 0.97, 0, 0.15, 0.2, 0.15)
+      const xs: number[] = []
+      const ys: number[] = []
+      for (let i = 0; i < 3 * DEFAULT_SIM_HZ; i++) recordStep(world, xs, ys)
+      // The first second includes the drop. The next two should be at full speed.
+      expect(xs.at(-1)! - xs[DEFAULT_SIM_HZ - 1]!).toBeCloseTo(2 * speed, 2)
+      expect(ys.at(-1)!).toBeCloseTo(0.75 + 0.2, 2)
+    })
+  }
 })
 
 describe('chain transfer pop-up physically lifts + diverts cargo', () => {
@@ -155,7 +128,7 @@ describe('chain transfer pop-up physically lifts + diverts cargo', () => {
   // deck a box rolls straight over (as it would be if only the surface-velocity direction switched).
   function settleBottom(raised: boolean): number {
     const ct = chainTransfer('ct', 0, 0.75, 0, { raised, speed: 0 }) // speed 0: measure resting height only
-    const world = new SimWorld(Jolt, scene(ct))
+    const world = new SimWorld(Contacts, scene(ct))
     world.spawnBoxAt(0, 0.75 + 0.095 + 0.15 + 0.25, 0, 0.15, 0.15, 0.15) // dropped from above the raised deck top
     for (let i = 0; i < 150; i++) world.step()
     const y = world.frame().positions[1]!
@@ -166,10 +139,8 @@ describe('chain transfer pop-up physically lifts + diverts cargo', () => {
   it('a raised transfer rests cargo ~0.095 m higher than a lowered one (the deck tracks the lift joint)', () => {
     const lowered = settleBottom(false)
     const raised = settleBottom(true)
-    expect(lowered).toBeCloseTo(0.75, 1) // sits on the rest-height deck top (y = part origin)
-    // a deck that never moved would settle both at the same height; the pop-up lifts the box the stroke.
-    expect(raised - lowered).toBeGreaterThan(0.06)
-    expect(raised - lowered).toBeLessThan(0.13)
+    expect(lowered).toBeCloseTo(0.75, 2)
+    expect(raised - lowered).toBeCloseTo(0.095, 2)
   })
 
   // Running-surface split: a `conveys` link is built as a thin
@@ -180,7 +151,7 @@ describe('chain transfer pop-up physically lifts + diverts cargo', () => {
   it('a box that rams the side of a raised transfer is walled, not dragged along the divert axis', () => {
     const r = roller('rc', 0, 0.75, 0, 6, 1) // long bed carrying +X into the raised transfer's flank
     const ct = chainTransfer('ct', 0.825, 0.75, 0, { raised: true, speed: 2 }) // deck spans x 0..1.65
-    const world = new SimWorld(Jolt, scene(r, ct))
+    const world = new SimWorld(Contacts, scene(r, ct))
     world.spawnBoxAt(-1, 0.9, 0, 0.15, 0.15, 0.15) // rides the roller (bottom 0.75) into the raised flank
     let maxAbsZ = 0
     for (let i = 0; i < 300; i++) {
@@ -213,7 +184,7 @@ describe('chain transfer pop-up physically lifts + diverts cargo', () => {
     function travel(chainY: number): number {
       const r = roller('rc', 0, 0.75, 0, 6, 1) // bed carrying +X under the transfer
       const ct = chainTransfer('ct', 0, chainY, 0, { raised: false, speed: 0 }) // chains down and NOT driving
-      const world = new SimWorld(Jolt, scene(r, ct))
+      const world = new SimWorld(Contacts, scene(r, ct))
       world.spawnBoxAt(-1.5, 0.9, 0, 0.15, 0.15, 0.15) // upstream of the transfer (deck spans x ±0.68)
       const x0 = world.frame().positions[0]!
       for (let i = 0; i < 240; i++) world.step()
@@ -225,19 +196,23 @@ describe('chain transfer pop-up physically lifts + diverts cargo', () => {
     // 1 cm proud. At 5 mm whether the leading edge catches depends on where it falls among the rollers: four lanes
     // passed at 5 mm and five caught, with the deck one lane pitch wide per chain or edge to edge alike.
     const proud = travel(0.75 + 0.01)
-    expect(recessed).toBeGreaterThan(1.36) // clears the whole 1.36 m deck and keeps going (measured 3.89 m)
-    expect(proud).toBeLessThan(recessed - 2) // caught on the deck's leading edge (measured 0.68 m)
+    // The box starts at -1.5 m. Its rear must clear the far edge or its front must stop at the near edge.
+    expect(-1.5 + recessed - 0.15).toBeGreaterThan(0.68)
+    expect(Math.abs((-1.5 + proud + 0.15) - (-0.68))).toBeLessThan(0.02)
   })
 
-  it('a raised transfer diverts the box 90° off the line, along −Z (the kinematic deck still conveys)', () => {
+  it('carries the box along the raised chains at 1 m/s perpendicular to the line', () => {
     const ct = chainTransfer('ct', 0, 0.75, 0, { raised: true, speed: 1 })
-    const world = new SimWorld(Jolt, scene(ct))
+    const world = new SimWorld(Contacts, scene(ct))
     world.spawnBoxAt(0, 0.75 + 0.095 + 0.15 + 0.1, 0.4, 0.15, 0.15, 0.15)
-    const zs: number[] = []
-    let lastX = 0
-    for (let i = 0; i < 90; i++) { world.step(); const f = world.frame(); zs.push(f.positions[2]!); lastX = f.positions[0]! }
-    expect(zs[zs.length - 1]!).toBeLessThan(zs[0]! - 0.2) // carried 90° off the line, along the chains (−Z)
-    expect(Math.abs(lastX)).toBeLessThan(0.2) // not along forward (+X): the divert is perpendicular to the through flow
+    // After pickup, sample half a second with the whole box still on the 2 m chains.
+    for (let i = 0; i < DEFAULT_SIM_HZ / 2; i++) world.step()
+    const z = world.frame().positions[2]!
+    for (let i = 0; i < DEFAULT_SIM_HZ / 2; i++) world.step()
+    const p = world.frame().positions
+    expect(p[2]! - z).toBeCloseTo(-0.5, 2)
+    expect(p[1]).toBeCloseTo(0.75 + 0.095 + 0.15, 2)
+    expect(p[0]).toBeCloseTo(0, 2)
     world.dispose()
   })
 })
@@ -253,7 +228,7 @@ describe('conveyor flank is a wall, not a drag surface (running-surface split)',
   it('a box driven sideways into a running belt flank stops instead of being carried along it', () => {
     const b = belt('b1', 0, 0.6, 0, 3, 1) // deck top 0.6; run box spans 0.10..0.60, guards off
     const feeder = roller('r1', 0, 0.3, -1.15, 1.7, 1, -Math.PI / 2) // conveys +Z into the belt's -Z flank
-    const world = new SimWorld(Jolt, scene(b, feeder))
+    const world = new SimWorld(Contacts, scene(b, feeder))
     world.spawnBoxAt(0, 0.45, -1.8, 0.15, 0.15, 0.15) // rides the feeder squarely into the belt's side band
     const x0 = world.frame().positions[0]!
     let maxAbsDx = 0
@@ -274,7 +249,7 @@ describe('roller side-guard neighbour opening', () => {
   // the junction (the collision twin of the render mesh split): cargo transfers across a roller merge instead
   // of hitting an invisible wall. Returns the box's final +Z (cross-bed) position.
   function finalBoxZ(...parts: PartInstance[]): number {
-    const world = new SimWorld(Jolt, scene(...parts))
+    const world = new SimWorld(Contacts, scene(...parts))
     world.spawnBoxAt(-0.5, 0.95, 0, 0.15, 0.2, 0.15) // on the host bed; skew (below) squares it toward +Z
     for (let i = 0; i < 220; i++) world.step()
     const z = world.frame().positions[2]!
@@ -311,7 +286,7 @@ describe('belt-to-belt boundary', () => {
     const down = belt('down', 2.25, 0.75, 0, 4, speed)
     up.params.width = 1.524
     down.params.width = 1.524
-    const world = new SimWorld(Jolt, scene(up, down))
+    const world = new SimWorld(Contacts, scene(up, down))
     const bedTop = 0.75
     const hh = 0.2
     world.spawnBoxAt(-3.5, bedTop + hh + 0.55, 0, hh, hh, hh, Math.PI / 4, 10)
@@ -361,7 +336,7 @@ describe('belt-to-belt boundary', () => {
     const ry = Math.PI / 2
     const a = belt('a', 0, 0.75, 0, 4, speed, ry)
     const b = belt('b', 0, 0.75, -4.5, 4, speed, ry)
-    const world = new SimWorld(Jolt, scene(a, b))
+    const world = new SimWorld(Contacts, scene(a, b))
     const bedTop = 0.75
     const hh = 0.2
     world.spawnBoxAt(0, bedTop + hh + 0.35, 1.5, hh, hh, hh, Math.PI / 4, 10)
@@ -412,7 +387,7 @@ describe('sideways transfer across the bed frame', () => {
     // momentum while crossing, lands on it.
     const take = roller('t', 0, 0.75, 1.8, 3, 1, -Math.PI / 2)
     take.params.width = 3
-    const world = new SimWorld(Jolt, scene(host, take))
+    const world = new SimWorld(Contacts, scene(host, take))
     const bedTop = 0.75
     const hh = 0.15
     world.spawnBoxAt(-0.9, bedTop + hh + 0.02, 0, hh, hh, hh, 0, 10)
@@ -471,7 +446,7 @@ describe('sideways transfer across the bed frame', () => {
       behavior,
     )
     registerPackage(pkg)
-    const world = new SimWorld(Jolt, scene(createSdkPart(pkg, 'fl', [0, 0.75, 0], 0)))
+    const world = new SimWorld(Contacts, scene(createSdkPart(pkg, 'fl', [0, 0.75, 0], 0)))
     const bedTop = 0.75
     const hh = 0.15
     world.spawnBoxAt(0, bedTop + hh + 0.02, 0, hh, hh, hh, 0, 10)
@@ -507,7 +482,7 @@ describe('sideways transfer across the bed frame', () => {
 describe('cargo rests flush and stacks stably', () => {
   // tightened penetration slop: a dropped box should sit ~flush, not sunk ~2 cm
   it('a dropped box rests near-flush on the floor', SLOW, () => {
-    const world = new SimWorld(Jolt, scene()) // ground only, top at y=0
+    const world = new SimWorld(Contacts, scene()) // ground only, top at y=0
     const hh = 0.2
     world.spawnBoxAt(0, hh + 0.5, 0, hh, hh, hh, 0, 10) // hard drop onto the floor
     let bottom = 0
@@ -522,7 +497,7 @@ describe('cargo rests flush and stacks stably', () => {
   })
 
   it('a stack of four boxes settles without jitter', SLOW, () => {
-    const world = new SimWorld(Jolt, scene())
+    const world = new SimWorld(Contacts, scene())
     const hh = 0.2
     for (let k = 0; k < 4; k++) world.spawnBoxAt(0, hh + k * (2 * hh) + 0.01, 0, hh, hh, hh, 0, 5)
     for (let i = 0; i < DEFAULT_SIM_HZ * 4; i++) world.step() // settle
@@ -562,7 +537,7 @@ describe('building', () => {
       params: { lengthSections: 2, widthSections: 2, heightSections: 1, rules: [], floorVisible: true, wallsVisible: false, roofVisible: true, brightness: 1, backgroundColor: '#9fb1c4' },
     }
     // bed spans x 4..10, poking into the +X wall (inner face at 9.8)
-    const world = new SimWorld(Jolt, scene(bld, roller('c1', 7, 0.75, 0, 6, 0.5)))
+    const world = new SimWorld(Contacts, scene(bld, roller('c1', 7, 0.75, 0, 6, 0.5)))
     world.spawnBoxAt(4.5, 0.97, 0, 0.15, 0.2, 0.15)
     const xs: number[] = []
     const ys: number[] = []
@@ -590,7 +565,7 @@ describe('building', () => {
       params: { lengthSections: 4, widthSections: 4, heightSections: 1, columnSpacing: 2, rules: [], floorVisible: true, wallsVisible: true, roofVisible: true, brightness: 1, backgroundColor: '#9fb1c4' },
     }
     // bed spans x -4..2, straight through the column (faces at x = ±0.2)
-    const world = new SimWorld(Jolt, scene(bld, roller('c1', -1, 0.75, 0, 6, 0.5)))
+    const world = new SimWorld(Contacts, scene(bld, roller('c1', -1, 0.75, 0, 6, 0.5)))
     world.spawnBoxAt(-3.5, 0.97, 0, 0.15, 0.2, 0.15)
     const xs: number[] = []
     const ys: number[] = []
@@ -610,59 +585,40 @@ describe('three-conveyor line', () => {
     roller('c2', 2.5, 0.75, 0, 2, 0.5),
     roller('c3', 5, 0.75, 0, 3, 0.5),
   )
-  let world: SimWorld
 
-  it('conveys across junctions without snagging or sinking', SLOW, () => {
-    world = new SimWorld(Jolt, lineScene)
+  it('holds 0.5 m/s across both junctions and falls clear of the discharge', SLOW, ({ onTestFinished }) => {
+    const world = new SimWorld(Contacts, lineScene)
+    onTestFinished(() => world.dispose())
     world.spawnBoxAt(-1.3, 0.97, 0, 0.15, 0.2, 0.15)
     const xs: number[] = []
     const ys: number[] = []
-    let crossed = false
-    for (let i = 0; i < 60 * 30; i++) {
+    // At full speed 16 s covers 8 m. The discharge is 7.8 m from the drop point.
+    while (xs.length < 16 * DEFAULT_SIM_HZ) {
       recordStep(world, xs, ys)
-      if (xs[xs.length - 1]! > 6.5) {
-        crossed = true
-        break
-      }
+      if (xs.at(-1)! > 6.5) break
     }
-    expect(crossed).toBe(true)
-
-    const onBed = (i: number) => xs[i]! >= -1.3 && xs[i]! <= 6.3
+    expect(xs.at(-1)!).toBeGreaterThan(6.5)
+    const settled = DEFAULT_SIM_HZ - 1
     for (let i = 0; i < xs.length; i++) {
-      if (onBed(i)) {
-        const bottom = ys[i]! - 0.2
-        expect(bottom).toBeGreaterThan(0.75 - 0.06)
-        expect(bottom).toBeLessThan(0.75 + 0.06)
+      if (i >= settled) {
+        const travel = 0.5 * (i - settled) / DEFAULT_SIM_HZ
+        expect(xs[i]! - xs[settled]!, `step ${i + 1}`).toBeCloseTo(travel, 2)
       }
+      if (xs[i]! <= 6.3) expect(ys[i]!).toBeCloseTo(0.95, i < settled ? 1 : 2)
     }
-    for (let i = 2 * DEFAULT_SIM_HZ; i + DEFAULT_SIM_HZ < xs.length; i++) {
-      if (onBed(i) && onBed(i + DEFAULT_SIM_HZ)) {
-        expect(xs[i + DEFAULT_SIM_HZ]! - xs[i]!).toBeGreaterThan(0.15)
-      }
-    }
-  })
 
-  it('falls off the far end', SLOW, () => {
-    let fell = false
-    for (let i = 0; i < 60 * 5; i++) {
-      world.step()
-      if (world.frame().positions[1]! < 0.5) {
-        fell = true
-        break
-      }
-    }
-    expect(fell).toBe(true)
-    for (let i = 0; i < 60 * 4; i++) world.step()
-    const y = world.frame().positions[1]!
-    expect(y).toBeLessThan(0.35)
-    expect(y).toBeGreaterThan(0.05)
-    world.dispose()
+    for (let i = 0; i < 5 * DEFAULT_SIM_HZ; i++) world.step()
+    const p = world.frame().positions
+    expect(p[0]).toBeGreaterThan(6.5 + 0.15)
+    // A box can settle upright or on its side.
+    expect(p[1]).toBeGreaterThan(0.15 - 0.005)
+    expect(p[1]).toBeLessThan(0.2 + 0.005)
   })
 })
 
 describe('cargo parts', () => {
   it('a box part on a belt conveys +x at belt speed with the box kind', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', -1.5, 0.95, 0)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', -1.5, 0.95, 0)))
     const xs: number[] = []
     const ys: number[] = []
     for (let i = 0; i < 180; i++) recordStep(world, xs, ys)
@@ -679,7 +635,7 @@ describe('cargo parts', () => {
   })
 
   it('a pallet part rests stable on the floor', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(palletPart('pl1', 2, PALLET_SIZE[1] / 2, 1, 0.5)))
+    const world = new SimWorld(Contacts, scene(palletPart('pl1', 2, PALLET_SIZE[1] / 2, 1, 0.5)))
     for (let i = 0; i < DEFAULT_SIM_HZ * 2; i++) world.step()
     const f = world.frame()
     expect(f.count).toBe(1)
@@ -699,12 +655,12 @@ describe('cargo parts', () => {
       boxPart('bx1', -1, 0.95, 0.1, 0.3),
       palletPart('pl1', 3, PALLET_SIZE[1] / 2, -2),
     )
-    const w1 = new SimWorld(Jolt, s)
+    const w1 = new SimWorld(Contacts, s)
     for (let i = 0; i < DEFAULT_SIM_HZ; i++) w1.step()
     expect(w1.frame().positions[0]!).toBeGreaterThan(-0.9)
     w1.dispose()
 
-    const w2 = new SimWorld(Jolt, s)
+    const w2 = new SimWorld(Contacts, s)
     const f = w2.frame()
     expect(f.count).toBe(2)
     expect(Array.from(f.kinds)).toEqual([CARGO_KIND_BOX, CARGO_KIND_PALLET])
@@ -722,7 +678,7 @@ describe('cargo parts', () => {
 
 describe('freeze body (gizmo grab)', () => {
   it('a frozen box holds its pose against gravity and the conveyor, then resumes', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
     for (let i = 0; i < 30; i++) world.step()
     // freeze: the grabbed box stops conveying and stops falling
     world.freezeBody('bx1', true)
@@ -746,7 +702,7 @@ describe('freeze body (gizmo grab)', () => {
   })
 
   it('a step reads a body moved since the frame, not the frame snapshot it would reuse', () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
     world.step()
     expect(world.frame().count).toBe(1) // the frame's snapshot is kept for the next step
     // dragged below the cull height between steps: the next step's cull must see it there
@@ -757,9 +713,9 @@ describe('freeze body (gizmo grab)', () => {
   })
 
   it('updates cell membership in row order across repeated crossings and hash collisions', () => {
-    const world = new SimWorld(Jolt, scene(...Array.from({ length: 80 }, (_, i) => boxPart('box' + i, 3 * i, 1, 0))))
+    const world = new SimWorld(Contacts, scene(...Array.from({ length: 80 }, (_, i) => boxPart('box' + i, 3 * i, 1, 0))))
     const { cargo } = world as unknown as { cargo: CargoRegistry }
-    const near = (x: number) => cargo.rowsNear(cargo.stepSnapshot(), x, 0, x, 0)
+    const near = (x: number) => cargo.rowsNear(x, 0, x, 0)
     try {
       expect(near(0)).toEqual([0])
       for (const i of [6, 2, 4]) {
@@ -773,7 +729,7 @@ describe('freeze body (gizmo grab)', () => {
       }
       expect(near(0)).toEqual([0])
       expect(near(-512)).toEqual([2, 4, 6])
-      // Grow past the small-sort limit, then reuse the same query for fewer rows.
+      // Grow the candidate list, then reuse the same query for fewer rows.
       for (let i = 7; i <= 20; i++) world.moveBody('box' + i, [-512, i, 0], null)
       expect(near(-512)).toEqual([2, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
       world.moveBody('box10', [30, 1, 0], null)
@@ -783,10 +739,61 @@ describe('freeze body (gizmo grab)', () => {
     }
   })
 
+  it('shares one incremental grid across repeated queries and stamps both sides of a crossing', () => {
+    const world = new SimWorld(Contacts, scene(...Array.from({ length: 80 }, (_, i) => boxPart('box' + i, 3 * i, 1, 0))))
+    const cargo = world['cargo']
+    const grid = cargo.grid
+    const update = grid.update.bind(grid)
+    const changes: (number | undefined)[] = []
+    Object.defineProperty(grid, 'update', { value(...args: Parameters<typeof update>) {
+      changes.push(args[2]?.length)
+      return update(...args)
+    } })
+    const near = (x: number) => cargo.rowsNear(x, 0, x, 0)
+    try {
+      expect(near(0)).toEqual([0])
+      const start = cargo.regionRevision(0, 0, 0, 0)
+      world.moveBody('box0', [1, 1, 0], null)
+      expect(near(0)).toEqual([0])
+      expect(cargo.regionRevision(0, 0, 0, 0)).toBeGreaterThan(start)
+      world.moveBody('box0', [-1, 1, 0], null)
+      expect(near(0)).toEqual([])
+      expect(near(-1)).toEqual([0])
+      expect(cargo.regionRevision(-1, 0, -1, 0)).toBe(cargo.changes.revision)
+      expect(cargo.regionRevision(0, 0, 0, 0)).toBe(cargo.changes.revision)
+      expect(changes).toEqual([undefined, 1, 1])
+    } finally { world.dispose() }
+  })
+
+  it('accumulates native pose columns across skipped publications and keeps earlier frames immutable', () => {
+    const world = new SimWorld(Contacts, scene(boxPart('box', 0, 2, 0)))
+    try {
+      const cargo = world['cargo']
+      const first = world.frame(true)
+      world.moveBody('box', [2, 2, 0], null)
+      cargo.stepSnapshot()
+      expect(cargo.frameTemplate.changedColumns).toBe(1)
+      const moved = world.frame(true)
+      expect(moved.quats).toBe(first.quats)
+      expect(moved.positions[0]).toBe(2)
+      world.moveBody('box', [2, 2, 0], [0, 1, 0, 0])
+      cargo.stepSnapshot()
+      expect(cargo.frameTemplate.changedColumns).toBe(2)
+      world.moveBody('box', [4, 2, 0], null)
+      cargo.stepSnapshot()
+      expect(cargo.frameTemplate.changedColumns).toBe(3)
+      const both = world.frame(true)
+      expect(both.positions[0]).toBe(4)
+      expect(both.quats[1]).toBe(1)
+      expect(moved.positions[0]).toBe(2)
+      expect(first.quats[1]).toBe(0)
+    } finally { world.dispose() }
+  })
+
   it('grid and culling catch a move even when two frames pass before their next read', () => {
-    const world = new SimWorld(Jolt, scene(...Array.from({ length: 80 }, (_, i) => boxPart('box' + i, 3 * i, 1, 0))))
+    const world = new SimWorld(Contacts, scene(...Array.from({ length: 80 }, (_, i) => boxPart('box' + i, 3 * i, 1, 0))))
     const { cargo } = world as unknown as { cargo: CargoRegistry }
-    const near = () => cargo.rowsNear(cargo.stepSnapshot(), -10, 0, -10, 0)
+    const near = () => cargo.rowsNear(-10, 0, -10, 0)
     try {
       world.step()
       expect(near()).toEqual([])
@@ -803,7 +810,7 @@ describe('freeze body (gizmo grab)', () => {
   })
 
   it('a body moved between steps after something read the snapshot is still seen by the next step', () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
     world.step()
     world.frame()
     // a query between steps reads the cached snapshot first; that must not stop the move below from invalidating it
@@ -815,7 +822,7 @@ describe('freeze body (gizmo grab)', () => {
   })
 
   it('a step reads a grip pose set since the frame', () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
     world.step()
     const id = world.frame().ids[0]!
     world.grabBody(id)
@@ -837,13 +844,13 @@ describe('tilted cargo (full orientation)', () => {
     const tilted = boxPart('bx1', 0, 2, 0, 0.5)
     tilted.rotationX = 0.3
     tilted.rotationZ = -0.2
-    const world = new SimWorld(Jolt, scene(tilted))
+    const world = new SimWorld(Contacts, scene(tilted))
     expectQuat(world.frame(), quatFromYXZ(0.3, 0.5, -0.2), 5)
     world.dispose()
   })
 
   it('moveBody with a quaternion tilts a frozen live box (tilt-ring drag while running)', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0.5), boxPart('bx1', 0, 0.95, 0)))
     for (let i = 0; i < 30; i++) world.step()
     world.freezeBody('bx1', true)
     const q = quatFromYXZ(0.4, 0.6, -0.25)
@@ -859,7 +866,7 @@ describe('tilted cargo (full orientation)', () => {
 
 describe('pilot carry (hold body)', () => {
   it('a held box follows its hold point, floats without gravity, and cannot be driven through the conveyor', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0), boxPart('bx1', 0, 0.95, 0)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0), boxPart('bx1', 0, 0.95, 0)))
     for (let i = 0; i < 30; i++) world.step() // settle on the belt
     world.holdBody('bx1', true)
     // follows the hold point up into open air and floats there (gravity off)
@@ -887,7 +894,7 @@ describe('pilot carry (hold body)', () => {
 
   it('a carried box is in a person\'s hands, not on the line: a sink\'s zone neither counts nor removes it', SLOW, () => {
     const sink = createSdkPart(DESPAWNER_PKG, 'sink', [0, 0, 0], 0) // a 2 x 1 x 2 m mouth at the origin
-    const world = new SimWorld(Jolt, scene(sink, boxPart('bx1', 3, 0.2, 0)))
+    const world = new SimWorld(Contacts, scene(sink, boxPart('bx1', 3, 0.2, 0)))
     for (let i = 0; i < 30; i++) world.step()
     world.holdBody('bx1', true)
     world.setHoldTarget('bx1', [0, 0.5, 0], 0) // carried into the middle of the mouth
@@ -903,7 +910,7 @@ describe('pilot carry (hold body)', () => {
 
 describe('pilot push (body capsule)', () => {
   it('the pilot body shoves a resting box along as it walks into it, then stops when it leaves', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(boxPart('bx1', 0, 0.2, 0)))
+    const world = new SimWorld(Contacts, scene(boxPart('bx1', 0, 0.2, 0)))
     for (let i = 0; i < 30; i++) world.step() // settle the box on the floor
     const x0 = world.frame().positions[0]!
     // walk the pilot in from -X toward the box, advancing the feet a small step each
@@ -929,7 +936,7 @@ describe('pilot push (body capsule)', () => {
 
 describe('live editing (updateScene)', () => {
   it('reverses a belt live, keeping the spawned box', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0.5)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0.5)))
     world.spawnBoxAt(-1.5, 0.97, 0, 0.15, 0.2, 0.15)
     for (let i = 0; i < 60; i++) world.step()
     const xForward = world.frame().positions[0]!
@@ -944,7 +951,7 @@ describe('live editing (updateScene)', () => {
   })
 
   it('removing the conveyor drops the cargo it supported', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0)))
     world.spawnBoxAt(0, 0.97, 0, 0.15, 0.2, 0.15)
     for (let i = 0; i < 30; i++) world.step()
     expect(world.frame().positions[1]!).toBeGreaterThan(0.85)
@@ -956,8 +963,46 @@ describe('live editing (updateScene)', () => {
     world.dispose()
   })
 
+  it('moving a conveyor wakes cargo at both ends of the move and leaves stock between them asleep', SLOW, () => {
+    const world = new SimWorld(Contacts, scene(belt('b1', -6, 0.75, 0, 4, 0)))
+    try {
+      world.spawnBoxAt(-6, 0.97, 0, 0.15, 0.2, 0.15)
+      world.spawnBoxAt(6, 0.2, 0, 0.15, 0.2, 0.15)
+      for (let i = 0; i < 64; i++) world.spawnBoxAt(0, 0.11, i * 0.4, 0.1, 0.1, 0.1)
+      for (let i = 0; i < 180; i++) world.step()
+      expect(world.frame().count).toBe(66)
+      expect(world.bodyStats().active).toBe(0)
+
+      world.updateScene(scene(belt('b1', 6, 0.38, 0, 4, 0)))
+      expect(world.bodyStats().active).toBe(2)
+      for (let i = 0; i < 90; i++) world.step()
+      const { positions } = world.frame()
+      expect(positions[1]!).toBeLessThan(0.5)
+      expect(positions[4]!).toBeGreaterThan(0.5)
+    } finally {
+      world.dispose()
+    }
+  })
+
+  it('removing a sleeping cargo support wakes the box above it', SLOW, () => {
+    const top = boxPart('top', 0, 0.61, 0)
+    const world = new SimWorld(Contacts, scene(boxPart('base', 0, 0.2, 0), top, boxPart('stock', 5, 0.2, 0)))
+    try {
+      for (let i = 0; i < 180; i++) world.step()
+      expect(world.bodyStats().active).toBe(0)
+      world.updateScene(scene(top, boxPart('stock', 5, 0.2, 0)))
+      expect(world.bodyStats().active).toBe(1)
+      for (let i = 0; i < 90; i++) world.step()
+      const { positions } = world.frame()
+      expect(positions[1]!).toBeLessThan(0.3)
+      expect(positions[4]!).toBeLessThan(0.3)
+    } finally {
+      world.dispose()
+    }
+  })
+
   it('adding a conveyor catches a falling box', SLOW, () => {
-    const world = new SimWorld(Jolt, scene())
+    const world = new SimWorld(Contacts, scene())
     world.spawnBoxAt(0, 2, 0, 0.15, 0.2, 0.15)
     world.updateScene(scene(belt('b1', 0, 0.75, 0, 4, 0.5)))
     for (let i = 0; i < 120; i++) world.step()
@@ -968,7 +1013,7 @@ describe('live editing (updateScene)', () => {
   })
 
   it('publishes load and mark changes on stationary cargo without changing earlier frames', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(boxPart('bx_1', 0, 1, 0)))
+    const world = new SimWorld(Contacts, scene(boxPart('bx_1', 0, 1, 0)))
     const { cargo } = world as unknown as { cargo: CargoRegistry }
     const box = cargo.boxes[0]!
     const first = world.frame(true)
@@ -990,7 +1035,7 @@ describe('live editing (updateScene)', () => {
   })
 
   it('adopts a transient (spawned) box as a part without duplicating or teleporting its body', SLOW, () => {
-    const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 6, 0.5)))
+    const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 6, 0.5)))
     world.spawnBoxAt(-2, 1.0, 0, 0.3, 0.2, 0.2) // a transient box (no owning part), as a spawner emits
     let f = world.frame()
     expect(f.count).toBeGreaterThan(0)
@@ -1017,7 +1062,7 @@ describe('live editing (updateScene)', () => {
 
   it('a no-op update leaves a conveying box undisturbed', SLOW, () => {
     const s = scene(belt('b1', 0, 0.75, 0, 4, 0.5))
-    const world = new SimWorld(Jolt, s)
+    const world = new SimWorld(Contacts, s)
     world.spawnBoxAt(-1.5, 0.97, 0, 0.15, 0.2, 0.15)
     for (let i = 0; i < 90; i++) world.step()
     const before = world.frame().positions[0]!
@@ -1034,7 +1079,7 @@ describe('live editing (updateScene)', () => {
     unregisterPackage(BELT_PKG.id)
     clearPartDiagnostics()
     try {
-      const world = new SimWorld(Jolt, scene(belt('b1', 0, 0.75, 0, 4, 0)))
+      const world = new SimWorld(Contacts, scene(belt('b1', 0, 0.75, 0, 4, 0)))
       expect(partDiagnosticsFor('b1').map((d) => d.source)).toEqual(['build'])
       world.spawnBoxAt(0, 1.2, 0, 0.15, 0.2, 0.15)
       for (let i = 0; i < 90; i++) world.step()
@@ -1059,7 +1104,7 @@ describe('live editing (updateScene)', () => {
       p.params.runningTag = tag
       return p
     }
-    const world = new SimWorld(Jolt, scene(tagged('B1_RUN')))
+    const world = new SimWorld(Contacts, scene(tagged('B1_RUN')))
     world.step()
     expect(world.behaviorTagWrites()).toMatchObject({ B1_RUN: true })
     // renaming the tag rebuilds the part: only the new tag is written, by one behavior
@@ -1079,7 +1124,7 @@ describe('live editing (updateScene)', () => {
   it('editing one of two butted belts keeps both conveying', SLOW, () => {
     const count = (w: SimWorld): number => (w as unknown as { bus: { behaviors: unknown[] } }).bus.behaviors.length
     const pair = (upSpeed: number, downSpeed: number): SceneJSON => scene(belt('up', -2.25, 0.75, 0, 4, upSpeed), belt('down', 2.25, 0.75, 0, 4, downSpeed))
-    const world = new SimWorld(Jolt, pair(0.5, 0.5))
+    const world = new SimWorld(Contacts, pair(0.5, 0.5))
     expect(count(world)).toBe(2)
     for (const [up, down] of [[0.6, 0.5], [0.6, 0.7]] as const) {
       world.updateScene(pair(up, down))
@@ -1098,8 +1143,8 @@ describe('live editing (updateScene)', () => {
   })
 
   it('a part added to a full physics world is built without bodies and reported, never half built', SLOW, () => {
-    const world = new SimWorld(Jolt, scene())
-    // fill Jolt's body table with cargo (nothing caps cargo: a line with no outlet piles up like this)
+    const world = new SimWorld(Contacts, scene())
+    // fill Contacts's body table with cargo (nothing caps cargo: a line with no outlet piles up like this)
     let n = 0
     while (world.spawnBoxAt((n % 100) * 0.5, 1 + Math.floor(n / 100) * 0.5, 0, 0.1, 0.1, 0.1) >= 0) n++
     expect(n).toBeGreaterThan(1000)
@@ -1121,7 +1166,7 @@ describe('cargo count', () => {
   // oldest spawned body would take the bottom of a palletizing line's finished stacks, collapsing them mid-run.
   it('keeps every box past 200, with authored cargo in the scene', SLOW, () => {
     const authored = Array.from({ length: 40 }, (_, i) => boxPart(`bx_${i}`, -15 + i * 0.8, 0.25, -6))
-    const world = new SimWorld(Jolt, scene(...authored))
+    const world = new SimWorld(Contacts, scene(...authored))
     const spawned: number[] = []
     for (let i = 0; i < 250; i++) spawned.push(world.spawnBoxAt(-4 + (i % 16) * 0.5, 0.16, Math.floor(i / 16) * 0.5, 0.15, 0.15, 0.15))
     expect(spawned).not.toContain(-1)
@@ -1132,10 +1177,11 @@ describe('cargo count', () => {
     world.dispose()
   })
 
-  // What does run out is Jolt's body table (10240 by default). Past it CreateBody hands back a NULL body without
+  // What does run out is Contacts's body table (10240 by default). Past it CreateBody hands back a NULL body without
   // throwing, so an unguarded spawn would list a box that has no physics behind it.
   it('skips a spawn once the physics body table is full, rather than listing a box with no body', SLOW, () => {
-    const world = new SimWorld(Jolt, scene())
+    // Constrain this instance so we can exhaust it without filling a 262,143-slot registry.
+    const world = new SimWorld({ ...Contacts, body_limit: () => 10240 }, scene())
     let made = 0
     let refused = false
     for (let i = 0; i < 11000 && !refused; i++) {
@@ -1144,7 +1190,7 @@ describe('cargo count', () => {
       else made++
     }
     expect(refused).toBe(true)
-    expect(made).toBeGreaterThan(10000) // the static ground takes the rest of the 10240
+    expect(made).toBe(10239) // one body for the ground
     const f = world.frame()
     expect(f.count).toBe(made)
     expect(Array.from(f.positions).every(Number.isFinite)).toBe(true)
@@ -1156,12 +1202,12 @@ describe('cargo count', () => {
 describe('lifecycle', () => {
   it('dispose is clean', () => {
     const s = scene(roller('c1', 0, 0.75, 0, 3, 0.5))
-    const w1 = new SimWorld(Jolt, s)
+    const w1 = new SimWorld(Contacts, s)
     w1.spawnBoxAt(0, 1, 0, 0.15, 0.15, 0.15)
     for (let i = 0; i < 10; i++) w1.step()
     expect(() => w1.dispose()).not.toThrow()
 
-    const w2 = new SimWorld(Jolt, s)
+    const w2 = new SimWorld(Contacts, s)
     w2.spawnBoxAt(0, 1, 0, 0.15, 0.15, 0.15)
     for (let i = 0; i < 10; i++) w2.step()
     const f = w2.frame()

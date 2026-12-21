@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { WrapBody } from '../core/cargoWrap'
 import { CARGO_CAP_LOAD_BASE } from '../core/frame'
+import { CargoActivity } from './cargoActivity'
 import { LoadFitCache, loadInZone } from './cargoLoads'
 import type { LiveBox } from './worldTypes'
 
@@ -43,7 +44,7 @@ describe('the load in a zone', () => {
       let queried = false
       const grid = {
         listRev: 1,
-        rowsNear: (_snap: Float32Array, x0: number) => {
+        rowsNear: (x0: number) => {
           queried = true
           return boxes.flatMap((_, i) => snap[7 * i]! >= x0 ? [i] : [])
         },
@@ -85,5 +86,30 @@ describe('the load in a zone', () => {
     other.pos = [-0.27, 1, 2]
     expect(loadAt([2], [other, piece, pallet], 2)?.rows).toEqual([2, 1])
     expect(loadAt([], [other, piece, pallet], 2)).toBeNull()
+  })
+})
+
+describe('CargoActivity', () => {
+  it('shares one sleep sample and one deck start per physical load', () => {
+    const activity = new CargoActivity()
+    let awake = false, reads = 0, wakes = 0, resets = 0
+    const b = { get active() { reads++; return awake }, id: 7 }
+    const a = { key: 7, body: b } as unknown as LiveBox
+    const c = { ...a, id: 2 }
+    const api = { wake() { if (awake) resets++; else { awake = true; wakes++ } } }
+    activity.begin()
+    expect(activity.active(a)).toBe(false)
+    expect(activity.active(c)).toBe(false)
+    activity.startDeck(a, api)
+    activity.startDeck(c, api)
+    expect([reads, wakes, resets]).toEqual([1, 1, 0])
+    expect(activity.active(c)).toBe(true)
+    activity.begin()
+    activity.startDeck(c, api)
+    activity.startDeck(a, api)
+    expect([wakes, resets, activity.deckWakes, activity.deckResets]).toEqual([1, 1, 0, 1])
+    awake = false
+    activity.invalidate()
+    expect(activity.active(a)).toBe(false)
   })
 })

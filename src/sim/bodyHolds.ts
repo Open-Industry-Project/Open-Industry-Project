@@ -1,20 +1,17 @@
 // Who holds each live cargo body - a rig gripper, the walking pilot's carry, or a pin - and the per-step steering of
 // what the pilot carries. Every hold goes through claim() / letGo() here. SimWorld owns one; the cargo registry asks
 // it to let go of a piece before a unit is taken apart and to forget a body leaving the world.
-import type Jolt from 'jolt-physics'
+import { holdCargo, holdKind } from './cargoSlots'
+import { GripState } from './gripState'
+import type { RigidWorld } from './rigidWorld'
+import { geometry, quatAt, vecAt } from '../core/cargoGeometry'
 import { boxById } from './worldTypes'
-import type { BodyHolder, JoltModule, KinematicScratch, LiveBox, PartGroup, PlaceBody } from './worldTypes'
-
-// Pilot carry: a held box stays dynamic (gravity off) and is velocity-driven
-// toward the hold point each step, so conveyor/wall contacts resolve it instead of
-// it teleporting through them. GAIN is an 8/s ease; the speed clamp keeps a
-// far hold-point jump from flinging the box (CCD would still sweep it, but a
-// 10 m/s cap reads as "carried", not "launched").
-const HOLD_FOLLOW_GAIN = 8
-const HOLD_MAX_SPEED = 10
+import type { BodyHolder, LiveBox, PartGroup, PlaceBody } from './worldTypes'
 
 /** a rig gripper as a holder sees it (BodyHolder's `grip` rig) */
 type GripRig = NonNullable<Extract<BodyHolder, { kind: 'grip' }>['rig']>
+
+const enum Motion { Stop = 1, Wake = 2, GravityOff = 4, GravityOn = 8, Dynamic = 16, Kinematic = 32, Pinned = 64 }
 
 export class BodyHolds {
   /**
@@ -22,10 +19,30 @@ export class BodyHolds {
    * claim / letGo. Without one table, the rig gripper, the pilot's carry and the pin/drag freeze would each flip
    * a body's motion type on their own, blind to the others: the pilot "picking up" a box an AGV carries would get
    * the Drop prompt while the gripper kept teleporting it, and unpinning a gripped box would turn it dynamic under
-   * the gripper. A claim transfers: the previous holder lets go first, by its own rule (takeFromGripper for a rig).
+   * the gripper. Each claim releases the previous holder first.
    * A body with no entry is plain dynamic cargo. Read anywhere; written only by this class.
    */
   readonly holders = new Map<number, BodyHolder>()
+  readonly grips = new GripState()
+  /** A compound load shares one holder. Rebind its rig without claiming the load a second time. */
+  captureHolds(rigs: readonly GripRig[]) {
+    const indices = new Map(rigs.map((rig, index) => [rig, index]))
+    const owners = [...new Set(this.holders.values())]
+    const index = new Map(owners.map((owner, i) => [owner, i]))
+    for (const h of owners) if (h.kind === 'grip' && h.rig && !indices.has(h.rig)) return null
+    const saved = structuredClone({
+      owners: owners.map(h => h.kind === 'grip' ? { ...h, rig: h.rig ? indices.get(h.rig)! : null } : h),
+      members: Array.from(this.holders, ([id, holder]) => [id, index.get(holder)!] as const),
+      pilot: this.pilotHeld,
+    })
+    return (target: BodyHolds, rigs: readonly GripRig[]) => {
+      const { owners, members, pilot } = structuredClone(saved)
+      const holders: BodyHolder[] = owners.map(h => h.kind === 'grip' ? { ...h, rig: h.rig === null ? null : rigs[h.rig]! } : h)
+      for (const [id, index] of members) target.holders.set(id, holders[index]!)
+      for (const [id, goal] of pilot) target.pilotHeld.set(id, goal)
+    }
+  }
+
   /** cargo parts held by the pilot: part id -> world-space target pose the body chases each step */
   private readonly pilotHeld = new Map<string, { x: number; y: number; z: number; yaw: number }>()
 
@@ -33,14 +50,12 @@ export class BodyHolds {
    *  is how a hold sets a body's pose (CargoRegistry.placeBody); `relayer` puts a body on the object layer its holder
    *  calls for, when a hold begins or ends (CargoRegistry.relayer) */
   constructor(
-    private readonly J: JoltModule,
-    private readonly bodyInterface: Jolt.BodyInterface,
-    private readonly axisY: Jolt.Vec3,
-    private readonly kin: KinematicScratch,
+    private readonly bodies: RigidWorld,
     private readonly boxes: readonly LiveBox[],
     private readonly partGroups: ReadonlyMap<string, PartGroup>,
     private readonly placeBody: PlaceBody,
     private readonly relayer: (box: LiveBox) => void,
+    private readonly takeMotion: (box: LiveBox) => void,
   ) {}
 
   /** cargo the walking pilot is carrying: in a person's hands, not on the line. Zones never count or despawn it,
@@ -61,76 +76,52 @@ export class BodyHolds {
    * to steer. Whoever held it before lets go first (letGo), by its own rule.
    */
   claim(box: LiveBox, holder: BodyHolder): void {
-    // a unit load is held whole: every piece is the holder's, and the body (the unit's) is set up once
-    const pieces = box.unit ? box.unit.members : [box]
-    for (const p of pieces) this.letGo(p.id)
-    for (const p of pieces) this.holders.set(p.id, holder)
-    this.setUp(box, holder)
+    this.takeMotion(box)
+    this.letGo(box.id)
+    holdCargo(this.bodies, box.id, this.holders, holder)
+    this.transition(box, holder, false)
   }
 
-  /** set the body `box` is in up for its holder: on the layer a held body is on, kinematic and at rest for a gripper
-   *  or a pin, dynamic with gravity off for the pilot */
-  private setUp(box: LiveBox, holder: BodyHolder): void {
+  /** Apply the holder transition in engine/cargo-geometry/src/lifecycle.rs.
+   * Restore dynamic mode before clearing velocity on a release. */
+  private transition(box: LiveBox, holder: BodyHolder, release: boolean): void {
     this.relayer(box)
-    const J = this.J
-    const id = box.body.GetID()
-    if (holder.kind === 'pilot') {
-      this.bodyInterface.SetGravityFactor(id, 0)
-      this.bodyInterface.ActivateBody(id)
-      return
-    }
-    const zero = new J.Vec3(0, 0, 0)
-    this.bodyInterface.SetMotionType(id, J.EMotionType_Kinematic, J.EActivation_Activate)
-    this.bodyInterface.SetLinearAndAngularVelocity(id, zero, zero)
-    J.destroy(zero)
+    const id = box.body.id
+    const op = geometry.wasm.hold_transition(holdKind[holder.kind], release)
+    if (op & Motion.GravityOff) this.bodies.gravity(id, 0)
+    if (op & Motion.GravityOn) this.bodies.gravity(id, 1)
+    if (op & Motion.Dynamic) this.bodies.mode(id, 'dynamic')
+    if (op & Motion.Stop) this.bodies.velocity(id, [0, 0, 0])
+    if (op & Motion.Pinned) this.bodies.mode(id, 'pinned')
+    if (op & Motion.Kinematic) this.bodies.mode(id, 'kinematic')
+    if (op & Motion.Wake) this.bodies.wake(id)
   }
 
   /**
-   * `box`'s body was rebuilt while it is held, with `added` now part of it (a piece seated on a held assembly base,
+   * `box`'s body was rebuilt while it is held, with new pieces (a piece seated on a held assembly base,
    * CargoRegistry.seatRow): the hold carries on. The new pieces are the same holder's, and the new body is set up as
    * claim() sets one up. The holder's own record of what it carries names `box`, which is still there, so a gripper
    * keeps posing it. No-op for a body nothing holds.
    */
-  rehold(box: LiveBox, added: readonly LiveBox[]): void {
+  rehold(box: LiveBox): void {
     const holder = this.holders.get(box.id)
     if (!holder) return
-    for (const p of added) this.holders.set(p.id, holder)
-    this.setUp(box, holder)
+    holdCargo(this.bodies, box.id, this.holders, holder)
+    this.transition(box, holder, false)
   }
 
-  /** Whoever holds body `boxId` lets go of it, by its own rule: a rig gripper lets go of its whole load
-   *  (takeFromGripper), the pilot of its whole part, a pin of just this body. No-op for an unheld body. */
+  /** Taking one body releases its entire stack or carried part. */
   letGo(boxId: number): void {
     const h = this.holders.get(boxId)
     if (!h) return
-    if (h.kind === 'grip' && h.rig) this.takeFromGripper(h.rig, h.gripper)
+    if (h.kind === 'grip' && h.rig) this.grips.release(h.rig, h.gripper, true, this)
     else if (h.kind === 'pilot') this.dropPilotPart(h.partId)
-    // whatever the rule, this body ends up unheld (a gripper list that had lost track of it included)
     if (this.holders.get(boxId) === h) this.drop(boxId)
   }
 
-  /**
-   * Something else claimed a body out of a rig gripper: the pilot lifted it off an AGV's forks, or a drag or a pin
-   * took it off a robot's plate. The gripper lets go of its whole load, not just that body. The rest are held at
-   * offsets that assumed the taken one was still there, so keeping them kinematic would leave a stack floating
-   * over the gap (and wall the taken box in while it's pulled out). Released, they settle under physics and ride
-   * the tines/plate on friction from then on. The gripper then latches open (`emptied`) until its behavior opens
-   * it - otherwise the next step re-grabs the load where it hangs, before it has fallen at all. The behavior is
-   * told only through ctx.measured.grips going false, which is what a real cell's part-present check would see.
-   */
-  private takeFromGripper(rig: GripRig, gripper: string): void {
-    const load = rig.grips.get(gripper) ?? []
-    rig.grips.delete(gripper)
-    rig.emptied.add(gripper)
-    for (const h of load) this.drop(h.bodyId)
-  }
-
-  /** a rig leaving the world lets go of everything its grippers hold, so the load falls as dynamic cargo
-   *  instead of staying kinematic under a holder that no longer exists */
+  /** Rigs leaving the world return their loads to physics and free their gripper slots. */
   releaseRig(rig: GripRig): void {
-    const loads = [...rig.grips.values()]
-    rig.grips.clear()
-    for (const load of loads) for (const h of load) this.drop(h.bodyId)
+    for (const name of rig.grips.keys()) this.grips.release(rig, name, false, this)
   }
 
   /** the pilot lets go of a carried part: every body of it the pilot holds, and its hold target */
@@ -146,20 +137,9 @@ export class BodyHolds {
     const h = this.holders.get(boxId)
     if (!h) return
     const box = boxById(this.boxes, boxId)
-    // a unit load is let go whole, the way it was claimed
-    if (box?.unit) {
-      for (const p of box.unit.members) if (this.holders.get(p.id) === h) this.holders.delete(p.id)
-    } else this.holders.delete(boxId)
     if (!box) return
-    this.relayer(box)
-    const J = this.J
-    const id = box.body.GetID()
-    const zero = new J.Vec3(0, 0, 0)
-    if (h.kind === 'pilot') this.bodyInterface.SetGravityFactor(id, 1)
-    else this.bodyInterface.SetMotionType(id, J.EMotionType_Dynamic, J.EActivation_Activate)
-    this.bodyInterface.SetLinearAndAngularVelocity(id, zero, zero)
-    this.bodyInterface.ActivateBody(id)
-    J.destroy(zero)
+    holdCargo(this.bodies, boxId, this.holders)
+    this.transition(box, h, true)
   }
 
   /** a body leaving the world leaves its holder too: a gripper just stops carrying that one (no latch -
@@ -168,11 +148,7 @@ export class BodyHolds {
     const holder = this.holders.get(boxId)
     if (holder) {
       this.holders.delete(boxId)
-      if (holder.kind === 'grip' && holder.rig) {
-        const rest = holder.rig.grips.get(holder.gripper)?.filter((h) => h.bodyId !== boxId) ?? []
-        if (rest.length) holder.rig.grips.set(holder.gripper, rest)
-        else holder.rig.grips.delete(holder.gripper)
-      }
+      if (holder.kind === 'grip' && holder.rig) this.grips.forget(holder.rig, holder.gripper, boxId)
     }
   }
 
@@ -181,9 +157,7 @@ export class BodyHolds {
     if (this.holders.get(bodyId)?.kind !== 'grip') return
     const box = boxById(this.boxes, bodyId)
     if (!box) return
-    this.kin.pos.Set(position[0], position[1], position[2])
-    this.kin.quat.Set(quat[0], quat[1], quat[2], quat[3])
-    this.placeBody(box.body.GetID(), this.kin.pos, this.kin.quat)
+    this.placeBody(box.body.id, position, quat)
   }
 
   /** start (or restart) the pilot's carry of `partId` with its hold target at a pose */
@@ -213,34 +187,24 @@ export class BodyHolds {
    */
   drive(): void {
     if (this.pilotHeld.size === 0) return
-    const J = this.J
     for (const [partId, t] of this.pilotHeld) {
       const group = this.partGroups.get(partId)
       if (!group) continue
       for (const boxId of group.boxIds) {
         const box = boxById(this.boxes, boxId)
         if (!box) continue
-        const id = box.body.GetID()
-        const p = box.body.GetPosition()
-        let vx = (t.x - p.GetX()) * HOLD_FOLLOW_GAIN
-        let vy = (t.y - p.GetY()) * HOLD_FOLLOW_GAIN
-        let vz = (t.z - p.GetZ()) * HOLD_FOLLOW_GAIN
-        const speed = Math.hypot(vx, vy, vz)
-        if (speed > HOLD_MAX_SPEED) {
-          const k = HOLD_MAX_SPEED / speed
-          vx *= k
-          vy *= k
-          vz *= k
-        }
-        const v = new J.Vec3(vx, vy, vz)
-        const zero = new J.Vec3(0, 0, 0)
-        const rot = J.Quat.prototype.sRotation(this.axisY, t.yaw)
-        this.bodyInterface.SetLinearVelocity(id, v)
-        this.bodyInterface.SetAngularVelocity(id, zero)
-        this.placeBody(id, null, rot)
-        J.destroy(v)
-        J.destroy(zero)
-        J.destroy(rot)
+        const id = box.body.id
+        const p = box.body.position
+        const d = geometry.data(7)
+        d[0] = p[0]
+        d[1] = p[1]
+        d[2] = p[2]
+        d[3] = t.x
+        d[4] = t.y
+        d[5] = t.z
+        geometry.wasm.carry(t.yaw)
+        this.bodies.velocity(id, vecAt(d))
+        this.placeBody(id, null, quatAt(d, 3))
       }
     }
   }

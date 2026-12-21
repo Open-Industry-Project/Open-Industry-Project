@@ -14,7 +14,7 @@ import { validateScene } from '../core/scene/scene'
 import { sha256Hex } from '../core/sha256'
 import { SCENE_VERSION } from '../core/types'
 import { SimWorld } from './world'
-import type { JoltModule } from './world'
+import type { ContactModule } from './world'
 
 /** Steps a part runs alone: two seconds at the default 60 Hz. */
 export const PART_BEHAVIOUR_STEPS = 120
@@ -37,7 +37,7 @@ export function behaviourDigest(f: BoxFrame): string {
  * and the part diagnostics are cleared before and after.
  */
 export function runPartAlone(
-  Jolt: JoltModule,
+  contacts: ContactModule,
   pkg: PartPackage,
   opts: { others?: readonly PartPackage[]; params?: Record<string, ParamValue>; steps?: number } = {},
 ): { digest: string; problems: string[] } {
@@ -52,7 +52,7 @@ export function runPartAlone(
       new Set([pkg.id]),
     )
     if (!scene.ok) return { digest: '', problems: [`the scene would not validate: ${scene.errors.join('; ')}`] }
-    world = new SimWorld(Jolt, scene.scene)
+    world = new SimWorld(contacts, scene.scene)
     for (let i = 0; i < (opts.steps ?? PART_BEHAVIOUR_STEPS); i++) world.step()
     const problems = allPartDiagnostics()
       .filter((d) => d.partId === 'p' || d.packageId === pkg.id)

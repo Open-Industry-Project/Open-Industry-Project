@@ -1,4 +1,4 @@
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SCENE_VERSION } from '../core/types'
 import type { SdkPart, SceneJSON } from '../core/types'
@@ -15,7 +15,7 @@ import { SimWorld } from './world'
 // The discriminator throughout is physical, not a feedback flag (measured.grips is only a boolean): the hand
 // lifts after grabbing, so a held box rises with it and a missed one falls under gravity.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 const PKG = 'test.multigrab'
 
@@ -74,7 +74,7 @@ function setup(opts: {
     ),
   )
   const parts = [{ id: 'g', type: 'part', packageId: PKG, position: [0, 0, 0], rotationY: 0, params } as SdkPart]
-  return new SimWorld(Jolt, { version: SCENE_VERSION, parts } as SceneJSON)
+  return new SimWorld(Contacts, { version: SCENE_VERSION, parts } as SceneJSON)
 }
 
 /** box centres (y) in spawn order, read off the frame snapshot */
@@ -182,6 +182,18 @@ describe('C-multigrab - a gripper holds every cargo body in its volume', () => {
     const ys = boxYs(w)
     expect(ys[0] as number).toBeLessThan(HAND_Y) // fell: the volume no longer covers the link origin
     expect(ys[1] as number).toBeGreaterThan(HAND_Y + 0.5) // lifted: reached out to the load
+  })
+
+  it('keeps the other offsets when one body is removed mid-lift', () => {
+    const w = (world = setup())
+    spawnLayerPlusStray(w)
+    run(w, 10)
+    w['removeBox'](1)
+    run(w, 80)
+    const ys = boxYs(w)
+    expect(ys).toHaveLength(5)
+    for (const y of ys.slice(0, 4)) expect(y).toBeGreaterThan(1)
+    expect(ys[4]).toBeLessThan(HAND_Y)
   })
 
   it('releases the whole load together when the grip opens', () => {

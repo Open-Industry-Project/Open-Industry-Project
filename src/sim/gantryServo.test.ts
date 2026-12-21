@@ -6,9 +6,8 @@ import { create, destroy, stepDirect, type BehaviorOutput } from './embeddedBeha
 // Waypoint mode (the command tag picks a taught row) and position control (X/Y/Z target tags), both coordinated.
 
 const RIGS = import.meta.glob('../../examples/parts/gantry/rig.json', { eager: true, import: 'default' }) as Record<string, { geometry: PartPackageGeometry }>
-const SOURCES = import.meta.glob('../../examples/parts/gantry/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
+import source from '../../examples/parts/gantry/behavior.oips?raw'
 const geometry = Object.values(RIGS)[0]!.geometry
-const source = Object.values(SOURCES)[0]!
 
 const DT = 1 / 60
 const TAGS = { executeTag: 'Exe', commandTag: 'Cmd', doneTag: 'Done', faultTag: 'Fault', targetXTag: 'TX', targetYTag: 'TY', targetZTag: 'TZ', actualXTag: 'AX', actualYTag: 'AY', actualZTag: 'AZ' }

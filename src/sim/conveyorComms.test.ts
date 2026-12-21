@@ -1,5 +1,6 @@
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { afterEach, describe, expect, it } from 'vitest'
 import { clearPackages, registerPackage } from '../core/parts/partRegistry'
 import type { PartMaterial, PartPackageGeometry } from '../core/parts/partPackage'
@@ -7,6 +8,7 @@ import { SCENE_VERSION } from '../core/types'
 import type { SdkPart, PartInstance, SceneJSON } from '../core/types'
 import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
+import { FrameWireDecoder, FrameWireEncoder } from './frameWire'
 
 // Conveyor comms across the five SDK conveyor parts (the belt reads the speed tag and writes the running
 // tag from `speed != 0`; roller/curved/spur variants share the pattern). Precedence, per the behaviors' step():
@@ -18,7 +20,7 @@ import { SimWorld } from './world'
 // the recorded effective speed (conveyorSpeeds - the same value the spawner interlock and the frame's
 // render-scroll seam read) and on the frame's tag writes.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 
 // The committed first-party sources: the same data the app loads. examples/ is not a source layer, so
 // globbing it crosses no import boundary (render/parts/examplePart.ts is the render-side twin; sim tests
@@ -27,17 +29,16 @@ const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, 
   string,
   { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }
 >
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 
 /** build + register the committed part in examples/parts/<dir>; returns its package id */
 function registerExample(dir: string): string {
   const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
+  const behavior = shippedBehavior(dir)
+  if (!manifest) throw new Error(`no committed part at examples/parts/${dir}`)
   registerPackage(
     buildPackage(
       { id: manifest.id, name: manifest.name, geometry: manifest.geometry, ...(manifest.materials ? { materials: manifest.materials } : {}), ...((manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) },
-      behavior.replace(/\r\n/g, '\n'),
+      behavior,
     ),
   )
   return manifest.id
@@ -62,9 +63,38 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
     clearPackages()
   })
 
+  it('publishes travel across a missed reversal even when the final speed is unchanged', () => {
+    const id = registerExample('belt-conveyor')
+    const w = world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speedTag: 'sp' })), { hz: 60 })
+    const encoder = new FrameWireEncoder(), decoder = new FrameWireDecoder()
+    const step = (sp: number, count: number) => {
+      w.setBehaviorInputTags({ sp })
+      for (let i = 0; i < count; i++) w.step()
+    }
+    const publish = () => {
+      const { records } = w.publicationFrame(false, encoder)
+      decoder.accept(structuredClone(records))
+      expect(decoder.records.conveyorMotion).toEqual(w.frame().conveyorMotion)
+      return records
+    }
+    step(1, 30)
+    const first = publish()
+    step(-2, 15)
+    step(0, 15)
+    const stop = w.frame().conveyorMotion!.b!
+    expect(stop).toEqual({ time: .75, travel: 0, distance: 1, reverse: true })
+    step(1, 12)
+    expect(publish().recordsKept).toContain('conveyorSpeeds')
+    expect(decoder.records.conveyorMotion!.b).toEqual({ time: 1, travel: 0, distance: 1, reverse: false })
+    step(1, 60)
+    expect(publish().recordsKept).toContain('conveyorMotion')
+    expect(stop.reverse).toBe(true)
+    expect(first.conveyorMotion!.b!.distance).toBe(0)
+  })
+
   it('with no tags named the speed param drives the surface velocity', () => {
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speed: 1.5 })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speed: 1.5 })))
     world.step()
     expect(effectiveSpeed(world, 'b')).toBeCloseTo(1.5, 6)
     expect(world.frame().tags?.b).toBeUndefined() // no runningTag named → no tag write
@@ -72,7 +102,7 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
 
   it('a speedTag value replaces the speed param as the effective speed (analog setpoint)', () => {
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speed: 1.5, speedTag: 'sp' })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speed: 1.5, speedTag: 'sp' })))
     world.setBehaviorInputTags({ sp: 0.7 })
     world.step()
     expect(effectiveSpeed(world, 'b')).toBeCloseTo(0.7, 6) // not the 1.5 param
@@ -87,7 +117,7 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
   it('runTag still gates (while driven): effective = (speedTag ?? speed) gated by runTag', () => {
     const id = registerExample('belt-conveyor')
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(
         part('both', id, { segments: [[4, 0]], speed: 1.5, speedTag: 'sp', runTag: 'run' }),
         part('gateOnly', id, { segments: [[4, 0]], speed: 1.5, runTag: 'run' }),
@@ -109,7 +139,7 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
     // device follows. Keyed off the tag name, typing a runTag would dead-stop the conveyor until a program
     // attached, with the Inspector still showing a speed that silently does nothing.
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speed: 1.5, runTag: 'run' })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speed: 1.5, runTag: 'run' })))
     world.setBehaviorInputTags({ run: false }) // present in the value table, but nobody drives it
     world.step()
     expect(effectiveSpeed(world, 'b')).toBeCloseTo(1.5, 6) // authored speed applies
@@ -124,7 +154,7 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
   it('runningTag is written every step with effective speed ≠ 0 (feedback to the PLC)', () => {
     const id = registerExample('belt-conveyor')
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(part('b', id, { segments: [[4, 0]], speed: 1.5, speedTag: 'sp', runTag: 'run', runningTag: 'st' })),
     )
     world.setBehaviorDrivenTags(['run'])
@@ -142,7 +172,7 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
   it('curved conveyor: the speedTag drives the arc omega (setpoint / centreline radius) + feedback', () => {
     const id = registerExample('curved-conveyor')
     const params = { innerRadius: 0.5, width: 1.524, sweepDeg: 90, speed: 2, speedTag: 'sp', runningTag: 'st' }
-    world = new SimWorld(Jolt, scene(part('c', id, params)))
+    world = new SimWorld(Contacts, scene(part('c', id, params)))
     const rc = 0.5 + 1.524 / 2
     world.setBehaviorInputTags({ sp: 1 })
     world.step()
@@ -158,7 +188,7 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
     const cr = registerExample('curved-roller')
     const sp = registerExample('spur-conveyor')
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(
         part('cr', cr, { innerRadius: 0.5, width: 1.524, sweepDeg: 90, speed: 1, speedTag: 'v', runningTag: 'st' }),
         { ...part('sp', sp, { length: 2, width: 1.524, speed: 2, speedTag: 'v', runTag: 'run', runningTag: 'st2' }), position: [10, 2, 0] } as SdkPart,
@@ -181,7 +211,7 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
   it('roller conveyor (rig geometry): the trio works through the rig deck path', () => {
     const id = registerExample('roller-conveyor')
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(part('r', id, { length: 4, width: 1.524, speed: 1, speedTag: 'sp', runTag: 'run', runningTag: 'st' })),
     )
     world.setBehaviorDrivenTags(['run'])
@@ -197,7 +227,7 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
 
   it('the frame carries the effective speed (render scroll seam): a tag-stopped belt reports 0', () => {
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speed: 1.5, speedTag: 'sp' })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speed: 1.5, speedTag: 'sp' })))
     world.setBehaviorInputTags({ sp: 0.7 })
     world.step()
     expect(world.frame().conveyorSpeeds?.b).toBeCloseTo(0.7, 6) // the PLC setpoint, not the 1.5 param
@@ -207,7 +237,7 @@ describe('SDK conveyor comms (speedTag / runTag / runningTag)', () => {
   })
 })
 
-// The drive a plant program talks to (examples/parts/_shared/conveyorUnits.js, conveyorDrive.js): a speed reference in feet per minute (a REAL),
+// The drive a plant program talks to (examples/parts/belt-conveyor/behavior.oips): a speed reference in feet per minute (a REAL),
 // the drive's output read back as a frequency, and an encoder to count. All six conveyors carry it.
 describe('SDK conveyor drive comms (FPM units / velocity / pulse)', () => {
   let world: SimWorld | null = null
@@ -221,7 +251,7 @@ describe('SDK conveyor drive comms (FPM units / velocity / pulse)', () => {
   it('a part whose params never heard of the switch stays in m/s; a part that carries it on is in feet per minute', () => {
     const id = registerExample('belt-conveyor')
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(
         part('old', id, { segments: [[4, 0]], speed: 1.5, speedTag: 'sp' }), // saved before the switch existed
         part('fpm', id, { segments: [[4, 0]], fpmUnits: true, speed: 1.5, speedFpm: 200 }),
@@ -238,7 +268,7 @@ describe('SDK conveyor drive comms (FPM units / velocity / pulse)', () => {
   it('velocity is the effective speed as a share of the speed at 30 revolutions, times 30 - in either unit', () => {
     const id = registerExample('belt-conveyor')
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(
         part('ms', id, { segments: [[4, 0]], fpmUnits: false, speed: 2, speedAt30: 2, velocityTag: 'v' }),
         part('half', id, { segments: [[4, 0]], fpmUnits: true, speedFpm: 100, speedAt30Fpm: 200, velocityTag: 'v', runTag: 'run' }),
@@ -256,7 +286,7 @@ describe('SDK conveyor drive comms (FPM units / velocity / pulse)', () => {
   it('the pulse is TRUE for one step each time the surface has travelled the inches asked for', () => {
     const id = registerExample('belt-conveyor')
     // 240 steps a second, 100 FPM = 20 in/s: a twelfth of an inch a step, so an inch is every 12th step
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], fpmUnits: true, speedFpm: 100, pulseTag: 'p' }), part('two', id, { segments: [[4, 0]], fpmUnits: true, speedFpm: -100, inchesPerPulse: 2, pulseTag: 'p' })), { hz: 240 })
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], fpmUnits: true, speedFpm: 100, pulseTag: 'p' }), part('two', id, { segments: [[4, 0]], fpmUnits: true, speedFpm: -100, inchesPerPulse: 2, pulseTag: 'p' })), { hz: 240 })
     const seen: boolean[] = []
     let two = 0
     for (let k = 0; k < 240; k++) {
@@ -272,7 +302,7 @@ describe('SDK conveyor drive comms (FPM units / velocity / pulse)', () => {
   it('every conveyor carries the same drive comms', () => {
     for (const dir of ['belt-conveyor', 'roller-conveyor', 'curved-conveyor', 'curved-roller', 'spur-conveyor', 'spur-roller-conveyor']) {
       const id = registerExample(dir)
-      world = new SimWorld(Jolt, scene(part('c', id, { fpmUnits: true, speedFpm: 200, speedAt30Fpm: 400, velocityTag: 'v', pulseTag: 'p' })), { hz: 240 })
+      world = new SimWorld(Contacts, scene(part('c', id, { fpmUnits: true, speedFpm: 200, speedAt30Fpm: 400, velocityTag: 'v', pulseTag: 'p' })), { hz: 240 })
       let pulses = 0
       for (let k = 0; k < 240; k++) {
         world.step()
@@ -287,7 +317,7 @@ describe('SDK conveyor drive comms (FPM units / velocity / pulse)', () => {
   })
 })
 
-// The drive's ramp (examples/parts/_shared/conveyorDrive.js rampedSpeed): a conveyor on a VFD reaches its command at a rate,
+// The drive's ramp (speedRamp.ts): a conveyor on a VFD reaches its command at a rate,
 // rated speed (the speed that reads 30) over the accel / decel time, and everything that reads the surface reads the
 // ramped speed. 60 steps a second throughout, so a 0.5 s ramp to a 2 m/s rated speed is 1/15 m/s a step. A ramp from
 // rest needs a program to start the conveyor (here a speed tag): one on its authored speed is running from step one.
@@ -304,7 +334,7 @@ describe('SDK conveyor drive ramp (accelTime / decelTime)', () => {
 
   it('accelerates from stopped to the command in the accel time, and runs on it after', () => {
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speedAt30: 2, accelTime: 0.5, decelTime: 0.5, speedTag: 'sp' })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speedAt30: 2, accelTime: 0.5, decelTime: 0.5, speedTag: 'sp' })))
     world.setBehaviorInputTags({ sp: 2 })
     steps(world, 15) // a quarter second: half way
     expect(effectiveSpeed(world, 'b')).toBeCloseTo(1, 6)
@@ -316,7 +346,7 @@ describe('SDK conveyor drive ramp (accelTime / decelTime)', () => {
 
   it('the rate is fixed by the rated speed, so a smaller command gets there sooner', () => {
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speedAt30: 2, accelTime: 0.5, decelTime: 0.5, speedTag: 'sp' })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speedAt30: 2, accelTime: 0.5, decelTime: 0.5, speedTag: 'sp' })))
     world.setBehaviorInputTags({ sp: 1 })
     steps(world, 15) // 0.25 s at 4 m/s^2 is 1 m/s: there already
     expect(effectiveSpeed(world, 'b')).toBeCloseTo(1, 6)
@@ -324,7 +354,7 @@ describe('SDK conveyor drive ramp (accelTime / decelTime)', () => {
 
   it('a run tag stop decelerates over the decel time, and the running tag stays TRUE until it has stopped', () => {
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speed: 2, speedAt30: 2, accelTime: 0, decelTime: 1, runTag: 'run', runningTag: 'on' })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speed: 2, speedAt30: 2, accelTime: 0, decelTime: 1, runTag: 'run', runningTag: 'on' })))
     world.step()
     expect(effectiveSpeed(world, 'b')).toBe(2) // nothing drives the gate yet: running at its authored speed
     world.setBehaviorDrivenTags(['run'])
@@ -339,7 +369,7 @@ describe('SDK conveyor drive ramp (accelTime / decelTime)', () => {
 
   it('a reversal runs down to 0 at the decel rate, then up the other way at the accel rate', () => {
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speed: 2, speedAt30: 2, accelTime: 0.5, decelTime: 0.25, speedTag: 'sp' })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speed: 2, speedAt30: 2, accelTime: 0.5, decelTime: 0.25, speedTag: 'sp' })))
     world.setBehaviorInputTags({ sp: 2 })
     steps(world, 30)
     expect(effectiveSpeed(world, 'b')).toBeCloseTo(2, 6)
@@ -353,7 +383,7 @@ describe('SDK conveyor drive ramp (accelTime / decelTime)', () => {
 
   it('the encoder counts the ramped travel, not the command', () => {
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speedAt30: 2, accelTime: 0.5, decelTime: 0.5, speedTag: 'sp', encoderTag: 'enc' })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speedAt30: 2, accelTime: 0.5, decelTime: 0.5, speedTag: 'sp', encoderTag: 'enc' })))
     world.setBehaviorInputTags({ sp: 2 })
     steps(world, 30)
     // a linear ramp to 2 m/s over 0.5 s covers 0.5 m (to within a step's worth of the sum's rectangles)
@@ -363,7 +393,7 @@ describe('SDK conveyor drive ramp (accelTime / decelTime)', () => {
 
   it('0 is an instant drive, as before the ramp', () => {
     const id = registerExample('belt-conveyor')
-    world = new SimWorld(Jolt, scene(part('b', id, { segments: [[4, 0]], speedTag: 'sp' })))
+    world = new SimWorld(Contacts, scene(part('b', id, { segments: [[4, 0]], speedTag: 'sp' })))
     world.setBehaviorInputTags({ sp: -1.5 })
     world.step()
     expect(effectiveSpeed(world, 'b')).toBe(-1.5)
@@ -372,7 +402,7 @@ describe('SDK conveyor drive ramp (accelTime / decelTime)', () => {
   it('at Play, a conveyor on its authored speed is already running: nothing started it', () => {
     const id = registerExample('belt-conveyor')
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(
         part('plain', id, { segments: [[4, 0]], speed: 2, accelTime: 0.5, decelTime: 0.5 }),
         // a run tag typed in but driven by nobody does not own the conveyor, so this one is running too
@@ -387,7 +417,7 @@ describe('SDK conveyor drive ramp (accelTime / decelTime)', () => {
   it('at Play, a conveyor a program owns starts from rest: the program is starting the line', () => {
     const id = registerExample('belt-conveyor')
     world = new SimWorld(
-      Jolt,
+      Contacts,
       scene(
         part('gated', id, { segments: [[4, 0]], speed: 2, speedAt30: 2, accelTime: 0.5, decelTime: 0.5, runTag: 'run' }),
         part('commanded', id, { segments: [[4, 0]], speedAt30: 2, accelTime: 0.5, decelTime: 0.5, speedTag: 'sp' }),
@@ -412,7 +442,7 @@ describe('SDK conveyor drive ramp (accelTime / decelTime)', () => {
     for (const [dir, t] of cases) {
       const id = registerExample(dir)
       // the bare params: only the speeds, so the ramp is each part's default
-      world = new SimWorld(Jolt, scene({ id: 'c', type: 'part', packageId: id, position: [0, 2, 0], rotationY: 0, params: { fpmUnits: false, speedAt30: 1, speedTag: 'sp', velocityTag: 'v' } } as unknown as SdkPart))
+      world = new SimWorld(Contacts, scene({ id: 'c', type: 'part', packageId: id, position: [0, 2, 0], rotationY: 0, params: { fpmUnits: false, speedAt30: 1, speedTag: 'sp', velocityTag: 'v' } } as unknown as SdkPart))
       world.setBehaviorInputTags({ sp: 1 })
       steps(world, Math.round((t * 60) / 2)) // half the ramp: half the rated speed, which reads 15
       expect(world.frame().tags?.c?.v as number, dir).toBeCloseTo(15, 4)

@@ -1,12 +1,19 @@
-// A behavior's conveying command, folded into its deck's conveyor entries in place each tick (SimWorld
-// tickBehaviors): the entries are the same objects the contact listener and the native facet sync read.
-import type Jolt from 'jolt-physics'
-import type { DeckCurve } from './deckCurve'
+import { CargoGeometry, geometry } from '../core/cargoGeometry'
+import type { DriveOp } from '../core/parts/componentProgram'
+import { qApply } from '../core/rig/rigPose'
 import type { BehaviorOutput, DeckDriveOut } from './embeddedBehavior'
+import type { DriveBatch } from './driveBatch'
+import type { LinearDrive } from './conveyorFacets'
+import type { Body } from './rigidWorld'
 import type { BehaviorRecord } from './worldTypes'
 
-/** a deck's entry as the drive writes it: either kind's fields, since a command can turn one kind into the other */
-type LooseEntry = {
+// engine/cargo-geometry/src/decks.rs. Each command returns the interlock
+// speed, running state and edge flags together with its contact velocities.
+const HEADER = 10, ROW = 14
+const enum Track { Flat, Hinged, Curve, SweepArc, SweepLine, Plain }
+const enum Drive { Script, Belt, Roller, Arc }
+type Commands = Pick<BehaviorOutput, 'copySpeeds' | 'deckSpeed' | 'deckDrives' | 'arc' | 'surfaceVelocity'>
+type Entry = {
   kind: 'linear' | 'arc'
   vx?: number; vy?: number; vz?: number
   cx?: number; cz?: number; omega?: number
@@ -16,136 +23,248 @@ type LooseEntry = {
   omegaPerSpeed?: number
 }
 
-/** a deck run at `speed` along its way: the turn of the curve it lies in (deckCurve.ts), else its own local +X, read
- *  off its body now (a hinged section's orientation is whatever its joints put it in this tick), so each section
- *  carries its own way */
-function runAlong(m: LooseEntry, speed: number, deck: Jolt.Body, curve: DeckCurve | null): void {
-  if (curve) {
-    m.kind = 'arc'
-    m.cx = curve.cx
-    m.cz = curve.cz
-    m.omega = speed * curve.omegaPerSpeed
-    m.rise = curve.rise
-    return
+function writeOverride(d: Float64Array, o: number, drive?: DeckDriveOut) {
+  if (!drive) d[o] = 0
+  else if (drive.kind === 'speed') {
+    d[o] = 1
+    d[o+1] = drive.speed
+  } else if (drive.kind === 'velocity') {
+    d[o] = 2
+    d[o+1] = drive.vx
+    d[o+2] = drive.vy
+    d[o+3] = drive.vz
+  } else {
+    d[o] = 3
+    d[o+1] = drive.cx
+    d[o+2] = drive.cz
+    d[o+3] = drive.omega
   }
-  const q = deck.GetRotation()
-  const qx = q.GetX(), qy = q.GetY(), qz = q.GetZ(), qw = q.GetW()
-  m.kind = 'linear'
-  m.vx = speed * (1 - 2 * (qy * qy + qz * qz))
-  m.vy = speed * 2 * (qx * qy + qw * qz)
-  m.vz = speed * 2 * (qx * qz - qw * qy)
 }
 
-/** what a deck's own drive reads as for the spawner interlock and the stopped->running wake: its speed, its velocity
- *  along the part's forward, or its turn rate. Only whether it is 0 matters to either. */
-export function ownDriveSpeed(d: DeckDriveOut, fwd: readonly number[]): number {
-  if (d.kind === 'speed') return d.speed
-  if (d.kind === 'arc') return d.omega
-  const along = d.vx * fwd[0]! + d.vz * fwd[2]!
-  // a deck driven across the part (a sorter's centre deck pushing to a spur) runs, though not along the forward
-  return along !== 0 ? along : Math.hypot(d.vx, d.vy, d.vz)
+function rowCount(b: BehaviorRecord) {
+  return b.conveyorEntries?.length ?? (b.entry ? 1 : 0)
 }
 
-function turnAbout(m: LooseEntry, cx: number, cz: number, omega: number): void {
-  m.kind = 'arc'
-  m.cx = cx
-  m.cz = cz
-  m.omega = omega
+function writeRows(b: BehaviorRecord, out?: Commands, data?: Float64Array, offset = HEADER) {
+  const entries = b.conveyorEntries
+  const count = rowCount(b)
+  const d = data ?? geometry.data(HEADER + count * ROW)
+  const speeds = Array.isArray(out?.deckSpeed) ? out.deckSpeed : undefined
+  for (let i = 0, o = offset; i < count; i++, o += ROW) {
+    const entry: Entry = entries ? entries[i]! : b.entry!
+    const own = b.deckLinks && out?.deckDrives?.[b.deckLinks[i]!]
+    d[o] = speeds ? speeds[i] ?? 0 : NaN
+    d[o+1] = +!!b.wasDeckConveying?.[i]
+    d[o+2] = +!!b.wasOwnDriveRunning?.[i]
+    writeOverride(d, o + 3, own)
+    const curve = b.deckCurves?.[i]
+    if (!entries) d[o+7] = Track.Plain
+    else if (curve) {
+      d[o+7] = Track.Curve
+      d[o+8] = curve.cx
+      d[o+9] = curve.cz
+      d[o+10] = curve.omegaPerSpeed
+      d[o+11] = curve.rise
+    } else if (!own && entry.omegaPerSpeed !== undefined) {
+      d[o+7] = Track.SweepArc
+      d[o+8] = entry.cx!
+      d[o+9] = entry.cz!
+      d[o+10] = entry.omegaPerSpeed
+      d[o+11] = entry.rise ?? NaN
+    } else if (!own && entry.dir) {
+      d[o+7] = Track.SweepLine
+      d[o+8] = entry.dir.x
+      d[o+9] = entry.dir.y
+      d[o+10] = entry.dir.z
+    } else if (b.deckBodies?.[i] && (own?.kind === 'speed' || out?.deckSpeed !== undefined)) {
+      d[o+7] = Track.Hinged
+      d.set(b.deckBodies[i]!.rotation, o + 8)
+    } else d[o+7] = Track.Flat
+    d[o+12] = entry.tan?.x ?? NaN
+    d[o+13] = entry.tan?.y ?? NaN
+  }
+  return d
 }
 
-/** drive every conveying deck of `b` from this tick's output; `sv` is `parsed.surfaceVelocity` */
-export function driveDeckEntries(b: BehaviorRecord, parsed: BehaviorOutput, sv: BehaviorOutput['surfaceVelocity']): void {
-  // a posable conveying array's copies: each runs only at the speed set for it this tick, along its own local +X
-  if (b.copyDecks) {
-    for (const cd of b.copyDecks) {
-      const speeds = parsed.copySpeeds?.[cd.link]
-      for (let i = 0; i < cd.entries.length; i++) {
-        const m = cd.entries[i]!
-        const s = speeds?.[i] ?? 0
-        if (s === 0) {
-          m.vx = 0
-          m.vy = 0
-          m.vz = 0
-          continue
-        }
-        const q = cd.bodies[i]!.GetRotation()
-        const qx = q.GetX(), qy = q.GetY(), qz = q.GetZ(), qw = q.GetW()
-        m.vx = s * (1 - 2 * (qy * qy + qz * qz))
-        m.vy = s * 2 * (qx * qy + qw * qz)
-        m.vz = s * 2 * (qx * qz - qw * qy)
+function applyRows(b: BehaviorRecord, d: Float64Array, starts?: Body[], offset = HEADER) {
+  const count = rowCount(b)
+  for (let i = 0, o = offset; i < count; i++, o += ROW) {
+    const entry: Entry = b.conveyorEntries ? b.conveyorEntries[i]! : b.entry!
+    if (d[o] === 1) {
+      entry.kind = 'linear'
+      const x = d[o+1]!, y = d[o+2]!, z = d[o+3]!
+      if (b.movingDeck) {
+        // Undo the part heading before applying the full deck rotation.
+        // The solver adds the link velocity at each contact.
+        const [fx, , fz] = b.fwd
+        const v = qApply(b.deckBodies![i]!.rotation, [x * fx + z * fz, y, z * fx - x * fz])
+        entry.vx = v[0]
+        entry.vy = v[1]
+        entry.vz = v[2]
+      } else {
+        entry.vx = x
+        entry.vy = y
+        entry.vz = z
       }
+    } else if (d[o] === 2) {
+      entry.kind = 'arc'
+      entry.cx = d[o+1]!
+      entry.cz = d[o+2]!
+      entry.omega = d[o+3]!
+      if (b.deckCurves?.[i]) entry.rise = Number.isNaN(d[o+4]) ? undefined : d[o+4]!
+    }
+    if (b.wasDeckConveying) b.wasDeckConveying[i] = !!d[o+5]
+    if (b.wasOwnDriveRunning) b.wasOwnDriveRunning[i] = !!d[o+6]
+    if (d[o+7] && b.deckBodies?.[i]) starts?.push(b.deckBodies[i]!)
+  }
+}
+
+function driveCopies(cd: NonNullable<BehaviorRecord['copyDecks']>[number], speeds?: number[], starts?: Body[]) {
+  const d = geometry.data(cd.entries.length * 6)
+  for (let i = 0; i < cd.entries.length; i++) {
+    const speed = speeds?.[i] ?? 0
+    d[6*i] = speed
+    d[6*i+1] = +!!cd.was[i]
+    if (speed) d.set(cd.bodies[i]!.rotation, 6*i + 2)
+  }
+  geometry.wasm.deck_copies()
+  for (let i = 0; i < cd.entries.length; i++) {
+    const e = cd.entries[i]!
+    e.vx = d[6*i]!
+    e.vy = d[6*i+1]!
+    e.vz = d[6*i+2]!
+    if (d[6*i+3]) starts?.push(cd.bodies[i]!)
+    cd.was[i] = !!d[6*i+4]
+  }
+}
+
+export function driveDeckEntries(b: BehaviorRecord, out: Commands, started?: BehaviorRecord[], decks?: Body[]): number {
+  if (b.copyDecks) for (const cd of b.copyDecks) driveCopies(cd, out.copySpeeds?.[cd.link], decks)
+  if (!b.entry && !b.conveyorEntries) return 0
+  const d = writeRows(b, out)
+  const sv = out.surfaceVelocity
+  d[0] = b.fwd[0]
+  d[1] = b.fwd[2]
+  d[2] = sv?.[0] ?? NaN
+  d[3] = sv?.[1] ?? 0
+  d[4] = sv?.[2] ?? 0
+  d[5] = out.arc?.cx ?? 0
+  d[6] = out.arc?.cz ?? 0
+  d[7] = out.arc?.omega ?? NaN
+  d[8] = out.deckSpeed === undefined ? NaN : typeof out.deckSpeed === 'number' ? out.deckSpeed : out.deckSpeed[0] ?? 0
+  d[9] = +!!b.wasConveying
+  if (geometry.wasm.deck_drive(Drive.Script, 0, 0, 0, 0)) started?.push(b)
+  b.wasConveying = !!d[1]
+  if (Array.isArray(out.deckSpeed) && b.deckBodies) b.wasDeckConveying ??= []
+  if (out.deckDrives && b.deckLinks) b.wasOwnDriveRunning ??= []
+  else b.wasOwnDriveRunning = undefined
+  applyRows(b, d, decks)
+  return d[0]!
+}
+
+function driveKind(spec: DriveOp) {
+  return spec.surface === 'arc' ? Drive.Arc : spec.surface === 'roller' ? Drive.Roller : Drive.Belt
+}
+
+function writeHeader(d: Float64Array, at: number, b: BehaviorRecord) {
+  d[at] = b.fwd[0]
+  d[at+1] = b.fwd[2]
+  d[at+5] = b.pos[0]
+  d[at+6] = b.pos[2]
+  d[at+9] = +!!b.wasConveying
+}
+
+/** Checkpoint restoration precedes the first dispatch batch. */
+export function driveCompiled(b: BehaviorRecord, spec: DriveOp, speed: number) {
+  const d = writeRows(b)
+  writeHeader(d, 0, b)
+  geometry.wasm.deck_drive(driveKind(spec), speed, spec.cos, spec.sin, spec.radius)
+  b.wasConveying = !!d[1]
+  applyRows(b, d)
+}
+
+const RECORD = HEADER + 6
+
+/** Keep the batch in a separate column. Interleaved scripts can reuse the
+ * general geometry scratch or invalidate the unread suffix of this batch. */
+export class DeckBatch {
+  constructor(private readonly drives: DriveBatch) {}
+  private readonly runtime = new CargoGeometry()
+  private data: Float64Array = new Float64Array(0)
+  private offset = new Uint32Array(0)
+  private components = new Uint32Array(0)
+  private parts!: readonly BehaviorRecord[]
+  private linear!: readonly (LinearDrive | undefined)[]
+
+  bind(parts: readonly BehaviorRecord[], linear: readonly (LinearDrive | undefined)[], instructions: Int32Array, deviceCount: number) {
+    this.parts = parts
+    this.linear = linear
+    this.offset = new Uint32Array(linear.length)
+    this.components = new Uint32Array(deviceCount)
+    // Device instructions are negative. Store the same one-based index as
+    // a standalone drive so zero can skip devices without a surface.
+    const order = this.drives.ir.attachment
+    for (let i = 0; i < order.length; i++) {
+      const command = instructions[order[i]!]!
+      if (command < 0) this.components[-1-command] = i + 1
     }
   }
-  // C-convey: drive all of this part's conveying decks in place, with an arc field (curved conveyor) or a
-  // linear velocity (belt/roller). Mutating each entry's kind+fields updates what the live contact
-  // listener reads (the entry objects are the same references the conveyors map holds).
-  // Precedence, per deck: its own drive (ctx.setDeckDrive), then the part-wide arc, then the deck speed
-  // (ctx.setSurfaceSpeed), then the surface velocity.
-  if (b.conveyorEntries) {
-    const ces = b.conveyorEntries
-    const own = parsed.deckDrives
-    const links = own ? b.deckLinks : undefined
-    for (let i = 0; i < ces.length; i++) {
-      const m = ces[i] as LooseEntry
-      const deck = b.deckBodies?.[i]
-      const curve = b.deckCurves?.[i] ?? null
-      const mine = links ? own![links[i]!] : undefined
-      if (mine) {
-        if (mine.kind === 'speed') {
-          if (deck) runAlong(m, mine.speed, deck, curve)
-        } else if (mine.kind === 'velocity') {
-          m.kind = 'linear'
-          m.vx = mine.vx
-          m.vy = mine.vy
-          m.vz = mine.vz
-        } else {
-          turnAbout(m, mine.cx, mine.cz, mine.omega)
-          if (curve) m.rise = undefined
-        }
-        continue
-      }
-      const speed = parsed.deckSpeed === undefined ? undefined : typeof parsed.deckSpeed === 'number' ? parsed.deckSpeed : (parsed.deckSpeed[i] ?? 0)
-      if (!parsed.arc && speed !== undefined && (m.dir || m.omegaPerSpeed !== undefined)) {
-        // a swept deck's row: the host worked out its drive from the row's own radius, pitch and heading
-        // (sweepRowDrive), so the part commands a belt speed and never a direction or a rotation rate. Both are
-        // in world space, as a static deck's facets are.
-        if (m.omegaPerSpeed !== undefined) {
-          m.kind = 'arc'
-          m.omega = speed * m.omegaPerSpeed
-        } else {
-          m.kind = 'linear'
-          m.vx = speed * m.dir!.x
-          m.vy = speed * m.dir!.y
-          m.vz = speed * m.dir!.z
-        }
-      } else if (!parsed.arc && speed !== undefined && deck) {
-        runAlong(m, speed, deck, curve)
-      } else if (parsed.arc) {
-        turnAbout(m, parsed.arc.cx, parsed.arc.cz, parsed.arc.omega)
-        // a curve's climb belongs to its own turn, not to the one the part commands
-        if (curve) m.rise = undefined
-      } else if (sv) {
-        m.kind = 'linear'
-        if (m.tan) {
-          // per-segment belt facet: project the commanded surface velocity onto this run/prism's own
-          // tangent (rotated by the part forward) so cargo is carried up/over the incline, not pushed flat.
-          const s = sv[0] * b.fwd[0] + sv[2] * b.fwd[2] // belt speed = sv · forward (signed)
-          m.vx = s * b.fwd[0] * m.tan.x
-          m.vy = s * m.tan.y
-          m.vz = s * b.fwd[2] * m.tan.x
-        } else {
-          m.vx = sv[0]
-          m.vy = sv[1]
-          m.vz = sv[2]
-        }
-      }
+
+  prepare(work: Int32Array, end: number) {
+    let words = 0
+    for (let j = 0; j < end; j += 2) {
+      const command = work[j+1]!
+      const drive = command < 0 ? this.components[-1-command] : command
+      if (!drive) continue
+      this.offset[drive-1] = words
+      words += RECORD
+      if (command > 0) words += this.linear[drive-1]?.angles.length ?? ROW * rowCount(this.parts[work[j]!]!)
     }
-  } else if (b.entry && (parsed.deckSpeed !== undefined || sv)) {
-    // a plain deck part: a deck speed is along the part's forward, like any other surface velocity
-    const ds = parsed.deckSpeed === undefined ? undefined : typeof parsed.deckSpeed === 'number' ? parsed.deckSpeed : (parsed.deckSpeed[0] ?? 0)
-    const v = ds !== undefined ? [ds * b.fwd[0], 0, ds * b.fwd[2]] : sv!
-    b.entry.vx = v[0]!
-    b.entry.vy = v[1]!
-    b.entry.vz = v[2]!
+    if (!words) return
+    const d = this.data = this.runtime.data(words)
+    for (let j = 0; j < end; j += 2) {
+      const command = work[j+1]!
+      const drive = command < 0 ? this.components[-1-command] : command
+      if (!drive) continue
+      const i = drive - 1
+      const b = this.parts[work[j]!]!
+      const at = this.offset[i]!
+      const spec = this.drives.drives[i]!
+      writeHeader(d, at, b)
+      d[at+10] = driveKind(spec)
+      d[at+11] = this.drives.outputs.speed(this.drives.ir.ramp[i]!)
+      d[at+12] = spec.cos
+      d[at+13] = spec.sin
+      d[at+14] = spec.radius
+      const linear = this.linear[i]
+      if (linear) {
+        d[at+15] = -linear.angles.length / 3
+        if (linear.angles.length) d.set(linear.angles, at + RECORD)
+      } else if (command > 0) {
+        d[at+15] = rowCount(b)
+        writeRows(b, undefined, d, at + RECORD)
+      } else d[at+15] = 0
+    }
+    if (!this.runtime.wasm.deck_batch()) throw Error('Invalid drive batch')
+  }
+
+  publish(b: BehaviorRecord, i: number, linear: LinearDrive | undefined, started: BehaviorRecord[]) {
+    const d = this.data, at = this.offset[i]!
+    if (d[at+9]) started.push(b)
+    b.wasConveying = !!d[at+1]
+    if (linear) linear.publish(d, at + 2, at + RECORD)
+    else applyRows(b, d, undefined, at + RECORD)
+    return d[at]!
+  }
+
+  /** Mixed drives publish with the other outputs of the device in declaration order. */
+  componentSurface(index: number, spec: DriveOp, out: BehaviorOutput) {
+    const d = this.data, at = this.offset[this.components[index]! - 1]!
+    if (spec.surface === 'arc') {
+      out.arc = Number.isNaN(d[at+7]) ? undefined : { cx: d[at+5]!, cz: d[at+6]!, omega: d[at+7]! }
+    } else {
+      out.surfaceVelocity![0] = d[at+2]!
+      out.surfaceVelocity![2] = d[at+4]!
+    }
   }
 }

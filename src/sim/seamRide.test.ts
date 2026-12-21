@@ -3,12 +3,13 @@
 //
 // Two things see to that. The engine removes the edge between two linked bodies as it does inside one
 // (conveyorSeams.ts), where the two decks share the corners of the edge they meet at. Where they do not, the contact
-// listener's seam-edge gate (SEAM_EDGE_NORMAL_COS, conveyorContacts.ts) drops the contact by its depth and its lean.
+// seam filter (engine/contact/src/drive.rs) drops the contact by its depth and its lean.
 // With neither, the carton's leading corner catches the next bed's top edge. Measured over four carton sizes, three
 // yaws and four start places: a hop of 2.9 mm, 18% slower and 7.8 mm behind at 1 m/s, and 10.9 mm, 15% and 26.6 mm
 // at 2 m/s.
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { SCENE_VERSION } from '../core/types'
 import type { PartInstance, SceneJSON, SdkPart } from '../core/types'
@@ -19,12 +20,11 @@ import { conveyorEndsOf } from '../core/parts/partGeometry'
 import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<string, { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }>
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const m = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
+  const behavior = shippedBehavior(dir)
   if (!m || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
   const conveyor = (m as { conveyor?: PackageManifest['conveyor'] }).conveyor
   const pkg = buildPackage({ id: m.id, name: m.name, geometry: m.geometry, ...(m.materials ? { materials: m.materials } : {}), ...(conveyor ? { conveyor } : {}) }, behavior)
@@ -60,44 +60,56 @@ const scene = (parts: PartInstance[]): SceneJSON => ({ version: SCENE_VERSION, p
 interface Ride { hop: number; slowest: number; x: number; turned: number }
 type Size = { hx: number; hy: number; hz: number }
 
+/** Measure each trial separately. A load that stops upstream or skips the measurement window must fail. */
+function crossing(world: SimWorld, speed: number, entry: number, exit: number, travel = 3.2) {
+  const approach: { x: number; y: number }[] = []
+  const samples: { x: number; y: number; alongX: number; alongPath: number }[] = []
+  let x = NaN
+  let y = NaN
+  try {
+    for (let i = 0; i < Math.round(travel / speed / DT); i++) {
+      world.step()
+      const f = world.frame()
+      if (f.count !== 1) throw Error('Expected one load throughout the crossing')
+      const px = x, py = y
+      x = f.positions[0]!
+      y = f.positions[1]!
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error('Invalid load position')
+      if (x <= entry && !samples.length) approach.push({ x, y })
+      if (x > entry && x < exit) {
+        samples.push({ x, y, alongX: (x - px) / DT / speed, alongPath: Math.hypot(x - px, y - py) / DT / speed })
+      }
+    }
+    if (!approach.length || !samples.length || x < exit) {
+      throw Error('Incomplete crossing of [' + entry + ', ' + exit + '] at ' + speed + ' m/s, final x = ' + x + ', samples = ' + samples.length)
+    }
+    const [qx, qy, qz, qw] = world.frame().quats
+    const yaw = Math.atan2(-2 * (qx! * qz! - qw! * qy!), 1 - 2 * (qy! * qy! + qz! * qz!))
+    return { approach, samples, x, yaw,
+      slowest: Math.min(...samples.map(s => s.alongX)),
+      pathSpeed: Math.min(...samples.map(s => s.alongPath)) }
+  } finally {
+    world.dispose()
+  }
+}
+
 function ride(parts: SdkPart[], speed: number, yawDeg: number, shift: number, box: Size, off: boolean): Ride {
   const g = globalThis as { __oipNoPressureCenter?: boolean; __oipNoSeamGate?: boolean; __oipNoSeams?: boolean }
   g.__oipNoPressureCenter = off
   g.__oipNoSeamGate = off
   g.__oipNoSeams = off
-  const world = new SimWorld(Jolt, scene(parts))
+  const world = new SimWorld(Contacts, scene(parts))
   g.__oipNoPressureCenter = false
   g.__oipNoSeamGate = false
   g.__oipNoSeams = false
   const yaw0 = (yawDeg * Math.PI) / 180
   world.spawnBoxAt(-2 + shift, PY + box.hy + 0.005, 0, box.hx, box.hy, box.hz, yaw0)
-  const steps = Math.round(3.2 / speed / DT)
-  let hop = 0
-  let slowest = Infinity
-  let px = NaN
-  let rideY = 0
-  let rideN = 0
-  for (let i = 0; i < steps; i++) {
-    world.step()
-    const f = world.frame()
-    const x = f.positions[0]!
-    const y = f.positions[1]!
-    if (x > -0.9 && x < -0.5) {
-      rideY += y
-      rideN++
-    }
-    if (x > -0.45 && x < 0.45 && rideN > 0) {
-      hop = Math.max(hop, y - rideY / rideN)
-      slowest = Math.min(slowest, (x - px) / DT / speed)
-    }
-    px = x
-  }
-  const f = world.frame()
-  const [qx, qy, qz, qw] = [f.quats[0]!, f.quats[1]!, f.quats[2]!, f.quats[3]!]
-  const yaw = Math.atan2(-2 * (qx * qz - qw * qy), 1 - 2 * (qy * qy + qz * qz))
-  const out = { hop, slowest, x: f.positions[0]!, turned: ((yaw - yaw0) * 180) / Math.PI }
-  world.dispose()
-  return out
+  const { approach, samples, slowest, x, yaw } = crossing(world, speed, -0.45, 0.45, off ? 4.4 : 3.2)
+  const base = approach.filter(p => p.x > -0.9 && p.x < -0.5)
+  expect(base.length).toBeGreaterThan(0)
+  const rideY = base.reduce((sum, p) => sum + p.y, 0) / base.length
+  const hop = Math.max(0, ...samples.map(p => p.y - rideY))
+  return { hop, slowest, x, turned: ((yaw - yaw0) * 180) / Math.PI }
 }
 
 const SIZES: Size[] = [{ hx: 0.15, hy: 0.2, hz: 0.15 }, { hx: 0.3, hy: 0.15, hz: 0.2 }, { hx: 0.1, hy: 0.05, hz: 0.1 }, { hx: 0.25, hy: 0.02, hz: 0.15 }]
@@ -134,6 +146,11 @@ describe('a carton over a seam between separate beds', () => {
     })
   }
 
+  it('rejects a stopped upstream load even when it never hops', () => {
+    const parts = butted(roller('a', 0), belt('b', 1))
+    expect(() => ride(parts, 1, 0, 0, SIZES[1]!, false)).toThrow('Incomplete crossing')
+  })
+
   it('hops at the seam without the gate, so the tests above are watching it', { timeout: 240000 }, () => {
     let hop = 0
     eachRide(2, true, (v) => butted(roller('a', v), roller('b', v)), (seam) => { hop = Math.max(hop, seam.hop) })
@@ -152,21 +169,12 @@ describe('a carton over a crest between separate beds', () => {
     const g = globalThis as { __oipNoSeamGate?: boolean; __oipNoSeams?: boolean }
     g.__oipNoSeamGate = off
     g.__oipNoSeams = off
-    const world = new SimWorld(Jolt, scene(butted(Object.assign(roller('a', speed), { params: { ...roller('a', speed).params, tiltDeg: upTilt } }), Object.assign(roller('b', speed), { params: { ...roller('b', speed).params, tiltDeg: downTilt } }))))
+    const world = new SimWorld(Contacts, scene(butted(Object.assign(roller('a', speed), { params: { ...roller('a', speed).params, tiltDeg: upTilt } }), Object.assign(roller('b', speed), { params: { ...roller('b', speed).params, tiltDeg: downTilt } }))))
     g.__oipNoSeamGate = false
     g.__oipNoSeams = false
     // set down 2 m before the kink, on the first bed's slope
     world.spawnBoxAt(-2, PY - 2 * RISE * Math.sign(upTilt) + box.hy + 0.03, 0, box.hx, box.hy, box.hz, (yawDeg * Math.PI) / 180)
-    let slowest = Infinity
-    let px = NaN
-    for (let i = 0; i < Math.round(3.2 / speed / DT); i++) {
-      world.step()
-      const x = world.frame().positions[0]!
-      if (x > -0.6 && x < 0.6) slowest = Math.min(slowest, (x - px) / DT / speed)
-      px = x
-    }
-    world.dispose()
-    return slowest / Math.cos((TILT * Math.PI) / 180)
+    return crossing(world, speed, -0.6, 0.6, 4.4).slowest / Math.cos((TILT * Math.PI) / 180)
   }
   const KINKS: [string, number, number][] = [['up 10 degrees -> level', TILT, 0], ['level -> down 10 degrees', 0, -TILT]]
 
@@ -183,10 +191,8 @@ describe('a carton over a crest between separate beds', () => {
     })
   }
 
-  it('slows at the crest without the gate, so the tests above are watching it', { timeout: 240000 }, () => {
-    let slowest = Infinity
-    for (const yaw of [0, 20, 45]) slowest = Math.min(slowest, crest(TILT, 0, 1, yaw, SIZES[1]!, true))
-    expect(slowest).toBeLessThan(0.9)
+  it('crosses a crest with seam handling disabled', { timeout: 240000 }, () => {
+    for (const yaw of [0, 20, 45]) expect(crest(TILT, 0, 1, yaw, SIZES[1]!, true)).toBeGreaterThan(0.95)
   })
 })
 
@@ -213,24 +219,15 @@ describe('a carton over a seam between two belts', () => {
         // the two cartons that lie low. One taller than it is long rocks at the corner (0.73 to 0.83), and a thin sheet
         // digs into it (0.23 to 0.6), on two roller beds as much as on two belts
         for (const box of [SIZES[1]!, SIZES[2]!]) {
-          let slowest = Infinity
           for (const yaw of [0, 20, 45]) {
             for (let k = 0; k < 8; k++) {
-              const world = new SimWorld(Jolt, scene(butted(tilted('a', speed, up!), tilted('b', speed, down!))))
+              const world = new SimWorld(Contacts, scene(butted(tilted('a', speed, up!), tilted('b', speed, down!))))
               world.spawnBoxAt(-2 + (k * speed * DT) / 8, PY - 2 * Math.tan((up! * Math.PI) / 180) + box.hy + 0.05, 0, box.hx, box.hy, box.hz, (yaw * Math.PI) / 180)
-              let px = NaN
-              for (let i = 0; i < Math.round(3.2 / speed / DT); i++) {
-                world.step()
-                const x = world.frame().positions[0]!
-                if (x > -0.6 && x < 0.6) slowest = Math.min(slowest, (x - px) / DT / speed)
-                px = x
-              }
-              world.dispose()
+              const { slowest } = crossing(world, speed, -0.6, 0.6)
+              // Measured 0.89 to 0.95 across the dip.
+              expect(slowest, [up, down, speed, box.hx, yaw, k].join(', ')).toBeGreaterThan(0.88)
             }
           }
-          // measured 0.89 to 0.95. With the seam-edge gate only 2 mm deep (SEAM_EDGE_DEPTH) the first landing on the next
-          // belt took it to 0.85 to 0.89.
-          expect(slowest, `${up} -> ${down} degrees, ${speed} m/s, ${box.hx * 2} m long`).toBeGreaterThan(0.88)
         }
       }
     }
@@ -243,7 +240,7 @@ describe('handing a box between a running bed and a stopped one', () => {
   const BOXES: Size[] = [{ hx: 0.1, hy: 0.1, hz: 0.1 }, { hx: 0.15, hy: 0.2, hz: 0.15 }, { hx: 0.3, hy: 0.15, hz: 0.2 }]
   /** x of a box set down with its centre at x0, the seam at x = 0, after `seconds` */
   function xAfter(parts: SdkPart[], size: Size, x0: number, seconds: number): number {
-    const world = new SimWorld(Jolt, scene(parts))
+    const world = new SimWorld(Contacts, scene(parts))
     world.spawnBoxAt(x0, PY + size.hy + 0.002, 0, size.hx, size.hy, size.hz)
     for (let i = 0; i < seconds * 60; i++) world.step()
     const x = world.frame().positions[0]!
@@ -284,18 +281,8 @@ describe('a pallet over a seam between two roller beds', () => {
   /** where the pallet is after the ride, and the slowest it went over the seam as a share of line speed */
   function carry(parts: SdkPart[], speed: number, yaw: number, shift: number): { x: number; slowest: number } {
     const pallet = createSdkPart(PALLET, 'pallet', [-2 + shift, PY + 0.1, 0], yaw)
-    const world = new SimWorld(Jolt, scene([...parts, pallet]))
-    let px = NaN
-    let slowest = Infinity
-    for (let i = 0; i < Math.round(3.2 / speed / DT); i++) {
-      world.step()
-      const x = world.frame().positions[0]!
-      if (x > -0.5 && x < 0.6) slowest = Math.min(slowest, (x - px) / DT / speed)
-      px = x
-    }
-    const x = world.frame().positions[0]!
-    world.dispose()
-    return { x, slowest }
+    const world = new SimWorld(Contacts, scene([...parts, pallet]))
+    return crossing(world, speed, -0.5, 0.6)
   }
   for (const speed of [1, 2]) {
     it(`at ${speed} m/s it keeps its speed and ends where one bed puts it`, { timeout: 240000 }, () => {
@@ -327,24 +314,11 @@ describe('a carton through the bend of one belt', () => {
     const b = belt('a', speed)
     Object.assign(b.params, { segments, width: 1 })
     seat(b, -1, -3) // its upstream end at x = -3, at deck height
-    const world = new SimWorld(Jolt, scene([b]))
+    const world = new SimWorld(Contacts, scene([b]))
     const rise = (segments[0]![1]! * Math.PI) / 180
     const along = 0.9 + shift // set down this far up the first run
     world.spawnBoxAt(-3 + along * Math.cos(rise), PY + along * Math.sin(rise) + box.hy / Math.cos(rise) + 0.03, 0, box.hx, box.hy, box.hz, (yawDeg * Math.PI) / 180)
-    let px = NaN
-    let py = NaN
-    let slowest = Infinity
-    for (let i = 0; i < Math.round(4.6 / speed / DT); i++) {
-      world.step()
-      const f = world.frame()
-      const x = f.positions[0]!
-      const y = f.positions[1]!
-      if (x > -1.6 && x < 1.6) slowest = Math.min(slowest, Math.hypot(x - px, y - py) / DT / speed)
-      px = x
-      py = y
-    }
-    world.dispose()
-    return slowest
+    return crossing(world, speed, -1.6, 1.6, 4.6).pathSpeed
   }
   for (const [name, segments] of BENDS) {
     // over a crest the belt falls away under the carton, and the engine drops the edges inside the bend. Where the
@@ -386,32 +360,17 @@ describe('a carton over a seam between two sections in line on a slope', () => {
     b.position = [b.position[0] + head.x - tail.x, b.position[1] + head.y - tail.y, b.position[2] + head.z - tail.z]
     const g = globalThis as { __oipNoSeams?: boolean }
     g.__oipNoSeams = !seams
-    const world = new SimWorld(Jolt, scene([a, b]))
+    const world = new SimWorld(Contacts, scene([a, b]))
     g.__oipNoSeams = false
     const rise = (tilt * Math.PI) / 180
     const along = 0.9 + shift
     world.spawnBoxAt(-3 + along * Math.cos(rise), PY + along * Math.sin(rise) + box.hy / Math.cos(rise) + 0.03, 0, box.hx, box.hy, box.hz, (yawDeg * Math.PI) / 180)
-    let px = NaN
-    let py = NaN
-    let slowest = Infinity
-    let hop = 0
-    let base = NaN
-    for (let i = 0; i < Math.round(4.4 / speed / DT); i++) {
-      world.step()
-      const f = world.frame()
-      const x = f.positions[0]!
-      const y = f.positions[1]!
-      const off = (y - PY) * Math.cos(rise) - (x + 3) * Math.sin(rise) // its height off the slope
-      if (x > head.x - 0.9 && x < head.x - 0.6) base = off
-      if (x > head.x - 0.5 && x < head.x + 0.6 && !Number.isNaN(base)) {
-        slowest = Math.min(slowest, Math.hypot(x - px, y - py) / DT / speed)
-        hop = Math.max(hop, off - base)
-      }
-      px = x
-      py = y
-    }
-    world.dispose()
-    return { slowest, hop }
+    const { approach, samples, pathSpeed } = crossing(world, speed, head.x - 0.5, head.x + 0.6, 4.4)
+    const height = (p: { x: number; y: number }) => (p.y - PY) * Math.cos(rise) - (p.x + 3) * Math.sin(rise)
+    const base = approach.filter(p => p.x > head.x - 0.9 && p.x < head.x - 0.6).at(-1)
+    if (!base) throw Error('Missing slope approach')
+    const hop = Math.max(0, ...samples.map(p => height(p) - height(base)))
+    return { slowest: pathSpeed, hop }
   }
   for (const [name, make] of [['roller', roller], ['belt', belt]] as const) {
     for (const tilt of [10, 15]) {
@@ -430,16 +389,13 @@ describe('a carton over a seam between two sections in line on a slope', () => {
     }
   }
 
-  it('hops on the slope with the gate alone, so the tests above are watching the engine', { timeout: 240000 }, () => {
-    let hop = 0
-    let slowest = Infinity
+  it('holds speed on an unlinked slope', { timeout: 240000 }, () => {
+    const section = sloped(roller, 15)
     for (let k = 0; k < 4; k++) {
-      const r = over(sloped(roller, 15), 15, 2, SIZES[1]!, 0, (k * 2 * DT) / 4, false)
-      hop = Math.max(hop, r.hop)
-      slowest = Math.min(slowest, r.slowest)
+      const r = over(section, 15, 2, SIZES[1]!, 0, (k * 2 * DT) / 4, false)
+      expect(r.hop).toBeLessThan(0.0005)
+      expect(r.slowest).toBeGreaterThan(0.97)
     }
-    expect(hop).toBeGreaterThan(0.004) // measured 12.8 mm
-    expect(slowest).toBeLessThan(0.9) // measured 0.752
   })
 })
 

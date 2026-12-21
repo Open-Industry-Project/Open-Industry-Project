@@ -6,7 +6,7 @@ import { StError } from '../plc'
 import type { WiredBindings } from '../plc'
 import type { PlcGroup, PlcRerun } from './plcGroup'
 import type { PlcWorldPort, ScanTime } from './plcHost'
-import { Answer, Ask, Ctl, Num, readText, TagReader, TagWriter, writeText, type PlcCommand, type PlcFaultText, type PlcThreadMemory } from './plcThreadWire'
+import { Answer, Ask, Ctl, Num, readText, TagReader, TagWriter, writeText, writeTrace, type PlcCommand, type PlcFaultText, type PlcThreadMemory } from './plcThreadWire'
 
 /** What a frame shows of the controller beside its tags, sent when asked for (Ctl.WantStats). */
 export interface PlcThreadStats {
@@ -34,6 +34,7 @@ export class PlcThreadServer {
   /** the table the scans last handed the world, and whether this ask's scans handed it a new one */
   #driven: Record<string, number | boolean | string> | null = null
   #changed = false
+  #change: (() => boolean) | null = null
 
   /** `watch`: the program's own memory, and the shared buffer a copy of it is left in when asked for. The memory
    *  itself stays an ordinary buffer of this worker's, so the engine that reads and writes it is the same either way. */
@@ -48,6 +49,7 @@ export class PlcThreadServer {
     this.#out = new TagWriter(memory.outputs, ctl, Ctl.OutCount, Ctl.OutNameBytes)
     this.#port = {
       behaviorTagWrites: () => this.#inputs,
+      behaviorSignals: () => ctl[Ctl.Indexed] ? this.#in.signals() : undefined,
       setBehaviorInputTags: (tags) => {
         // the host hands on the same table until an output changes (PlcHost.interleave)
         if (tags !== this.#driven) {
@@ -63,7 +65,20 @@ export class PlcThreadServer {
 
   #run(c: PlcCommand): void {
     const g = this.group
-    if (c.do === 'force') g.force(c.name, c.value)
+    if (c.do === 'prepareChange') {
+      this.#change = g.prepareChange(c.source, c.warm)
+      this.#ctl[Ctl.ChangeOk] = this.#change ? 1 : 0
+    } else if (c.do === 'applyChange') {
+      const applied = this.#change?.()
+      this.#change = null
+      this.#ctl[Ctl.ChangeOk] = applied ? 1 : 0
+      if (applied && this.watch) {
+        const plan = g.watchPlan()!
+        this.watch.from = plan.memory
+        this.watch.refresh = plan.refresh
+      }
+    } else if (c.do === 'startTrace') this.#ctl[Ctl.Trace] = g.startTrace(c.names, c.time, c.recording) ? 1 : 0
+    else if (c.do === 'force') g.force(c.name, c.value)
     else if (c.do === 'setForces') g.setForces(c.forces)
     else if (c.do === 'write') g.write(c.values)
     else if (c.do === 'setPeriod') g.setPeriod(c.periodSec)
@@ -88,9 +103,7 @@ export class PlcThreadServer {
       const text = ctl[Ctl.TextIn]!
       if (text > 0) for (const c of JSON.parse(readText(this.memory.textIn, text)) as PlcCommand[]) this.#run(c)
       if (ask === Ask.Scan) {
-        // One table, brought up to date in place. The controller reads a tag from it by name on each scan and keeps
-        // nothing of it between scans, so it need not be a new object, as the one a controller on the sim worker
-        // is handed is.
+        // update() advances both the latched columns and the named monitor image.
         if (!ctl[Ctl.InputsKept]) this.#inputs = this.#in.update()
         this.#changed = false
         const before = this.group.perf.scans
@@ -107,7 +120,10 @@ export class PlcThreadServer {
         this.watch.refresh?.()
         new Uint8Array(this.watch.to).set(new Uint8Array(this.watch.from))
       }
-      if (ctl[Ctl.WantStats] === 1) ctl[Ctl.TextOut] = Math.max(0, writeText(this.memory.textOut, JSON.stringify(statsOf(this.group))))
+      if (ask === Ask.Trace || ask === Ask.Scans || ask === Ask.EndScans) {
+        const trace = ask === Ask.Trace ? this.group.stopTrace() : this.group.drainScans(ask === Ask.EndScans)
+        ctl[Ctl.Trace] = trace ? writeTrace(this.memory.textOut, trace) : 0
+      } else if (ctl[Ctl.WantStats] === 1) ctl[Ctl.TextOut] = Math.max(0, writeText(this.memory.textOut, JSON.stringify(statsOf(this.group))))
     } catch (err) {
       const fault: PlcFaultText =
         err instanceof StError

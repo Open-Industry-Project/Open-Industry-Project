@@ -1,0 +1,11 @@
+// The foot fits inside the next bin's rim. The rig and nest depth live in the manifest.
+oip NestingBin {
+  param mass: number = 1.8 {
+    min: 0.5, max: 40, step: 0.1, label: "Mass (kg)",
+    desc: "Physical mass. An empty bin is about 1.8 kg."
+  };
+  param color: color = "#3c6e9f" {
+    label: "Color", desc: "The plastic."
+  };
+  passive;
+}

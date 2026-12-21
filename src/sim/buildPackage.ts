@@ -4,7 +4,7 @@
 //
 // These modules - core/parts/partApi (types) + core/parts/partPackage (format) + core/parts/partValidate + this helper - are the
 // internal shape of the future `@oip/part-sdk` npm package an external author installs in their own IDE.
-// The app also calls buildPackage from its import flow (drop a behavior.js + manifest → a part package).
+// The app also calls buildPackage when importing a manifest with behavior.oips or behavior.js.
 
 import type { PackageManifest, PartPackage } from '../core/parts/partPackage'
 import { manifestOfPackage } from '../core/parts/partPackage'
@@ -31,8 +31,8 @@ export function buildPackage(manifest: PackageManifest, behaviorSource: string):
 
 /**
  * Inverse of buildPackage: serialize a registered package back into the on-disk workspace-folder format
- * (`manifest.json` + `behavior.js`), the format a part folder holds and Import part > A folder of parts… reads
- * (apps/desktop/partsWorkspace.cjs). Its tests pin that buildPackage reads back exactly what this writes.
+ * (`manifest.json` and `behavior.oips` or `behavior.js`), the format Import part > A folder of parts… reads
+ * (apps/native/src/project_files/parts.rs). Its tests pin that buildPackage reads back exactly what this writes.
  */
 export function packageToWorkspaceFiles(pkg: PartPackage): { manifestJson: string; behaviorJs: string } {
   return { manifestJson: JSON.stringify(manifestOfPackage(pkg), null, 2), behaviorJs: pkg.behavior }

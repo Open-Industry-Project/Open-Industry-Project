@@ -1,24 +1,63 @@
 import type { PartInstance, SceneJSON, SimRate } from '../core/types'
 import type { PartPackage } from '../core/parts/partPackage'
-import type { CargoShapeRef, FrameBeamHit, FrameDressing } from '../core/frame'
+import type { PackageEdit } from './scenePatch'
+import type { CargoDeformation, CargoShapeRef, ConveyorMotion, FrameBeamHit, FrameDressing } from '../core/frame'
 import type { BreakpointHit, FlowBreakpoints, FlowFact } from '../core/flow/flowFacts'
 import type { TagChange } from '../core/live/tagChanges'
+import type { ScanDelta } from '../core/live/scanHistory'
 import type { Intervention } from '../core/flow/interventions'
+import type { MachinePlcCommand } from '../core/machinePlc'
+import type { WatchLayout } from '../core/watchTable'
 import type { RunLog } from './runLog'
 import type { SubPose } from '../core/rig/rigPose'
 import type { PartDiagnosticsEvent } from '../core/parts/partDiagnostics'
-import type { FrameRecordField, RecordPatch } from './frameWire'
+import type { FrameRecordField, RecordPatch } from './frameDecode'
 import type { PlcFrameSent } from './plcHost'
 import type { WiredBindings } from '../plc/link/plcLink'
 import type { PlcRun } from './plcGroup'
 import type { TagValue } from '../plc/types'
+import type { TraceResult } from './scanTrace'
+
+export type TraceReply = (TraceResult & { to: number; stopped?: string }) | { error: string }
+
+export type NativePort = {
+  inputs: string[]
+  outputs: string[]
+  aliases: Record<string, string>
+  watchInstance?: string
+  watchSize?: number
+  /** Kept in the editor worker. Rust resolves the same addresses independently. */
+  watchLayout?: WatchLayout
+}
+export type NativePorts = NativePort | NativePort[]
+
+export type CompatibilityReason = 'javascript' | 'controller' | 'diagnostics' | 'scene' | 'handoff'
+export type SimulationRuntime =
+  | { kind: 'native' | 'wasm' }
+  | { kind: 'compatibility'; reason: CompatibilityReason }
+
+/** Desktop hosts can change at a step boundary during an edit. */
+export type NativeResume = Pick<RunLog, 'end' | 'finalWorld'> & {
+  /** A private setTags delta, or true to repeat the preceding image. */
+  inputs: (RunLog['inputs'][number] & { tagPatch?: RecordPatch | true })[]
+  finalPlc: number | null
+  /** Historical settings reconstruct the debugger without recording them as operator inputs. */
+  breakpointChanges: { step: number; config: FlowBreakpoints }[]
+  guided?: true
+  paused: boolean
+  pauseRevision: number
+  /** Capture can end while simulation continues. Preserve the original cutoff. */
+  frozen?: Omit<RunLog, 'scene' | 'hz' | 'physics'>
+}
 
 export type MainToWorker =
+  | { type: 'recordWatch'; names: string[]; epoch: number; recordTags?: boolean }
+  | { type: 'traceTags'; seq: number; names: string[]; seconds: number }
   | { type: 'readRun'; seq: number }
   | { type: 'forgetRun' }
   | { type: 'sendRun'; port: MessagePort; offset?: number; stimuli?: { duration?: number } }
   | { type: 'endCapture' }
-  | { type: 'warmup' }
+  | { type: 'warmup'; signatures?: string[] }
   // the page's hang beacon (core/parts/partScript.ts setPartCallBeacon): part code marks itself in it, so a page that
   // stops getting frames can name the part the worker is stuck in. `progress` counts the step loop's ticks, which the
   // page's watchdog (sim/client.ts) reads as a sign of life while a paused loop sends no frames. Sent once, before
@@ -29,7 +68,8 @@ export type MainToWorker =
   // deferStepping: build the world but don't start the loop; the caller sends 'beginStepping' once it has
   // finished furnishing it (see that message).
   // sandboxed: the page confines part code (core/parts/partSandbox.ts), so a worker that cannot refuses the run
-  | { type: 'start'; recordInputs?: boolean; breakpoints?: FlowBreakpoints; scene: SceneJSON; hz: SimRate; deferStepping?: boolean; sandboxed?: boolean }
+  | { type: 'start'; recordInputs?: boolean; breakpoints?: FlowBreakpoints; scene: SceneJSON; hz: SimRate; deferStepping?: boolean; sandboxed?: boolean
+      nativeLayoutId?: number; nativeResume?: NativeResume; compatibilityReason?: CompatibilityReason }
   // Release a world started with `deferStepping`. The frame-1 problem it exists for: 'setDrivenTags' and
   // 'runProgram' are posted after 'start', so a world that began stepping on arrival would run its first
   // behavior tick with an empty driven set, and every comms part reading `tagDriven(tag) ? readTag(tag) :
@@ -43,6 +83,7 @@ export type MainToWorker =
   // half is onPackagesChanged → refreshPackage). Omitted for an ordinary live scene edit, whose embedded
   // packages are stale snapshots that must not overwrite a previously hot-reloaded one.
   | { type: 'update'; scene: SceneJSON; syncPackages?: boolean }
+  | { type: 'reloadPackage'; pkg: PackageEdit }
   // An ordinary live edit that kept the part list's ids and order (a drag, an Inspector scrub): only the
   // parts whose object changed, by index, applied over the scene the worker last received ('start',
   // 'update' or a previous patch). `packages` rides only when the embedded set changed. The worker
@@ -80,7 +121,7 @@ export type MainToWorker =
   // start the running program's scan-time averages and maxima over (the Watch dock's Reset; PlcHost.resetScanTimes)
   | { type: 'resetScanTimes' }
   // Output-ownership half of the bus: the global tag keys the attached controller drives (its declared program
-  // outputs, alias-lifted). Static per program, so it's pushed once on attach and cleared ([]) on detach.
+  // outputs and the current wiring). Published at attach and after rewiring, then cleared ([]) on detach.
   // Behaviors read it as ctx.tagDriven to decide auto (tag-commanded) vs hand-operated mode.
   | { type: 'setDrivenTags'; tags: string[] }
   // C-interaction: a pilot-mode "use" on a custom interactive part; the worker pulses ctx.used() next tick.
@@ -92,7 +133,8 @@ export type MainToWorker =
   // `wired`: the scene's bindings by wiring (plc/wiring.ts wiredBindings), which the main thread works out,
   // since the scene's parts are there
   // `runs`: one for each controller the simulator runs, each its own program (sim/plcGroup.ts)
-  | { type: 'runProgram'; runs: PlcRun[] }
+  | { type: 'runProgram'; runs: PlcRun[]; nativePorts?: NativePorts }
+  | { type: 'applyProgram'; source: string; seq?: number; warm?: boolean }
   // the scene was rewired while the program runs: bind one controller's anew in place, keeping its state (PlcHost.rebind)
   | { type: 'rebindProgram'; wired: WiredBindings; controller?: string }
   // detach the ST program (Stop / program panel Detach); behaviors idle on their next step
@@ -100,16 +142,21 @@ export type MainToWorker =
   // write the attached program's variables by name before its next scan: an HMI or SCADA writing a PLC's
   // tags (a Start button, a setpoint), through the simulator's OPC UA server (editor/links/opcUaServer.ts)
   | { type: 'writePlcVars'; values: Record<string, TagValue> }
+  | MachinePlcCommand
   // retune the attached program's scan (cycle) time live, from the ST editor's scan-ms field
   | { type: 'setScanPeriod'; periodSec: number }
   | { type: 'stop' }
 
 /** cumulative physics step-cost counters since run start - window-diff two frames' values to
- *  get avg step cost over the window (e2e/threaded-jolt-bench.mjs, StatsOverlay's `phys` line).
+ *  get avg step cost over the window (StatsOverlay's `phys` line).
  *  bodies includes statics; active = awake rigid bodies (validates that a bench's cargo hasn't
  *  gone to sleep). frameTotalMs covers cargo frame assembly, part record encoding and
  *  draining events before posting. plcTotalMs times the interleaved ST scans separately. */
 export type StepStats = {
+  /** The host that produced this frame. A live edit can change it during a run. */
+  runtime?: SimulationRuntime
+  nativeWorld?: true
+  nativeSceneCompiled?: boolean
   totalMs: number
   steps: number
   maxMs: number
@@ -118,6 +165,18 @@ export type StepStats = {
   /** how many behavior scripts / rigs the per-step loops iterate (fixed per scene) */
   behaviorCount: number
   rigCount: number
+  /** Fixed steps completed by the compiled industrial physics kernel. */
+  rustSteps?: number
+  /** Cumulative work in the native solver and its retained pose publications. */
+  nativeSteps?: number
+  nativeGuidedSteps?: number
+  nativePhysicsMs?: number
+  nativePublications?: number
+  /** Scans released by Rust and successful input and output batches, across controllers. */
+  nativePlcScans?: number
+  nativePlcInputs?: number
+  nativePlcOutputs?: number
+  nativePlcBodies?: number
   /** cumulative per-part cost maps (ms), keyed by part id ('#anon' for keyless attaches): script =
    *  that part's stepDirect body (subset of phases.script), rig = its RigDriver.drive iteration
    *  (subset of phases.drives). Window-diff to rank which parts the step budget goes to. */
@@ -167,29 +226,39 @@ export type StepStats = {
 }
 
 export type WorkerToMain =
+  | { type: 'scanChanges'; delta: ScanDelta; epoch: number }
+  | { type: 'programApplied'; seq: number; accepted: boolean }
+  | { type: 'traced'; seq: number; result: TraceReply }
   | { type: 'runLog'; seq: number; log: import('./runLog').RunLog | null }
+  /** A dense burst can fill the tag history buffer before the next frame. */
+  | { type: 'tagChanges'; changes: TagChange[]; rigLayout: number }
   | {
       type: 'ready'
-      /** which Jolt build initialized: 'wasm' (single-thread) or 'wasm-multithread' (isolation and enough cores, joltThreads.ts) */
-      joltVariant: 'wasm' | 'wasm-multithread'
+      nativeWorld?: true
+      physicsVariant: 'rust-wasm' | 'rust-native'
       crossOriginIsolated: boolean
       hardwareConcurrency: number
-      /** the contact listener worlds will use: 'native' (the fork's ConveyorContactListener) or 'none' (?joltraw bench mode) */
       conveyorListener: 'native' | 'none'
     }
-  | {
+  | (import('./cargoDecode').CargoColumns & {
       type: 'frame'
       count: number
       simTime: number
-      ids: Uint32Array
-      positions: Float32Array
-      quats: Float32Array
-      halfExtents: Float32Array
-      colors: Float32Array
-      kinds: Uint8Array
-      caps: Uint8Array
       /** Pose rows changed since the previous publication. Absent on a full refresh. */
       poseRows?: Uint32Array
+      /** A retained copy of these ordered pose columns in the native renderer process. */
+      nativePublication?: number
+      /** The first publication with this body and link order supplies the ranges. */
+      nativeLayout?: number
+      nativeStream?: number
+      nativeLinks?: import('../core/cargoChanges').NativeLinks
+      nativeBeams?: import('../core/cargoChanges').NativeBeams
+      /** Live frames echo how many pause/resume commands this run has processed. */
+      nativeLive?: number
+      rigLayout?: number
+      rigs?: import('../core/cargoChanges').RigColumns
+      /** Complete parcel meshes, independent of changes to rigid poses. */
+      deformations?: readonly CargoDeformation[]
       // sent only as far as they changed: see frameWire.ts. One of `partIds` / `partIdsKept` is always
       // present; neither `dressings` nor `dressingsPatch` = nothing is dressed.
       partIds?: readonly (string | null)[]
@@ -205,14 +274,17 @@ export type WorkerToMain =
       tags?: Record<string, Record<string, number | boolean | string>>
       basePoses?: Record<string, { pos: [number, number, number]; yaw: number }>
       conveyorSpeeds?: Record<string, number>
+      conveyorMotion?: Record<string, ConveyorMotion>
       beamHits?: Record<string, Record<string, FrameBeamHit>>
+      outletTime?: number
       recordsKept?: readonly FrameRecordField[]
       recordPatches?: Partial<Record<FrameRecordField, RecordPatch>>
       dressings?: readonly Readonly<FrameDressing>[]
       dressingsPatch?: { length: number; changed: [number, Readonly<FrameDressing>][] }
-      // each body's own shape key, and the shapes the client has not had yet (frameWire.ts); none = no body has one
+      // The Rust layout includes all shape references. The incremental encoder sends new entries only.
       shapes?: readonly (string | null)[]
       shapesKept?: true
+      shapeRefs?: Record<string, CargoShapeRef>
       shapeRefsNew?: Record<string, CargoShapeRef>
       // the unit load each body anchors (frameWire.ts); none = no body anchors one
       loads?: readonly (string | null)[]
@@ -233,7 +305,7 @@ export type WorkerToMain =
       breakpoint?: BreakpointHit
       loggedHits?: { hit: BreakpointHit; time: number }[]
       flowOverflow?: number
-      // Every tag change between the parts and the controllers since the last posted frame, at its step
+      // Tag changes since the last batch, at the step the parts read or wrote them
       // (core/live/tagChanges.ts), for the recording's exact history. Absent = none.
       tagChanges?: TagChange[]
       // What was done to the run by hand since the last posted frame, at its step (core/flow/interventions.ts)
@@ -241,7 +313,7 @@ export type WorkerToMain =
       // Input capture stopped at `t` (s), so a replay of this run is exact only up to there. Sent once.
       replayCut?: { reason: NonNullable<RunLog['cutoff']>; t: number }
       stepStats: StepStats
-    }
+    })
   // a paused loop's sign of life, about once a second, sent only where memory cannot be shared (no 'beacon' progress
   // counter): a paused world sends no frames, and the page's watchdog would take its silence for a hang
   | { type: 'alive' }

@@ -1,44 +1,17 @@
-import initJolt from 'jolt-physics'
-import type Jolt from 'jolt-physics'
+import initContacts from './contactModule'
+import {RigidWorld, type Body} from './rigidWorld'
+import type {Quat,Vec3} from '../core/rig/rigPose'
 import { describe, expect, it } from 'vitest'
 import { BELT_FRICTION, BOX_FRICTION, DEFAULT_SIM_HZ } from '../core/types'
 
-/**
- * Physics fidelity suite: measures the engine against closed-form expectations, not the app
- * against itself.
- *
- * Everything else in src/sim tests our code. This file tests the contract our code assumes the
- * physics engine honours, because the engine is a forked, patched Jolt (see the fork's
- * patches/README.md) and because industrial conveying leans on a corner of rigid-body physics that
- * game engines do not optimise for: a body sliding and spinning on a powered surface. Where a
- * quantity has an analytic answer (traction-limited pickup, the incline slip angle, carry speed) we
- * assert it against theory. Where it does not, we pin the current measured value with its
- * derivation written down, so a drift, an engine bump, or a vendored build that silently lost a
- * patch fails here with a diagnosis instead of surfacing as "the demo scene looks wrong".
- *
- * These run on raw Jolt rather than through SimWorld: exact geometry, and a failure
- * points at the engine instead of at our scene plumbing. Production body/solver settings are
- * mirrored from world.ts (createDynamicBox) and conveyorContacts.ts (the contact listener); the friction values are
- * imported from core so a re-tune shows up here rather than drifting silently.
- *
- * Geometry convention, since every obstruction placement depends on it: the belt deck's top face is
- * y = 0 and it runs x = -8..8, so cargo y is its own half-height and an obstruction must
- * span from below 0 to above the cargo height to actually block it. Ground is 1 m below the deck top
- * so cargo driven off the end has somewhere to fall.
- */
-
-const J = await initJolt()
-
-const LAYER_NON_MOVING = 0
-const LAYER_MOVING = 1
+const J = await initContacts()
 const DT = 1 / DEFAULT_SIM_HZ
 const G = 9.81
-const PENETRATION_SLOP = 0.005 // mirrors world.ts
 const GROUND_FRICTION = 0.6 // mirrors bodyFactory.ts
 const DECK_END_X = 8 // deck runs to +/- this in x
 const GROUND_TOP_Y = -1 // 1 m below the deck top, so a discharge is a real drop
 
-// Jolt's default combine is the geometric mean, so this is the traction coefficient available
+// the solver's default combine is the geometric mean, so this is the traction coefficient available
 // between cargo and a belt deck. Every closed-form number below is derived from it.
 const MU = Math.sqrt(BELT_FRICTION * BOX_FRICTION)
 /** peak tangential force a belt can transmit to a resting mass, N */
@@ -51,7 +24,7 @@ const SLIP_ANGLE = Math.atan(MU)
 // Cargo geometry used throughout: the shipped 0.6 x 0.4 x 0.4 m, 10 kg box.
 const HX = 0.3, HY = 0.2, HZ = 0.2, MASS = 10
 /**
- * Lever arm stock Jolt uses for the torsional friction budget. It sums |r| * lambda_n over the manifold
+ * Lever arm central friction uses for the torsional friction budget. It sums |r| * lambda_n over the manifold
  * points, and its box-vs-box manifold reduction parks all four points on the footprint corners -
  * so the arm is the corner radius, not the area-mean a real pressure patch integrates to.
  */
@@ -62,246 +35,58 @@ const CORNER_RADIUS = Math.hypot(HX, HZ)
  */
 const PRESSURE_LEVER = 0.92 * Math.sqrt((4 * HX * HX + 4 * HZ * HZ) / 12)
 
-// Native ConveyorContactListener facet table, mirroring conveyorContacts.ts. A body advertises its block in
-// its user data as CONVEYOR_TAG + base * 4096 + count.
-const FACET_SLOTS = 16
-const FACET_STRIDE = 16
-const CONVEYOR_TAG = 0x80000000
-// Ghost-gate thresholds that can never fire: `depth < -min` and `depth <= ram` are both
-// unreachable, so a gated measurement isolates the surface gate alone.
-const GHOSTS_OFF_MIN_SEPARATION = 1e9
-const GHOSTS_OFF_RAM_DEPTH = -1e9
-// mirrors conveyorContacts.ts SURFACE_GATE_COS, whose 65 degrees is swept against the demo, not derived
-const SURFACE_GATE_COS = Math.cos((65 * Math.PI) / 180)
-
+// Native ConveyorContactListener facet table, mirroring conveyorthe solver.ts. A body advertises its block in
+// its slot range in the drive registry.
 interface Opts {
-  /** relative surface velocity along +X the deck drives cargo at, m/s (0 = stopped belt) */
   beltSpeed?: number
-  /** ContactSettings::mFrictionAtPressureCenter on driven deck contacts (production ships it on); false is stock Jolt */
   pressure?: boolean
-  /** deck tilt about +Z, rad */
   inclineRad?: number
-  /**
-   * Jolt's sleep test measures a body's own motion, so a body deliberately held still while an
-   * external probe torque is applied would fall asleep and stop responding. Production leaves
-   * sleeping on; tests that probe a quiescent body turn it off and say so.
-   */
   allowSleeping?: boolean
-  /**
-   * Run the fork's native ConveyorContactListener instead of the JS one above, with this as the
-   * deck's declared body-local running-surface normal. The native listener conveys a contact only
-   * where its outward normal is within SetSurfaceGateCos() of this, so an all-zero vector means
-   * "undeclared", which conveys every contact exactly as the JS listener does; that pairing is
-   * the A/B the gate tests below run. Its ghost gates are configured off here so a measurement
-   * isolates the surface gate rather than mixing in a contact the ghost filter disabled.
-   */
-  nativeSurfaceNormal?: [number, number, number]
-  /** the native listener's surface-gate threshold; defaults to the value production ships */
-  gateCos?: number
-  /**
-   * Drive the deck as a turntable instead of a belt: an arc field of `omega` rad/s about the world
-   * point (cx, cz), mirroring conveyorContacts.ts's arc branch. A box standing on the centre is then driven
-   * purely torsionally, which is the case the linear tests above never reach.
-   */
+  nativeSurfaceNormal?: Vec3
   arc?: { omega: number; cx: number; cz: number }
 }
 
-interface Harness {
-  system: Jolt.PhysicsSystem
-  /** unregistered static box: obstructions, walls, lips, end stops. Pass the span in y, not a centre. */
-  blocker: (xSpan: [number, number], ySpan: [number, number], zSpan: [number, number], friction?: number) => void
-  /** dynamic cargo, mirroring world.ts createDynamicBox. Position is on the deck plane. */
-  cargo: (he: [number, number, number], pos: [number, number, number], mass?: number) => Jolt.Body
-  step: (seconds: number, each?: (t: number) => void) => void
-  /** re-drive the deck mid-run as a belt - the stopped->running edge production wakes cargo across */
-  setBelt: (v: number) => void
-  /** re-drive the deck mid-run as a turntable: `omega` rad/s about (cx, cz) */
-  setArc: (omega: number, cx?: number, cz?: number) => void
-  /** world.ts's deck-start wake (wakeCargoOn), on one body */
-  activate: (b: Jolt.Body) => void
-  destroy: () => void
-}
+type Harness = ReturnType<typeof harness>
 
-function harness(o: Opts = {}): Harness {
-  // Mutable: setBelt/setArc re-drive the deck mid-run so a test can cross the stopped->running edge.
-  // The native listener's facet table is filled from the initial beltSpeed below, so the setters
-  // (and arc) are JS-listener only, which is what the arc path uses in production anyway.
-  let beltSpeed = o.beltSpeed ?? 0
-  let arc = o.arc ?? null
-  const pressure = o.pressure ?? true
+function harness(o: Opts = {}) {
+  const system = new RigidWorld(J)
+  if (o.pressure === false) J.reference_friction(system.world)
+  const moving: Body[] = []
   const incline = o.inclineRad ?? 0
-
-  const settings = new J.JoltSettings()
-  const objectFilter = new J.ObjectLayerPairFilterTable(2)
-  objectFilter.EnableCollision(LAYER_NON_MOVING, LAYER_MOVING)
-  objectFilter.EnableCollision(LAYER_MOVING, LAYER_MOVING)
-  const bpInterface = new J.BroadPhaseLayerInterfaceTable(2, 2)
-  const bpNM = new J.BroadPhaseLayer(LAYER_NON_MOVING)
-  const bpM = new J.BroadPhaseLayer(LAYER_MOVING)
-  bpInterface.MapObjectToBroadPhaseLayer(LAYER_NON_MOVING, bpNM)
-  bpInterface.MapObjectToBroadPhaseLayer(LAYER_MOVING, bpM)
-  J.destroy(bpNM)
-  J.destroy(bpM)
-  settings.mObjectLayerPairFilter = objectFilter
-  settings.mBroadPhaseLayerInterface = bpInterface
-  settings.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(bpInterface, 2, objectFilter, 2)
-  settings.mMaxWorkerThreads = 1 // results are thread-count independent (mtDeterminism.test.ts)
-  const jolt = new J.JoltInterface(settings)
-  J.destroy(settings)
-  const system = jolt.GetPhysicsSystem()
-  const bi = system.GetBodyInterface()
-  const ps = system.GetPhysicsSettings()
-  ps.mPenetrationSlop = PENETRATION_SLOP
-  if (o.allowSleeping === false) ps.mAllowSleeping = false
-  system.SetPhysicsSettings(ps)
-
-  // Driven-deck registry + contact listener, mirroring world.ts / conveyorContacts.ts's surface-velocity path.
-  const driven = new Set<number>()
-  const surfaceVel = new J.Vec3(0, 0, 0)
-  const angularVel = new J.Vec3(0, 0, 0)
-  const bodyKey = (b: Jolt.Body): number => b.GetID().GetIndexAndSequenceNumber()
-  const onContact = (b1p: number, b2p: number, _mp: number, sp: number): void => {
-    const body1 = J.wrapPointer(b1p, J.Body)
-    const body2 = J.wrapPointer(b2p, J.Body)
-    const d1 = driven.has(bodyKey(body1))
-    const d2 = driven.has(bodyKey(body2))
-    if (!d1 && !d2) return
-    const st = J.wrapPointer(sp, J.ContactSettings)
-    // deck as body1 contributes negatively, exactly as conveyorContacts.ts's add(e1, -1)
-    const s = d1 ? -1 : 1
-    if (arc) {
-      // Turntable field, mirroring conveyorContacts.ts's arc branch: Jolt applies the angular surface velocity
-      // about body 1's centre of mass, so the linear term re-bases the rotation onto the arc centre
-      // and the surface velocity at each contact point comes out as omega x (p - centre).
-      const com1 = body1.GetCenterOfMassPosition()
-      surfaceVel.Set(s * arc.omega * (com1.GetZ() - arc.cz), 0, -s * arc.omega * (com1.GetX() - arc.cx))
-      angularVel.Set(0, s * arc.omega, 0)
-    } else {
-      surfaceVel.Set(s * beltSpeed, 0, 0)
-      angularVel.Set(0, 0, 0)
-    }
-    st.mRelativeLinearSurfaceVelocity = surfaceVel
-    st.mRelativeAngularSurfaceVelocity = angularVel
-    st.mFrictionAtPressureCenter = pressure
-  }
-  // The native listener needs its facet table filled before the deck body exists (it is keyed by
-  // the body's user data), so build it here and register the deck below.
-  const nativeListener = o.nativeSurfaceNormal
-    ? new J.ConveyorContactListener(FACET_SLOTS, GHOSTS_OFF_MIN_SEPARATION, 0, GHOSTS_OFF_RAM_DEPTH, 0)
-    : null
-  if (nativeListener) {
-    nativeListener.SetFrictionAtPressureCenter(pressure)
-    nativeListener.SetSurfaceGateCos(o.gateCos ?? SURFACE_GATE_COS)
-    const heap = (J as unknown as { HEAPF64: Float64Array }).HEAPF64
-    const table = new Float64Array(heap.buffer, nativeListener.GetFacetTablePtr(), FACET_SLOTS * FACET_STRIDE)
-    const n = o.nativeSurfaceNormal!
-    table.set([1, beltSpeed, 0, 0, 0, 0, 0, n[0], n[1], n[2], 1, 0, 0, 0, 0, 0], 0) // slot 0: linear +X, flowing along +X
-    system.SetContactListener(nativeListener)
-  } else {
-    const listener = new J.ContactListenerJS()
-    listener.OnContactValidate = () => J.ValidateResult_AcceptAllContactsForThisBodyPair
-    listener.OnContactAdded = onContact
-    listener.OnContactPersisted = onContact
-    listener.OnContactRemoved = () => {}
-    system.SetContactListener(listener)
-  }
-
-  const addStatic = (
-    he: [number, number, number],
-    pos: [number, number, number],
-    friction: number,
-    quat?: Jolt.Quat,
-  ): Jolt.Body => {
-    const halfExtent = new J.Vec3(he[0], he[1], he[2])
-    const shape = new J.BoxShape(halfExtent, 0.02)
-    J.destroy(halfExtent)
-    const p = new J.RVec3(pos[0], pos[1], pos[2])
-    const r = quat ?? new J.Quat(0, 0, 0, 1)
-    const bcs = new J.BodyCreationSettings(shape, p, r, J.EMotionType_Static, LAYER_NON_MOVING)
-    J.destroy(p)
-    if (!quat) J.destroy(r)
-    bcs.mFriction = friction
-    bcs.mRestitution = 0
-    const body = bi.CreateBody(bcs)
-    J.destroy(bcs)
-    bi.AddBody(body.GetID(), J.EActivation_DontActivate)
-    return body
-  }
-
+  const tilt: Quat = [0, 0, Math.sin(incline / 2), Math.cos(incline / 2)]
+  const onPlane = ([x,y,z]: Vec3): Vec3 =>
+    [x*Math.cos(incline)-y*Math.sin(incline), x*Math.sin(incline)+y*Math.cos(incline), z]
+  const addStatic = (half: Vec3, position: Vec3, friction: number, rotation: Quat = [0,0,0,1]) =>
+    system.add({ kind:'fixed', shape:[{kind:'box',half}], position, rotation, friction })
   addStatic([80, 0.5, 80], [0, GROUND_TOP_Y - 0.5, 0], GROUND_FRICTION)
-
-  // Belt deck, positioned so its top face passes through the origin (rotated about +Z when inclined):
-  // centre = -R(theta) * (0, halfY, 0).
-  const deckHalfY = 0.25
-  const axisZ = new J.Vec3(0, 0, 1)
-  const deckQuat = incline === 0 ? undefined : J.Quat.prototype.sRotation(axisZ, incline)
-  J.destroy(axisZ)
-  const deck = addStatic(
-    [DECK_END_X, deckHalfY, 1],
-    [Math.sin(incline) * deckHalfY, -Math.cos(incline) * deckHalfY, 0],
-    BELT_FRICTION,
-    deckQuat,
-  )
-  if (deckQuat) J.destroy(deckQuat)
-  driven.add(bodyKey(deck))
-  if (nativeListener) deck.SetUserData(CONVEYOR_TAG + 0 * 4096 + 1) // one facet, at slot 0
-
-  /** rotate a deck-plane position into world space, so callers can think in flat coordinates */
-  const onPlane = (p: [number, number, number]): [number, number, number] => [
-    p[0] * Math.cos(incline) - p[1] * Math.sin(incline),
-    p[0] * Math.sin(incline) + p[1] * Math.cos(incline),
-    p[2],
-  ]
-
+  const deck = addStatic([DECK_END_X, 0.25, 1], onPlane([0,-0.25,0]), BELT_FRICTION, tilt)
+  const drive = (v: number, omega = 0, cx = 0, cz = 0) => {
+    system.reserveDrives(1).set([omega ? 2 : 1, ...onPlane([v,0,0]), omega, cx, cz,
+      ...(o.nativeSurfaceNormal ?? [0,1,0]), 1, 0, 0])
+  }
+  drive(o.beltSpeed ?? 0, o.arc?.omega, o.arc?.cx, o.arc?.cz)
+  system.deck(deck.id, 0, 1)
   return {
     system,
-    blocker: (xSpan, ySpan, zSpan, friction = GROUND_FRICTION) => {
-      const he: [number, number, number] = [
-        (xSpan[1] - xSpan[0]) / 2,
-        (ySpan[1] - ySpan[0]) / 2,
-        (zSpan[1] - zSpan[0]) / 2,
-      ]
-      const c: [number, number, number] = [
-        (xSpan[0] + xSpan[1]) / 2,
-        (ySpan[0] + ySpan[1]) / 2,
-        (zSpan[0] + zSpan[1]) / 2,
-      ]
-      addStatic(he, c, friction)
+    blocker(x: [number,number], y: [number,number], z: [number,number], friction = GROUND_FRICTION) {
+      addStatic([x,y,z].map(([a,b]) => (b-a)/2) as Vec3, [x,y,z].map(([a,b]) => (a+b)/2) as Vec3, friction)
     },
-    cargo: (he, pos, mass = MASS) => {
-      const halfExtent = new J.Vec3(he[0], he[1], he[2])
-      const shape = new J.BoxShape(halfExtent, Math.min(0.02, 0.4 * Math.min(...he)))
-      J.destroy(halfExtent)
-      const w = onPlane(pos)
-      const p = new J.RVec3(w[0], w[1], w[2])
-      const axis = new J.Vec3(0, 0, 1)
-      const r = incline === 0 ? new J.Quat(0, 0, 0, 1) : J.Quat.prototype.sRotation(axis, incline)
-      J.destroy(axis)
-      const bcs = new J.BodyCreationSettings(shape, p, r, J.EMotionType_Dynamic, LAYER_MOVING)
-      J.destroy(p)
-      J.destroy(r)
-      bcs.mFriction = BOX_FRICTION
-      bcs.mRestitution = 0
-      bcs.mEnhancedInternalEdgeRemoval = true
-      bcs.mMotionQuality = J.EMotionQuality_LinearCast
-      bcs.mOverrideMassProperties = J.EOverrideMassProperties_CalculateInertia
-      bcs.mMassPropertiesOverride.mMass = mass
-      const body = bi.CreateBody(bcs)
-      J.destroy(bcs)
-      bi.AddBody(body.GetID(), J.EActivation_Activate)
-      return body
+    cargo(half: Vec3, pos: Vec3, mass = MASS) {
+      const b = system.add({ kind:'dynamic', shape:[{kind:'box',half}], position:onPlane(pos), rotation:tilt, mass, friction:BOX_FRICTION })
+      moving.push(b)
+      return b
     },
-    step: (seconds, each) => {
-      const n = Math.round(seconds * DEFAULT_SIM_HZ)
-      for (let i = 0; i < n; i++) {
-        jolt.Step(DT, 1)
-        each?.((i + 1) / DEFAULT_SIM_HZ)
+    step(seconds: number, each?: (t: number) => void) {
+      for (let n = Math.round(seconds / DT), i = 0; i < n; i++) {
+        if (o.allowSleeping === false) for (const b of moving) system.wake(b.id)
+        system.step(DT)
+        each?.((i + 1) * DT)
       }
     },
-    setBelt: (v) => { beltSpeed = v; arc = null },
-    setArc: (omega, cx = 0, cz = 0) => { beltSpeed = 0; arc = { omega, cx, cz } },
-    activate: (b) => bi.ActivateBody(b.GetID()),
-    destroy: () => J.destroy(jolt),
+    setBelt: (v: number) => drive(v),
+    setArc: (omega: number,cx = 0,cz = 0) => drive(0,omega,cx,cz),
+    activate: (b: Body) => system.wake(b.id),
+    destroy: () => system.dispose(),
   }
 }
 
@@ -309,55 +94,43 @@ it('tracks disjoint rows of one body through a wake, move and sleep between snap
   const h = harness()
   const a = h.cargo([0.1, 0.1, 0.1], [0, 1, 0])
   const b = h.cargo([0.1, 0.1, 0.1], [2, 1, 0])
-  const bi = h.system.GetBodyInterface()
-  const tracked = new J.BodySnapshot(34)
-  const reference = new J.BodySnapshot(34)
-  const heap = (J as unknown as { HEAPU32: Uint32Array }).HEAPU32.buffer
-  const pos = new J.RVec3(3, 2, 1)
+  const rows = Array.from({ length: 34 }, (_, i) => ({
+    key: i === 0 || i === 31 || i === 33 ? a.id : b.id, local: null,
+  }))
+  const tracked = new Float32Array(rows.length * 7), changes = new Uint32Array(rows.length+1)
+  const fill = (init = false) => h.system.sample(rows, init, tracked, changes)
+  const reference = () => new Float32Array(rows.flatMap(({ key }) => {
+    const body = h.system.body(key)!
+    return [...body.position,...body.rotation]
+  }))
   try {
-    for (const snapshot of [tracked, reference]) {
-      const ids = new Uint32Array(heap, snapshot.GetIdsPtr(), 34)
-      ids.fill(b.GetID().GetIndexAndSequenceNumber())
-      ids[0] = ids[31] = ids[33] = a.GetID().GetIndexAndSequenceNumber()
-    }
-    bi.DeactivateBody(a.GetID())
-    expect(tracked.StartTracking(h.system, 34)).toBe(true)
-    expect(reference.StartTracking(h.system, 34)).toBe(false)
-    expect(tracked.FillChanged(h.system)).toBe(0)
-    bi.SetPosition(a.GetID(), pos, J.EActivation_Activate)
-    bi.DeactivateBody(a.GetID())
-    expect(tracked.FillChanged(h.system)).toBe(3)
-    expect([...new Uint32Array(heap, tracked.GetChangedPtr(), 3)]).toEqual([0, 31, 33])
-    expect(tracked.FillChanged(h.system)).toBe(0)
-    const poses = (snapshot: Jolt.BodySnapshot) => new Uint32Array(heap, snapshot.GetOutPtr(), 34 * 7)
-    reference.Fill(h.system, 34)
-    expect(poses(tracked)).toEqual(poses(reference))
+    h.system.sleep(a.id)
+    expect(fill(true)).toBe(rows.length)
+    expect(fill()).toBe(0)
+    h.system.place(a.id, [3,2,1], null)
+    h.system.sleep(a.id)
+    expect(fill()).toBe(3)
+    expect([...changes.slice(0,3)]).toEqual([0,31,33])
+    expect(fill()).toBe(0)
+    expect(tracked).toEqual(reference())
     h.activate(a)
     h.step(0.2)
-    tracked.FillChanged(h.system)
-    reference.Fill(h.system, 34)
-    expect(poses(tracked)).toEqual(poses(reference))
-    tracked.StopTracking(h.system)
-    expect(reference.StartTracking(h.system, 34)).toBe(true)
+    fill()
+    expect(tracked).toEqual(reference())
   } finally {
-    tracked.StopTracking(h.system)
-    reference.StopTracking(h.system)
-    J.destroy(tracked)
-    J.destroy(reference)
-    J.destroy(pos)
     h.destroy()
   }
 })
 
-const yawDeg = (b: Jolt.Body): number => {
-  const q = b.GetRotation()
-  const x = q.GetX(), y = q.GetY(), z = q.GetZ(), w = q.GetW()
+const yawDeg = (b: Body): number => {
+  const q = b.rotation
+  const x = q[0], y = q[1], z = q[2], w = q[3]
   return (Math.atan2(2 * (w * y + x * z), 1 - 2 * (y * y + z * z)) * 180) / Math.PI
 }
 /** tilt of the body's up axis away from world up, degrees */
-const tiltDeg = (b: Jolt.Body): number => {
-  const q = b.GetRotation()
-  const x = q.GetX(), z = q.GetZ()
+const tiltDeg = (b: Body): number => {
+  const q = b.rotation
+  const x = q[0], z = q[2]
   return (Math.acos(Math.max(-1, Math.min(1, 1 - 2 * (x * x + z * z)))) * 180) / Math.PI
 }
 
@@ -374,7 +147,7 @@ describe('closed form: what a belt can do to cargo', () => {
     let tLow = -1
     let tHigh = -1
     h.step(2, (t) => {
-      const v = box.GetLinearVelocity().GetX()
+      const v = box.linear[0]
       if (tLow < 0 && v >= 0.2) tLow = t
       if (tHigh < 0 && v >= 1.2) tHigh = t
     })
@@ -392,7 +165,7 @@ describe('closed form: what a belt can do to cargo', () => {
     const box = h.cargo([HX, HY, HZ], [-6, HY + 0.001, 0])
     h.step(2) // let it match
     const samples: number[] = []
-    h.step(1.5, () => samples.push(box.GetLinearVelocity().GetX()))
+    h.step(1.5, () => samples.push(box.linear[0]))
     const mean = samples.reduce((a, b) => a + b, 0) / samples.length
     expect(Math.abs(mean - 1.5)).toBeLessThan(0.02)
     h.destroy()
@@ -406,30 +179,25 @@ describe('closed form: what a belt can do to cargo', () => {
 
     const below = harness({ inclineRad: (20 * Math.PI) / 180 })
     const held = below.cargo([HX, HY, HZ], [0, HY + 0.001, 0])
-    const y0 = held.GetPosition().GetY()
+    const y0 = held.position[1]
     below.step(2)
-    expect(Math.abs(held.GetPosition().GetY() - y0)).toBeLessThan(0.02)
+    expect(Math.abs(held.position[1] - y0)).toBeLessThan(0.02)
     below.destroy()
 
     const above = harness({ inclineRad: (40 * Math.PI) / 180 })
     const slid = above.cargo([HX, HY, HZ], [0, HY + 0.001, 0])
-    const y1 = slid.GetPosition().GetY()
+    const y1 = slid.position[1]
     above.step(2)
-    expect(y1 - slid.GetPosition().GetY()).toBeGreaterThan(0.2) // ran away downhill
+    expect(y1 - slid.position[1]).toBeGreaterThan(0.2) // ran away downhill
     above.destroy()
   })
 })
 
 // ---------------------------------------------------------------------------------------------
-describe('spin while sliding (the forked-Jolt pressure model)', () => {
-  it('is running a jolt-physics build that has the pressure model', () => {
-    // Diagnosis first. On a stock/unpatched build `settings.mFrictionAtPressureCenter = true` is not a bound
-    // setter, so it silently becomes an inert JS property and every behavioural test below fails with
-    // no hint why. This one names the cause: re-vendor from the fork (see its patches/README.md).
-    const settingsProto = (J.ContactSettings as unknown as { prototype: Record<string, unknown> }).prototype
-    expect('mFrictionAtPressureCenter' in settingsProto).toBe(true)
-    const listenerProto = (J.ConveyorContactListener as unknown as { prototype: Record<string, unknown> }).prototype
-    expect(typeof listenerProto.SetFrictionAtPressureCenter).toBe('function')
+describe('spin while sliding (the OIP pressure model)', () => {
+  it('separates the distributed and central contact models', () => {
+    expect(typeof J.reference_friction).toBe('function')
+    expect(typeof J.change).toBe('function')
   })
 
   /**
@@ -448,18 +216,16 @@ describe('spin while sliding (the forked-Jolt pressure model)', () => {
     const box = h.cargo([HX, HY, HZ], [2.6, HY + 0.001, 0])
     h.step(1.5) // settle against the post
     const before = yawDeg(box)
-    const t = new J.Vec3(0, torque, 0)
-    h.step(2, () => box.AddTorque(t))
+    h.step(2, () => h.system.torqueImpulse(box.id,[0,torque*DT,0]))
     const after = yawDeg(box)
-    J.destroy(t)
     h.destroy()
     return Math.abs(after - before)
   }
 
-  it('lets a box the belt slides under turn, where stock Jolt holds it', SLOW, () => {
+  it('lets a box the belt slides under turn, where central friction holds it', SLOW, () => {
     // Sliding and spinning draw on one friction limit, so a box the belt is already sliding under has little left
-    // to resist yaw. A torque at a quarter of stock Jolt's torsional limit turns it with the pressure model
-    // (measured ~37 deg) and does not budge it on stock Jolt, which clamps the two apart.
+    // to resist yaw. A torque at a quarter of central friction's torsional limit turns it with the pressure model
+    // (measured ~37 deg) and does not budge it on central friction, which clamps the two apart.
     const probe = 0.25 * tractionN(MASS) * CORNER_RADIUS // ~5.2 N.m
     expect(yawUnderTorque(true, probe, 0.5)).toBeGreaterThan(10)
     expect(yawUnderTorque(false, probe, 0.5)).toBeLessThan(0.5)
@@ -472,8 +238,8 @@ describe('spin while sliding (the forked-Jolt pressure model)', () => {
     expect(yawUnderTorque(true, probe, 0)).toBeLessThan(0.5)
   })
 
-  it('takes the torsional budget over the footprint, where stock Jolt takes it at the corners', SLOW, () => {
-    // Stock Jolt puts every contact point at the footprint's corner radius (0.361 m); a pressure patch integrates to
+  it('takes the torsional budget over the footprint, where central friction takes it at the corners', SLOW, () => {
+    // Central friction puts every contact point at the footprint's corner radius (0.361 m); a pressure patch integrates to
     // about 0.19 m (PRESSURE_LEVER). Riding at belt speed, nothing slipping, so the whole budget resists a torque.
     const stock = tractionN(MASS) * CORNER_RADIUS
     const patch = tractionN(MASS) * PRESSURE_LEVER
@@ -484,23 +250,21 @@ describe('spin while sliding (the forked-Jolt pressure model)', () => {
       const box = h.cargo([HX, HY, HZ], [-6, HY + 0.001, 0])
       h.step(2)
       const before = yawDeg(box)
-      const t = new J.Vec3(0, torque, 0)
-      h.step(1.5, () => box.AddTorque(t))
-      J.destroy(t)
-      const out = Math.abs(yawDeg(box) - before)
+        h.step(1.5, () => h.system.torqueImpulse(box.id,[0,torque*DT,0]))
+        const out = Math.abs(yawDeg(box) - before)
       h.destroy()
       return out
     }
     expect(turned(true, 0.7 * patch)).toBeLessThan(1) // 70% of its own budget cannot turn it
     expect(turned(true, 1.3 * patch)).toBeGreaterThan(10) // 130% does
-    expect(turned(false, 1.3 * patch)).toBeLessThan(1) // which stock Jolt's corner budget still holds
+    expect(turned(false, 1.3 * patch)).toBeLessThan(1) // which central friction's corner budget still holds
   })
 })
 
 // ---------------------------------------------------------------------------------------------
 describe('the stopped->running edge (what wakeCargoOn has to survive)', () => {
   /**
-   * Production leaves Jolt's sleeping on, so cargo standing on a stopped deck falls asleep and stops
+   * Production leaves the solver's sleeping on, so cargo standing on a stopped deck falls asleep and stops
    * receiving contact callbacks entirely: a surface velocity cannot reach a sleeping body at all.
    * world.ts answers that with an edge-triggered wake of the cargo on the deck that started
    * (`wakeCargoOn`). These tests ask whether that one wake is enough, separately for the two fields a
@@ -531,22 +295,22 @@ describe('the stopped->running edge (what wakeCargoOn has to survive)', () => {
   ): Started {
     const h = harness({ allowSleeping })
     const box = h.cargo([HX, HY, HZ], pos)
-    h.step(2) // stand on the stopped deck, well past Jolt's 0.5 s sleep timer
-    const sleptBeforeStart = !box.IsActive()
+    h.step(2) // stand on the stopped deck, well past the solver's 0.5 s sleep timer
+    const sleptBeforeStart = !box.active
     const y0 = yawDeg(box)
-    const p0 = box.GetPosition()
-    const x0 = p0.GetX(), z0 = p0.GetZ()
+    const p0 = box.position
+    const x0 = p0[0], z0 = p0[2]
     drive(h)
     if (wake) h.activate(box) // the deck-start wake, on this one body
     let sleptAt = -1
-    h.step(seconds, (t) => { if (sleptAt < 0 && !box.IsActive()) sleptAt = t })
-    const p1 = box.GetPosition()
+    h.step(seconds, (t) => { if (sleptAt < 0 && !box.active) sleptAt = t })
+    const p1 = box.position
     const out: Started = {
       sleptBeforeStart,
       sleptAt,
       turnedDeg: ((yawDeg(box) - y0 + 540) % 360) - 180,
-      movedM: Math.hypot(p1.GetX() - x0, p1.GetZ() - z0),
-      sweptDeg: ((Math.atan2(z0, x0) - Math.atan2(p1.GetZ(), p1.GetX())) * 180) / Math.PI,
+      movedM: Math.hypot(p1[0] - x0, p1[2] - z0),
+      sweptDeg: ((Math.atan2(z0, x0) - Math.atan2(p1[2], p1[0])) * 180) / Math.PI,
     }
     h.destroy()
     return out
@@ -579,10 +343,10 @@ describe('the stopped->running edge (what wakeCargoOn has to survive)', () => {
   it('one wake is enough for a purely torsional start too (the turntable case)', SLOW, () => {
     // The case the linear tests never reach: a box standing on the arc centre sees zero surface velocity
     // at its own centre of mass and is driven by nothing but the rotational field. Such a body might not
-    // break static friction before Jolt's 0.5 s sleep timer puts it back down, leaving it unresponsive
+    // break static friction before the solver's 0.5 s sleep timer puts it back down, leaving it unresponsive
     // again: an inferred failure mode for "the plate spun under the load and it stopped
     // tracking". It does not happen: over an 80.00 deg plate turn the box turns 80.00003 deg (3e-5 deg
-    // of slip) and never re-sleeps. Rotation registers in Jolt's sleep test, which samples points on the
+    // of slip) and never re-sleeps. Rotation registers in the solver's sleep test, which samples points on the
     // body's bounding sphere rather than its linear velocity, so a spinning body keeps itself awake.
     const plateDeg = ((OMEGA * 180) / Math.PI) * 4
     const r = afterStart((h) => h.setArc(OMEGA, 0, 0), [0, HY + 0.001, 0])
@@ -626,7 +390,7 @@ describe('conveying behaviour the domain depends on', () => {
     h.blocker([3.0, 4.0], [-0.2, 0.6], [edgeZ, edgeZ + 2])
     const box = h.cargo([HX, HY, HZ], [1.5, HY + 0.001, 0])
     h.step(10)
-    const out = { x: box.GetPosition().GetX(), yaw: yawDeg(box) }
+    const out = { x: box.position[0], yaw: yawDeg(box) }
     h.destroy()
     return out
   }
@@ -646,9 +410,8 @@ describe('conveying behaviour the domain depends on', () => {
     }
   })
 
-  it('dead-stops on a corner catch on stock Jolt (guards the vendored build)', SLOW, () => {
-    // Fails loudly if an unpatched jolt-physics gets vendored: the pressure model would then be off,
-    // and the test above would break with no explanation. This is the diagnosis half of the pair.
+  it('dead-stops on a corner catch on central friction', SLOW, () => {
+    // Confirm that disabling pressure changes this same corner catch.
     const r = cornerCatch(false, 0.1)
     expect(r.x).toBeLessThan(2.8)
     expect(Math.abs(r.yaw)).toBeLessThan(2)
@@ -663,7 +426,7 @@ describe('conveying behaviour the domain depends on', () => {
     h.step(12)
     for (const b of boxes) {
       expect(Math.abs(yawDeg(b))).toBeLessThan(1)
-      expect(Math.abs(b.GetPosition().GetZ())).toBeLessThan(0.02)
+      expect(Math.abs(b.position[2])).toBeLessThan(0.02)
     }
     h.destroy()
   })
@@ -689,7 +452,7 @@ describe('conveying behaviour the domain depends on', () => {
 // ---------------------------------------------------------------------------------------------
 describe('characterisation: known simplifications, pinned so we notice if they change', () => {
   it('discharges cargo over the belt end near the statics prediction', SLOW, () => {
-    // Jolt applies both tangent constraints at one averaged friction point, so traction always acts
+    // the solver applies both tangent constraints at one averaged friction point, so traction always acts
     // through the footprint centroid however load is really distributed. Discharge over an edge is
     // where that should show up first. Tipping onset is a statics result (COM crossing the edge, here
     // x = 8) so it should land near that regardless; what a per-contact-point friction model would
@@ -698,11 +461,11 @@ describe('characterisation: known simplifications, pinned so we notice if they c
     const box = h.cargo([HX, HY, HZ], [6.0, HY + 0.001, 0])
     let tipX = Number.NaN
     h.step(10, () => {
-      if (Number.isNaN(tipX) && tiltDeg(box) > 5) tipX = box.GetPosition().GetX()
+      if (Number.isNaN(tipX) && tiltDeg(box) > 5) tipX = box.position[0]
     })
     expect(tipX).toBeGreaterThan(DECK_END_X - 0.5)
     expect(tipX).toBeLessThan(DECK_END_X + 0.5)
-    expect(Math.abs(box.GetPosition().GetZ())).toBeLessThan(0.1) // went over square, not sideways
+    expect(Math.abs(box.position[2])).toBeLessThan(0.1) // went over square, not sideways
     h.destroy()
   })
 
@@ -710,20 +473,19 @@ describe('characterisation: known simplifications, pinned so we notice if they c
     const h = harness({ beltSpeed: 1.0 })
     const box = h.cargo([HX, HY, HZ], [-6, HY + 0.001, 0])
     h.step(6)
-    expect(Math.abs(box.GetPosition().GetZ())).toBeLessThan(0.005)
+    expect(Math.abs(box.position[2])).toBeLessThan(0.005)
     expect(Math.abs(yawDeg(box))).toBeLessThan(1)
     h.destroy()
   })
 })
 
 // ---------------------------------------------------------------------------------------------
-describe('running-surface gate (the forked-Jolt facet normal)', () => {
-  it('is running a jolt-physics build that has the running-surface gate', () => {
-    // Same diagnosis-first move as the pressure-model check above: on a build without the gate
-    // SetSurfaceGateCos is absent, the facet normals are read as two unused reserved slots,
-    // and every test below fails as "the flank conveyed" with no hint why. Re-vendor from the fork.
-    const proto = (J.ConveyorContactListener as unknown as { prototype: Record<string, unknown> }).prototype
-    expect(typeof proto.SetSurfaceGateCos).toBe('function')
+describe('running-surface gate (the OIP facet normal)', () => {
+  it('binds the running-surface normal to the deck', () => {
+    expect(typeof J.deck).toBe('function')
+    const h = harness({nativeSurfaceNormal:[0,0,1]})
+    expect([...h.system.drives.values.slice(7,10)]).toEqual([0,0,1])
+    h.destroy()
   })
 
   /**
@@ -744,11 +506,9 @@ describe('running-surface gate (the forked-Jolt facet normal)', () => {
     const PAD_TOP = -0.6 // cargo then spans y -0.6..0.1, overlapping the deck's -0.5..0 flank
     h.blocker([-8, 8], [GROUND_TOP_Y, PAD_TOP], [1.02, 4], 0)
     const box = h.cargo([HX, CARGO_HY, HZ], [0, PAD_TOP + CARGO_HY, 1 + HZ + 0.001], MASS)
-    const press = new J.Vec3(0, 0, -200) // into the flank, ~4x the traction it can transmit
-    const x0 = box.GetPosition().GetX()
-    h.step(3, () => box.AddForce(press))
-    const dx = box.GetPosition().GetX() - x0
-    J.destroy(press)
+    const x0 = box.position[0]
+    h.step(3, () => h.system.impulse(box.id,[0,0,-200*DT]))
+    const dx = box.position[0] - x0
     h.destroy()
     return dx
   }
@@ -768,7 +528,7 @@ describe('running-surface gate (the forked-Jolt facet normal)', () => {
     const h = harness({ beltSpeed: 1, nativeSurfaceNormal: [0, 1, 0] })
     const box = h.cargo([HX, HY, HZ], [-6, HY + 0.001, 0])
     h.step(4)
-    expect(box.GetLinearVelocity().GetX()).toBeCloseTo(1, 2)
+    expect(box.linear[0]).toBeCloseTo(1, 2)
     h.destroy()
   })
 
@@ -782,7 +542,7 @@ describe('running-surface gate (the forked-Jolt facet normal)', () => {
     const h = harness({ beltSpeed: 1, nativeSurfaceNormal: [0, 0, 1] })
     const box = h.cargo([HX, HY, HZ], [-6, HY + 0.001, 0])
     h.step(4)
-    expect(Math.abs(box.GetLinearVelocity().GetX())).toBeLessThan(0.05) // rides an inert deck
+    expect(Math.abs(box.linear[0])).toBeLessThan(0.05) // rides an inert deck
     h.destroy()
   })
 })

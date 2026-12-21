@@ -1,6 +1,5 @@
 // Rig parts, the build side: which links get collision bodies and where (buildRigBodies), the link-pose helpers,
 // and the unknown-name diagnostics. SimWorld hands in its own body constructors as a RigBodySink.
-import type Jolt from 'jolt-physics'
 import { guardColliderCrossSection } from '../core/geometry/collisionShapes'
 import type { ConveyorEntry } from '../core/geometry/collisionShapes'
 import { geometryLampNames, resolvePartParams } from '../core/geometry/geometryEval'
@@ -18,23 +17,24 @@ import type { LinkPose, Quat, RigParams, Vec3 } from '../core/rig/rigPose'
 import { GROUND_FRICTION } from './bodyFactory'
 import type { BehaviorRecord, RigBody } from './worldTypes'
 
-/** how buildRigBodies makes the bodies it decides on: SimWorld's own constructors, which file each body under the
- *  part being built */
-export interface RigBodySink {
-  kinematicBoxQuat(hx: number, hy: number, hz: number, pos: Vec3, quat: Quat, friction: number): Jolt.Body
-  kinematicCylinderQuat(radius: number, halfHeight: number, pos: Vec3, quat: Quat, friction: number): Jolt.Body
-  staticBox(hx: number, hy: number, hz: number, x: number, y: number, z: number, rotationY: number, friction: number): Jolt.Body
-  staticBoxQuat(hx: number, hy: number, hz: number, pos: Vec3, quat: Quat, friction: number): Jolt.Body
-  registerConveyor(body: Jolt.Body, entries: ConveyorEntry[]): void
+/** The sink owns body creation and identity. SimWorld files each body under the current part. */
+export interface RigBodySink<Body = RigBody['body'], Id = RigBody['id']> {
+  kinematicBoxQuat(hx: number, hy: number, hz: number, pos: Vec3, quat: Quat, friction: number): Body
+  kinematicCylinderQuat(radius: number, halfHeight: number, pos: Vec3, quat: Quat, friction: number): Body
+  staticBox(hx: number, hy: number, hz: number, x: number, y: number, z: number, rotationY: number, friction: number): Body
+  staticBoxQuat(hx: number, hy: number, hz: number, pos: Vec3, quat: Quat, friction: number): Body
+  bodyId(body: Body): Id
+  registerConveyor(body: Body, entries: ConveyorEntry[]): void
 }
 
 /** cached valid-name sets per rig geometry, for the unknown-name diagnostics (reportUnknownRigNames) */
 const rigNameSets = new WeakMap<object, { joints: Set<string>; links: Set<string>; lamps: Set<string> }>()
 
-// True if a rig link is moved by a joint: the link itself, or any ancestor via `parent`, is a joint's driven
-// link. A conveying deck under such a link (the chain transfer's `lift`) must track the joint, not sit static.
+// Joint commands can move a link directly, through an ancestor or through an aim target.
+// Moving decks and repeated colliders must follow the resolved pose.
 export function linkDrivenByJoint(geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, linkName: string): boolean {
   const jointLinks = new Set(geo.joints.map((j) => j.link))
+  if (geo.joints.length) for (const link of geo.links) if (link.aim) jointLinks.add(link.name)
   const parentOf = new Map(geo.links.map((l) => [l.name, l.parent]))
   const seen = new Set<string>()
   let name: string | undefined = linkName
@@ -70,19 +70,20 @@ export function composeRigLink(partPos: readonly [number, number, number], partQ
 // One kinematic box (LAYER_MOVING) per link at its rest world pose; driven each step by RigDriver.drive.
 // `params` resolves C-paramgeo box sizes (a width/length param reshaping a link) so the collision body is
 // built at the same size the visual draws.
-export function buildRigBodies(sink: RigBodySink, geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, pos: [number, number, number], rotationY: number, scale = 1, params: RigParams = {}, paramSpecs?: PartPackage['params'], inclineRad = 0, openings?: GuardOpenings, extents?: GuardExtents, guardRun?: GuardRun, rootQuat?: Quat): RigBody[] {
+export function buildRigBodies<Body, Id>(sink: RigBodySink<Body, Id>, geo: Extract<PartPackage['geometry'], { kind: 'rig' }>, pos: [number, number, number], rotationY: number, scale = 1, params: RigParams = {}, paramSpecs?: PartPackage['params'], inclineRad = 0, openings?: GuardOpenings, extents?: GuardExtents, guardRun?: GuardRun, rootQuat?: Quat, initial: Record<string, number> = {}): RigBody<Body, Id>[] {
   // `rootQuat` is a pitched or rolled part's whole orientation; a level part is its yaw
   const partQuat = rootQuat ?? qFromAxisAngle([0, 1, 0], rotationY)
   // inclineRad tilts every non-leg link's world pose (pos + quat) about the rig root - so a conveyor's
   // wall/guard kinematic bodies ride the grade automatically (they're built from the link quat below).
-  const rest = rigWorldPoses(geo, {}, undefined, scale, params, inclineRad)
+  // Restoring a running actuator must not move it from rest in a single tick.
+  const rest = rigWorldPoses(geo, initial, undefined, scale, params, inclineRad)
   const linkByName = new Map(geo.links.map((l) => [l.name, l]))
-  // a conveying rig's 'frame' links join the conveyor ghost gates (see GHOST_* notes + the loop below)
+  // a conveying rig's 'frame' links join the conveyor ghost gates (see drive.rs and the loop below)
   const rigConveys = geo.links.some((l) => l.conveys === true)
   // resolve params (with defaults) only for the showParam gate: a default-true guard toggle must keep its
   // body when the instance leaves the param unset. Sizing below stays on the raw params.
   const resolved = paramSpecs ? resolvePartParams(paramSpecs, params as Record<string, ParamValue>) : params
-  const out: RigBody[] = []
+  const out: RigBody<Body, Id>[] = []
   for (const [name, lp] of rest) {
     const link = linkByName.get(name)
     if (!link) continue
@@ -158,19 +159,26 @@ export function buildRigBodies(sink: RigBodySink, geo: Extract<PartPackage['geom
       arrayInstanceDeltas(link.array, params, undefined, link.showParam).forEach((delta, i) => {
         const d = qApply(world.quat, delta)
         const body = sink.kinematicBoxQuat(he[0], he[1], he[2], [world.pos[0] + d[0], world.pos[1] + d[1], world.pos[2] + d[2]], world.quat, friction)
-        out.push({ name, body, id: body.GetID(), instance: i, rest: delta })
+        out.push({ name, body, id: sink.bodyId(body), instance: i, rest: delta })
       })
       continue
     }
     if (link.array) {
-    // array-links: N static instance bodies (legs/posts/rollers don't move), not added to `out` so the
-    // FK-driver doesn't collapse the N copies (keyed by one link name) onto a single pose.
+      // Each moving copy has a fixed mount in the link frame. Static rows
+      // stay out of the per-step pose packet.
+      const moving = geo.joints.length > 0 && linkDrivenByJoint(geo, name)
       // world-phase array-links (e.g. roller beds) need the part placement so copies land on the shared
       // world pitch grid; the centred default ignores the seam (docs/seam-resolvers.md).
       const seam = { worldPos: pos, worldRotY: rotationY }
       for (const delta of arrayInstanceDeltas(link.array, params, seam, link.showParam)) {
         const d = qApply(world.quat, delta) // instance offset (container-local) → world
-        if (rootQuat) sink.staticBoxQuat(he[0], he[1], he[2], [world.pos[0] + d[0], world.pos[1] + d[1], world.pos[2] + d[2]], world.quat, friction)
+        if (moving) {
+          const at: Vec3 = [world.pos[0] + d[0], world.pos[1] + d[1], world.pos[2] + d[2]]
+          const body = link.shape.kind === 'cylinder'
+            ? sink.kinematicCylinderQuat(he[0], he[1], at, world.quat, friction)
+            : sink.kinematicBoxQuat(he[0], he[1], he[2], at, world.quat, friction)
+          out.push({ name, body, id: sink.bodyId(body), offset: delta })
+        } else if (rootQuat) sink.staticBoxQuat(he[0], he[1], he[2], [world.pos[0] + d[0], world.pos[1] + d[1], world.pos[2] + d[2]], world.quat, friction)
         else sink.staticBox(he[0], he[1], he[2], world.pos[0] + d[0], world.pos[1] + d[1], world.pos[2] + d[2], rotationY, friction)
       }
       continue
@@ -188,7 +196,8 @@ export function buildRigBodies(sink: RigBodySink, geo: Extract<PartPackage['geom
     if (rigConveys && link.bed) {
       sink.registerConveyor(body, [])
     }
-    out.push(guardOffset ? { name, body, id: body.GetID(), offset: guardOffset } : { name, body, id: body.GetID() })
+    const id = sink.bodyId(body)
+    out.push(guardOffset ? { name, body, id, offset: guardOffset } : { name, body, id })
   }
   return out
 }

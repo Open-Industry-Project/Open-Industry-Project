@@ -1,11 +1,15 @@
 // SimWorld's internal records - live cargo, unit loads, body holders, part groups, behavior records, rig
 // instances - and the small helpers that build, compare or read them. Internal to src/sim (world.ts re-exports
-// JoltModule).
-import type Jolt from 'jolt-physics'
+// ContactModule).
+import type { SquashEdges } from '../core/rig/rigSquash'
+import type { LocalPoseGroup } from '../core/rig/poseGroups'
+import type { Body as PhysicalBody } from './rigidWorld'
+export type { ContactModule } from './contactModule'
 import type { FrameBeamHit } from '../core/frame'
 import type { CargoMarkValue, PartPackage } from '../core/parts/partPackage'
 import type { BehaviorInput } from './embeddedBehavior'
-import type { TravelCount } from './travelCount'
+import type { LogicTags } from './signalNames'
+import type { TravelBinding } from './travelCount'
 import type { DeckCurve } from './deckCurve'
 import type { CargoPiece } from '../core/cargoBody'
 import type { BeamBounds, BeamEmitter } from './cargoSensing'
@@ -15,7 +19,6 @@ import { copySubPose, subPoseEq } from '../core/rig/rigPose'
 import type { Quat, RigParams, SubPose, Vec3 } from '../core/rig/rigPose'
 import type { PartInstance } from '../core/types'
 
-export type JoltModule = Awaited<ReturnType<typeof Jolt>>
 
 /** The world's step counter, shared by reference with the owners that stamp or cache by step (SimWorld advances it
  *  once per step(), after the solver). */
@@ -23,26 +26,15 @@ export interface StepClock {
   step: number
 }
 
-/** The reusable kinematic-pose temporaries: MoveKinematic/SetPositionAndRotation copy the values out synchronously,
- *  so one pair serves every per-step pose write (rig links, pilot, grabbed cargo) instead of a WASM new+destroy pair
- *  per call. Single-threaded: each user fills and consumes them in one go. */
-export interface KinematicScratch {
-  readonly pos: Jolt.RVec3
-  readonly quat: Jolt.Quat
-}
-
-/** CargoRegistry.placeBody: the one writer of a cargo body's pose (position, rotation or both) outside the solver */
-export type PlaceBody = (id: Jolt.BodyID, pos: Jolt.RVec3 | null, rot: Jolt.Quat | null) => void
-
-/** a body's frame / registry key: its BodyID's index and sequence number */
-export function bodyKey(body: Jolt.Body): number {
-  return body.GetID().GetIndexAndSequenceNumber()
-}
+/** A null component preserves the current position or rotation. */
+export type PlaceBody = (id: number, pos: Vec3 | null, rot: Quat | null) => void
 
 export interface LiveBox {
+  /** Set only while the physics body is a deformable shell. */
+  soft?: boolean
   id: number
-  body: Jolt.Body
-  /** raw BodyID bits (GetIndexAndSequenceNumber), cached for the batched BodySnapshot reader */
+  body: PhysicalBody
+  /** OIP body identifier used by the batched pose reader. */
   key: number
   hx: number
   hy: number
@@ -64,7 +56,7 @@ export interface LiveBox {
   unit: UnitLoad | null
   local: { p: Vec3; q: Quat } | null
   /** facts machines left on it (ctx.mark); a unit's own marks apply on top (marksOf) */
-  marks: Record<string, CargoMarkValue> | null
+  marks: Readonly<Record<string, CargoMarkValue>> | null
   /** the kinds of the product attributes its package declares (a mark of one must match), null for a bare body */
   attrTypes: Record<string, 'boolean' | 'number' | 'string'> | null
   /** the unit load whose own piece this is (a load that stacks itself, core/frame unitPieces), else null. Such a piece
@@ -103,12 +95,12 @@ export interface LiveBox {
  * the body changes. A split (splitUnit) gives each piece its own body back where it stands.
  */
 export interface UnitLoad {
-  body: Jolt.Body
+  body: PhysicalBody
   key: number
   /** pieces, anchor first */
   members: LiveBox[]
   /** marks on the load as a whole (a mark made while joined is stored here, and applies to every piece) */
-  marks: Record<string, CargoMarkValue>
+  marks: Readonly<Record<string, CargoMarkValue>>
   /** the attribute kinds its own product type declares (an authored unit load), else absent */
   attrTypes?: Record<string, 'boolean' | 'number' | 'string'>
   /** the authored unit-load part it came from (its marks are that part's live attributes), else absent */
@@ -119,7 +111,7 @@ export interface UnitLoad {
  *  grabBody message API, which has no gripper to empty. `pilot` is the walk-mode carry (dynamic, gravity off,
  *  velocity-driven); `pin` is the Use-key pin and the gizmo drag's freeze (kinematic, steered by moveBody). */
 export type BodyHolder =
-  | { kind: 'grip'; rig: { grips: Map<string, { bodyId: number }[]>; emptied: Set<string> } | null; gripper: string }
+  | { kind: 'grip'; rig: Pick<RigInstance, 'grips' | 'settleSteps'> | null; gripper: string }
   | { kind: 'pilot'; partId: string }
   | { kind: 'pin' }
 
@@ -138,7 +130,7 @@ export function boxById(boxes: readonly LiveBox[], id: number): LiveBox | undefi
 }
 
 /** the marks on a piece: its own, with its unit's on top; null when it has none */
-export function marksOf(box: LiveBox): Record<string, CargoMarkValue> | null {
+export function marksOf(box: LiveBox): Readonly<Record<string, CargoMarkValue>> | null {
   const u = box.unit?.marks
   if (!u || Object.keys(u).length === 0) return box.marks
   return box.marks ? { ...box.marks, ...u } : u
@@ -152,7 +144,7 @@ export interface PartGroup {
   sigPart?: PartInstance
   sigKey?: string
   sigRev?: number
-  bodies: Jolt.Body[]
+  bodies: PhysicalBody[]
   conveyorKeys: number[]
   boxIds: number[]
   /** a cargo part whose body went when its product became one body (AssemblyDecl.becomes): it is gone for the rest
@@ -165,9 +157,10 @@ export interface PartGroup {
 
 /** One attached custom-part behavior script. Drives a deck's surface velocity and/or a rig's joints. */
 /** The FK inputs a rig last applied, as owned values (the behavior runtime replaces/reuses its output
- *  objects each tick, so references can't be compared or kept) - the idle-rig skip in RigDriver.drive
+ *  objects each tick, so only frozen flat tables can be kept) - the idle-rig skip in RigDriver.drive
  *  re-runs FK only when the current commands differ from this snapshot. */
 export interface AppliedRigInputs {
+  mobile: boolean
   joints: Record<string, number>
   grips: Record<string, boolean>
   subPoses: Record<string, SubPose>
@@ -182,11 +175,16 @@ export interface AppliedRigInputs {
 export function flatRecEq(a: Record<string, number | boolean | string> | undefined, b: Record<string, number | boolean | string>): boolean {
   // the same table handed again: a PLC whose outputs did not change hands back the one it built last (LocalPlcLink)
   if (a === b) return true
-  const ka = a ? Object.keys(a) : []
-  if (ka.length !== Object.keys(b).length) return false
-  for (const k of ka) if (a![k] !== b[k]) return false
-  return true
+  let n = 0
+  if (a) for (const k in a) {
+    if (!Object.is(a[k], b[k]) || !Object.hasOwn(b, k)) return false
+    n++
+  }
+  for (const _ in b) n--
+  return n === 0
 }
+
+export const EMPTY_SUBPOSES: Record<string, SubPose> = Object.freeze({})
 
 export function subPosesEq(a: Record<string, SubPose> | undefined, b: Record<string, SubPose>): boolean {
   const ka = a ? Object.keys(a) : []
@@ -200,12 +198,17 @@ export function subPosesEq(a: Record<string, SubPose> | undefined, b: Record<str
 }
 
 /** own-value snapshot of the FK inputs about to be applied - see AppliedRigInputs */
-export function snapshotRigInputs(rec: BehaviorRecord, rootPos: [number, number, number], rootYaw: number): AppliedRigInputs {
-  const subPoses: Record<string, SubPose> = {}
+export function snapshotRigInputs(rec: Pick<BehaviorRecord, 'joints' | 'grips' | 'subPoses' | 'mobile'>, rootPos: [number, number, number], rootYaw: number): AppliedRigInputs {
+  let subPoses: Record<string, SubPose> | undefined
   if (rec.subPoses) {
-    for (const [k, v] of Object.entries(rec.subPoses)) subPoses[k] = copySubPose(v)
+    for (const k in rec.subPoses) {
+      if (Object.hasOwn(rec.subPoses, k)) (subPoses ??= {})[k] = copySubPose(rec.subPoses[k]!)
+    }
   }
-  return { joints: { ...(rec.joints ?? {}) }, grips: { ...(rec.grips ?? {}) }, subPoses, rx: rootPos[0], ry: rootPos[1], rz: rootPos[2], yaw: rootYaw }
+  // Frozen flat commands are already snapshots. Nested subposes still need a deep copy.
+  const joints = rec.joints && Object.isFrozen(rec.joints) ? rec.joints : { ...rec.joints }
+  const grips = rec.grips && Object.isFrozen(rec.grips) ? rec.grips : { ...rec.grips }
+  return { joints, grips, subPoses: subPoses ?? EMPTY_SUBPOSES, mobile: !!rec.mobile, rx: rootPos[0], ry: rootPos[1], rz: rootPos[2], yaw: rootYaw }
 }
 
 export interface BehaviorRecord {
@@ -227,7 +230,7 @@ export interface BehaviorRecord {
    *  conveyor's fanned segments). Driven each tick by ctx.setSurfaceVelocity (linear) or setArcSurfaceVelocity
    *  (arc); mutated in place so the live contact listener reads the new velocity without a map rebuild. */
   conveyorEntries?: ConveyorEntry[]
-  /** was this behavior's deck moving last tick? A resting box on a stopped conveyor sleeps (Jolt), and a
+  /** was this behavior's deck moving last tick? A resting box on a stopped conveyor sleeps, and a
    *  sleeping body gets no contact callbacks, so when the conveyor later starts, the surface velocity would
    *  never reach it. Tracked so tickBehaviors can wake cargo on the stopped→running edge (see there). */
   wasConveying?: boolean
@@ -235,9 +238,13 @@ export interface BehaviorRecord {
    *  accumulating bed's zones). The part as a whole never stops there, so its edge above never fires, while the
    *  zone that restarts is exactly the one whose cargo went to sleep. */
   wasDeckConveying?: boolean[]
+  /** Last per-deck commands for stall observations. The entry speed alone feeds interlocks. */
+  zoneSpeeds?: number[]
   /** a rig conveyor's deck bodies (one per `conveys` link), which it drives through `conveyorEntries` but does
    *  not hold as `body` - what the stopped→running wake has to search above (see wakeCargoOn) */
-  deckBodies?: Jolt.Body[]
+  deckBodies?: PhysicalBody[]
+  /** A surface drive whose single deck follows a rig joint. */
+  movingDeck?: boolean
   /** the link each of `deckBodies` was built from, in the same order: what a cargo snapshot names a deck by */
   deckLinks?: string[]
   /** for each of `deckBodies`, the curve of decks it lies inside (deckCurve.ts), or null; absent when none does. A
@@ -249,11 +256,11 @@ export interface BehaviorRecord {
   /** a posable conveying array's decks, one per copy (a cross-belt sorter's carriers): each driven only by
    *  ctx.setSurfaceSpeed(speed, link, i), never by the part-wide surface commands. `was` is each copy's last
    *  running state, for the stopped->running wake. */
-  copyDecks?: { link: string; entries: Extract<ConveyorEntry, { kind: 'linear' }>[]; bodies: Jolt.Body[]; was: boolean[] }[]
+  copyDecks?: { link: string; entries: Extract<ConveyorEntry, { kind: 'linear' }>[]; bodies: PhysicalBody[]; was: boolean[] }[]
   pos: [number, number, number]
   fwd: [number, number, number]
   /** the deck body this script drives - held so a keyed part can be torn down on reload; absent for a joint-only rig */
-  body?: Jolt.Body
+  body?: PhysicalBody
   /** package id for a hot-reloadable scripted part, or null for an anonymous/test part */
   key: string | null
   /** scene part id - routes this part's joint output to its render visual; absent for anonymous/test parts */
@@ -273,6 +280,7 @@ export interface BehaviorRecord {
   grips?: Record<string, boolean>
   /** latest emissive lamp states this step (rig setEmissive/ctx.lamps), captured for the frame (render-only) */
   lamps?: Record<string, boolean>
+  squash?: SquashEdges
   /** effective param values the behavior reported this step (ctx.report): what it is actually using for
    *  each of its own params, published from the expression that computed it. Carried to the frame so the
    *  Inspector can read out the number the part acted on instead of re-deriving it from the tag table. */
@@ -299,10 +307,12 @@ export interface BehaviorRecord {
    *  part has conveying copies and ran none, so the view stops their belts */
   copySpeeds?: Record<string, number[]>
   /** the surface travel the host counts for the part, once it has asked (ctx.countTravel, travelCount.ts) */
-  travel?: TravelCount
+  counter?: TravelBinding
   /** latest PLC tags this script wrote this step (ctx.writeTag/writeNumber), captured for the frame. Written by
    *  BehaviorBus.setPartTags only, which refuses a write outside the parts phase. */
   readonly tags?: Record<string, number | boolean | string>
+  /** Live writer slots. Only the parts phase can change them. */
+  logicTags?: LogicTags
   /** set once the behavior has driven its base (ctx.drive) - the live root pos/fwd has moved off the saved
    *  scene pose, so the frame must emit a basePose for this part and RigDriver.drive must compose from it */
   mobile?: boolean
@@ -327,7 +337,9 @@ export function behaviorRecord(handle: number, pos: [number, number, number], fw
     conveyorEntries: init.conveyorEntries,
     wasConveying: undefined,
     wasDeckConveying: undefined,
+    zoneSpeeds: undefined,
     deckBodies: undefined,
+    movingDeck: undefined,
     deckLinks: undefined,
     deckCurves: undefined,
     wasOwnDriveRunning: undefined,
@@ -343,6 +355,7 @@ export function behaviorRecord(handle: number, pos: [number, number, number], fw
     heldWidths: undefined,
     grips: undefined,
     lamps: undefined,
+    squash: undefined,
     values: undefined,
     displays: undefined,
     beamHits: undefined,
@@ -352,7 +365,7 @@ export function behaviorRecord(handle: number, pos: [number, number, number], fw
     beamBoxes: undefined,
     subPoses: undefined,
     copySpeeds: undefined,
-    travel: undefined,
+    counter: undefined,
     tags: undefined,
     mobile: undefined,
     input: undefined,
@@ -361,10 +374,11 @@ export function behaviorRecord(handle: number, pos: [number, number, number], fw
 }
 
 /** one rig link's collision body: `id` captured once at build (see RigInstance.bodies) */
-export interface RigBody {
+export interface RigBody<Body = PhysicalBody, Id = number> {
+  key?: number
   name: string
-  body: Jolt.Body
-  id: Jolt.BodyID
+  body: Body
+  id: Id
   offset?: Vec3
   /** a posable array instance's index, and its rest place in the link's frame (its array delta) */
   instance?: number
@@ -380,7 +394,7 @@ export interface RigInstance {
   pkg: PartPackage
   pos: [number, number, number]
   rotationY: number
-  /** a pitched or rolled part's whole orientation (rigPose partRootQuat); absent on a level part, which is its yaw */
+  /** Full orientation for a fixed base. RigKinematics fills in level parts from their yaw. */
   rootQuat?: Quat
   /** uniform scale about the rig root (the `scale` custom-part param convention; 1 = native) */
   scale: number
@@ -389,34 +403,25 @@ export interface RigInstance {
   /** whole-bed incline (rad) for an `inclineParam` conveyor rig; 0 for every other rig. Threaded into the
    *  per-step FK so the tilted wall/guard bodies hold their incline each tick (not just at build). */
   inclineRad: number
-  /** `id` = the body's BodyID captured once at build - GetID() is a WASM crossing per call, and the
-   *  MoveKinematic loop + park path hit every link every step. The wrapper points at the body's own
-   *  member (WebIDL-binder reference return), so it lives exactly as long as `body`; never destroy it. */
+  /** One registry entry per collision body on a rig. */
   bodies: RigBody[]
   /** Rest offsets by link index. Geometry and parameters live as long as the rig. */
   gripOffsets?: Map<number, Vec3[]>
-  /** gripper link name → the cargo it holds, each with its pose offset in the gripper frame. A list because a
-   *  C-multigrab gripper holds every cargo body in its volume at once: a palletizer layer head lifting a formed
-   *  layer, a fork carrying a pallet plus the stack on it. A tool no bigger than one load finds one body
-   *  in its volume, so the ordinary path is a one-element list. */
-  grips: Map<string, { bodyId: number; offPos: Vec3; offQuat: Quat; reachX?: number }[]>
-  /** grippers whose load was taken out of them (takeFromGripper) while still commanded closed. They stay open
-   *  until the behavior opens them: without the latch a closed, empty gripper re-seeks every step and would
-   *  re-grab the stack it just let fall before it had fallen at all. */
-  emptied: Set<string>
+  /** Link name to Rust slot, retained until the hand opens even if someone takes its load. */
+  grips: Map<string, number>
   /** per-rig FK scratch (POSE_STRIDE floats per link), reused every step so the hot path allocates
    *  nothing; owned per instance because two rigs can share one geometry. Filled by RigDriver.drive. */
   poseBuf?: Float64Array
+  poseGroup?: LocalPoseGroup
   /** idle-rig skip: the FK inputs last applied (undefined until the first apply) */
   applied?: AppliedRigInputs
   /** idle-rig skip state: 0 = applying (inputs changing), 1 = settle pass done (same pose re-applied
-   *  once, MoveKinematic velocities ~0), 2 = parked (bodies asleep, RigDriver.drive skips the rig) */
+   *  once, link velocities near zero), 2 = parked (bodies asleep, empty closed grippers still poll) */
   settleSteps?: 0 | 1 | 2
 }
 
 /**
- * Identity of a part's physics-relevant fields; a change means rebuild the
- * part's bodies. `resolvedKey` (simResolvedKey) folds in every neighbour-derived
+ * Identity of a part's physics-relevant fields; a change requires reconciling the placement. `resolvedKey` (simResolvedKey) folds in every neighbour-derived
  * input the bodies depend on - side-guard openings, spur end extents, merged guard runs
  * and the stair→platform structure cut - so a
  * conveyor's guard colliders / a platform's cut deck rebuild when a
@@ -428,7 +433,7 @@ export interface RigInstance {
  * reconcile - no force-rebuild path, and an unchanged package rebuilds nothing.
  */
 export function partSignature(part: PartInstance, resolvedKey = ''): string {
-  return JSON.stringify([part.type, part.position, part.rotationY, part.params, partPackageRev(part), resolvedKey])
+  return JSON.stringify([part.type, part.position, part.rotationY, part.rotationX, part.rotationZ, part.params, partPackageRev(part), resolvedKey])
 }
 
 /** the registration rev of a custom part's package (0 for anything else) - the part of a signature that

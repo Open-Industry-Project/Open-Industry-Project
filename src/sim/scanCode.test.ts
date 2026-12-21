@@ -1,13 +1,18 @@
 /// <reference types="node" />
+import { shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import initJolt from 'jolt-physics'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { validateScene } from '../core/scene/scene'
-import { SCENE_VERSION } from '../core/types'
+import { SCENE_VERSION, type SceneJSON } from '../core/types'
 import { buildPackage } from './buildPackage'
 import type { PackageManifest } from './buildPackage'
+import { SimulationEngine } from './engine'
+import { compileDevice } from './deviceCompiler'
+import { create, destroy, error, stepDirect, type BehaviorInput } from './embeddedBehavior'
+import { resumeCheckpoint } from './reproduce'
 import { SimWorld } from './world'
 
 // A mixed product stream read by code: the Spawner hands each item a value of one attribute from a cycle list (ctx.spawn
@@ -15,12 +20,12 @@ import { SimWorld } from './world'
 // case it read (ctx.markHit). What has to hold: the codes come out in the order the spawner gave them, each case is
 // read once, and a case carries both the code and the scanned mark downstream.
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 function loadExample(dir: string): { manifest: PackageManifest; behavior: string } {
   const rig = JSON.parse(readFileSync(join(repo, 'examples', 'parts', dir, 'rig.json'), 'utf8')) as PackageManifest
-  const behavior = readFileSync(join(repo, 'examples', 'parts', dir, 'behavior.ts'), 'utf8')
+  const behavior = shippedBehavior(dir)
   return { manifest: rig, behavior }
 }
 const pkg = (dir: string) => {
@@ -35,7 +40,7 @@ const deck = buildPackage(
   'definePart({ step(ctx) { ctx.setSurfaceVelocity({ x: 0.6, y: 0, z: 0 }) } })',
 )
 
-function world(mix: Record<string, string | boolean>): SimWorld {
+function line(mix: Record<string, string | boolean>) {
   const res = validateScene({
     version: SCENE_VERSION,
     packages: [deck, pkg('box'), pkg('box-spawner'), pkg('barcode-scanner')],
@@ -47,10 +52,67 @@ function world(mix: Record<string, string | boolean>): SimWorld {
     ],
   })
   if (!res.ok) throw new Error(`scene invalid: ${res.errors.join('; ')}`)
-  return new SimWorld(Jolt, res.scene)
+  return res.scene
+}
+
+function world(mix: Record<string, string | boolean>): SimWorld {
+  return new SimWorld(Contacts, line(mix))
 }
 
 const tag = (w: SimWorld, name: string): unknown => w.frame().tags?.scan?.[name]
+
+it.each(['indexed', 'reference', 'direct'] as const)('runs a standalone %s scanner with isolated labels, pulses and counts', mode => {
+  const scanner = shippedBehavior('barcode-scanner')
+  const params = JSON.stringify({ readTag: 'Good', countTag: 'Count', codeTag: 'Code', labelTag: 'Label', codeMark: 'barcode' })
+  const open = () => create(scanner, params, undefined, undefined, undefined,
+    mode === 'reference' ? 'reference' : 'indexed', mode === 'indexed' ? compileDevice : undefined)
+  const handle = open()
+  const other = open()
+  try {
+    expect(handle, error()).toBeGreaterThan(0)
+    const cases: [string | number | boolean, number, string][] = [
+      ['00145', 145, '00145'],
+      ['A-12', 0, 'A-12'],
+      [38.75, 38, '38.75'],
+      [false, 0, ''],
+      [true, 1, ''],
+      ['x'.repeat(1100), 0, 'x'.repeat(1024)],
+    ]
+    for (const [index, [barcode, Code, Label]] of cases.entries()) {
+      const Count = index + 1
+      let last = null
+      for (let tick = 0; tick < 20; tick++) {
+        const input: BehaviorInput = {
+          beams: { scanLine: { hit: true, distance: 0.1, color: [1, 1, 1], marks: { barcode, scanned: tick > 0 } } },
+          zones: { read: 1 }, zoneMarks: { read: { scanned: Number(tick > 0) } },
+        }
+        const out = stepDirect(handle, input, 1 / 60)
+        expect(out, error()).not.toBeNull()
+        if (tick === 0) {
+          expect(out!.tags).toEqual({ Good: true, Count, Code, Label })
+          expect(out!.lamps).toEqual({ scan: true, read: true })
+          expect(out!.cargoOps).toEqual([{ op: 'markHit', beam: 'scanLine', key: 'scanned', value: true }])
+        } else {
+          // The 0.25 s pulse starts on tick 0 and decays by dt each following tick, clearing on tick 16 at 60 Hz.
+          const good = tick <= 15
+          expect(out!.cargoOps).toBeUndefined()
+          expect(out!.tags).toEqual({ Good: good, Count, Code, Label })
+          expect(out!.lamps).toEqual({ scan: true, read: good })
+        }
+        last = out
+      }
+      expect(last!.tags).toEqual({ Good: false, Count, Code, Label })
+      expect(stepDirect(other, {}, 1 / 60)!.tags).toEqual({ Good: false, Count: 0, Code: 0, Label: '' })
+    }
+  } finally {
+    destroy(handle)
+    destroy(other)
+  }
+  const fresh = open()
+  try {
+    expect(stepDirect(fresh, {}, 1 / 60)!.tags).toEqual({ Good: false, Count: 0, Code: 0, Label: '' })
+  } finally { destroy(fresh) }
+})
 
 /** run `seconds`, returning the code on the tag at each rising edge of the good-read pulse */
 function codesRead(w: SimWorld, seconds: number): number[] {
@@ -77,6 +139,7 @@ describe('a mixed stream read by code (spawner marks, scanner code tag)', () => 
       was = read
     }
     // (text that is not digits has no code; digits in text are the number they spell)
+    expect(w.componentState()).toContain('scanner')
     expect(seen).toEqual([['A-100', 0], ['0012345', 12345], ['7', 7]])
     w.dispose()
   })
@@ -110,4 +173,61 @@ describe('a mixed stream read by code (spawner marks, scanner code tag)', () => 
     expect(codes.every((c) => c === 0)).toBe(true)
     w.dispose()
   })
+})
+
+it('copies a scanner label and a manual lamp test while their pulses are high', () => {
+  const { manifest, behavior } = loadExample('box')
+  const box = buildPackage({ ...manifest, id: 'test.labelled' }, behavior.replace('passive;',
+    'param code: string = "00145" { attribute: true };\n  passive;'))
+  const scanner = pkg('barcode-scanner'), tower = pkg('stack-light')
+  const scene: SceneJSON = { version: SCENE_VERSION, packages: [box, scanner, tower], parts: [
+    { id: 'box', type: 'part', packageId: box.id, position: [0, 1.1, 0], rotationY: 0, params: { height: 0.2 } },
+    { id: 'scan', type: 'part', packageId: scanner.id, position: [0, 0, 0], rotationY: 0,
+      params: { surfaceHeight: 1, readTag: 'Read', countTag: 'Count', codeTag: 'Code', labelTag: 'Label' } },
+    { id: 'lamp', type: 'part', packageId: tower.id, position: [3, 0, 0], rotationY: 0, params: {} },
+  ] }
+  const world = new SimWorld(Contacts, scene, { hz: 60 })
+  try {
+    world.usePart('lamp')
+    world.step()
+    expect(world.behaviorTagWrites()).toMatchObject({ Read: true, Code: 145, Label: '00145', Count: 1 })
+    const point = world.captureContactTrial()!
+    expect(point).not.toBeNull()
+    try {
+      const copy = point.restore()
+      try {
+        for (let i = 0; i < 30; i++) {
+          expect(copy.componentState()).toBe(world.componentState())
+          expect(copy.stateHash()).toBe(world.stateHash())
+          expect(copy.behaviorTagWrites()).toEqual(world.behaviorTagWrites())
+          expect(copy.cargoMarks()).toEqual(world.cargoMarks())
+          copy.step()
+          world.step()
+        }
+        expect(copy.behaviorTagWrites()).toMatchObject({ Read: false, Code: 145, Label: '00145', Count: 1 })
+      } finally { copy.dispose() }
+    } finally { point.dispose() }
+  } finally { world.dispose() }
+})
+
+it('continues a scanner pulse and moving cargo from a checkpoint without reissuing earlier events', () => {
+  const source = new SimulationEngine(Contacts, line({ mixAttribute: 'code', mixValues: '3, 5' }), { recordInputs: true, hz: 60 })
+  try {
+    for (let i = 0; i < 1200 && !tag(source.world, 'Read'); i++) source.step()
+    expect(tag(source.world, 'Read')).toBe(true)
+    expect(source.world.frame().count).toBeGreaterThan(0)
+    source.world.drainFlowFacts()
+    const branch = resumeCheckpoint(Contacts, source.checkpoint())
+    try {
+      expect(branch.world.drainFlowFacts()).toEqual([])
+      for (let i = 0; i < 215; i++) {
+        source.step()
+        branch.step()
+        expect(branch.world.stateHash()).toBe(source.world.stateHash())
+        expect(branch.world.drainFlowFacts()).toEqual(source.world.drainFlowFacts())
+        expect(tag(branch.world, 'Read')).toBe(tag(source.world, 'Read'))
+      }
+      expect(tag(branch.world, 'Code')).toBe(5)
+    } finally { branch.dispose() }
+  } finally { source.dispose() }
 })

@@ -1,10 +1,22 @@
-import { describe, expect, it } from 'vitest'
-import type { PackageManifest } from './buildPackage'
-import { validatePart } from './validatePart'
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { partAdvice } from '../core/parts/partAdvice'
 import { tagKindMismatches, undeclaredParamReads, unknownSensingNames } from '../core/parts/partAuthoringChecks'
+import { catalogEntry, formatEntry } from '../core/parts/partCatalog'
 import { partFingerprint, storedPackageHash } from '../core/parts/partOrigin'
-import { manifestOfPackage } from '../core/parts/partPackage'
+import { manifestOfPackage, PACKAGE_FORMAT } from '../core/parts/partPackage'
+import { parseParamArgs, withParamArgs } from '../core/parts/partParamArgs'
+import { clearPackages, registerPackage } from '../core/parts/partRegistry'
 import { newerSdkLevel, PART_SDK_LEVEL } from '../core/parts/partSdk'
+import { validatePartPackage } from '../core/parts/partValidate'
+import { simReadyBehavior, simReadyPart } from '../core/parts/simReadyRig'
+import { createSdkPart } from '../core/scene/scene'
+import { buildPackage, packageToWorkspaceFiles, type PackageManifest } from './buildPackage'
+import { shippedBehavior } from './shippedParts.node'
+import { validatePart } from './validatePart'
 
 const deck: PackageManifest = { id: 'acme.deck', name: 'Deck', geometry: { kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [6, 0.1, 1] }, offset: [0, -0.05, 0], conveys: true }], joints: [], bounds: { length: 6, width: 1, top: 0.05, bottom: -0.1 } } }
 
@@ -386,13 +398,12 @@ describe('validatePart', () => {
     expect(r.diagnostics[0]!.message).toMatch(/names material "band"/)
     expect(validatePart(fn, drawing("{ desc: g.box([1, 1, 1], [0, 0, 0]), material: 'paint' }")).ok).toBe(true)
   })
-  it("names a robot tool's undeclared materials apart, with the declarations to add", () => {
+  it("groups a robot tool's undeclared materials into one diagnostic", () => {
     const r = validatePart(fn, drawing("{ desc: g.box([1, 1, 1], [0, 0, 0]), material: 'eoatPaint' }, { desc: g.box([1, 1, 1], [0, 0, 0]), material: 'eoatCup' }"))
     expect(r.ok).toBe(false)
     const about = r.diagnostics.filter((d) => /eoat/.test(d.message))
     expect(about).toHaveLength(1)
-    expect(about[0]!.message).toContain(`the robot's tool`)
-    expect(about[0]!.message).toContain('{"id":"eoatCup","color":[')
+    expect(about[0]!.message).toContain('eoatCup')
   })
 
   it('reports a spinning instanced bank whose axis is not local Z (the only axis a bank turns about)', () => {
@@ -533,5 +544,290 @@ describe('a swept deck is declarable (docs/part-authoring-guide.md "A deck that 
     )
     expect(validatePart(spiral, onNumber).diagnostics.map((d) => d.message).join('\n'))
       .toMatch(/a 'sweep' handle drags a 'numberList' param, not a 'number' one/)
+  })
+})
+
+describe('mesh link tileUv validation (validatePartPackage)', () => {
+  const withTileUv = (tileUv: unknown) => ({
+    format: PACKAGE_FORMAT,
+    id: 'acme.beam',
+    name: 'Beam',
+    behavior: 'definePart({ params: { span: { type: "number", default: 2 } }, step() {} })',
+    params: { span: { type: 'number', default: 2 } },
+    assets: [{ id: 'glb', mime: 'model/gltf-binary', data: 'AAAA' }],
+    geometry: {
+      kind: 'rig',
+      links: [{
+        name: 'beam',
+        offset: [0, 0, 0],
+        shape: { kind: 'mesh', asset: 'glb', sizeParams: [{ axis: 0, param: 'span' }], tileUv },
+      }],
+      joints: [],
+    },
+  })
+
+  it('accepts tileUv on a stretched axis and rejects mismatched axis, invalid uv, empty materials and empty tileUv', () => {
+    expect(validatePartPackage(withTileUv([{ axis: 0, uv: 'u', materials: ['Steel'] }]))).toEqual([])
+    const badAxis = validatePartPackage(withTileUv([{ axis: 1, uv: 'u', materials: ['Steel'] }]))
+    expect(badAxis.some((p) => p.field.endsWith('tileUv[0].axis'))).toBe(true)
+    const badUv = validatePartPackage(withTileUv([{ axis: 0, uv: 'w', materials: ['Steel'] }]))
+    expect(badUv.some((p) => p.field.endsWith('tileUv[0].uv'))).toBe(true)
+    const emptyMaterials = validatePartPackage(withTileUv([{ axis: 0, uv: 'u', materials: [] }]))
+    expect(emptyMaterials.some((p) => p.field.endsWith('tileUv[0].materials'))).toBe(true)
+    const emptyTileUv = validatePartPackage(withTileUv([]))
+    expect(emptyTileUv.some((p) => p.field.endsWith('tileUv'))).toBe(true)
+  })
+})
+
+// check-part takes the way cargo runs on a deck from the part's ports and its straight bed, not from the deck's
+// shape. A right-angle transfer declares one side port, and its straight run is the bed: a guide along the far side
+// of the rollers is a wall for both.
+describe('the way cargo runs on a deck, for the lane check', () => {
+  const BEHAVIOR = `definePart({
+  params: {
+    length: { type: 'number', default: 0.7, min: 0.7, max: 0.7, hidden: true, handle: { kind: 'face', axis: 'x' } },
+    width: { type: 'number', default: 0.4, min: 0.4, max: 0.4, hidden: true, handle: { kind: 'face', axis: 'z' } },
+    speed: { type: 'number', default: 0.5 },
+  },
+  step() {},
+})`
+
+  const transfer = (guide: { size: [number, number, number]; offset: [number, number, number] }, bed: boolean): PackageManifest =>
+    ({
+      id: 'test.transfer',
+      name: 'Transfer',
+      ...(bed ? { conveyor: { bed: 'straight', surface: 'roller', speedParam: 'speed' } } : {}),
+      ports: [{ name: 'side', at: [0, 0, -0.2], out: [0, -1], flow: 'out', width: 0.4 }],
+      geometry: {
+        kind: 'rig',
+        bounds: { length: 0.7, width: 0.4, top: 0.1, bottom: -0.8 },
+        links: [
+          { name: 'rollers', offset: [0, -0.02, 0], shape: { kind: 'box', size: [0.7, 0.04, 0.4] }, conveys: true },
+          { name: 'guide', offset: guide.offset, shape: { kind: 'box', size: guide.size } },
+        ],
+        joints: [],
+      },
+    }) as unknown as PackageManifest
+
+  const laneWarnings = (m: PackageManifest): string[] => {
+    const r = validatePart(m, BEHAVIOR)
+    expect(r.diagnostics).toEqual([])
+    return partAdvice(r.package!).warnings.filter((w) => w.includes('inside the lane'))
+  }
+
+  it('takes a straight bed as a run along X beside the ports', () => {
+    // a guide along the far side, coming in 6 cm from the +Z edge
+    const farGuide = { size: [0.668, 0.08, 0.14] as [number, number, number], offset: [0, 0.025, 0.21] as [number, number, number] }
+    expect(laneWarnings(transfer(farGuide, true))).toEqual([])
+    // with the side port alone the rollers run only along Z, and the guide spans both their ends
+    expect(laneWarnings(transfer(farGuide, false))).toHaveLength(1)
+  })
+})
+
+describe('packageToWorkspaceFiles', () => {
+  // A part that exercises every manifest field the serializer carries: a rig with a url-referenced asset +
+  // a material (the bundled-example shape, e.g. oip.six-axis-robot) plus a behavior with exported params.
+  const BEHAVIOR = `definePart({
+  params: { speed: { type: 'number', default: 0.6 }, label: { type: 'string', default: 'hi' } },
+  step(ctx) { ctx.setJoint('shoulder', ctx.params.speed) },
+})`
+
+  const manifest: PackageManifest = {
+    id: 'acme.arm',
+    name: 'Acme Arm',
+    category: 'Equipment',
+    geometry: {
+      kind: 'rig',
+      links: [{ name: 'arm', shape: { kind: 'mesh', asset: 'armMesh', material: 'steel' }, offset: [0, 0, 0] }],
+      joints: [{ name: 'shoulder', link: 'arm', type: 'revolute', axis: [0, 1, 0], min: -1, max: 1 }],
+    },
+    assets: [{ id: 'armMesh', mime: 'model/gltf-binary', url: '/models/arm.glb' }],
+    materials: [{ id: 'steel', metalness: 1, roughness: 0.4 }],
+  }
+
+  it('round-trips a package back through the workspace-folder format', () => {
+    const original = buildPackage(manifest, BEHAVIOR)
+    const { manifestJson, behaviorJs } = packageToWorkspaceFiles(original)
+
+    // behavior.js is the verbatim source
+    expect(behaviorJs).toBe(original.behavior)
+
+    // re-building from the written files yields an equivalent package (params re-baked from the behavior)
+    const rebuilt = buildPackage(JSON.parse(manifestJson) as PackageManifest, behaviorJs)
+    expect(rebuilt.geometry).toEqual(original.geometry)
+    expect(rebuilt.assets).toEqual(original.assets)
+    expect(rebuilt.materials).toEqual(original.materials)
+    expect(rebuilt.category).toBe(original.category)
+    expect(rebuilt.behavior).toBe(original.behavior)
+    expect(rebuilt.params).toEqual(original.params)
+  })
+
+  it('persists an author-mode geometry edit (offset + box size) through save → reload', () => {
+    // M1 part-authoring round-trip: edit a rig link's geometry the way controller.editRigLink does (a working
+    // copy with the link replaced), serialize via Save, and re-import - the edit must survive verbatim.
+    const boxManifest: PackageManifest = {
+      id: 'acme.box',
+      name: 'Box',
+      geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [1, 1, 1] }, offset: [0, 0, 0] }], joints: [] },
+    }
+    const pkg = buildPackage(boxManifest, `definePart({ step() {} })`)
+    const g = pkg.geometry
+    if (g.kind !== 'rig') throw new Error('expected rig')
+    // mirror controller.editRigLink: offset nudged + box resized
+    const editedGeom = {
+      ...g,
+      links: g.links.map((l) =>
+        l.name === 'body' ? { ...l, offset: [0, 0.5, 0] as [number, number, number], shape: { kind: 'box' as const, size: [2, 0.25, 1] as [number, number, number] } } : l,
+      ),
+    }
+    const edited = { ...pkg, geometry: editedGeom }
+
+    const { manifestJson, behaviorJs } = packageToWorkspaceFiles(edited)
+    const reloaded = buildPackage(JSON.parse(manifestJson) as PackageManifest, behaviorJs)
+    expect(reloaded.geometry).toEqual(editedGeom)
+  })
+
+  it('omits absent optional fields rather than writing undefined/null', () => {
+    const minimal = buildPackage({ id: 'acme.deck', name: 'Deck', geometry: { kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [6, 0.1, 1] }, offset: [0, -0.05, 0], conveys: true }], joints: [], bounds: { length: 6, width: 1, top: 0.05, bottom: -0.1 } } }, `definePart({ step(ctx) { ctx.setSurfaceVelocity({ x: ctx.forward.x, y: 0, z: 0 }) } })`)
+    const parsed = JSON.parse(packageToWorkspaceFiles(minimal).manifestJson) as Record<string, unknown>
+    expect('category' in parsed).toBe(false)
+    expect('assets' in parsed).toBe(false)
+    expect('materials' in parsed).toBe(false)
+    expect('thumbnail' in parsed).toBe(false)
+  })
+})
+
+// A manifest's `description` says what the part is and `attribution` credits a model's author. Both ride the
+// package, and the catalog prints them, so a credit a licence asks for has one place to live.
+describe('a part description and attribution', () => {
+  const manifest = (extra: Partial<PackageManifest> = {}): PackageManifest => ({
+    id: 'acme.stand',
+    name: 'Stand',
+    geometry: { kind: 'rig', links: [{ name: 'post', shape: { kind: 'box', size: [0.1, 1, 0.1] }, offset: [0, 0.5, 0] }], joints: [], bounds: { length: 0.1, width: 0.1, top: 1 } },
+    ...extra,
+  })
+  const BEHAVIOR = 'definePart({ params: {}, step(){} })'
+
+  it('ride the package into the catalog', () => {
+    const pkg = buildPackage(manifest({ description: 'A post that holds a sensor.', attribution: 'Model by Acme, CC BY 4.0' }), BEHAVIOR)
+    expect(pkg.description).toBe('A post that holds a sensor.')
+    expect(pkg.attribution).toBe('Model by Acme, CC BY 4.0')
+    const entry = catalogEntry(pkg)
+    expect(formatEntry(entry, false).join('\n')).toContain('A post that holds a sensor.')
+    expect(formatEntry(entry, false).join('\n')).not.toContain('credit:')
+    expect(formatEntry(entry, true).join('\n')).toContain('credit: Model by Acme, CC BY 4.0')
+  })
+
+  it('must be text of a bounded length', () => {
+    const pkg = buildPackage(manifest(), BEHAVIOR)
+    const fields = (p: unknown) => validatePartPackage(p).map((x) => x.field)
+    expect(fields({ ...pkg, description: '  ' })).toEqual(['description'])
+    expect(fields({ ...pkg, attribution: 7 })).toEqual(['attribution'])
+    expect(fields({ ...pkg, description: 'x'.repeat(601) })).toEqual(['description'])
+    expect(fields({ ...pkg, attribution: 'y'.repeat(300) })).toEqual([])
+  })
+})
+
+// A freshly imported sim-ready model must load as it is: the behavior the import writes declares every param the
+// model's manifest names, so check-part passes before anyone edits the script.
+describe('a sim-ready import', () => {
+  /** a frame mesh, the origin mid-deck on the deck top, and a hidden deck; `conveyor` is the scene's declaration */
+  function model(conveyor: Record<string, unknown>) {
+    const boxes: [number[], number[]][] = [
+      [[-0.6, 0, -0.3], [0.6, 1.2, 0.3]],
+      [[-0.5, -0.01, -0.2], [0.5, 0.01, 0.2]],
+    ]
+    return {
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0], extras: { oip: { v: 1, id: 'acme.belt', name: 'Belt', origin: 'Origin', conveyor } } }],
+      nodes: [
+        { name: 'Machine', mesh: 0, children: [1, 2] },
+        { name: 'Origin', translation: [0, 0.8, 0] },
+        { name: 'COL_Deck', mesh: 1, translation: [0, 0.79, 0], extras: { oip: { hidden: true, conveys: true } } },
+      ],
+      meshes: boxes.map((_, i) => ({ primitives: [{ attributes: { POSITION: i } }] })),
+      accessors: boxes.map(([min, max]) => ({ type: 'VEC3', componentType: 5126, count: 8, min, max })),
+    }
+  }
+
+  /** the part folder import-model writes, checked as check-part checks it */
+  function imported(conveyor: Record<string, unknown>) {
+    const r = simReadyPart(model(conveyor))
+    if (!r.ok) throw new Error(r.problems.join('\n'))
+    const behavior = simReadyBehavior(r.part, 'Belt')
+    const manifest = {
+      format: 7,
+      id: 'acme.belt',
+      name: 'Belt',
+      category: 'Equipment',
+      geometry: r.part.geometry,
+      conveyor: r.part.header.conveyor,
+      assets: [{ id: 'model', mime: 'model/gltf-binary', data: 'Z2xURg==' }],
+    } as unknown as PackageManifest
+    return validatePart(manifest, behavior)
+  }
+
+  it('declares the params its conveyor names, so the part loads as written', () => {
+    const result = imported({ bed: 'straight', surface: 'roller', speedParam: 'beltSpeed', frictionParam: 'grip' })
+    expect(result.ok, result.diagnostics.map((d) => d.message).join('\n')).toBe(true)
+    const params = result.package!.params as Record<string, { type: string; default: unknown }>
+    expect(params.beltSpeed).toMatchObject({ type: 'number', default: 0 })
+    expect(params.grip).toMatchObject({ type: 'number', default: 0.42 })
+    expect(params.length).toMatchObject({ type: 'number', default: 1 })
+  })
+
+  it('declares nothing more for a conveyor that names no param', () => {
+    const result = imported({ bed: 'straight', surface: 'belt' })
+    expect(result.ok).toBe(true)
+    expect(Object.keys(result.package!.params).sort()).toEqual(['length', 'width'])
+  })
+})
+
+// A product's settings given on a command line (core/parts/partParamArgs.ts withProductSettings), against the
+// shipped spawner and pallet: `productSettings.<param>=value` needs no quoting in any shell, each value is checked
+// against the product's own param, and the part stores the JSON text it reads.
+describe('product settings as --params', () => {
+  const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+  const example = (dir: string) => {
+    const manifest = JSON.parse(readFileSync(join(repo, 'examples', 'parts', dir, 'rig.json'), 'utf8')) as PackageManifest
+    return buildPackage(manifest, shippedBehavior(dir))
+  }
+
+  const spawner = example('box-spawner')
+  beforeAll(() => {
+    for (const pkg of [spawner, example('pallet'), example('box')]) registerPackage(pkg)
+  })
+  afterAll(() => clearPackages())
+  const fresh = () => createSdkPart(spawner, 'sp', [0, 0, 0], 0, { placed: true })
+  const apply = (part: ReturnType<typeof fresh>, text: string) => withParamArgs(part, parseParamArgs(text))
+
+  it('takes the settings one at a time, checked against the product, and stores them as the JSON the part reads', () => {
+    const part = apply(fresh(), 'product=oip.pallet,productSettings.size=1200x800,productSettings.mass=100')
+    expect(part.params.product).toBe('oip.pallet')
+    expect(JSON.parse(part.params.productSettings as string)).toEqual({ size: '1200x800', mass: 100 })
+  })
+
+  it('lays a later setting over the ones the part has, and starts again when the product changes', () => {
+    const part = apply(apply(fresh(), 'product=oip.pallet,productSettings.size=1200x800'), 'productSettings.mass=50')
+    expect(JSON.parse(part.params.productSettings as string)).toEqual({ size: '1200x800', mass: 50 })
+    const whole = apply(part, 'productSettings={"mass":20}')
+    expect(JSON.parse(whole.params.productSettings as string)).toEqual({ mass: 20 })
+    expect(apply(part, 'productSettings=""').params.productSettings).toBe('')
+  })
+
+  it('refuses a name the product lacks, a value out of its range, and text that is not an object', () => {
+    const part = apply(fresh(), 'product=oip.pallet')
+    expect(() => apply(part, 'productSettings.mas=50')).toThrow(/oip\.pallet has no param "mas" \(it has .*mass/)
+    expect(() => apply(part, 'productSettings.mass=5000')).toThrow(/productSettings\.mass=5000 does not fit/)
+    expect(() => apply(part, 'productSettings={size:1200x800}')).toThrow(/one at a time instead: productSettings\.<param>=value/)
+  })
+
+  it('refuses a setting the spawner takes from its own param for this product, which would be stored and never read', () => {
+    // a Box is sized by the spawner's own Box length / width / height / mass, not by its settings
+    expect(() => apply(fresh(), 'productSettings.length=0.162')).toThrow(/productSettings\.length: while product="oip\.box", oip\.box-spawner sets it with its own param: give length=<value> instead/)
+    expect(() => apply(fresh(), 'productSettings={"mass":1}')).toThrow(/give mass=<value> instead/)
+    // the same names are the product's own settings once it is another product
+    expect(JSON.parse(apply(fresh(), 'product=oip.pallet,productSettings.mass=20').params.productSettings as string)).toEqual({ mass: 20 })
   })
 })

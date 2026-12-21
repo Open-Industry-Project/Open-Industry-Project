@@ -1,312 +1,147 @@
-// What the sim moves directly, reaching into another part's solid (core/flow/flowFacts.ts `through`).
-//
-// A driven rig link is a kinematic body, and a load a gripper holds is made kinematic for as long as it is held
-// (bodyHolds.ts). Jolt resolves no contact between a kinematic body and a static or another kinematic one, so an arm
-// swung through a guard, or a case carried through it, passes without a trace. This asks, after each step, what each
-// body that moved on that step overlaps, and hands the tracker every overlap deeper than a resting contact.
-//
-// It reads, never writes, against the world as the last step left it. A body that did not move since it was last
-// asked is not asked again, so an idle machine costs a pose read per link of the rigs RigDriver drove, and a line at
-// rest costs nothing. The solids of every part are kept in a grid by their world boxes, made once per scene (a moved
-// link's box is kept up to date), and only a body whose box meets another part's solid there gets the narrow-phase
-// query: a loop of 100 carriers touches its own track on every step and another part's solid almost never.
-// Querying each carrier against the world measured +60% on the whole step (bench-sim, Cross Belt Loop), and asking
-// the broad phase for the box around the whole loop on each step cost more than that.
-//
-// A link marked `throughDeck` is left out in another part's conveying deck: a chain transfer's chains rise between a
-// roller conveyor's rollers, and the roller deck's collider is one box. Not gated on the line graph: a chain transfer
-// set into a roller bed is not seated on it. Only decks, so the same link in a guard, a wall or a fixture is a hit.
-import type Jolt from 'jolt-physics'
+// Rigs and held products can pass through solids that never receive a solver
+// impulse. Bind ownership after edits and report actual overlaps in drive order.
 import type { FlowThrough } from '../core/flow/flowFacts'
 import type { PartInstance } from '../core/types'
 import type { BodyHolds } from './bodyHolds'
-import { owners } from './cargoContacts'
-import { boxById } from './worldTypes'
-import type { ContactSources, Owner } from './cargoContacts'
-import type { JoltModule, LiveBox, RigInstance } from './worldTypes'
+import { solidOwners, type ContactSources, type Owner } from './cargoContacts'
+import { boxById, type LiveBox, type RigInstance } from './worldTypes'
 
-/** how far (m) a moving body may reach into a solid and still be a resting contact: as cargoContacts' INSIDE_DEPTH */
-const THROUGH_DEPTH = 0.005
-/** the grid's cell, m (XZ): about a conveyor's width, so a link meets a handful of cells */
-const CELL = 1
+// Matches engine/contact/src/driven.rs. Only a declared link may pass through
+// a conveying deck. A guard on that same machine is still an obstacle.
+const DECK = 0x80000000
 
 interface Mover {
-  body: Jolt.Body
-  /** its world bounds now */
-  box: Float64Array
+  key: number
+  driver: number
   part: string
   link?: string
   cargo?: number
-  /** a part whose solids this mover may stand in without a report: the holder of a held load */
-  skip?: string
 }
 
-/** one part's solid in the grid */
-interface Solid {
-  owner: Owner
-  box: Float64Array
-  /** the grid cells it is filed under, as [x0, z0, x1, z1] */
-  cells: [number, number, number, number]
-  /** the last query that looked at it (so a solid in several cells is looked at once) */
-  seen: number
+function inputs({ system: { module, world } }: ContactSources, count: number) {
+  const ptr = module.driven_inputs(world, count)
+  return new Uint32Array(module.memory.buffer, ptr, count * 2)
 }
 
 export class DrivenContacts {
-  /** each asked body's pose when it was last asked, by its BodyID bits */
-  private readonly last = new Map<number, Float64Array>()
-  private parents = new Map<string, string>()
-  private parts: readonly PartInstance[] = []
-  /** `part|link` of the links declared `throughDeck`, and of every conveying deck (made with the grid) */
-  private readonly throughDeck = new Set<string>()
-  private readonly decks = new Set<string>()
-  /** every part's solid by its BodyID bits, and the grid of them; made when first needed after a scene change */
-  private solids: Map<number, Solid> | null = null
-  private readonly grid = new Map<number, Solid[]>()
-  /** the floor's top, m (a mover reaching below it is in the floor) */
-  private floorTop = -Infinity
-  private stamp = 0
+  private readonly parents = new Map<string, string>()
+  private readonly machines = new Map<string, number>()
+  private readonly links = new Map<RigInstance, Mover[]>()
+  private solids?: ReadonlyMap<number, Owner>
+  private readonly requests: Mover[] = []
 
   constructor(
-    private readonly J: JoltModule,
     private readonly src: () => ContactSources,
-    /** the rigs RigDriver posed on its last drive (RigDriver.moved) */
     private readonly moved: readonly RigInstance[],
     private readonly holds: BodyHolds,
     private readonly boxes: readonly LiveBox[],
   ) {}
 
-  /** the scene's parts, for which part is seated on which (their `parent`); a live edit hands them again, and the
-   *  grid is made again from the bodies the edit built */
   setParts(parts: readonly PartInstance[]): void {
-    this.parents = new Map()
+    this.parents.clear()
     for (const p of parts) if (p.parent) this.parents.set(p.id, p.parent)
-    this.parts = parts
-    this.solids = null
-    this.grid.clear()
-    this.last.clear()
+    this.solids = undefined
+    this.links.clear()
+    this.machines.clear()
+    this.requests.length = 0
   }
 
-  /** every overlap deeper than a resting contact of a body that moved since it was last asked */
-  hits(): FlowThrough[] {
-    if (this.moved.length === 0 && this.holds.holders.size === 0) return []
-    const solids = this.solids ?? this.makeGrid()
-    let out: FlowThrough[] | null = null
-    let close: Mover[] | null = null
-    for (const rig of this.moved) {
-      const part = rig.rec.partId
-      if (!part) continue
-      for (const rb of rig.bodies) {
-        const box = this.movedSince(rb.body)
-        if (!box) continue
-        const key = rb.body.GetID().GetIndexAndSequenceNumber()
-        const own = solids.get(key)
-        if (own) this.refile(own, box)
-        if (this.meetsAny(box, part, undefined, rb.name)) (close ??= []).push({ body: rb.body, box, part, link: rb.name })
-      }
-    }
-    if (this.holds.holders.size > 0) {
-      for (const [id, h] of this.holds.holders) {
-        if (h.kind !== 'grip' || !h.rig) continue
-        const part = (h.rig as RigInstance).rec?.partId
-        if (!part) continue
-        const live = boxById(this.boxes, id)
-        const box = live && this.movedSince(live.body)
-        if (box && this.meetsAny(box, part, part, undefined)) (close ??= []).push({ body: live.body, box, part, cargo: id, skip: part })
-      }
-    }
-    if (close) out = this.collide(close)
-    return out ?? []
+  private machine(id: string): number {
+    let key = this.machines.get(id)
+    if (key === undefined) this.machines.set(id, key = this.machines.size + 1)
+    return key
   }
 
-  /** the body's world bounds when it moved since it was last asked, else undefined */
-  private movedSince(body: Jolt.Body): Float64Array | undefined {
-    const key = body.GetID().GetIndexAndSequenceNumber()
-    const p = body.GetPosition()
-    const q = body.GetRotation()
-    const x = p.GetX(), y = p.GetY(), z = p.GetZ(), qx = q.GetX(), qy = q.GetY(), qz = q.GetZ(), qw = q.GetW()
-    const was = this.last.get(key)
-    if (!was) {
-      // first seen: where it was built, or where it was picked up. Only a move from there is asked about.
-      this.last.set(key, Float64Array.of(x, y, z, qx, qy, qz, qw))
-      return undefined
-    }
-    if (was[0] === x && was[1] === y && was[2] === z && was[3] === qx && was[4] === qy && was[5] === qz && was[6] === qw) return undefined
-    was[0] = x; was[1] = y; was[2] = z; was[3] = qx; was[4] = qy; was[5] = qz; was[6] = qw
-    return boundsOf(body)
-  }
-
-  /** every part's solid, filed in the grid by its world box; the floor is kept as its top */
-  private makeGrid(): Map<number, Solid> {
-    const src = this.src()
-    const table = owners(src)
-    const solids = new Map<number, Solid>()
-    this.grid.clear()
-    this.floorTop = -Infinity
-    for (const b of src.ground) this.floorTop = Math.max(this.floorTop, b.GetWorldSpaceBounds().mMax.GetY())
-    this.throughDeck.clear()
-    this.decks.clear()
-    for (const [partId, g] of src.groups) {
+  private bind(src: ContactSources) {
+    const decks = new Set<string>()
+    for (const [id, g] of src.groups) {
+      const driver = this.machine(id)
       for (const rig of g.rigs ?? []) {
-        for (const l of rig.geo.links) {
-          const key = `${partId}|${l.name}`
-          if (l.throughDeck) this.throughDeck.add(key)
-          if (l.conveys) this.decks.add(key)
+        const crossing = new Set<string>()
+        for (const link of rig.geo.links) {
+          if (link.conveys) decks.add(`${id}|${link.name}`)
+          if (link.throughDeck) crossing.add(link.name)
         }
+        this.links.set(rig, rig.bodies.map(rb => ({
+          key: rb.id, driver: crossing.has(rb.name) ? driver | DECK : driver, part: id, link: rb.name,
+        })))
       }
     }
-    for (const g of src.groups.values()) {
-      const all: Jolt.Body[] = [...g.bodies]
-      for (const rig of g.rigs ?? []) for (const rb of rig.bodies) all.push(rb.body)
-      for (const rec of g.behaviors ?? []) if (rec.deckBodies) all.push(...rec.deckBodies)
-      for (const body of all) {
-        const key = body.GetID().GetIndexAndSequenceNumber()
-        const owner = table.get(key)
-        if (!owner || owner.cargo || owner.part === undefined || solids.has(key)) continue
-        const box = boundsOf(body)
-        const solid: Solid = { owner, box, cells: cellsOf(box), seen: 0 }
-        solids.set(key, solid)
-        this.file(solid)
-      }
+    const owners = solidOwners(src)
+    const rows = inputs(src, owners.size)
+    let i = 0
+    for (const [key, owner] of owners) {
+      const part = owner.part === undefined ? 0 : this.machine(owner.part)
+      const deck = owner.deck || (owner.link !== undefined && decks.has(`${owner.part}|${owner.link}`))
+      rows[i++] = key
+      rows[i++] = deck ? part | DECK : part
     }
-    this.solids = solids
-    return solids
+    src.system.module.driven_bind(src.system.world)
+    return this.solids = owners
   }
 
-  private file(s: Solid): void {
-    const [x0, z0, x1, z1] = s.cells
-    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-      const k = cellKey(x, z)
-      const list = this.grid.get(k)
-      if (list) list.push(s)
-      else this.grid.set(k, [s])
-    }
-  }
-
-  private unfile(s: Solid): void {
-    const [x0, z0, x1, z1] = s.cells
-    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-      const list = this.grid.get(cellKey(x, z))
-      if (!list) continue
-      const i = list.indexOf(s)
-      if (i >= 0) list.splice(i, 1)
-    }
-  }
-
-  /** a moved solid's new box, filed again when it left its cells */
-  private refile(s: Solid, box: Float64Array): void {
-    s.box = box
-    const c = cellsOf(box)
-    if (c[0] === s.cells[0] && c[1] === s.cells[1] && c[2] === s.cells[2] && c[3] === s.cells[3]) return
-    this.unfile(s)
-    s.cells = c
-    this.file(s)
-  }
-
-  /** whether `box` meets the box of a solid of a part other than `part` and `skip` (the floor included) that its
-   *  link (none for a held load) may not stand in by a declaration */
-  private meetsAny(box: Float64Array, part: string, skip: string | undefined, link: string | undefined): boolean {
-    if (box[1]! < this.floorTop - THROUGH_DEPTH) return true
-    const stamp = ++this.stamp
-    const [x0, z0, x1, z1] = cellsOf(box)
-    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-      const list = this.grid.get(cellKey(x, z))
-      if (!list) continue
-      for (const s of list) {
-        if (s.seen === stamp) continue
-        s.seen = stamp
-        const o = s.owner
-        if (o.part === part || (skip !== undefined && o.part === skip)) continue
-        if (meets(box, s.box) && !this.declared(part, link, o)) return true
-      }
-    }
-    return false
-  }
-
-  /** a part's driven link in solid `o` is declared: a `throughDeck` link in another part's conveying deck */
-  private declared(part: string, link: string | undefined, o: Owner): boolean {
-    if (o.part === undefined || link === undefined || !this.throughDeck.has(`${part}|${link}`)) return false
-    return o.deck === true || (o.link !== undefined && this.decks.has(`${o.part}|${o.link}`))
-  }
-
-  private seated(a: string, b: string): boolean {
-    return this.parents.get(a) === b || this.parents.get(b) === a
-  }
-
-  private collide(movers: readonly Mover[]): FlowThrough[] {
-    const J = this.J
+  hits(): FlowThrough[] {
+    if (!this.holds.holders.size && !this.moved.some(r => r.bodies.length)) return []
     const src = this.src()
-    const solids = this.solids!
+    const solids = this.solids ?? this.bind(src)
+    const requests = this.requests
+    requests.length = 0
+    for (const rig of this.moved) {
+      const links = this.links.get(rig)
+      if (links) for (const link of links) requests.push(link)
+    }
+    for (const [id, hold] of this.holds.holders) {
+      if (hold.kind !== 'grip' || !hold.rig) continue
+      const part = (hold.rig as RigInstance).rec?.partId
+      if (!part) continue
+      const box = boxById(this.boxes, id)
+      if (box) requests.push({ key: box.key, driver: this.machine(part), part, cargo: id })
+    }
+    if (!requests.length) return []
+    const rows = inputs(src, requests.length)
+    for (let i = 0; i < requests.length; i++) {
+      const r = requests[i]!
+      rows[i * 2] = r.key
+      rows[i * 2 + 1] = r.driver
+    }
+    const { world, module } = src.system
+    const count = module.driven_check(world)
+    if (!count) return []
+    const ptr = module.driven_hits(world)
+    const words = new Uint32Array(module.memory.buffer, ptr, count * 6)
+    const data = new Float32Array(words.buffer, ptr, words.length)
     const out: FlowThrough[] = []
-    const settings = new J.CollideShapeSettings()
-    settings.mMaxSeparationDistance = 0
-    const scale = new J.Vec3(1, 1, 1)
-    const offset = new J.RVec3(0, 0, 0)
-    const anyBroadPhase = new J.BroadPhaseLayerFilter()
-    const anyObject = new J.ObjectLayerFilter()
-    const anyShape = new J.ShapeFilter()
-    const query = src.system.GetNarrowPhaseQuery()
-    try {
-      for (const m of movers) {
-        const collector = new J.CollideShapeAllHitCollisionCollector()
-        const notSelf = new J.IgnoreSingleBodyFilter(m.body.GetID())
-        query.CollideShape(m.body.GetShape(), scale, m.body.GetCenterOfMassTransform(), settings, offset, collector, anyBroadPhase, anyObject, notSelf, anyShape)
-        const deepest = new Map<string, FlowThrough>()
-        for (let i = 0; i < collector.mHits.size(); i++) {
-          const h = collector.mHits.at(i)
-          const depth = h.mPenetrationDepth
-          if (depth <= THROUGH_DEPTH) continue
-          const key = h.mBodyID2.GetIndexAndSequenceNumber()
-          const floor = src.ground.some((g) => g.GetID().GetIndexAndSequenceNumber() === key)
-          const o: Owner | undefined = floor ? FLOOR : solids.get(key)?.owner
-          if (!o) continue
-          if (o.part === m.part || (m.skip !== undefined && o.part === m.skip)) continue
-          if (this.declared(m.part, m.link, o)) continue
-          const prev = deepest.get(o.name)
-          if (prev && prev.depth >= depth) continue
-          const p = m.body.GetPosition()
-          deepest.set(o.name, {
-            part: m.part,
-            ...(m.link !== undefined ? { link: m.link } : {}),
-            ...(m.cargo !== undefined ? { cargo: m.cargo } : {}),
-            against: o.part === undefined ? {} : o.link === undefined ? { part: o.part } : { part: o.part, link: o.link },
-            depth,
-            at: [p.GetX(), p.GetY(), p.GetZ()],
-            ...(o.part !== undefined && this.seated(m.part, o.part) ? { seated: true } : {}),
-          })
-        }
-        J.destroy(notSelf)
-        J.destroy(collector)
-        for (const t of deepest.values()) out.push(t)
+    // Several solids can belong to a single link. Keep its first position
+    // in the report and the deepest contact from this mover.
+    const deepest = new Map<string, FlowThrough>()
+    let previous = -1
+    for (let i = 0; i < words.length; i += 6) {
+      const index = words[i]!
+      if (index !== previous) {
+        deepest.clear()
+        previous = index
       }
-    } finally {
-      J.destroy(settings)
-      J.destroy(scale)
-      J.destroy(offset)
-      J.destroy(anyBroadPhase)
-      J.destroy(anyObject)
-      J.destroy(anyShape)
+      const m = requests[index]!
+      const o = solids.get(words[i + 1]!)!
+      const depth = data[i + 2]!
+      const existing = deepest.get(o.name)
+      if (existing) {
+        if (depth > existing.depth) existing.depth = depth
+        continue
+      }
+      const hit: FlowThrough = {
+        part: m.part,
+        ...(m.link !== undefined ? { link: m.link } : {}),
+        ...(m.cargo !== undefined ? { cargo: m.cargo } : {}),
+        against: o.part === undefined ? {} : o.link === undefined ? { part: o.part } : { part: o.part, link: o.link },
+        depth,
+        at: [data[i + 3]!, data[i + 4]!, data[i + 5]!],
+        ...(o.part !== undefined && (this.parents.get(m.part) === o.part || this.parents.get(o.part) === m.part)
+          ? { seated: true } : {}),
+      }
+      deepest.set(o.name, hit)
+      out.push(hit)
     }
     return out
   }
-}
-
-const FLOOR: Owner = { name: 'floor' }
-
-function boundsOf(body: Jolt.Body): Float64Array {
-  const b = body.GetWorldSpaceBounds()
-  return Float64Array.of(b.mMin.GetX(), b.mMin.GetY(), b.mMin.GetZ(), b.mMax.GetX(), b.mMax.GetY(), b.mMax.GetZ())
-}
-
-function cellsOf(box: Float64Array): [number, number, number, number] {
-  return [Math.floor(box[0]! / CELL), Math.floor(box[2]! / CELL), Math.floor(box[3]! / CELL), Math.floor(box[5]! / CELL)]
-}
-
-/** a cell's key: x and z packed into one number (a line spans far less than 2^20 cells each way) */
-function cellKey(x: number, z: number): number {
-  return (x + 0x80000) * 0x100000 + (z + 0x80000)
-}
-
-/** two world boxes (min xyz, max xyz) overlap by more than a resting contact */
-function meets(a: Float64Array, b: Float64Array): boolean {
-  return a[0]! < b[3]! - THROUGH_DEPTH && b[0]! < a[3]! - THROUGH_DEPTH && a[1]! < b[4]! - THROUGH_DEPTH && b[1]! < a[4]! - THROUGH_DEPTH && a[2]! < b[5]! - THROUGH_DEPTH && b[2]! < a[5]! - THROUGH_DEPTH
 }

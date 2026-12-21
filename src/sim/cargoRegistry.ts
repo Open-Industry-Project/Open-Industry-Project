@@ -2,65 +2,54 @@
 // loads, and the per-step caches read over them - the batched pose snapshot and the rows-by-floor-cell grid. Cargo
 // is created, removed, joined and split only here, and every add/remove bumps `boxesRev`, which is what keys the
 // caches: nothing outside can change the list behind them. SimWorld owns one.
-import type Jolt from 'jolt-physics'
-import { CARGO_CAP_SEPARATE_CONTACTS, CARGO_KIND_PALLET, CARGO_KIND_TOTE, capsOfKind, cargoKindProduct } from '../core/frame'
+import { CargoDressings } from './cargoDressings'
+import { motionTrig } from '../core/motionTrig'
+import { CargoGeometry } from '../core/cargoGeometry'
+import { appendShape, type Piece, type Body, type Shape, type RigidWorld } from './rigidWorld'
+import { CARGO_KIND_PALLET, CARGO_KIND_TOTE, capsOfKind, cargoKindProduct } from '../core/frame'
 import type { CargoShapeRef, FrameDressing } from '../core/frame'
 import { composePose, relativePose } from '../core/cargoAssembly'
 import type { ParamValue } from '../core/parts/partApi'
 import type { CargoMarkValue } from '../core/parts/partPackage'
 import type { WrapBody } from '../core/cargoWrap'
-import { qApply, qConjugate, qMul } from '../core/rig/rigPose'
 import type { Quat, Vec3 } from '../core/rig/rigPose'
-import { buildPalletShape, buildPartCargoShape, buildToteShape, destroyBody, makeCargoBody } from './bodyFactory'
+import { buildPalletShape, buildPartCargoShape, buildToteShape, destroyBody, makeBoxShape, makeCargoBody } from './bodyFactory'
 import { cargoKindPieces } from '../core/beamCast'
 import type { CargoPiece } from '../core/cargoBody'
 import { registryRevision } from '../core/parts/partRegistry'
-import { anyAssembly, assemblyMarkNames, cargoLayer, seatedCollides } from './assemblyBodies'
+import { anyAssembly, assemblyColliders, assemblyMarkNames, cargoLayer } from './assemblyBodies'
 import type { BodyHolds } from './bodyHolds'
-import { composeUnitRows, refreshWrapBodies, wrapBodies } from './cargoLoads'
+import { refreshWrapBodies, wrapBodies, writeMarks } from './cargoLoads'
 import { FrameTemplate } from './frameBuild'
-import { CargoPoseChanges } from './cargoPoseChanges'
+import { CargoColumns } from './cargoColumns'
+import { NativeGrid } from './nativeGrid'
+import { CargoActivity } from './cargoActivity'
 import { CargoSlots } from './cargoSlots'
+import { CargoMotion } from './cargoMotion'
+import { ParcelBodies } from './parcelBodies'
+import { createSoftParcel } from './softParcel'
 import type { BeamBounds } from './cargoSensing'
 import { LAYER_MOVING } from './layers'
-import { bodyKey } from './worldTypes'
-import type { JoltModule, LiveBox, PartGroup, StepClock, UnitLoad } from './worldTypes'
+import type { LiveBox, PartGroup, StepClock, UnitLoad } from './worldTypes'
 
-/** rowsNear's floor cell (m), and the sizes below which / above which the plain row scan runs instead */
-export const GRID_CELL = 2
+/** Small regions use a direct scan below this row count. */
 export const GRID_MIN_ROWS = 64
-export const GRID_MAX_CELLS = 256
-
-/** A box can reach the beam group's bounds in any orientation only within this sphere. */
-export function reachesBeams(bounds: BeamBounds, box: LiveBox, x: number, y: number, z: number): boolean {
-  const dx = Math.max(bounds.x0 - x, x - bounds.x1, 0)
-  const dy = Math.max(bounds.y0 - y, y - bounds.y1, 0)
-  const dz = Math.max(bounds.z0 - z, z - bounds.z1, 0)
-  return !(dx * dx + dy * dy + dz * dz > box.hx * box.hx + box.hy * box.hy + box.hz * box.hz + 1e-6)
-}
-const QUERY_SLOTS = 64
-interface CellQuery {
-  revision: number
-  x0: number
-  z0: number
-  x1: number
-  z1: number
-  rows: number[]
-}
-/** the bucket of floor cell (ix, iz) in a table of `mask + 1` buckets */
-const cellBucket = (ix: number, iz: number, mask: number): number => (Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663)) & mask
-const ascending = (a: number, b: number): number => a - b
 
 export class CargoRegistry {
+  readonly lifecycle = new CargoGeometry()
   readonly frameTemplate = new FrameTemplate()
+  private probeReader?: CargoColumns
   readonly slots: CargoSlots
+  readonly removedIds: number[] = []
+  readonly motion: CargoMotion
+  readonly parcels: ParcelBodies
   /** every live cargo body, in creation order (the frame's row order); read anywhere, written only here */
   readonly boxes: LiveBox[]
   /** bumped on every boxes add/remove so a cached beam snapshot can't outlive the list it indexes */
   private boxesRev = 0
   private movedDuringStep = false
+  readonly activity = new CargoActivity()
   private deckReach = 0
-  private nextBoxId = 1
   /** every live unit load (ctx.join) */
   readonly units = new Set<UnitLoad>()
   /**
@@ -69,24 +58,20 @@ export class CargoRegistry {
    * step (CargoFlow.seedAuthoredUnits). It is the load's from then on, so it goes where the anchor goes, and
    * removeBox drops it with the anchor. Run state, like the cargo it is on.
    */
-  readonly dressings = new Map<number, Map<string, FrameDressing>>()
-  /** the Jolt build's batched pos/quat reader for the frame walk + beam casts */
-  private bodySnapshot: Jolt.BodySnapshot | null = null
-  private changedRuns?: Uint32Array
-  private snapIds: Uint32Array | null = null
-  private snapOut: Float32Array | null = null
-  /** Consecutive pieces of a unit share one native pose. Joining or splitting changes boxesRev. */
+  readonly dressings = new CargoDressings()
+  private changedRows = new Uint32Array(1)
+  /** Joining, splitting or adopting a product changes the solver layout. */
   private layoutRev = -1
-  private readonly runEnds: number[] = []
-  private poseBits: Uint32Array = new Uint32Array(0)
-  readonly changes = new CargoPoseChanges()
+  private motionRev = -1
+  private supplied?: readonly { row: number; pose: Float32Array; state: Float32Array }[]
+  readonly changes = this.activity.poses
+  horizontal = false
   private cullRevision = -1
   private gridPoseRevision = -1
-  private expanded = new Float32Array(0)
   /** (step, boxesRev) the cached step snapshot was taken at - see stepSnapshot() */
   private stepSnapStep = -1
   private stepSnapRev = -1
-  private stepSnap: Float32Array | null = null
+  private stepSnap = new Float32Array(0)
   /** wrapBodies' answer, kept while the snapshot it was read from is the step's, with the row each entry was read
    *  for and the step it was made on */
   private wrapKept: { gen: number; step: number; bodies: WrapBody[]; boxes: LiveBox[] } | null = null
@@ -94,11 +79,11 @@ export class CargoRegistry {
   private stepping = false
   /** the pallet colliders (bodyFactory buildPalletShape), built once per size (mm) and shared by every pallet body
    *  of that size */
-  private readonly palletShapes = new Map<string, Jolt.Shape>()
+  private readonly palletShapes = new Map<string, Shape>()
   /** the tote colliders (bodyFactory buildToteShape), built once per size (half-mm) and shared the same way */
-  private readonly toteShapes = new Map<string, Jolt.Shape>()
+  private readonly toteShapes = new Map<string, Shape>()
   /** a part's own body shape per shape key (core/cargoBody.ts), built on its first body and shared like the pallet's */
-  private readonly partShapes = new Map<string, Jolt.Shape>()
+  private readonly partShapes = new Map<string, Shape>()
   /** what each body is (its product and params) by key, for the frame: the view draws a part's own visual from it, and
    *  the editor makes a selected spawned body that part */
   readonly shapeRefs = new Map<string, CargoShapeRef>()
@@ -114,23 +99,21 @@ export class CargoRegistry {
   // Built from the batched snapshot on first use in a step and kept while the step / boxesRev key holds. A query
   // returns ascending row indices, so it visits rows in the scan's own order: every sum, count and
   // tie-break comes out exactly as the full scan's (the golden trace does not move). Below GRID_MIN_ROWS, or for a
-  // query spanning more than GRID_MAX_CELLS, the plain scan is cheaper and is what runs.
-  // Doubly linked buckets let a row change cells without shifting its neighbours.
-  // Only rowsNear needs sorted output. Hash collisions are filtered by exact cell.
-  private gridMask = 0
-  private gridHead = new Int32Array(0)
-  private gridNext = new Int32Array(0)
-  private gridPrev = new Int32Array(0)
-  /** each row's floor cell; a row whose centre is not finite is in no bucket */
-  private rowCellX = new Int32Array(0)
-  private rowCellZ = new Int32Array(0)
-  private rowBucket = new Int32Array(0)
+  // query spanning too many cells, the plain scan is cheaper and is what runs.
+  readonly grid: NativeGrid
   private rowGridRev = -1
-  /** the largest bounding radius of any row this step: how far a beam can reach into a neighbouring cell */
-  private rowGridMaxR = 0
-  // Neighbouring rays often cover identical cells. Cache only the sorted candidates, never a hit.
-  private gridRevision = 0
-  private readonly queries = new Array<CellQuery | undefined>(QUERY_SLOTS).fill(undefined)
+  private refitAll = false
+
+  /** A full refit invalidates every hit. Still seed the cache on a layout rebuild. */
+  get gridRefitAll(): boolean {
+    return this.refitAll
+  }
+
+  /** Latest pose change in a sensor footprint. Hash collisions only cause extra polls.
+   * Call after ensureRowGrid so the stamps and the candidate list cover the same snapshot. */
+  regionRevision(x0: number, z0: number, x1: number, z1: number): number {
+    return this.system.module.region_revision(this.system.world, x0, z0, x1, z1)
+  }
 
   /**
    * `boxes` is the list this registry fills (the holds read it too); `clock` + `hz` stamp spawn times and key the
@@ -138,23 +121,102 @@ export class CargoRegistry {
    * `partGroups` is the world's, kept accurate when a part's cargo body is removed.
    */
   constructor(
-    private readonly J: JoltModule,
-    private readonly system: Jolt.PhysicsSystem,
-    private readonly bodyInterface: Jolt.BodyInterface,
-    private readonly axisY: Jolt.Vec3,
+    private readonly system: RigidWorld,
     private readonly clock: StepClock,
     private readonly hz: number,
     boxes: LiveBox[],
     private readonly holds: BodyHolds,
     private readonly partGroups: ReadonlyMap<string, PartGroup>,
   ) {
+    this.grid = new NativeGrid(system)
     this.boxes = boxes
-    this.slots = new CargoSlots(boxes)
+    this.slots = new CargoSlots(system, boxes)
+    this.motion = new CargoMotion(system, this.slots,
+      id => holds.holders.has(id), (id, pos, rot) => this.placeBody(id, pos, rot))
+    this.parcels = new ParcelBodies(system, (box, pos, rot, speed, spin) => {
+      const shape = this.cargoShape(box.kind, box.hx, box.hy, box.hz)
+      const body = makeCargoBody(system, shape, ...pos, rot, box.mass, box.friction)
+      if (body) this.setBodyVelocity(body, speed, spin)
+      return body
+    }, box => {
+      this.boxesRev++
+      this.activity.invalidate()
+      this.relayer(box)
+    })
+  }
+
+  /** Rust restores the original body keys, membership and logical ids. Reconnect
+   * the SDK objects without spawning, seating or claiming a second time. */
+  captureRows() {
+    const saved = structuredClone({
+      boxes: this.boxes.map(({ body: _body, unit: _unit, ...row }) => row),
+      units: Array.from(this.units, ({ body: _body, members, ...unit }) =>
+        ({ ...unit, members: members.map(m => m.id) })),
+      groups: Array.from(this.partGroups, ([id, { boxIds, spent }]) => ({ id, boxIds, spent })),
+      removed: this.removedIds,
+      dressings: this.dressings.snapshot(),
+      refs: this.shapeRefs,
+      shapes: this.partShapes,
+      layered: this.layered,
+      deckReach: this.deckReach,
+    })
+    return (target: CargoRegistry) => {
+      const rows = structuredClone(saved)
+      target.slots.invalidate()
+      target.boxes.length = 0
+      for (const row of rows.boxes)
+        target.boxes.push({ ...row, body: target.system.body(row.key)!, unit: null })
+      const births = target.lifecycle.data(target.boxes.length * 2)
+      for (let i = 0; i < target.boxes.length; i++) {
+        const box = target.boxes[i]!
+        births[i * 2] = box.id
+        births[i * 2 + 1] = box.spawnTime
+      }
+      target.lifecycle.wasm.life_restore()
+      for (const row of rows.units) {
+        const members = row.members.map(id => target.slots.get(id)!)
+        const unit = { ...row, body: target.system.body(row.key)!, members }
+        target.units.add(unit)
+        for (const member of members) member.unit = unit
+      }
+      for (const { id, boxIds, spent } of rows.groups) {
+        const group = target.partGroups.get(id)!
+        group.boxIds = boxIds
+        group.spent = spent
+      }
+      for (const id of rows.removed) target.removedIds.push(id)
+      for (const dressing of rows.dressings ?? []) target.dressings.set(dressing)
+      target.shapeRefs.clear()
+      for (const [key, ref] of rows.refs) target.shapeRefs.set(key, ref)
+      for (const [key, shape] of rows.shapes) target.partShapes.set(key, shape)
+      target.layered = rows.layered
+      target.deckReach = rows.deckReach
+      target.boxesRev++
+      target.activity.invalidate()
+      target.resetSnapshot()
+    }
+  }
+
+  takeMotion(box: LiveBox): void {
+    this.motion.release(box)
+    if (box.soft) this.parcels.take(box)
   }
 
   /** how many cargo bodies this world has created (measurements' spawnedTotal) */
   get spawnedTotal(): number {
-    return this.nextBoxId - 1
+    return this.slots.spawned
+  }
+
+  /** Only survivors need bodies. Gaps belong to cargo that already left. */
+  restoreRows(ids: Uint32Array, spawned: number, build: (row: number) => number): void {
+    if (this.spawnedTotal) throw Error('Expected an empty cargo registry')
+    for (let row = 0; row < ids.length; row++) {
+      const id = ids[row]!
+      if (id > spawned) throw Error('Invalid cargo sequence')
+      this.slots.skipTo(id - 1)
+      if (build(row) !== id) throw Error('Could not restore cargo ' + id)
+    }
+    this.slots.skipTo(spawned)
   }
 
   /** the new box's frame id, or -1 when the physics system has no room left for another body */
@@ -175,14 +237,17 @@ export class CargoRegistry {
     own?: { key: string; pieces?: readonly CargoPiece[]; product: string; params: Readonly<Record<string, ParamValue>> },
     // CARGO_CAP_* bits; a body that declares none has its kind's (a box, pallet or tote as it always was)
     caps: number = capsOfKind(kind),
+    softParcel = false,
   ): number {
     if (own && !this.shapeRefs.has(own.key)) {
-      if (own.pieces) this.partShapes.set(own.key, this.keep(buildPartCargoShape(this.J, own.pieces)))
+      if (own.pieces) this.partShapes.set(own.key, buildPartCargoShape(own.pieces))
       this.shapeRefs.set(own.key, { packageId: own.product, params: own.params })
     }
-    const body = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(kind, hx, hy, hz, own?.key), x, y, z, rotation, mass, friction, (caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+    const body = softParcel
+      ? createSoftParcel(this.system, [hx, hy, hz], mass, [x, y, z],
+          typeof rotation === 'number' ? [0, motionTrig.sin(rotation / 2), 0, motionTrig.cos(rotation / 2)] : rotation, friction, LAYER_MOVING)
+      : makeCargoBody(this.system, this.cargoShape(kind, hx, hy, hz, own?.key), x, y, z, rotation, mass, friction)
     if (!body) return -1
-    const id = this.nextBoxId++
     this.boxesRev++
     // A compound can extend beyond its nominal half extents. Bound the rotated
     // local AABB of its pieces about the body origin, including off-centre parts.
@@ -192,8 +257,11 @@ export class CargoRegistry {
       const r = p.shape === 'box' ? Math.hypot(...p.half) : Math.hypot(p.radius, p.halfHeight)
       this.deckReach = Math.max(this.deckReach, Math.sqrt(3) * (Math.hypot(...p.pos) + r) + 0.01)
     }
-    this.slots.add({ id, body, key: bodyKey(body), hx, hy, hz, kind, partId, color: [color[0], color[1], color[2]], spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, load: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps, pieces })
-    this.relayer(this.boxes[this.boxes.length - 1]!)
+    const id = this.slots.add({ id: 0, body, key: body.id, hx, hy, hz, kind, partId, color: [color[0], color[1], color[2]], spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, load: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps, pieces })
+    const born = this.boxes[this.boxes.length - 1]!
+    this.lifecycle.wasm.life_arrive(id, born.spawnTime)
+    if (softParcel) this.parcels.add(born)
+    this.relayer(born)
     return id
   }
 
@@ -203,33 +271,24 @@ export class CargoRegistry {
     if (!this.layered && !anyAssembly()) return
     const layer = cargoLayer(box, this.holds.holders.has(box.id))
     if (layer !== LAYER_MOVING) this.layered = true
-    const id = box.body.GetID()
-    if (this.bodyInterface.GetObjectLayer(id) !== layer) this.bodyInterface.SetObjectLayer(id, layer)
+    box.body.setLayer(layer)
   }
 
-  /** Take a reference for the cache on a shape it is about to share. Jolt frees a shape with the last body that
-   *  uses it. Without a reference of its own the cache would hand the freed shape to the next body once every
-   *  body of that shape had been removed, and that body is then built on memory Jolt has given to something else. */
-  private keep(shape: Jolt.Shape): Jolt.Shape {
-    shape.AddRef()
-    return shape
-  }
-
-  private palletShape(hx: number, hy: number, hz: number): Jolt.Shape {
+  private palletShape(hx: number, hy: number, hz: number): Shape {
     const key = `${Math.round(hx * 2000)}x${Math.round(hy * 2000)}x${Math.round(hz * 2000)}`
     let shape = this.palletShapes.get(key)
     if (!shape) {
-      shape = this.keep(buildPalletShape(this.J, hx * 2, hz * 2, hy * 2))
+      shape = buildPalletShape(hx * 2, hz * 2, hy * 2)
       this.palletShapes.set(key, shape)
     }
     return shape
   }
 
-  private toteShape(hx: number, hy: number, hz: number): Jolt.Shape {
+  private toteShape(hx: number, hy: number, hz: number): Shape {
     const key = `${Math.round(hx * 2000)}x${Math.round(hy * 2000)}x${Math.round(hz * 2000)}`
     let shape = this.toteShapes.get(key)
     if (!shape) {
-      shape = this.keep(buildToteShape(this.J, hx * 2, hy * 2, hz * 2))
+      shape = buildToteShape(hx * 2, hy * 2, hz * 2)
       this.toteShapes.set(key, shape)
     }
     return shape
@@ -239,30 +298,25 @@ export class CargoRegistry {
    *  so a truck can put its blades in it (see palletShape), and a tote is open at the top, so cargo can go in it and it
    *  stacks on its foot (toteShape). A part with its own body is its shape by key (partShapes). Every other cargo body
    *  is the box it looks like. */
-  private cargoShape(kind: number, hx: number, hy: number, hz: number, shapeKey?: string): Jolt.Shape {
+  cargoShape(kind: number, hx: number, hy: number, hz: number, shapeKey?: string): Shape {
     const own = shapeKey !== undefined ? this.partShapes.get(shapeKey) : undefined
     if (own) return own
     if (kind === CARGO_KIND_PALLET) return this.palletShape(hx, hy, hz)
     if (kind === CARGO_KIND_TOTE) return this.toteShape(hx, hy, hz)
-    const J = this.J
-    const halfExtent = new J.Vec3(hx, hy, hz)
-    const shape = new J.BoxShape(halfExtent, Math.min(0.02, 0.4 * Math.min(hx, hy, hz)))
-    J.destroy(halfExtent)
-    return shape
+    return makeBoxShape(hx, hy, hz)
   }
 
   /** `spent`: the body goes because its product became one body, so its part is not built again this run */
   removeBox(index: number, spent = false): void {
     const box = this.boxes[index]
     if (!box) return
-    // a piece of a unit load leaves it first: taken apart into loose pieces (a disposing world just lets go of the
-    // unit's body with its last piece), so the body removed below is this piece's own
-    if (box.unit) {
-      if (this.disposing) this.detachFromUnit(box)
-      else this.splitUnit(box.unit)
-    }
+    if (box.unit && !this.disposing) this.splitUnit(box.unit)
     this.boxesRev++
-    this.slots.remove(index)
+    this.motion.forget(box)
+    if (this.parcels.any) this.parcels.remove(box)
+    if (!this.disposing) this.removedIds.push(box.id)
+    const release = this.slots.remove(index)
+    this.lifecycle.wasm.life_depart(box.id, spent)
     this.dressings.delete(box.id) // a dressing goes with the pallet it was on
     this.holds.forget(box.id)
     // keep the owning part group's boxIds accurate when a cargo body is culled/despawned
@@ -273,8 +327,9 @@ export class CargoRegistry {
       // its last body gone into a finished product, the part is not built again by an edit of the running scene
       if (spent && group && group.boxIds.length === 0 && !this.disposing) group.spent = true
     }
-    if (this.disposing && box.local) return // the unit's body went with its last piece (detachFromUnit)
-    destroyBody(this.bodyInterface, box.body)
+    if (!release) return
+    if (box.unit) this.units.delete(box.unit)
+    destroyBody(this.system, box.body)
   }
 
   /** the world is going: remove every cargo body, last first */
@@ -287,61 +342,47 @@ export class CargoRegistry {
    * ctx.join: make the pieces at `rows` (anchor first) one unit load. The unit's body is a static compound of each
    * piece's own collider at its offset from the anchor, placed where the anchor stands and carrying on at its
    * speed; the pieces' own bodies go, and each piece rides the unit's from here (LiveBox.unit / local). Refused
-   * (null) while something holds a piece, or when Jolt cannot build it. A load already joined as exactly these
+   * (null) while something holds a piece, or when the solver cannot build it. A load already joined as exactly these
    * pieces is returned as it is; pieces of other units are taken apart first, so a load re-joined with more on it
    * becomes one unit.
    */
   joinRows(rows: number[]): UnitLoad | null {
     const pieces = rows.map((i) => this.boxes[i]!)
-    if (pieces.some((p) => this.holds.holders.has(p.id))) return null
-    const already = new Set<UnitLoad>()
-    for (const p of pieces) if (p.unit) already.add(p.unit)
-    if (already.size === 1 && pieces.every((p) => p.unit) && [...already][0]!.members.length === pieces.length) return [...already][0]!
-    for (const u of already) this.splitUnit(u)
-    const J = this.J
+    const plan = this.slots.plan(pieces, false)
+    if (!plan || pieces.length < 2) return null
+    if (plan === 'unchanged') return pieces[0]!.unit
+    for (const root of plan.roots) if (root.unit) this.splitUnit(root.unit)
     const bodies = this.wrapBodies()
     const a = bodies[rows[0]!]!
     const anchor = pieces[0]!
-    const inv = qConjugate(a.quat)
-    const settings = new J.StaticCompoundShapeSettings()
+    const shape: Piece[] = []
     const locals: { p: Vec3; q: Quat }[] = []
     let mass = 0
     for (let k = 0; k < pieces.length; k++) {
       const piece = pieces[k]!
       const b = bodies[rows[k]!]!
-      const lp = qApply(inv, [b.pos[0] - a.pos[0], b.pos[1] - a.pos[1], b.pos[2] - a.pos[2]])
-      const lq = qMul(inv, b.quat)
+      const { p: lp, q: lq } = relativePose({ p: a.pos, q: a.quat }, { p: b.pos, q: b.quat })
       locals.push({ p: lp, q: lq })
-      const pos = new J.Vec3(lp[0], lp[1], lp[2])
-      const rot = new J.Quat(lq[0], lq[1], lq[2], lq[3])
-      settings.AddShapeShape(pos, rot, this.cargoShape(piece.kind, piece.hx, piece.hy, piece.hz, piece.shapeKey), 0)
-      J.destroy(pos)
-      J.destroy(rot)
+      appendShape(shape, this.cargoShape(piece.kind, piece.hx, piece.hy, piece.hz, piece.shapeKey), lp, lq)
       mass += piece.mass
     }
-    const result = settings.Create()
-    if (result.HasError()) {
-      J.destroy(settings)
-      return null
-    }
-    const shape = result.Get()
-    J.destroy(settings)
-    const lv = anchor.body.GetLinearVelocity()
-    const vel: Vec3 = [lv.GetX(), lv.GetY(), lv.GetZ()]
-    const av = anchor.body.GetAngularVelocity()
-    const spin: Vec3 = [av.GetX(), av.GetY(), av.GetZ()]
+    for (const piece of pieces) this.takeMotion(piece)
+    const lv = anchor.body.linear
+    const vel: Vec3 = [lv[0], lv[1], lv[2]]
+    const av = anchor.body.angular
+    const spin: Vec3 = [av[0], av[1], av[2]]
     // the loose bodies go before the unit is added, or it would be created overlapping all of them
-    for (const p of pieces) destroyBody(this.bodyInterface, p.body)
-    const body = makeCargoBody(this.J, this.bodyInterface, this.axisY, shape, a.pos[0], a.pos[1], a.pos[2], a.quat, mass, anchor.friction)
+    for (const p of pieces) destroyBody(this.system, p.body)
+    const body = makeCargoBody(this.system, shape, a.pos[0], a.pos[1], a.pos[2], a.quat, mass, anchor.friction)
     if (!body) {
-      // Jolt's body table is full: put the pieces back as they were rather than lose them
+      // The body table is full: put the pieces back as they were rather than lose them
       for (let k = 0; k < pieces.length; k++) {
         const piece = pieces[k]!
         const b = bodies[rows[k]!]!
-        const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(piece.kind, piece.hx, piece.hy, piece.hz, piece.shapeKey), b.pos[0], b.pos[1], b.pos[2], b.quat, piece.mass, piece.friction, (piece.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+        const own = makeCargoBody(this.system, this.cargoShape(piece.kind, piece.hx, piece.hy, piece.hz, piece.shapeKey), b.pos[0], b.pos[1], b.pos[2], b.quat, piece.mass, piece.friction)
         if (own) {
           piece.body = own
-          piece.key = bodyKey(own)
+          piece.key = own.id
           this.relayer(piece)
         }
       }
@@ -349,7 +390,8 @@ export class CargoRegistry {
       return null
     }
     this.setBodyVelocity(body, vel, spin)
-    const unit: UnitLoad = { body, key: bodyKey(body), members: pieces, marks: {} }
+    const unit: UnitLoad = { body, key: body.id, members: pieces, marks: {} }
+    this.slots.bind(pieces)
     for (let k = 0; k < pieces.length; k++) {
       const piece = pieces[k]!
       piece.body = body
@@ -380,7 +422,6 @@ export class CargoRegistry {
     if (old && anchor !== base && base.seat === undefined) return null
     if (piece.unit && (piece.unit === old || piece.unit.members[0] !== piece)) return null
     const coming = piece.unit ? piece.unit.members : [piece]
-    if (coming.some((m) => this.holds.holders.has(m.id))) return null
     const keep = new Map<LiveBox, { p: Vec3; q: Quat }>()
     for (const m of old?.members ?? []) if (m !== anchor && m.local) keep.set(m, m.local)
     const onAnchor = base === anchor || !base.local ? local : composePose(base.local, local)
@@ -403,20 +444,21 @@ export class CargoRegistry {
   putRow(row: number, at: Vec3, turn: Quat, velocity: Vec3): void {
     const box = this.boxes[row]
     if (!box || box.unit) return
-    const J = this.J
-    const pos = new J.RVec3(at[0], at[1], at[2])
-    const rot = new J.Quat(turn[0], turn[1], turn[2], turn[3])
-    this.placeBody(box.body.GetID(), pos, rot)
-    J.destroy(pos)
-    J.destroy(rot)
+    if (box.soft) this.parcels.take(box)
+    this.placeBody(box.body.id, at, turn)
     this.setBodyVelocity(box.body, velocity, [0, 0, 0])
   }
 
   /** the linear velocity of the body at `row` (m/s) */
   rowVelocity(row: number): Vec3 {
-    const v = this.boxes[row]?.body.GetLinearVelocity()
-    return v ? [v.GetX(), v.GetY(), v.GetZ()] : [0, 0, 0]
+    const box = this.boxes[row]
+    if (!box) return [0, 0, 0]
+    const v = this.velocityScratch
+    this.motion.velocity(box, v, 0, false)
+    return [v[0]!, v[1]!, v[2]!]
   }
+
+  private readonly velocityScratch = new Float32Array(3)
 
   /**
    * Take pieces out of the load they are seated in (a hand lifting one out): each gets its own body back where it
@@ -461,8 +503,7 @@ export class CargoRegistry {
       seated(true)
       if (!this.reassemble(root, keep)) seated(false)
     }
-    if (root.unit) Object.assign(root.unit.marks, marks)
-    else if (Object.keys(marks).length) root.marks = { ...(root.marks ?? {}), ...marks }
+    writeMarks(root.unit ?? root, marks)
     return true
   }
 
@@ -476,83 +517,70 @@ export class CargoRegistry {
    * (BodyHolds.rehold), where joinRows refuses a held piece and a split makes the holder let go.
    *
    * A piece seated on a product that is not whole yet is in the load without a collider (assemblyBodies.ts
-   * seatedCollides), read off the seats as they are when this is called. Its mass counts all the same.
+   * assemblyColliders), read off the seats as they are when this is called. Its mass counts all the same.
    *
-   * False, and nothing changed, when Jolt cannot build the shape.
+   * False, and nothing changed, when the solver cannot build the shape.
    */
   private reassemble(base: LiveBox, keep: ReadonlyMap<LiveBox, { p: Vec3; q: Quat }>): boolean {
-    const J = this.J
     const old = base.unit
     const members = [base, ...keep.keys()]
     const own: { p: Vec3; q: Quat } = { p: [0, 0, 0], q: [0, 0, 0, 1] }
     const locals = members.map((m) => (m === base ? own : keep.get(m)!))
-    const dropped = (old?.members ?? []).filter((m) => m !== base && !keep.has(m))
-    let shape: Jolt.Shape | null = null
+    const plan = this.slots.plan(members, true)
+    if (!plan || plan === 'unchanged') return false
+    const { roots, dropped } = plan
+    let shape: Shape | null = null
     let mass = 0
     if (members.length > 1) {
-      const solid = members.map((m) => seatedCollides(m, base, members))
+      const solid = assemblyColliders(members)
       for (const m of members) mass += m.mass
       if (solid.filter(Boolean).length === 1) {
         // the base alone collides: its own shape is the load's
         shape = this.cargoShape(base.kind, base.hx, base.hy, base.hz, base.shapeKey)
       } else {
-        const settings = new J.StaticCompoundShapeSettings()
+        const compound: Piece[] = []
         for (let k = 0; k < members.length; k++) {
           if (!solid[k]) continue
           const m = members[k]!
           const l = locals[k]!
-          const pos = new J.Vec3(l.p[0], l.p[1], l.p[2])
-          const rot = new J.Quat(l.q[0], l.q[1], l.q[2], l.q[3])
-          settings.AddShapeShape(pos, rot, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), 0)
-          J.destroy(pos)
-          J.destroy(rot)
+          appendShape(compound, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), l.p, l.q)
         }
-        const result = settings.Create()
-        if (result.HasError()) {
-          J.destroy(settings)
-          return false
-        }
-        shape = result.Get()
-        J.destroy(settings)
+        shape = compound
       }
-      shape.AddRef() // kept across the old bodies' removal, released once the new body has it
     }
+    for (const m of members) this.takeMotion(m)
     // the base's body as it is now, not as the step's snapshot has it: a gripper may have moved it this step
-    const bp = base.body.GetPosition()
-    const bq = base.body.GetRotation()
-    const at: Vec3 = [bp.GetX(), bp.GetY(), bp.GetZ()]
-    const turn: Quat = [bq.GetX(), bq.GetY(), bq.GetZ(), bq.GetW()]
-    const lv = base.body.GetLinearVelocity()
-    const vel: Vec3 = [lv.GetX(), lv.GetY(), lv.GetZ()]
-    const av = base.body.GetAngularVelocity()
-    const spin: Vec3 = [av.GetX(), av.GetY(), av.GetZ()]
+    const bp = base.body.position
+    const bq = base.body.rotation
+    const at: Vec3 = [bp[0], bp[1], bp[2]]
+    const turn: Quat = [bq[0], bq[1], bq[2], bq[3]]
+    const lv = base.body.linear
+    const vel: Vec3 = [lv[0], lv[1], lv[2]]
+    const av = base.body.angular
+    const spin: Vec3 = [av[0], av[1], av[2]]
     const droppedAt = dropped.map((m) => m.local ?? own)
     // the old bodies go first, or the new ones would be made overlapping them: the load's (or the bare base's), and
     // the own body of each piece coming on
     // (a piece that comes on with a load of its own brings that load's body, and its marks)
-    const going = new Set<Jolt.Body>([base.body])
-    const joining = new Set<UnitLoad>()
-    for (const m of keep.keys()) {
-      if (m.unit && m.unit !== old) joining.add(m.unit)
-      if (!old || m.unit !== old) going.add(m.body)
-    }
-    for (const b of going) destroyBody(this.bodyInterface, b)
-    if (old) this.units.delete(old)
-    const marks: Record<string, CargoMarkValue> = old ? old.marks : {}
-    for (const u of joining) {
-      this.units.delete(u)
-      Object.assign(marks, u.marks)
+    const marks: Record<string, CargoMarkValue> = {}
+    for (const root of roots) {
+      destroyBody(this.system, root.body)
+      if (root.unit) {
+        this.units.delete(root.unit)
+        Object.assign(marks, root.unit.marks)
+      }
     }
     // Seated pieces sit inside one another (a housing in its fixture's pocket), so some sub-shape always hovers just
     // over what the product stands on. Merged manifolds would read the product as barely touching and sink it, as
     // they did a tote (bodyFactory makeCargoBody), so an assembled load keeps its contacts apart.
     const body = shape
-      ? makeCargoBody(J, this.bodyInterface, this.axisY, shape, at[0], at[1], at[2], turn, mass, base.friction, true)
-      : makeCargoBody(J, this.bodyInterface, this.axisY, this.cargoShape(base.kind, base.hx, base.hy, base.hz, base.shapeKey), at[0], at[1], at[2], turn, base.mass, base.friction, (base.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
-    shape?.Release()
-    // Jolt's body table cannot be full here when a piece came on (two bodies left for one). Taking pieces off needs
+      ? makeCargoBody(this.system, shape, at[0], at[1], at[2], turn, mass, base.friction)
+      : makeCargoBody(this.system, this.cargoShape(base.kind, base.hx, base.hy, base.hz, base.shapeKey), at[0], at[1], at[2], turn, base.mass, base.friction)
+    // The body table cannot be full here when a piece came on (two bodies left for one). Taking pieces off needs
     // more bodies than it frees, so on a full table a piece that gets none is put back loose below, as splitUnit does.
-    const unit: UnitLoad | null = body && shape ? { body, key: bodyKey(body), members, marks } : null
+    const unit: UnitLoad | null = body && shape ? { body, key: body.id, members, marks } : null
+    this.slots.bind(members)
+    if (!unit && members.length > 1) this.slots.split(base.id)
     if (unit && old?.attrTypes) unit.attrTypes = old.attrTypes
     if (unit && old?.partId !== undefined) unit.partId = old.partId
     const loose = unit ? dropped : [...new Set([...dropped, ...keep.keys()])]
@@ -572,7 +600,7 @@ export class CargoRegistry {
       if (old && Object.keys(old.marks).length) base.marks = { ...(base.marks ?? {}), ...old.marks }
       if (body) {
         base.body = body
-        base.key = bodyKey(body)
+        base.key = body.id
       }
     }
     if (body) this.setBodyVelocity(body, vel, spin)
@@ -584,15 +612,15 @@ export class CargoRegistry {
       delete m.seat
       delete m.seatOn
       this.holds.forget(m.id)
-      const d = qApply(turn, l.p)
-      const mine = makeCargoBody(J, this.bodyInterface, this.axisY, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), at[0] + d[0], at[1] + d[1], at[2] + d[2], qMul(turn, l.q), m.mass, m.friction, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+      const { p, q } = composePose({ p: at, q: turn }, l)
+      const mine = makeCargoBody(this.system, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), p[0], p[1], p[2], q, m.mass, m.friction)
       if (!mine) continue
       m.body = mine
-      m.key = bodyKey(mine)
+      m.key = mine.id
       this.relayer(m)
       this.setBodyVelocity(mine, vel, [0, 0, 0])
     }
-    this.holds.rehold(base, unit ? [...keep.keys()] : [])
+    this.holds.rehold(base)
     if (body) this.relayer(base)
     this.boxesRev++
     return true
@@ -609,15 +637,15 @@ export class CargoRegistry {
     if (!this.units.has(unit)) return
     for (const m of unit.members) if (this.holds.holders.has(m.id)) this.holds.letGo(m.id)
     const bodies = this.wrapBodies()
-    const rowOf = new Map(this.boxes.map((b, i) => [b.id, i]))
-    const lv = unit.body.GetLinearVelocity()
-    const vel: Vec3 = [lv.GetX(), lv.GetY(), lv.GetZ()]
-    const poses = unit.members.map((m) => bodies[rowOf.get(m.id) ?? -1])
+    const lv = unit.body.linear
+    const vel: Vec3 = [lv[0], lv[1], lv[2]]
+    const poses = unit.members.map((m) => bodies[this.slots.row(m.id)])
     const assembly = assemblyMarkNames(unit.members)
     const left = Object.fromEntries(Object.entries(unit.marks).filter(([k]) => !assembly.has(k)))
     // the unit goes before the pieces are added, or each would be created inside it
+    this.slots.split(unit.members[0]!.id)
     this.units.delete(unit)
-    destroyBody(this.bodyInterface, unit.body)
+    destroyBody(this.system, unit.body)
     for (let k = 0; k < unit.members.length; k++) {
       const m = unit.members[k]!
       const pose = poses[k]
@@ -627,37 +655,22 @@ export class CargoRegistry {
       delete m.seatOn
       if (Object.keys(left).length) m.marks = { ...(m.marks ?? {}), ...left }
       if (!pose) continue
-      const own = makeCargoBody(this.J, this.bodyInterface, this.axisY, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), pose.pos[0], pose.pos[1], pose.pos[2], pose.quat, m.mass, m.friction, (m.caps & CARGO_CAP_SEPARATE_CONTACTS) !== 0)
+      const own = makeCargoBody(this.system, this.cargoShape(m.kind, m.hx, m.hy, m.hz, m.shapeKey), pose.pos[0], pose.pos[1], pose.pos[2], pose.quat, m.mass, m.friction)
       if (!own) continue
       m.body = own
-      m.key = bodyKey(own)
+      m.key = own.id
       this.relayer(m)
       this.setBodyVelocity(own, vel, [0, 0, 0])
     }
     this.boxesRev++
   }
 
-  /** a disposing world lets go of a unit piece by piece: its body goes with its last piece (see removeBox) */
-  private detachFromUnit(box: LiveBox): void {
-    const u = box.unit
-    if (!u) return
-    u.members = u.members.filter((m) => m !== box)
-    if (u.members.length === 0 && this.units.delete(u)) destroyBody(this.bodyInterface, u.body)
-  }
-
-  private setBodyVelocity(body: Jolt.Body, v: Vec3, w: Vec3): void {
-    const J = this.J
-    const lv = new J.Vec3(v[0], v[1], v[2])
-    const av = new J.Vec3(w[0], w[1], w[2])
-    this.bodyInterface.SetLinearAndAngularVelocity(body.GetID(), lv, av)
-    J.destroy(lv)
-    J.destroy(av)
+  private setBodyVelocity(body: Body, v: Vec3, w: Vec3): void {
+    this.system.velocity(body.id, v, w)
   }
 
   setDressing(d: FrameDressing): void {
-    let m = this.dressings.get(d.anchor)
-    if (!m) this.dressings.set(d.anchor, (m = new Map()))
-    m.set(d.id, d)
+    this.dressings.set(d)
   }
 
   /** every live cargo body as the load measure sees it (core/cargoWrap), row for row with this.boxes. Kept while the
@@ -673,7 +686,8 @@ export class CargoRegistry {
     // in place for the rows that hold the same body. One made again within this step is new, since an op may still
     // hold the one it replaces (a join re-reads the list while the op that asked for it runs).
     if (kept !== null && kept.step !== step) {
-      refreshWrapBodies(kept.bodies, kept.boxes, this.boxes, snap)
+      const delta = this.changes.since(kept.gen)
+      refreshWrapBodies(kept.bodies, kept.boxes, this.boxes, snap, delta)
       kept.gen = this.changes.revision
       kept.step = step
       return kept.bodies
@@ -689,18 +703,21 @@ export class CargoRegistry {
    * frameSnapshot). A write during a step leaves it as it is: the step's consumers all read the poses the step began
    * with.
    */
-  placeBody(id: Jolt.BodyID, pos: Jolt.RVec3 | null, rot: Jolt.Quat | null): void {
-    const J = this.J
-    if (pos && rot) this.bodyInterface.SetPositionAndRotation(id, pos, rot, J.EActivation_Activate)
-    else if (pos) this.bodyInterface.SetPosition(id, pos, J.EActivation_Activate)
-    else if (rot) this.bodyInterface.SetRotation(id, rot, J.EActivation_Activate)
-    if (!this.stepping) this.stepSnapStep = -1
-    else this.movedDuringStep = true
+  placeBody(id: number, pos: Vec3 | null, rot: Quat | null): void {
+    if (this.motion.mixed) this.motion.releaseBody(id)
+    this.system.place(id, pos, rot)
+    this.activity.invalidate()
+    if (!this.stepping) {
+      this.stepSnapStep = -1
+      if (this.parcels.active) this.parcels.invalidate()
+    } else this.movedDuringStep = true
   }
 
   /** SimWorld.step brackets the step with these, so placeBody knows which side of one a write is on */
   beginStep(): void {
     this.stepping = true
+    this.activity.begin()
+    this.parcels.releaseFree(this.holds.holders)
     this.movedDuringStep = false
     // a part made an assembly, or no longer one, while the run goes on: every body's layer is read again
     if (this.layerRev !== registryRevision()) {
@@ -718,70 +735,34 @@ export class CargoRegistry {
 
   endStep(): void {
     this.stepping = false
+    if (this.removedIds.length) this.removedIds.length = 0
+    this.activity.invalidate()
+    if (this.parcels.active) this.parcels.invalidate()
   }
 
-  /** grow-on-demand accessors for the native snapshot's shared buffers */
-  private ensureSnapshot(count: number): { ids: Uint32Array; out: Float32Array } {
-    const J = this.J
-    const Snapshot = (J as unknown as { BodySnapshot: new (cap: number) => Jolt.BodySnapshot }).BodySnapshot
-    if (!this.bodySnapshot || this.bodySnapshot.GetCapacity() < count) {
-      this.releaseSnapshot()
-      let cap = 4096
-      while (cap < count) cap *= 2
-      this.bodySnapshot = new Snapshot(cap)
-      const heap = J as unknown as { HEAPU32: Uint32Array; HEAPF32: Float32Array }
-      this.snapIds = new Uint32Array(heap.HEAPU32.buffer, this.bodySnapshot.GetIdsPtr(), cap)
-      this.snapOut = new Float32Array(heap.HEAPF32.buffer, this.bodySnapshot.GetOutPtr(), cap * 7)
-      this.poseBits = new Uint32Array(this.snapOut.buffer, this.snapOut.byteOffset, cap * 7)
-    }
-    return { ids: this.snapIds as Uint32Array, out: this.snapOut as Float32Array }
-  }
-
-  /** Refresh the active bodies and any that went to sleep since the last read. */
-  private snapshotBoxes(): Float32Array {
+  /** Retain just the rows that TypeScript consumers read across solver allocations. */
+  private snapshotBoxes(): void {
     const n = this.boxes.length
-    const s = this.ensureSnapshot(n)
-    const snapshot = this.bodySnapshot!
-    const rebuild = this.layoutRev !== this.boxesRev
-    const ends = this.runEnds
+    const rebuild = this.layoutRev !== this.boxesRev || this.motionRev !== this.motion.revision
     if (rebuild) {
+      if (this.stepSnap.length < n * 7) {
+        let cap = 64
+        while (cap < n) cap *= 2
+        this.stepSnap = new Float32Array(cap * 7)
+        this.changedRows = new Uint32Array(cap + 1)
+      }
       this.layoutRev = this.boxesRev
-      ends.length = 0
-      for (let i = 0; i < n;) {
-        const box = this.boxes[i++]!
-        s.ids[ends.length] = box.key
-        if (box.unit) while (i < n && this.boxes[i]!.unit === box.unit) i++
-        ends.push(i)
-      }
-      if (this.units.size && this.expanded.length < n * 7) {
-        this.expanded = new Float32Array(s.out.length)
-      }
-      this.changedRuns = snapshot.StartTracking?.(this.system, ends.length)
-        ? new Uint32Array(s.out.buffer, snapshot.GetChangedPtr(), snapshot.GetCapacity())
-        : undefined
+      this.motionRev = this.motion.revision
+      this.supplied = this.motion.bindRows(this.boxes)
     }
-    let changedCount = 0
-    if (!this.changedRuns) snapshot.Fill(this.system, ends.length)
-    else if (!rebuild) changedCount = snapshot.FillChanged(this.system)
-    const changes = this.changes
-    changes.update(this.poseBits, ends, rebuild, this.changedRuns, changedCount)
-    this.frameTemplate.observe(changes)
-    if (!this.units.size) return s.out
-    const out = this.expanded
-    const poses = s.out
-    const nRuns = changes.full ? ends.length : changes.runCount
-    for (let j = 0; j < nRuns; j++) {
-      const r = changes.full ? j : changes.runs[j]!
-      const start = r === 0 ? 0 : ends[r - 1]!
-      const at = r * 7
-      const end = ends[r]!
-      if (!this.boxes[start]!.local) {
-        for (let k = 0; k < 7; k++) out[start * 7 + k] = poses[at + k]!
-      } else {
-        composeUnitRows(this.boxes, out, start, end, poses, at)
-      }
-    }
-    return out
+    const dirty = this.changedRows
+    const count = this.system.sample(this.boxes, rebuild, this.stepSnap, dirty, this.supplied)
+    this.stepSnapStep = this.clock.step
+    this.stepSnapRev = this.boxesRev
+    this.changes.update(n, rebuild, dirty, count)
+    const mask = rebuild ? 3 : dirty[count]!
+    this.horizontal = (mask & 4) !== 0 && !this.supplied && !this.units.size
+    this.frameTemplate.observe(this.changes, mask & 3)
   }
 
   /**
@@ -790,9 +771,8 @@ export class CargoRegistry {
    * despawn mid-step re-reads rows for the shifted list, and a pose written between steps re-reads them (placeBody).
    */
   stepSnapshot(): Float32Array {
-    const kept = this.stepSnap
-    if (kept === null || this.stepSnapStep !== this.clock.step || this.stepSnapRev !== this.boxesRev) return this.keepAsStepSnapshot(this.snapshotBoxes())
-    return kept
+    if (this.stepSnapStep !== this.clock.step || this.stepSnapRev !== this.boxesRev) this.snapshotBoxes()
+    return this.stepSnap
   }
 
   /**
@@ -800,98 +780,74 @@ export class CargoRegistry {
    * next step begins with, unless something moves a body (placeBody) or changes the list (boxesRev) first. Kept as
    * that step's snapshot, which saves the next step a second fill of every body.
    */
-  frameSnapshot(): Float32Array {
+  frameSnapshot(): void {
     // A second frame between steps must not advance the pose revision. A gap wakes every parked beam.
-    if (this.stepping) return this.keepAsStepSnapshot(this.snapshotBoxes())
-    const snap = this.stepSnapshot()
+    if (this.stepping) return this.snapshotBoxes()
+    this.stepSnapshot()
     this.frameTemplate.observe()
-    return snap
   }
 
-  private keepAsStepSnapshot(snap: Float32Array): Float32Array {
-    this.stepSnap = snap
-    this.stepSnapStep = this.clock.step
-    this.stepSnapRev = this.boxesRev
-    return snap
+  probeFrame(time: number) {
+    return (this.probeReader ??= new CargoColumns(true)).read(this, time)
+  }
+
+  /** Borrow the same ordered rows as the spatial queries until the next step or heap growth. */
+  motionColumns() {
+    return this.system.motionColumns(this.boxes.length)
+  }
+
+  /** Borrow the contact scratch span until the next solver call. A region
+   * supplies actual velocities even when its collision proxy is stationary. */
+  private velocityRows(full: boolean): Float32Array {
+    this.stepSnapshot()
+    const n = this.boxes.length
+    const { module, world } = this.system
+    if (!module.cargo_velocities(world, n, full)) throw Error('Cargo velocity layout mismatch')
+    const length = n * (full ? 8 : 4)
+    const ptr = module.scratch(world, length)
+    const data = new Float32Array(module.memory.buffer, ptr, length)
+    if (this.supplied) {
+      const start = n * (full ? 2 : 1), stride = full ? 6 : 3
+      for (const sample of this.supplied) data.set(sample.state.subarray(7, 7 + stride), start + stride * sample.row)
+    }
+    return data
+  }
+
+  velocities() {
+    const data = this.velocityRows(false)
+    const n = this.boxes.length
+    return { ids: new Uint32Array(data.buffer, data.byteOffset, n).slice(), velocities: data.slice(n) }
+  }
+
+  /** Ids, anchors and six velocity components for the recording digest. */
+  motionBytes(): Uint8Array {
+    const data = this.velocityRows(true)
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
   }
 
   /** Called once per step after reading the snapshot, before any removals. */
-  cullChanges(): CargoPoseChanges | null {
+  fallenRows(limit: number): Uint32Array | undefined {
     const changes = this.changes
-    const consecutive = this.cullRevision + 1 === changes.revision
+    const delta = changes.since(this.cullRevision)
     this.cullRevision = changes.revision
-    return consecutive && !changes.full ? changes : null
+    if (!this.boxes.length || delta?.length === 0) return
+    const { module, world } = this.system
+    const count = module.cargo_fallen(world, limit, delta?.length ?? -1)
+    if (!count) return
+    // Releasing a joined load can reuse scratch before the next removal.
+    const ptr = module.scratch(world, count)
+    return new Uint32Array(module.memory.buffer, ptr, count).slice()
   }
 
-  ensureRowGrid(snap: Float32Array): void {
+  ensureRowGrid(): void {
+    this.stepSnapshot()
     if (this.gridPoseRevision === this.changes.revision) return
-    const consecutive = this.gridPoseRevision + 1 === this.changes.revision
+    const layout = this.rowGridRev !== this.boxesRev
+    const delta = layout ? undefined : this.changes.since(this.gridPoseRevision)
     this.gridPoseRevision = this.changes.revision
-    if (this.rowGridRev === this.boxesRev) {
-      this.moveRows(snap, consecutive && !this.changes.full)
-      return
-    }
-    this.gridRevision++
-    this.rowGridRev = this.boxesRev
-    const boxes = this.boxes
-    const n = boxes.length
-    let buckets = 64
-    while (buckets < 2 * n) buckets *= 2
-    if (this.gridHead.length < buckets) this.gridHead = new Int32Array(buckets)
-    this.gridHead.fill(-1, 0, buckets)
-    this.gridMask = buckets - 1
-    if (this.rowCellX.length < n) {
-      const cap = Math.max(n, this.rowCellX.length * 2)
-      this.rowCellX = new Int32Array(cap)
-      this.rowCellZ = new Int32Array(cap)
-      this.rowBucket = new Int32Array(cap)
-      this.gridNext = new Int32Array(cap)
-      this.gridPrev = new Int32Array(cap)
-    }
-    let maxRSq = 0
-    for (let i = n - 1; i >= 0; i--) {
-      const box = boxes[i]!
-      const rSq = box.hx * box.hx + box.hy * box.hy + box.hz * box.hz
-      if (rSq > maxRSq) maxRSq = rSq
-      this.insertRow(i, Math.floor(snap[i * 7]! / GRID_CELL), Math.floor(snap[i * 7 + 2]! / GRID_CELL))
-    }
-    this.rowGridMaxR = Math.sqrt(maxRSq)
-  }
-
-  private insertRow(i: number, x: number, z: number): void {
-    if (!Number.isFinite(x) || !Number.isFinite(z)) {
-      this.rowBucket[i] = -1
-      return
-    }
-    const bucket = cellBucket(x, z, this.gridMask)
-    const head = this.gridHead[bucket]!
-    this.rowCellX[i] = x
-    this.rowCellZ[i] = z
-    this.rowBucket[i] = bucket
-    this.gridPrev[i] = -1
-    this.gridNext[i] = head
-    if (head >= 0) this.gridPrev[head] = i
-    this.gridHead[bucket] = i
-  }
-
-  private moveRows(snap: Float32Array, sparse: boolean): void {
-    const n = sparse ? this.changes.length : this.boxes.length
-    const rows = this.changes.rows
-    for (let j = 0; j < n; j++) {
-      const i = sparse ? rows[j]! : j
-      const x = Math.floor(snap[i * 7]! / GRID_CELL)
-      const z = Math.floor(snap[i * 7 + 2]! / GRID_CELL)
-      const bucket = this.rowBucket[i]!
-      if (bucket >= 0) {
-        if (this.rowCellX[i] === x && this.rowCellZ[i] === z) continue
-        const prev = this.gridPrev[i]!, next = this.gridNext[i]!
-        if (prev < 0) this.gridHead[bucket] = next
-        else this.gridNext[prev] = next
-        if (next >= 0) this.gridPrev[next] = prev
-      }
-      this.insertRow(i, x, z)
-      this.gridRevision++
-    }
+    this.refitAll = !delta && !layout
+    this.grid.update(this.boxes.length, this.gridPoseRevision, delta)
+    if (layout) this.rowGridRev = this.boxesRev
   }
 
   /** A join can change a load without adding or removing any rows. */
@@ -912,12 +868,12 @@ export class CargoRegistry {
     return this.boxesRev
   }
 
-  /** the largest bounding radius of any row, as of the last ensureRowGrid */
+  /** How far a beam can reach into a neighbouring cell. */
   get maxRowRadius(): number {
-    return this.rowGridMaxR
+    return this.slots.maxRadius
   }
 
-  /** The final contact test reads live Jolt bounds. A joined body spans multiple
+  /** The final contact test reads live body bounds. A joined body spans multiple
    *  rows and an in-step pose write can be newer than the sensing snapshot. */
   deckRows(bounds: Float64Array): readonly number[] | null {
     if (this.boxes.length < GRID_MIN_ROWS || this.units.size || this.movedDuringStep) return null
@@ -929,97 +885,37 @@ export class CargoRegistry {
       z1 = Math.max(z1, bounds[o + 5]!)
     }
     const r = this.deckReach
-    return this.rowsNear(this.stepSnapshot(), x0 - r, z0 - r, x1 + r, z1 + r)
+    return this.rowsNear(x0 - r, z0 - r, x1 + r, z1 + r)
   }
 
   /** Candidate rows in ascending order, valid until the next query. Null means scan every row. */
-  rowsNear(snap: Float32Array, x0: number, z0: number, x1: number, z1: number): readonly number[] | null {
+  rowsNear(x0: number, z0: number, x1: number, z1: number): readonly number[] | null {
     if (this.boxes.length < GRID_MIN_ROWS) return null
-    const ix0 = Math.floor(x0 / GRID_CELL)
-    const ix1 = Math.floor(x1 / GRID_CELL)
-    const iz0 = Math.floor(z0 / GRID_CELL)
-    const iz1 = Math.floor(z1 / GRID_CELL)
-    if (!((ix1 - ix0 + 1) * (iz1 - iz0 + 1) <= GRID_MAX_CELLS)) return null // huge, or not finite
-    this.ensureRowGrid(snap)
-    const span = (ix1 - ix0) * 7 + (iz1 - iz0) * 13
-    const slot = cellBucket(ix0, iz0, QUERY_SLOTS - 1) ^ (span & (QUERY_SLOTS - 1))
-    const q = this.queries[slot] ??= { revision: -1, x0: 0, z0: 0, x1: 0, z1: 0, rows: [] }
-    if (q.revision === this.gridRevision && q.x0 === ix0 && q.z0 === iz0 && q.x1 === ix1 && q.z1 === iz1) return q.rows
-    q.revision = this.gridRevision
-    q.x0 = ix0
-    q.z0 = iz0
-    q.x1 = ix1
-    q.z1 = iz1
-    const out = q.rows
-    let count = 0
-    const { gridMask: mask, gridHead: head, gridNext: next, rowCellX: cellX, rowCellZ: cellZ } = this
-    for (let ix = ix0; ix <= ix1; ix++) {
-      for (let iz = iz0; iz <= iz1; iz++) {
-        const b = cellBucket(ix, iz, mask)
-        for (let i = head[b]!; i >= 0; i = next[i]!) {
-          if (cellX[i] === ix && cellZ[i] === iz) out[count++] = i
-        }
-      }
-    }
-    out.length = count
-    // Most beam queries cover just a few boxes. Sort those in place without allocating
-    // a sort buffer per beam. Bound the quadratic work on dense stacks.
-    if (count > 16) return out.sort(ascending)
-    for (let i = 1; i < count; i++) {
-      const row = out[i]!
-      let j = i
-      while (j && out[j - 1]! > row) {
-        out[j] = out[j - 1]!
-        j--
-      }
-      out[j] = row
-    }
-    return out
+    this.ensureRowGrid()
+    return this.grid.rowsNear(x0, z0, x1, z1)
   }
 
-  /** Test each candidate sphere against the beam group without listing or sorting a rack's rows.
+  /** Test candidate spheres against the beam group in three dimensions.
    *  The floor grid alone includes bodies on every shelf. */
-  noRowsNear(snap: Float32Array, bounds: BeamBounds): boolean | null {
-    this.ensureRowGrid(snap)
-    const reach = this.rowGridMaxR + 1e-6
-    const ix0 = Math.floor((bounds.x0 - reach) / GRID_CELL)
-    const ix1 = Math.floor((bounds.x1 + reach) / GRID_CELL)
-    const iz0 = Math.floor((bounds.z0 - reach) / GRID_CELL)
-    const iz1 = Math.floor((bounds.z1 + reach) / GRID_CELL)
-    if (!((ix1 - ix0 + 1) * (iz1 - iz0 + 1) <= GRID_MAX_CELLS)) return null // huge, or not finite
-    const { gridMask: mask, gridHead: head, gridNext: next, rowCellX: cellX, rowCellZ: cellZ } = this
-    for (let ix = ix0; ix <= ix1; ix++) {
-      for (let iz = iz0; iz <= iz1; iz++) {
-        const b = cellBucket(ix, iz, mask)
-        for (let i = head[b]!; i >= 0; i = next[i]!) {
-          if (cellX[i] !== ix || cellZ[i] !== iz) continue
-          const o = i * 7
-          const x = snap[o]!, y = snap[o + 1]!, z = snap[o + 2]!
-          if (reachesBeams(bounds, this.boxes[i]!, x, y, z)) return false
-        }
-      }
-    }
-    return true
+  noRowsNear(bounds: BeamBounds): boolean {
+    this.ensureRowGrid()
+    const { x0, y0, z0, x1, y1, z1 } = bounds
+    return !!this.system.module.cargo_clear(this.system.world, this.maxRowRadius + 1e-6, x0, y0, z0, x1, y1, z1)
   }
 
-  /** Detach the snapshot listener while the world's physics system is still alive. */
   dispose(): void {
     // the cache's own references (keep): the bodies are gone, so this frees the shapes
     for (const shapes of [this.palletShapes, this.toteShapes, this.partShapes]) {
-      for (const shape of shapes.values()) shape.Release()
       shapes.clear()
     }
-    this.releaseSnapshot()
+    this.resetSnapshot()
+    this.stepSnap = new Float32Array(0)
+    this.changedRows = new Uint32Array(1)
   }
 
-  private releaseSnapshot(): void {
-    if (this.bodySnapshot) {
-      if (this.changedRuns) this.bodySnapshot.StopTracking(this.system)
-      this.changedRuns = undefined
-      this.J.destroy(this.bodySnapshot)
-      this.bodySnapshot = null
-      this.snapIds = this.snapOut = this.stepSnap = null
-      this.poseBits = new Uint32Array(0)
-    }
+  /** A drive can sample before native restore. Rebind the restored layout on the next read. */
+  resetSnapshot(): void {
+    this.stepSnapStep = this.layoutRev = -1
+    this.supplied = undefined
   }
 }

@@ -1,18 +1,18 @@
-// Cargo sensing for SimWorld: sink zones (ctx.zone), sensor beams (ctx.sense) and the grippers' grab volumes,
-// read from the step's batched pose rows (index-aligned with CargoRegistry.boxes) when the build provides them.
-import type Jolt from 'jolt-physics'
-import { rayCapsuleY, rayObb, rayPieces } from '../core/beamCast'
+// Cargo beams and grippers share pose rows aligned with CargoRegistry.boxes.
+import type { Body } from './rigidWorld'
+import { geometry } from '../core/cargoGeometry'
+import { rayCapsuleY, writePieces } from '../core/beamCast'
 import type { FrameBeamHit } from '../core/frame'
 import type { ParamValue } from '../core/parts/partApi'
 import type { PartPackage } from '../core/parts/partPackage'
 import { copyGripName } from '../core/parts/partPackage'
-import { beamCopyOffsets, qApply, qConjugate, resolvedBeamRange, rigWorldPoses } from '../core/rig/rigPose'
+import { beamCopyOffsets, qApply, resolvedBeamRange, rigWorldPoses } from '../core/rig/rigPose'
 import { partRootQuat } from '../core/rig/partRoot'
-import type { Quat, RigParams, Vec3 } from '../core/rig/rigPose'
+import type { RigParams, Vec3 } from '../core/rig/rigPose'
 import type { SdkPart } from '../core/types'
-import { GRID_MIN_ROWS, type CargoRegistry } from './cargoRegistry'
 import { marksOf } from './worldTypes'
-import type { BodyHolder, LiveBox } from './worldTypes'
+import type { LiveBox } from './worldTypes'
+import type { ParcelBeams } from './parcelBeams'
 
 /** a sensor part's world-space beam ray, with the link-local `axis` it is re-aimed from when its link moves */
 export interface BeamEmitter {
@@ -41,12 +41,8 @@ export interface BeamBounds {
   ranges: number[]
 }
 
-// Pilot push body: a kinematic capsule tracking the walking pilot (the pilot
-// capsule - radius 0.3, total height 1.8 measured up from the
-// feet). Driven by MoveKinematic each step like a diverter pusher, it imparts
-// real velocity to a box the player walks into instead of just blocking it. The
-// pilot-vs-world collision still lives render-side (raycast); this body only ever
-// touches dynamic cargo, so the push is one-way (the box yields, the pilot doesn't).
+// The pilot's kinematic capsule pushes cargo. The renderer checks the
+// walk against the scene. Cargo does not push the pilot back.
 export const PILOT_BODY_RADIUS = 0.3
 export const PILOT_BODY_HEIGHT = 1.8
 /** the tint a sensor beam reads off the pilot's body: a mid grey, which a colour sensor calls "no colour" rather
@@ -96,7 +92,7 @@ function sameColor(a: readonly number[], b: readonly number[]): boolean {
 
 // Cast one world beam against every cargo box; return the nearest hit (or a clear result at full range).
 // `snap` is the step's batched pose rows, `near` the rows the cargo registry's floor grid says may lie
-// near the beam (null = every row), `s` the sensor registry's scratch for the OBB test and `pilotBody` the walking pilot.
+// near the beam (null = every row), `pilotBody` the walking pilot.
 // `hit.box` is left holding the cargo body the beam hit, or null when it is clear or hit the pilot (ctx.markHit).
 // `prev` is what this beam read on the step before. The same object is returned when the beam reads the same now,
 // so a beam with nothing new allocates nothing and its caller can tell by comparing the two. A reading is never
@@ -108,147 +104,78 @@ export function castBeamRows(
   boxes: readonly LiveBox[],
   snap: Float32Array,
   near: readonly number[] | null,
-  s: { pos: Vec3; quat: Quat; half: Vec3 },
-  pilotBody: Jolt.Body | null,
+  pilotBody: Body | null,
   hit?: { box: LiveBox | null },
   prev?: FrameBeamHit,
+  parcels?: ParcelBeams,
 ): FrameBeamHit {
-  if (hit) hit.box = null
-  let bestT = Infinity
-  let best: LiveBox | null = null
-  const ox = origin[0]
-  const oy = origin[1]
-  const oz = origin[2]
-  const dx = dir[0]
-  const dy = dir[1]
-  const dz = dir[2]
-  const rows = near ? near.length : boxes.length
+  const rows = near?.length ?? boxes.length
+  let size = 6
+  for (let k = 0; k < rows; k++) {
+    const box = boxes[near ? near[k]! : k]!
+    if (!box.soft) size += 12 + (box.pieces?.length ?? 0) * 10
+  }
+  const d = geometry.data(size)
+  d.set(origin)
+  d.set(dir, 3)
+  let at = 6
   for (let k = 0; k < rows; k++) {
     const i = near ? near[k]! : k
     const box = boxes[i]!
-    const o = i * 7
-    const cx = snap[o] as number
-    const cy = snap[o + 1] as number
-    const cz = snap[o + 2] as number
-    // Bounding-sphere prefilter, sqrt-free (dir is unit): most boxes are nowhere near a given beam, so
-    // reject on the centre's behind/overshoot/perpendicular distance vs the box's bounding radius before
-    // running the OBB slab test. The
-    // sphere contains the OBB, so this can never reject a box the slab test would hit.
-    const rSq = box.hx * box.hx + box.hy * box.hy + box.hz * box.hz
-    const wx = cx - ox
-    const wy = cy - oy
-    const wz = cz - oz
-    const wSq = wx * wx + wy * wy + wz * wz
-    const tProj = wx * dx + wy * dy + wz * dz
-    if (tProj < 0) {
-      if (wSq > rSq) continue // centre behind the emitter and origin outside the sphere
-    } else if (tProj > range) {
-      const over = tProj - range
-      if (over * over > rSq) continue // whole sphere starts past the beam's range
-    }
-    if (wSq - tProj * tProj > rSq) continue // beam line passes wide of the sphere
-    s.pos[0] = cx
-    s.pos[1] = cy
-    s.pos[2] = cz
-    s.quat[0] = snap[o + 3] as number
-    s.quat[1] = snap[o + 4] as number
-    s.quat[2] = snap[o + 5] as number
-    s.quat[3] = snap[o + 6] as number
-    s.half[0] = box.hx
-    s.half[1] = box.hy
-    s.half[2] = box.hz
-    let t = rayObb(origin, dir, s.pos, s.quat, s.half)
-    if (t === null || t > range || t >= bestT) continue
-    // a body with gaps in its shape (a pallet's fork channels): the beam must meet one of its pieces
-    if (box.pieces) t = rayPieces(origin, dir, s.pos, s.quat, box.pieces)
-    if (t !== null && t <= range && t < bestT) {
-      bestT = t
-      best = box
-    }
+    if (box.soft) continue
+    at = writeCargoRow(d, at, snap, i, box)
+    d[at++] = box.pieces?.length ?? 0
+    if (box.pieces) at = writePieces(d, at, box.pieces)
   }
+  let best = geometry.wasm.cast(range)
+  let bestT = d[0]!
+  if (parcels) {
+    best = parcels.cast(origin, dir, range, best, bestT)
+    bestT = parcels.distance
+  }
+  return finishBeam(origin, dir, range, best < 0 ? null : boxes[best]!, bestT, pilotBody, hit, prev)
+}
+
+/** The pilot is outside the cargo grid. Only a nearer capsule obscures a cargo hit. */
+export function finishBeam(origin: Vec3, dir: Vec3, range: number, best: LiveBox | null, bestT: number,
+  pilotBody: Body | null, hit?: { box: LiveBox | null }, prev?: FrameBeamHit): FrameBeamHit {
+  if (hit) hit.box = null
   // the walking pilot blocks beams like a person blocks a real photo-eye (and a light curtain exists to see
   // one). Beams only: zones count and despawn cargo, so the pilot never enters a sink's tally. That includes a
   // light curtain's muting sensors: a person who blocks them in the right order mutes it, as on a real line.
   if (pilotBody) {
-    const p = pilotBody.GetPosition()
-    const t = rayCapsuleY(origin, dir, p.GetX(), p.GetY(), p.GetZ(), (PILOT_BODY_HEIGHT - 2 * PILOT_BODY_RADIUS) / 2, PILOT_BODY_RADIUS)
+    const p = pilotBody.position
+    const t = rayCapsuleY(origin, dir, p[0], p[1], p[2], (PILOT_BODY_HEIGHT - 2 * PILOT_BODY_RADIUS) / 2, PILOT_BODY_RADIUS)
     if (t !== null && t <= range && t < bestT) {
       if (prev && prev.hit && prev.distance === t && prev.marks === undefined && sameColor(prev.color, PILOT_BEAM_COLOR)) return prev
       return { hit: true, distance: t, color: PILOT_BEAM_COLOR }
     }
   }
+  return beamReading(best, bestT, range, hit, prev)
+}
+
+/** Marks can change even while the same cargo sits across the ray. */
+export function sameCargoReading(prev: FrameBeamHit, box: LiveBox, distance: number, marks = marksOf(box)): boolean {
+  return prev.hit && prev.distance === distance && prev.marks === (marks ?? undefined) && sameColor(prev.color, box.color)
+}
+
+export function beamReading(best: LiveBox | null, bestT: number, range: number,
+  hit?: { box: LiveBox | null }, prev?: FrameBeamHit): FrameBeamHit {
+  if (hit) hit.box = best
   if (!best) {
     if (prev && !prev.hit && prev.distance === range) return prev
     return { hit: false, distance: range, color: [0, 0, 0] }
   }
-  if (hit) hit.box = best
   const marks = marksOf(best)
-  if (prev && prev.hit && prev.distance === bestT && prev.marks === (marks ?? undefined) && sameColor(prev.color, best.color)) return prev
+  if (prev && sameCargoReading(prev, best, bestT, marks)) return prev
   return { hit: true, distance: bestT, color: best.color, ...(marks ? { marks } : {}) }
 }
 
-/** every unheld (no gripper, pilot or pin - see holders) cargo box whose surface is within `radius` of a world point: the pickup volume for
- *  a gripper link that declares no `grabZone`. Distance is measured to the box's oriented bounding box (0 if
- *  the point is inside), not its centre. A top-down vacuum cup contacts the box's top face, so a
- *  centre-distance test would miss it by ~half the box height, enough that the demo robot could not pick. */
-export function grabbableBoxesInReach(cargo: CargoRegistry, holders: ReadonlyMap<number, BodyHolder>, pos: Vec3, radius: number): LiveBox[] {
-  const found: LiveBox[] = []
-  const radiusSq = radius * radius
-  const boxes = cargo.boxes
-  const snap = cargo.stepSnapshot()
-  // The grid indexes centres. A large box can touch the cup from a neighbouring cell.
-  if (boxes.length >= GRID_MIN_ROWS) cargo.ensureRowGrid(snap)
-  const reach = Math.abs(radius) + cargo.maxRowRadius + 1e-6
-  const near = cargo.rowsNear(snap, pos[0] - reach, pos[2] - reach, pos[0] + reach, pos[2] + reach)
-  const n = near ? near.length : boxes.length
-  for (let k = 0; k < n; k++) {
-    const i = near ? near[k]! : k
-    const box = boxes[i]
-    if (!box || holders.has(box.id)) continue
-    const o = i * 7
-    const bx = snap[o] as number
-    const by = snap[o + 1] as number
-    const bz = snap[o + 2] as number
-    const quat: Quat = [snap[o + 3] as number, snap[o + 4] as number, snap[o + 5] as number, snap[o + 6] as number]
-    // the gripper point in the box's local frame, then the distance to the box surface (clamp to extents)
-    const rel: Vec3 = [pos[0] - bx, pos[1] - by, pos[2] - bz]
-    const local = qApply(qConjugate(quat), rel)
-    const ex = Math.max(0, Math.abs(local[0]) - box.hx)
-    const ey = Math.max(0, Math.abs(local[1]) - box.hy)
-    const ez = Math.max(0, Math.abs(local[2]) - box.hz)
-    const d = ex * ex + ey * ey + ez * ez
-    if (d < radiusSq) found.push(box)
-  }
-  return found
-}
-
-/**
- * C-multigrab: every unheld cargo box whose centre lies inside an oriented box volume: `half`
- * half-extents at link-local `centre`, on a frame at `pos` rotated by `quat` (the gripper link's live world
- * pose). Centre-inside is the right test for a plate volume (a surface test would also catch a box the plate has
- * merely brushed past); the volume is authored deep enough to contain the cargo it is meant to lift.
- */
-export function grabbableBoxesInZone(cargo: CargoRegistry, holders: ReadonlyMap<number, BodyHolder>, pos: Vec3, quat: Quat, half: Vec3, centre: Vec3): LiveBox[] {
-  const found: LiveBox[] = []
-  const inv = qConjugate(quat)
-  const boxes = cargo.boxes
-  const snap = cargo.stepSnapshot()
-  // The farthest corner from the link bounds the offset volume at any orientation.
-  const reach = Math.hypot(Math.abs(centre[0]) + half[0], Math.abs(centre[1]) + half[1], Math.abs(centre[2]) + half[2]) + 1e-6
-  const near = cargo.rowsNear(snap, pos[0] - reach, pos[2] - reach, pos[0] + reach, pos[2] + reach)
-  const n = near ? near.length : boxes.length
-  for (let k = 0; k < n; k++) {
-    const i = near ? near[k]! : k
-    const box = boxes[i]
-    if (!box || holders.has(box.id)) continue
-    const o = i * 7
-    const bx = snap[o] as number
-    const by = snap[o + 1] as number
-    const bz = snap[o + 2] as number
-    // the box centre in the gripper's frame, re-based on the volume's centre and tested against its half-extents
-    const local = qApply(inv, [bx - pos[0], by - pos[1], bz - pos[2]])
-    if (Math.abs(local[0] - centre[0]) > half[0] || Math.abs(local[1] - centre[1]) > half[1] || Math.abs(local[2] - centre[2]) > half[2]) continue
-    found.push(box)
-  }
-  return found
+export function writeCargoRow(d: Float64Array, at: number, snap: Float32Array, i: number, box: LiveBox) {
+  for (let j = 0; j < 7; j++) d[at++] = snap[i * 7 + j]!
+  d[at++] = box.hx
+  d[at++] = box.hy
+  d[at++] = box.hz
+  d[at++] = i
+  return at
 }

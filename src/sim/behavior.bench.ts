@@ -1,24 +1,10 @@
-// Behavior-tick microbenchmark: measures when the behavior layer becomes the bottleneck, so a move to an SoA /
-// typed-array component store can be decided from measurements. Run with `npm run bench:behavior`. Not part
-// of `npm test` (this is a `.bench.ts`; the test glob is `*.test.ts`).
-// The script pins `--reporter=verbose`: in vitest 5 the default reporter prints only pass/fail for benchmarks,
-// so a bare `vitest bench` runs the cases and shows no hz at all.
-//
-// It also compares the same fleet stepped via the object path (`stepDirect`, what world.ts drives) against the
-// JSON string path (`JSON.stringify` in + `step` + `JSON.parse` out, per part per tick). The hz gap is the
-// per-tick serialization cost the object path avoids.
-//
-// Reading the result: vitest reports hz = full-fleet ticks per second. ms per sim tick = 1000 / hz. Compare
-// that against the sim's frame budget (1000/60 ≈ 16.7 ms) and the Jolt step cost at the same body count to
-// see how much headroom the behavior phase has.
+// Run npm run bench:behavior. Each sample advances the entire fleet one tick.
+// The verbose reporter shows ticks per second. Divide 1000 by that rate for ms per tick.
 import { describe, test } from 'vitest'
-import { create, step, stepDirect } from './embeddedBehavior'
-import type { BehaviorInput } from './embeddedBehavior'
+import { create, destroy, error, stepDirect, type BehaviorInput } from './embeddedBehavior'
 
 const DT = 1 / 60
 
-// A mid-complexity part touching the facets that cost the most to serialize: numeric tag I/O, approach(),
-// surface velocity, a joint command, and a rising-edge read.
 const PART = `definePart({
   params: { gain: { type: 'number', default: 2 } },
   joints: ['j1'],
@@ -31,34 +17,35 @@ const PART = `definePart({
   },
 })`
 
-function fleet(n: number): { handles: number[]; input: BehaviorInput } {
-  const handles: number[] = []
-  for (let i = 0; i < n; i++) handles.push(create(PART, '{}'))
-  const input: BehaviorInput = { simTime: 0, position: [0, 0, 0], forward: [1, 0, 0], tags: { run: true, speed: 1.5, cmd: false } }
-  return { handles, input }
-}
+const off = { run: true, speed: 1.5, cmd: false }
+const on = { ...off, cmd: true }
 
-for (const N of [100, 1000]) {
-  describe(`behavior tick - ${N} parts`, () => {
-    const { handles, input } = fleet(N)
-    let t = 0
-
-    // The object path world.ts uses: one struct reused, no JSON per tick.
-    // In vitest 5 `bench` is on the test context, not a top-level import, so each case is a
-    // test() that awaits one `.run()`.
-    test('stepDirect (object path)', async ({ bench }) => {
-      await bench('stepDirect (object path)', () => {
-        input.simTime = t++ / 60
-        for (const h of handles) stepDirect(h, input, DT)
-      }).run()
-    })
-
-    // The JSON string path (the FFI boundary): stringify in + parse out, per part per tick.
-    test('step (JSON string path)', async ({ bench }) => {
-      await bench('step (JSON string path)', () => {
-        input.simTime = t++ / 60
-        for (const h of handles) JSON.parse(step(h, JSON.stringify(input), DT))
-      }).run()
-    })
+for (const count of [100, 1000]) {
+  describe(`behavior tick - ${count} parts`, () => {
+    for (const changing of [false, true]) {
+      const label = changing ? 'stepDirect, toggling command' : 'stepDirect, steady command'
+      test(label, async ({ bench }) => {
+        const handles: number[] = []
+        try {
+          for (let i = 0; i < count; i++) {
+            const handle = create(PART)
+            if (!handle) throw new Error(error())
+            handles.push(handle)
+          }
+          const input: BehaviorInput = { position: [0, 0, 0], forward: [1, 0, 0], tags: off }
+          const advance = stepDirect // Keep Vitest's module getter outside the timed loop.
+          let tick = 0
+          await bench(label, () => {
+            input.simTime = tick++ * DT
+            input.tags = changing && tick % 2 ? on : off
+            for (const handle of handles) {
+              if (!advance(handle, input, DT)) throw new Error(error())
+            }
+          }).run()
+        } finally {
+          for (const handle of handles) destroy(handle)
+        }
+      })
+    }
   })
 }

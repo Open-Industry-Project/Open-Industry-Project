@@ -1,10 +1,7 @@
-// A box dropped square onto a belt lands on its surface instead of sinking into it, on a level belt from up to 2 m and on a steep one.
-//
-// Two things see to that. The ghost gates measure a contact's lift from the running surface its facet declares
-// (ConveyorContactListener in the forked engine), so on a deck tilted past the speculative gate's 11.5 degrees a box
-// landing square on it keeps the speculative contacts that catch it. And cargo falling further in a step than those
-// contacts reach is cast along its path (CARGO_CAST_ON_FALL, world.ts), so a fast fall cannot carry it past them.
-import initJolt from 'jolt-physics'
+// Measure the lowest corner against the authored belt surface throughout impact.
+// A box that falls through or never reaches the belt can end at its lowest point.
+import { shippedBehavior } from './shippedParts.node'
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import type { PackageManifest, PartMaterial, PartPackage, PartPackageGeometry } from '../core/parts/partPackage'
 import type { PartInstance, SceneJSON } from '../core/types'
@@ -15,12 +12,11 @@ import { conveyorEndsOf } from '../core/parts/partGeometry'
 import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<string, { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }>
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const m = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
+  const behavior = shippedBehavior(dir)
   if (!m || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
   const conveyor = (m as { conveyor?: PackageManifest['conveyor'] }).conveyor
   const pkg = buildPackage({ id: m.id, name: m.name, geometry: m.geometry, ...(m.materials ? { materials: m.materials } : {}), ...(conveyor ? { conveyor } : {}) }, behavior)
@@ -42,8 +38,7 @@ function rotate(q: ArrayLike<number>, v: Half): Half {
 /**
  * Drop a box onto the middle of a stopped belt tilted `tilt` degrees. The box is set square to the surface, its
  * lowest face `drop` m above it, and turned `yawDeg` about the vertical (only on a level belt, where that keeps it
- * square). Returns how far its lowest corner went below where it came to rest, in mm, over the time it stayed on the
- * belt's middle.
+ * square). Returns the smallest signed gap in mm while the box is over the middle of the belt.
  */
 function landing(tilt: number, drop: number, yawDeg: number, he: Half): number {
   const belt = createSdkPart(BELT, 'b', [0, 1, 0], 0)
@@ -59,10 +54,9 @@ function landing(tilt: number, drop: number, yawDeg: number, he: Half): number {
   const box = createSdkPart(BOX, 'drop', [mid[0] + n[0]! * lift, mid[1] + n[1]! * lift, mid[2]], (yawDeg * Math.PI) / 180)
   Object.assign(box.params, { length: he[0] * 2, height: he[1] * 2, width: he[2] * 2 })
   box.rotationZ = Math.atan2(-n[0]!, n[1]!)
-  const world = new SimWorld(Jolt, { version: SCENE_VERSION, parts: [belt, box] as PartInstance[] } as SceneJSON)
+  const world = new SimWorld(Contacts, { version: SCENE_VERSION, parts: [belt, box] as PartInstance[] } as SceneJSON)
   let row = -1
   let deepest = Infinity
-  let last = 0
   for (let i = 0; i < Math.round(2 / DT); i++) {
     world.step()
     const f = world.frame()
@@ -77,10 +71,9 @@ function landing(tilt: number, drop: number, yawDeg: number, he: Half): number {
       low = Math.min(low, (px + c[0]) * n[0]! + (py + c[1]) * n[1]!)
     }
     deepest = Math.min(deepest, low)
-    last = low
   }
   world.dispose()
-  return (last - deepest) * 1000
+  return deepest * 1000
 }
 
 const CUBE: Half = [0.15, 0.15, 0.15]
@@ -88,25 +81,20 @@ const CARTON: Half = [0.3, 0.2, 0.2]
 const FLAT: Half = [0.3, 0.05, 0.2]
 
 describe('a box dropped onto a belt', () => {
-  // With only Jolt's own threshold (0.75 of the inner radius) the 0.3 m cube and the flat box sank 25 mm from 1 m and
-  // 14 mm from 2 m
   it('lands on a level belt without sinking into it, from up to 2 m', () => {
     for (const he of [CUBE, CARTON, FLAT]) {
       for (const drop of [0.5, 1, 2]) {
-        expect(landing(0, drop, 0, he), `${he.join('x')} from ${drop} m`).toBeLessThan(2)
+        expect(Math.abs(landing(0, drop, 0, he)), `${he.join('x')} from ${drop} m`).toBeLessThan(2)
       }
     }
   })
 
-  // measured: 0 mm for each. With the gates measured from world +Y: 7.8 and 15.9 mm at 30 degrees from 0.3 m, up to
-  // 14.4 at 40 degrees, and 8 to 28 mm at 50 degrees. A box that tumbles after a hard landing can still sink, since
-  // neither the contacts that catch a box nor its cast follow its turning: 15 mm for the cube from 1 m onto 40 degrees
-  // and 71 mm from 2 m onto 30, with or without the cast on a fall.
+  // Keep the drop short so the box lands square and stays over the middle during impact.
   it('lands square on a steep belt without sinking into it', { timeout: 120000 }, () => {
     for (const tilt of [30, 40, 50]) {
       for (const he of [CUBE, CARTON, FLAT]) {
         for (const drop of [0.05, 0.3]) {
-          expect(landing(tilt, drop, 0, he), `${tilt} degrees, ${he.join('x')}, from ${drop} m`).toBeLessThan(2)
+          expect(Math.abs(landing(tilt, drop, 0, he)), `${tilt} degrees, ${he.join('x')}, from ${drop} m`).toBeLessThan(2)
         }
       }
     }

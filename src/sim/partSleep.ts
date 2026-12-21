@@ -1,157 +1,226 @@
-// When a reactive part is called. A part that defines `react` in place of `step` (core/parts/partApi.ts) is called on
-// its first step, on any step where something the host hands it differs from its last call, and on the step after a
-// call in which it asked for one (ctx.again). On every other step it is not called and its last outputs stand: the
-// tags it wrote, its surface speeds, joints, lamps and displays. A line is mostly parts with nothing to do, and
-// calling 400 of them a step to hear that cost more than the physics.
-//
-// This is what the part is defined to do, in the app, in project tests and in bench-sim alike. It is not a faster
-// path beside stepping that has to agree with it.
-//
-// "Differs" is decided here, per input. An input this cannot compare cheaply counts as changed, which only means a
-// call the part did not need: react may be called on any step and must not take a call to mean something changed.
+// The SDK owns tag bindings, object identities and sensor queries. Rust keeps
+// each reactive script's sampled inputs and decides whether to call it again.
+import type { SpeedRamp } from './speedRamp'
+import { clockRuntime, type PartRuntime, type ReactionRuntime } from '../core/signalModule'
 import type { FrameBeamHit } from '../core/frame'
-import type { BeamEmitter } from './cargoSensing'
+import type { SensorRegistry } from './sensorRegistry'
 import type { BehaviorInput, BehaviorOutput, PartTags } from './embeddedBehavior'
 import type { BehaviorRecord } from './worldTypes'
 
-export interface SleepState {
-  /** the part's last call was a react that did not ask for another: it waits for an input to change */
-  idle: boolean
-  /** it read a conveyor's speed on its last call; one that did not is not called for a speed changing */
-  usesSpeeds: boolean
-  // what it was handed on its last call
-  tags: PartTags | undefined
-  driven: unknown
-  speeds: unknown
-  position: unknown
-  forward: unknown
-  beams: Record<string, FrameBeamHit> | undefined
-  zones: Record<string, number> | undefined
-  zoneAges: Record<string, number> | undefined
-  joints: Record<string, number> | undefined
-  grips: Record<string, boolean> | undefined
-  gripWidths: Record<string, number> | undefined
-}
+type ScheduledClocks = Pick<PartRuntime, 'clock_time' | 'clock_deadline' | 'clock_create' | 'clock_remove'>
 
-export function newSleepState(tags: PartTags | undefined): SleepState {
-  return { idle: false, usesSpeeds: true, tags, driven: undefined, speeds: undefined, position: undefined, forward: undefined, beams: undefined, zones: undefined, zoneAges: undefined, joints: undefined, grips: undefined, gripWidths: undefined }
-}
+let unbound: ReturnType<typeof clockRuntime> | undefined
 
-function isEmpty(o: object): boolean {
-  for (const _ in o) return false
-  return true
-}
+/** A clock can run in a standalone script before its first scheduled sleep. */
+export class PartClock {
+  private runtime?: ScheduledClocks
+  private slot = -1
+  constructor(readonly period: number, private elapsed = 0, private limit = Infinity) {}
 
-function sameValues<T>(a: Record<string, T> | undefined, b: Record<string, T> | undefined): boolean {
-  if (a === b) return true
-  // none yet and none: a rig's measured joints are absent on its first step and an empty table after it
-  if (!a || !b) return isEmpty(a ?? b ?? {})
-  let n = 0
-  for (const k in a) {
-    if (a[k] !== b[k]) return false
-    n++
+  get scheduled() { return !!this.runtime }
+  get seconds() { return this.runtime ? this.runtime.clock_time(this.slot) : this.elapsed }
+  get deadline() { return this.limit }
+  set deadline(t: number) {
+    if (t === this.limit) return
+    this.limit = t
+    this.runtime?.clock_deadline(this.slot, t)
   }
-  for (const _ in b) n--
-  return n === 0
-}
 
-function sameBeams(a: Record<string, FrameBeamHit> | undefined, b: Record<string, FrameBeamHit> | undefined): boolean {
-  if (a === b) return true
-  if (!a || !b) return false
-  let n = 0
-  for (const k in a) {
-    const x = a[k]!
-    const y = b[k]
-    if (!y || x.hit !== y.hit || x.distance !== y.distance || x.marks !== y.marks) return false
-    if (x.color[0] !== y.color[0] || x.color[1] !== y.color[1] || x.color[2] !== y.color[2]) return false
-    n++
+  advance(dt: number): void {
+    this.elapsed = (unbound ??= clockRuntime()).clock_unbound(this.elapsed, dt, this.period)
   }
-  for (const _ in b) n--
-  return n === 0
+
+  bind(runtime: ScheduledClocks) {
+    this.runtime = runtime
+    return this.slot = runtime.clock_create(this.elapsed, this.period, this.limit)
+  }
+
+  release() {
+    this.elapsed = this.seconds
+    this.runtime!.clock_remove(this.slot)
+    this.runtime = undefined
+    return this.slot
+  }
 }
 
-/** Is this step's input what the part was handed on its last call? */
-function inputsSame(s: SleepState, inp: BehaviorInput): boolean {
-  // a click, a load cell and a zone's marks are not compared
-  if (inp.used === true || inp.weights !== undefined) return false
-  if (inp.zoneMarks !== undefined || inp.zoneMix !== undefined) return false
-  // the tag tables are replaced when a value changes and never written in place (SimWorld.setBehaviorInputTags)
-  if (!inp.tags || !s.tags?.same(inp.tags) || inp.driven !== s.driven) return false
-  if (s.usesSpeeds && inp.conveyorSpeeds !== s.speeds) return false
-  if (inp.position !== s.position || inp.forward !== s.forward) return false
-  return sameBeams(inp.beams, s.beams) && sameValues(inp.zones, s.zones) && sameValues(inp.zoneAges, s.zoneAges) && sameValues(inp.joints, s.joints) && sameValues(inp.grips, s.grips) && sameValues(inp.gripWidths, s.gripWidths)
+/** Requests made by one script instance. A new call replaces all deadlines. */
+export class PartTiming {
+  requested = false
+  ramp?: SpeedRamp
+  clock?: PartClock
+  private dt = 0
+
+  begin(dt: number): void {
+    this.requested = false
+    this.dt = dt
+    this.ramp?.begin()
+    if (this.clock) {
+      if (!this.clock.scheduled) this.clock.advance(dt)
+      this.clock.deadline = Infinity
+    }
+  }
+
+  read(period = 0): number {
+    if (!Number.isFinite(period) || period < 0) throw Error('Clock period must be finite and nonnegative')
+    if (!this.clock) {
+      this.clock = new PartClock(period)
+      this.clock.advance(this.dt)
+    } else if (this.clock.period !== period) throw Error('A part clock has one fixed period')
+    return this.clock.seconds
+  }
+
+  wakeAt(seconds: number): void {
+    const clock = this.clock
+    if (!clock) throw Error('Read clock() before scheduling a wake')
+    if (!Number.isFinite(seconds) || seconds < 0 || (clock.period && seconds > clock.period))
+      throw Error('Wake time is outside the clock range')
+    clock.deadline = Math.min(clock.deadline, seconds)
+  }
 }
 
-function rememberInputs(s: SleepState, inp: BehaviorInput): void {
-  s.driven = inp.driven
-  s.speeds = inp.conveyorSpeeds
-  s.position = inp.position
-  s.forward = inp.forward
-  s.beams = inp.beams // replaced when a beam reads something new and never written in place, so holding it is safe
-  s.zones = inp.zones
-  s.zoneAges = inp.zoneAges
-  // the measured joints and grips are objects the rig driver rewrites, so copies
-  s.joints = inp.joints ? { ...inp.joints } : undefined
-  s.grips = inp.grips ? { ...inp.grips } : undefined
-  s.gripWidths = inp.gripWidths ? { ...inp.gripWidths } : undefined
+const enum Fields { Idle = 1, Ages = 2, Beams = 4 }
+const enum Sense { Inspect, Wait, Cast, CheckBlocked, CheckNear }
+const enum Reading { Zone, Age, Joint, Grip, Width, Count }
+
+type Tags = NonNullable<BehaviorInput['tags']>
+
+export class SleepState {
+  clock?: PartClock
+  private row = -1
+  private names?: Map<string, number>
+  private driven: unknown
+  private speeds: unknown
+  private position: unknown
+  private forward: unknown
+  beams?: Record<string, FrameBeamHit>
+
+  constructor(readonly tags: PartTags | undefined, readonly runtime: ReactionRuntime) {}
+
+  get slot(): number {
+    if (this.row < 0) this.row = this.runtime.reaction_create()
+    return this.row
+  }
+
+  release(): void {
+    if (this.row >= 0) this.runtime.reaction_release(this.row)
+    this.row = -1
+    this.names = undefined
+  }
+
+  wake(): void {
+    if (this.row >= 0) this.runtime.reaction_wake(this.row)
+  }
+
+  /** Keys are local to this script. Sending the name index keeps comparisons
+   * independent of enumeration order, including feedback rewritten in place. */
+  private key(name: string): number {
+    const names = this.names ??= new Map()
+    let id = names.get(name)
+    if (id === undefined) names.set(name, id = names.size)
+    return id
+  }
+
+  private values(record: boolean, field: Reading, table: Record<string, number | boolean> | undefined): void {
+    if (!table) return
+    for (const name in table) {
+      this.runtime.reaction_value(this.row, record, this.key(name) * Reading.Count + field, +table[name]!)
+    }
+  }
+
+  private rays(record: boolean, beams: BehaviorInput['beams']): void {
+    if (!beams) return
+    for (const name in beams) {
+      const b = beams[name]!
+      this.runtime.reaction_beam(this.row, record, this.key(name), b.hit, b.distance,
+        b.color[0], b.color[1], b.color[2], record || b.marks === this.beams?.[name]?.marks)
+    }
+  }
+
+  /** A compiled device can consume a new beam record without running its script. */
+  refreshBeams(beams: BehaviorInput['beams']): void {
+    this.runtime.reaction_clear_beams(this.slot)
+    this.rays(true, beams)
+    this.beams = beams
+  }
+
+  private sample(record: boolean, fields: number, inp: BehaviorInput): void {
+    if (fields & Fields.Beams) this.rays(record, inp.beams)
+    this.values(record, Reading.Zone, inp.zones)
+    if (fields & Fields.Ages) this.values(record, Reading.Age, inp.zoneAges)
+    this.values(record, Reading.Joint, inp.joints)
+    this.values(record, Reading.Grip, inp.grips)
+    this.values(record, Reading.Width, inp.gripWidths)
+  }
+
+  note(inp: BehaviorInput, idle: boolean, speeds: boolean, details: boolean): boolean {
+    // A script that always steps never needs a snapshot slot.
+    if (!idle && this.row < 0) return false
+    const fields = this.runtime.reaction_note(this.slot, idle, speeds, details,
+      inp.zoneMarks !== undefined || inp.zoneMix !== undefined)
+    if (!(fields & Fields.Idle)) return false
+    this.driven = inp.driven
+    this.speeds = inp.conveyorSpeeds
+    this.position = inp.position
+    this.forward = inp.forward
+    this.beams = inp.beams
+    this.sample(true, fields, inp)
+    return true
+  }
+
+  stable(tags: Tags | undefined, driven: unknown, speeds: unknown, position: unknown, forward: unknown): boolean {
+    return this.row >= 0 && !!this.runtime.reaction_stable(this.row, !!tags && !!this.tags?.same(tags),
+      this.driven === driven, this.speeds === speeds, this.position === position && this.forward === forward)
+  }
+
+  waits(inp: BehaviorInput, wake: boolean): boolean {
+    if (this.row < 0) return false
+    const stable = this.stable(inp.tags, inp.driven, inp.conveyorSpeeds, inp.position, inp.forward)
+    const fields = this.runtime.reaction_check(this.row, stable, wake, inp.used === true, inp.weights !== undefined,
+      inp.zoneMarks !== undefined || inp.zoneMix !== undefined, inp.beams === this.beams,
+      (inp.beams === undefined) !== (this.beams === undefined))
+    if (!(fields & Fields.Idle)) return false
+    this.sample(false, fields, inp)
+    return !!this.runtime.reaction_finish(this.row)
+  }
 }
 
-/** A test's check: while on, a part {@link stillWaiting} would leave out is asked the long way as well, and the step
- *  throws if {@link waits} then says it does not wait. The two state one rule twice, and this keeps them the same. */
+/** Audit skipped parts against the full input comparison. */
 export const waitCheck = { on: false }
 
-/**
- * Does a waiting part wait again, told without putting its input together? True for one handed the very tables and
- * pose of its last call, whose rig has written nothing it reads back since (BehaviorRecord.feedbackRev), that has no
- * zone and no load cell, and whose beams all read clear with nothing near them. These are
- * inputsSame's tests on what the input would hold. A part with any other input answers false and is asked the long
- * way. A `cast` result means only the beam readings still need to be checked.
- * The caller has already ruled out what every part is handed alike: a click, PLC memory to read, cargo
- * inspected, a test that wakes every part.
- *
- * `senseRev` counts the changes to which parts have beams, zones and load cells; what this part senses with is
- * looked up again when it moves.
- */
+/** A fast probe can ask for just a beam cast before the host assembles a full input. */
 export function stillWaiting(
   b: BehaviorRecord,
   tags: NonNullable<BehaviorInput['tags']>,
   driven: unknown,
   speeds: unknown,
   senseRev: number,
-  sensors: { beamsOf(partId: string): BeamEmitter[] | undefined; zonesOf(partId: string): unknown; nothingNear(emitters: readonly BeamEmitter[], rec: BehaviorRecord): boolean },
+  sensors: Pick<SensorRegistry, 'beamsOf' | 'zonesOf' | 'nothingNear' | 'native'>,
   loadCells: { has(partId: string): boolean },
+  arrivals = false,
 ): boolean | 'cast' {
   const s = b.sleep
-  if (s === undefined || !s.idle) return false
-  if (!s.tags?.same(tags) || driven !== s.driven || (s.usesSpeeds && speeds !== s.speeds)) return false
-  if (b.pos !== s.position || b.fwd !== s.forward) return false
-  if ((b.feedbackRev ?? 0) !== b.calmRev) return false
+  if (!s?.stable(tags, driven, speeds, b.pos, b.fwd)) return false
   let sense = b.sense
   if (sense === undefined || sense.rev !== senseRev) {
     const id = b.partId
     sense = b.sense = { rev: senseRev, emitters: id ? sensors.beamsOf(id) : undefined, plain: !id || (sensors.zonesOf(id) === undefined && !loadCells.has(id)) }
   }
-  if (!sense.plain) return false
   const em = sense.emitters
-  if (em === undefined) return s.beams === undefined
-  // every beam read clear last time, the part was handed that record, and nothing is near any of them now
-  if (s.beams !== b.beamHits || b.beamHits === undefined || b.beamList === undefined || b.beamList.length !== em.length) return false
-  if (!b.beamsClear || !sensors.nothingNear(em, b)) return 'cast'
-  b.beamBoxes = undefined
-  return true
+  const cached = b.beamHits && s.beams === b.beamHits ? b.beamList?.length : undefined
+  const action = s.runtime.reaction_sense(b.feedbackRev ?? 0, b.calmRev ?? NaN, sense.plain, em?.length ?? -1,
+    cached ?? -1, s.beams !== undefined, arrivals, !!b.beamsClear)
+  switch (action) {
+    case Sense.Wait: return true
+    case Sense.Cast: return 'cast'
+    case Sense.CheckBlocked: return sensors.native?.blockedAgain(b) ? true : 'cast'
+    case Sense.CheckNear:
+      if (!sensors.nothingNear(em!, b)) return 'cast'
+      b.beamBoxes = undefined
+      return true
+    default: return false
+  }
 }
 
-/** Is the part left out of this step? One that is not is about to be called, and is no longer waiting. */
-export function waits(s: SleepState, inp: BehaviorInput, wakeAll: boolean): boolean {
-  if (s.idle && !wakeAll && inputsSame(s, inp)) return true
-  s.idle = false
-  return false
-}
-
-/** After a call: a reactive part that asked for nothing more waits, on the inputs it was just handed. */
-export function noteCall(s: SleepState, inp: BehaviorInput, out: BehaviorOutput): void {
-  if (out.idle !== true) return
-  s.idle = true
-  s.usesSpeeds = out.readSpeeds === true
-  rememberInputs(s, inp)
+export function noteCall(s: SleepState, inp: BehaviorInput, out: BehaviorOutput): boolean {
+  return s.note(inp, out.idle === true, out.readSpeeds === true, out.readZoneDetails === true)
 }

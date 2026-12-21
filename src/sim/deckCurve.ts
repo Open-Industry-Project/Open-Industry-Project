@@ -4,6 +4,7 @@
 // the load with the slat it stands on. So each deck inside such a curve is driven as a turn about the curve's centre
 // (an arc facet, which also spins what it carries), the way a swept deck's curved row is (sweepPath.ts sweepRowDrive).
 // The curve is found from the decks' rest poses, once, when the part is built.
+import { motionTrig } from '../core/motionTrig'
 import type { Quat, Vec3 } from '../core/rig/rigPose'
 
 /** a static conveying deck as built: its world centre and orientation, and its half length along its local +X */
@@ -39,7 +40,7 @@ function rot(q: Quat, x: number, y: number, z: number): Vec3 {
 }
 
 function wrap(a: number): number {
-  return Math.atan2(Math.sin(a), Math.cos(a))
+  return motionTrig.atan2(motionTrig.sin(a), motionTrig.cos(a))
 }
 
 interface Facts {
@@ -70,7 +71,7 @@ export function deckCurves(decks: readonly (DeckPose | null)[]): (DeckCurve | nu
     if (up[1] < 0.5 || plan < 0.5) return null // stood on its edge or steeper than 60 degrees: never a curve's deck
     return {
       f,
-      h: Math.atan2(-f[2], f[0]),
+      h: motionTrig.atan2(-f[2], f[0]),
       plan,
       start: [d.c[0] - f[0] * d.hx, d.c[1] - f[1] * d.hx, d.c[2] - f[2] * d.hx],
       end: [d.c[0] + f[0] * d.hx, d.c[1] + f[1] * d.hx, d.c[2] + f[2] * d.hx],

@@ -1,3 +1,4 @@
+import { SignalImage } from '../core/signalImage'
 import { describe, expect, it } from 'vitest'
 import { memoryTable } from '../core/watchTable'
 import { sha256HexOfBytes } from '../core/sha256'
@@ -5,9 +6,11 @@ import { fixtureManifest, fixtureModule } from '../plc/moduleFixture'
 import { readControllerManifest } from '../plc/moduleProgram'
 import { PlcGroup, samePrograms, type PlcRun } from './plcGroup'
 import type { PlcWorldPort } from './plcHost'
-import { PlcThread, PlcThreadFault, plcThreadWanted, type PlcThreadTransport } from './plcThread'
-import { PlcThreadServer, statsOf } from './plcThreadServer'
-import { Ctl, newPlcThreadMemory, TagReader, TagWriter } from './plcThreadWire'
+import { PlcThread, PlcThreadFault, plcThreadWanted, startPlcThread, type PlcThreadTransport } from './plcThread'
+import { statsOf } from './plcThreadServer'
+import { threaded as threadedController } from './plcThreadFixture'
+import { signalNames } from './signalNames'
+import { Ctl, newPlcThreadMemory, PlcThreadFull, readText, readTrace, TagReader, TagWriter, writeText, writeTrace } from './plcThreadWire'
 
 // The controller on a worker of its own, with both ends on this thread: the transport answers an ask on the spot,
 // where the worker's would wake the other thread. What is tested is the hand-over, which is all that differs from
@@ -43,26 +46,8 @@ class StubWorld implements PlcWorldPort {
 /** what the parts write on step `i`: an eye that blinks, a speed that moves */
 const writesAt = (i: number): Record<string, number | boolean> => ({ Eye: i % 7 < 4, Speed: i * 0.25 })
 
-function threaded(runs: readonly PlcRun[] = RUNS): { thread: PlcThread; group: PlcGroup; asks: () => number } {
-  const memory = newPlcThreadMemory()
-  const group = new PlcGroup(runs)
-  const planned = group.watchPlan()!
-  const copy = new SharedArrayBuffer(planned.memory.byteLength)
-  const server = new PlcThreadServer(group, memory, { from: planned.memory, to: copy, ...(planned.refresh ? { refresh: planned.refresh } : {}) })
-  const ctl = new Int32Array(memory.ctl)
-  let asks = 0
-  const transport: PlcThreadTransport = {
-    wake: () => {
-      asks++
-      server.serve()
-      ctl[Ctl.Ask] = 0
-      ctl[Ctl.Done] = 1
-    },
-    wait: () => ctl[Ctl.Done] === 1,
-    stop: () => {},
-  }
-  const thread = new PlcThread(memory, transport, { memory: copy, layout: planned.layout, stats: statsOf(group) })
-  return { thread, group, asks: () => asks }
+function threaded(runs: readonly PlcRun[] = RUNS) {
+  return threadedController(runs)
 }
 
 /** `steps` steps the usual way: the scans, then the step */
@@ -79,6 +64,261 @@ function runHere(steps: number): StubWorld {
 }
 
 describe('the controller on a worker of its own', () => {
+  it('records one-scan pulses and bare Watch aliases at their release time on either worker', () => {
+    const source = `PROGRAM Counter
+      VAR Count : DINT; Pulse : BOOL; END_VAR
+      Count := Count + 1;
+      Pulse := Count = 2;
+    END_PROGRAM
+    CONFIGURATION C
+      TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+      PROGRAM Unit WITH T : Counter;
+    END_CONFIGURATION`
+    const runs = [{ controller: null, source }]
+    const direct = new PlcGroup(runs)
+    const { thread } = threaded(runs)
+    const baseline = new PlcGroup(runs)
+    const names = ['count', 'Unit.Pulse', 'Absent']
+    for (const plc of [thread, direct]) {
+      expect(plc.startTrace(names, 0)).toBe(true)
+      expect(plc.startTrace(['Count'], 0)).toBe(false)
+    }
+    for (const plc of [thread, direct, baseline]) {
+      const world = new StubWorld()
+      for (world.stepCount = 0; world.stepCount <= 6; world.stepCount++) plc.beforeStep(world, 1 / 60)
+      expect(plc.snapshot({ watch: false }).outputs).toEqual({})
+    }
+    const trace = thread.stopTrace()!
+    expect(trace).toEqual(direct.stopTrace())
+    expect(trace).toMatchObject({ initial: { count: 0, 'Unit.Pulse': false }, missing: ['Absent'], scans: 10 })
+    expect(trace.changes.filter(c => c.tag === 'Unit.Pulse')).toMatchObject([{ scan: 2, value: true }, { scan: 3, value: false }])
+    for (const c of trace.changes) {
+      expect(c.t).toBeCloseTo(c.scan / 100, 12)
+      if (c.tag === 'count') expect(c.value).toBe(c.scan)
+    }
+    expect(thread.stateHash()).toBe(baseline.stateHash())
+    expect(direct.stateHash()).toBe(baseline.stateHash())
+    expect(thread.stopTrace()).toBeUndefined()
+  })
+
+  it('settles pending scans on both sides of a trace and follows a compatible online edit', () => {
+    const source = 'VAR n : DINT; END_VAR n := n + 1;'
+    const runs = [{ controller: null, source, periodSec: 0.01 }]
+    const { thread } = threaded(runs)
+    const world = new StubWorld()
+    const release = () => {
+      thread.afterParts(world, 0.01)
+      world.stepCount++
+    }
+    release()
+    expect(thread.startTrace(['n'], 0.01)).toBe(true)
+    release()
+    expect(thread.prepareChange(source.replace('+ 1', '+ 10'))?.()).toBe(true)
+    release()
+    expect(thread.stopTrace()).toEqual({
+      from: 0.01, initial: { n: 1 }, scans: 2,
+      changes: [{ t: 0.02, scan: 1, tag: 'n', value: 2 }, { t: 0.03, scan: 2, tag: 'n', value: 12 }],
+    })
+    expect(thread.startTrace(['n'], 0.03)).toBe(true)
+    expect(thread.restart(runs)).toBe(true)
+    expect(thread.stopTrace()).toBeUndefined()
+  })
+
+  it('drains only new scan changes while a separate live trace starts and stops', () => {
+    const source = 'VAR n : DINT; pulse : BOOL; END_VAR n := n + 1; pulse := NOT pulse;'
+    const runs = [{ controller: null, source, periodSec: 0.005 }]
+    for (const plc of [new PlcGroup(runs), threaded(runs).thread]) {
+      const world = new StubWorld()
+      expect(plc.startTrace(['pulse', 'absent'], 0, true)).toBe(true)
+      const step = () => { world.stepCount++; plc.beforeStep(world, 0.01) }
+      step()
+      expect(plc.drainScans()).toMatchObject({
+        from: 0, to: 0.01, initial: { pulse: false }, missing: ['absent'],
+        changes: [{ scan: 1, value: true }, { scan: 2, value: false }],
+      })
+      expect(plc.startTrace(['n'], 0.01)).toBe(true)
+      step()
+      const delta = plc.drainScans()!
+      expect(delta).not.toHaveProperty('initial')
+      expect(delta.changes).toMatchObject([{ scan: 3, value: true }, { scan: 4, value: false }])
+      expect(plc.stopTrace()).toMatchObject({ initial: { n: 2 }, changes: [{ scan: 1, value: 3 }, { scan: 2, value: 4 }] })
+      step()
+      expect(plc.drainScans(true)?.changes.map(c => c.scan)).toEqual([5, 6])
+      expect(plc.drainScans()).toBeUndefined()
+    }
+  })
+
+  it('distinguishes a triggered scan, a coincident deadline and an idle trigger check', () => {
+    const source = `PROGRAM Track
+      VAR n : DINT; END_VAR
+      n := n + 1;
+    END_PROGRAM
+    CONFIGURATION C
+      VAR_GLOBAL go : BOOL := TRUE; END_VAR
+      TASK Sample(SINGLE := go, INTERVAL := T#20ms, PRIORITY := 1);
+      PROGRAM A WITH Sample : Track;
+    END_CONFIGURATION`
+    const { thread } = threaded([{ controller: null, source }])
+    const world = new StubWorld()
+    expect(thread.startTrace(['n'], 0)).toBe(true)
+    for (world.stepCount = 1; world.stepCount <= 4; world.stepCount++) {
+      if (world.stepCount === 3) thread.write({ go: false })
+      if (world.stepCount === 4) thread.write({ go: true })
+      thread.beforeStep(world, 0.01)
+    }
+    expect(thread.stopTrace()).toMatchObject({
+      scans: 3, changes: [{ t: 0.01, value: 1 }, { t: 0.02, value: 2 }, { t: 0.04, value: 3 }],
+    })
+  })
+
+  it('returns completed scans without consuming a fault while collecting a trace', () => {
+    const source = 'VAR_INPUT i : INT; END_VAR VAR a : ARRAY[0..3] OF INT; END_VAR a[i] := 1;'
+    const { thread } = threaded([{ controller: null, source, periodSec: 0.01 }])
+    const world = new StubWorld()
+    expect(thread.startTrace(['a[0]'], 0)).toBe(true)
+    thread.afterParts(world, 0.01)
+    world.stepCount++
+    world.writes = { i: 9 }
+    thread.afterParts(world, 0.01)
+    world.stepCount++
+    expect(thread.stopTrace()).toMatchObject({ scans: 1, changes: [{ tag: 'a[0]', value: 1 }] })
+    expect(() => thread.beforeStep(world, 0.01)).toThrow(/out of bounds/)
+  })
+
+  it('declines an oversized trace without faulting the program or occupying the next trace', () => {
+    const { thread } = threaded()
+    expect(thread.startTrace(['x'.repeat(65_537)], 0)).toBe(false)
+    expect(thread.startTrace(['Run'], 0)).toBe(true)
+    const world = new StubWorld()
+    world.stepCount = 1
+    thread.beforeStep(world, 0.01)
+    expect(thread.stopTrace()).toMatchObject({ scans: 1, initial: { Run: false } })
+  })
+
+  it('preserves special REAL values, strings and omitted counts in a trace response', () => {
+    const values = [-0, Infinity, -Infinity, NaN, 'text', false]
+    const trace = {
+      from: 0, initial: { n: -0 }, scans: 9, changesOmitted: 3, missing: ['NaN'],
+      changes: values.map((value, i) => ({ scan: i + 1, t: i * 0.01, tag: 'n', value })),
+    }
+    const buffer = new SharedArrayBuffer(4096)
+    expect(readTrace(buffer, writeTrace(buffer, trace))).toEqual(trace)
+  })
+
+  it('restarts the same program with the new machine connection and no state from the first run', () => {
+    const source = `PROGRAM Line
+VAR_OUTPUT Send : BOOL; END_VAR
+Send := TRUE;
+END_PROGRAM
+PROGRAM Station
+VAR_INPUT Go : BOOL; END_VAR
+VAR_OUTPUT Motor : BOOL; END_VAR
+Motor := Go;
+END_PROGRAM
+CONFIGURATION Factory
+  TASK Tick(INTERVAL := T#10ms, PRIORITY := 1);
+  PROGRAM Line WITH Tick : Line;
+  PROGRAM A WITH Tick : Station;
+  PROGRAM B WITH Tick : Station;
+END_CONFIGURATION`
+    const runs = (to: string) => [{ controller: null, source, wired: { inputs: [], outputs: [], links: [{ from: 'Line.Send', to }] } }]
+    const { thread } = threaded(runs('A.Go'))
+    const scanTwice = () => {
+      const world = new StubWorld()
+      world.stepCount = 1
+      thread.beforeStep(world, 0.01)
+      expect(world.handed.at(-1)).toMatchObject({ 'A.Motor': false, 'B.Motor': false })
+      world.stepCount++
+      thread.beforeStep(world, 0.01)
+      return world.handed.at(-1)
+    }
+    expect(scanTwice()).toMatchObject({ 'A.Motor': true, 'B.Motor': false })
+    expect(thread.restart(runs('B.Go'))).toBe(true)
+    expect(scanTwice()).toMatchObject({ 'A.Motor': false, 'B.Motor': true })
+  })
+
+  it('retains ladder edge memory across a compatible change with a scan in flight', () => {
+    const source = `PROGRAM Main
+VAR_INPUT Eye : BOOL; END_VAR
+VAR_OUTPUT Pulse, Run : BOOL; END_VAR
+LADDER
+  |P Eye| (Pulse);
+  |Eye| (Run);
+END_LADDER
+END_PROGRAM`
+    const { thread } = threaded([{ controller: null, source, periodSec: 0.01 }])
+    const world = new StubWorld()
+    world.writes = { Eye: true }
+    thread.afterParts(world, 0.01)
+    world.stepCount++
+    expect(thread.prepareChange(source.replace('P Eye', 'N Eye'))).toBeNull()
+    const apply = thread.prepareChange(source.replace('|Eye| (Run)', '|/Eye| (Run)'))
+    thread.beforeStep(world, 0.01)
+    expect(world.handed.at(-1)).toMatchObject({ Pulse: true, Run: true })
+    expect(apply?.()).toBe(true)
+    world.stepCount++
+    thread.beforeStep(world, 0.01)
+    expect(world.handed.at(-1)).toMatchObject({ Pulse: false, Run: false })
+  })
+
+  it('warm downloads after the pending scan and keeps only retained fields', () => {
+    const source = 'VAR RETAIN keep : DINT; END_VAR VAR n : DINT; END_VAR keep := keep + 1; n := n + 1;'
+    const { thread } = threaded([{ controller: null, source, periodSec: 0.01 }])
+    const world = new StubWorld()
+    thread.afterParts(world, 0.01)
+    world.stepCount++
+    const apply = thread.prepareChange(source.replace('keep + 1', 'keep + 10'), true)
+    thread.beforeStep(world, 0.01)
+    const image = () => memoryTable(thread.watchPlan().layout, thread.watchBytes())
+    const before = image().keep
+    expect(before).toBeGreaterThan(0)
+    expect(apply?.()).toBe(true)
+    expect(image().keep).toBe(before)
+    expect(image().n).toBe(0)
+    world.stepCount++
+    thread.beforeStep(world, 0.01)
+    expect(image().keep).toBe(Number(before) + 10)
+    expect(image().n).toBe(1)
+  })
+
+  it('finishes an outstanding scan on old code, then publishes the changed program through the same watch layout', () => {
+    const { thread } = threaded()
+    const world = new StubWorld()
+    world.writes = { Eye: true, Speed: 8 }
+    thread.afterParts(world, 0.01)
+    world.stepCount++
+    expect(thread.prepareChange(PROGRAM.replace('DINT', 'UDINT'))).toBeNull()
+    const apply = thread.prepareChange(PROGRAM.replace('Speed / 2.0', 'Speed * 2.0'))
+    thread.beforeStep(world, 0.01)
+    expect(world.handed.at(-1)).toMatchObject({ Count: 1, Ratio: 4 })
+    expect(apply?.()).toBe(true)
+    world.stepCount++
+    thread.beforeStep(world, 0.01)
+    const watch = memoryTable(thread.watchPlan().layout, thread.watchBytes())
+    expect(watch.Count).toBe(1)
+    expect(watch.Ratio).toBe(16)
+    expect(thread.restart(RUNS)).toBe(true)
+    expect(memoryTable(thread.watchPlan().layout, thread.watchBytes()).Count).toBe(0)
+  })
+
+  it('binds new wire slots and refreshes values even when the named table stays in place', () => {
+    const { thread } = threaded()
+    const direct = new PlcGroup(RUNS)
+    const reference = new StubWorld()
+    const image = new SignalImage(['Eye', 'Speed'])
+    const indexed = Object.assign(new StubWorld(), { behaviorSignals: () => image })
+    for (let i = 1; i <= 40; i++) {
+      const writes = i < 3 ? { Eye: true } : writesAt(i)
+      indexed.writes = reference.writes = writes
+      indexed.stepCount = reference.stepCount = i
+      image.write(0, writes.Eye)
+      image.write(1, 'Speed' in writes ? writes.Speed : undefined)
+      thread.beforeStep(indexed, 0.01)
+      direct.beforeStep(reference, 0.01)
+      expect(indexed.handed.at(-1)).toEqual(reference.handed.at(-1))
+    }
+  })
+
   it('keeps scanning timers while the input image stays unchanged', () => {
     const { thread } = threaded()
     let writes = 0
@@ -170,6 +410,87 @@ describe('the controller on a worker of its own', () => {
     thread.beforeStep(world, 0.01)
     expect(asks()).toBe(0)
     expect(world.handed).toEqual([])
+  })
+
+  it('keeps the complete signal layout only until a wire name changes', () => {
+    const memory = newPlcThreadMemory()
+    const ctl = new Int32Array(memory.ctl)
+    const w = new TagWriter(memory.outputs, ctl, Ctl.OutCount, Ctl.OutNameBytes)
+    const r = new TagReader(memory.outputs, ctl, Ctl.OutCount, Ctl.OutNameBytes)
+    w.write({ a: true, b: false })
+    const first = r.read()
+    const names = signalNames(first)
+    expect(names).toEqual(['a', 'b'])
+    w.write({ b: true, a: false })
+    expect(signalNames(r.read())).toBe(names)
+    w.write({ b: false })
+    expect(signalNames(r.read())).toBeUndefined()
+    w.write(first)
+    expect(r.read()).toEqual(first)
+    w.write({ a: false, b: false, c: 3 })
+    expect(signalNames(r.read())).toEqual(['a', 'b', 'c'])
+    expect(signalNames(first)).toBe(names)
+  })
+
+  it.each([true, false])('keeps both workers bound across column growth (growable SAB = %s)', (growable) => {
+    const memory = newPlcThreadMemory(growable)
+    const peer = structuredClone(memory)
+    const writer = new TagWriter(memory.inputs, new Int32Array(memory.ctl), Ctl.InCount, Ctl.InNameBytes)
+    const reader = new TagReader(peer.inputs, new Int32Array(peer.ctl), Ctl.InCount, Ctl.InNameBytes)
+    const name = (i: number) => `Cell::InspectionStation.Sensors[${i}]`
+    writer.write({ Run: false })
+    const kept = reader.update()
+    const first = reader.signals()
+    expect([...first.bind(['Run', name(69999)])]).toEqual([0, -1])
+    writer.begin()
+    writer.put('Run', true)
+    for (let i = 0; i < 70000; i++) writer.put(name(i), i)
+    writer.put(name(69999), -0)
+    writer.end()
+    writer.latch()
+    expect(reader.update()).toBe(kept)
+    expect(kept[name(32768)]).toBe(32768)
+    const bound = reader.signals()
+    expect(bound).not.toBe(first)
+    expect([...bound.bind(['Run', name(69999)])]).toEqual([0, 70000])
+    expect(bound.read(0)).toBe(true)
+    expect(bound.read(70000)).toBe(-0)
+    const revision = bound.revision
+    // Only text grows on this update. No new slot or name signals a layout change.
+    const label = '\u{1f4e6}'.repeat(512)
+    writer.begin()
+    for (let i = 69999; i >= 69400; i--) writer.put(name(i), label)
+    writer.end()
+    reader.update()
+    expect(reader.signals()).toBe(bound)
+    expect(bound.revision).toBeGreaterThan(revision)
+    expect(bound.read(0)).toBeUndefined()
+    expect(bound.read(69401)).toBe(label)
+    expect(reader.read()[name(69999)]).toBe(label)
+    expect(writer.latched()[name(69999)]).toBe(-0)
+    const command = 'x'.repeat((1 << 20) + 1)
+    expect(readText(memory.textIn, writeText(peer.textIn, command))).toBe(command)
+  }, 30000)
+
+  it('refuses a name too large for its UTF-8 length without publishing a partial slot', () => {
+    const memory = newPlcThreadMemory()
+    const ctl = new Int32Array(memory.ctl)
+    const writer = new TagWriter(memory.outputs, ctl, Ctl.OutCount, Ctl.OutNameBytes)
+    writer.write({ Run: true })
+    expect(() => writer.put('x'.repeat(65536), 1)).toThrow(PlcThreadFull)
+    writer.write({ Speed: 42 })
+    expect(new TagReader(memory.outputs, ctl, Ctl.OutCount, Ctl.OutNameBytes).read()).toEqual({ Speed: 42 })
+  })
+
+  it('releases an unsupported worker if the browser cannot share its columns', async () => {
+    let stopped = false
+    const thread = await startPlcThread(RUNS, () => ({
+      onmessage: null, onerror: null,
+      postMessage() { throw new Error('shared memory clone unavailable') },
+      terminate() { stopped = true },
+    }))
+    expect(thread).toBeNull()
+    expect(stopped).toBe(true)
   })
 
   it('carries a NaN, an infinity and a negative zero as they are', () => {
@@ -289,6 +610,18 @@ describe('the controller on a worker of its own', () => {
     expect(group.scanTimes()[0]!.periodSec).toBe(0.02)
   })
 
+  it('preserves the sign of zero in REAL writes and forces across the shared command buffer', () => {
+    const { thread, group } = threaded()
+    thread.write({ Ratio: -0 })
+    expect(group.snapshot().watch.Ratio).toBe(-0)
+    thread.write({ Ratio: 23 })
+    thread.setForces({ Ratio: -0 })
+    const world = new StubWorld()
+    world.stepCount = 1
+    thread.beforeStep(world, 0.01)
+    expect(group.snapshot().watch.Ratio).toBe(-0)
+  })
+
   it('reports a scan fault as its message and place, on the step that would have used the scan', () => {
     const faulting = [{ controller: null, source: 'PROGRAM Main VAR_INPUT i : INT; END_VAR VAR a : ARRAY[0..3] OF INT; END_VAR a[i] := 1; END_PROGRAM', periodSec: 0.01 }]
     const world = new StubWorld()
@@ -306,6 +639,30 @@ describe('the controller on a worker of its own', () => {
     expect(fault).toBeInstanceOf(PlcThreadFault)
     expect((fault as PlcThreadFault).fault.message).toMatch(/out of bounds/)
     expect((fault as PlcThreadFault).fault.line).toBe(1)
+  })
+
+  it('keeps the input image that produced the outputs while a slow PLC waits between scans', () => {
+    const runs = [{ ...RUNS[0]!, periodSec: 0.03 }]
+    const { thread } = threaded(runs)
+    const direct = new PlcGroup(runs)
+    const world = Object.assign(new StubWorld(), { behaviorTagRevision: 0 })
+    let held: ReturnType<typeof thread.snapshot> | undefined
+    for (let i = 1; i <= 12; i++) {
+      world.stepCount = i
+      if (i % 3 !== 0) {
+        world.writes = { Eye: i === 2, Speed: i, Lot: 'box ' + i, ...(i < 4 && { Offset: -0 }) }
+        world.behaviorTagRevision++
+      }
+      thread.beforeStep(world, 0.01)
+      direct.beforeStep(world, 0.01)
+      const frame = thread.snapshot()
+      expect(frame.inputs).toEqual(direct.snapshot().inputs)
+      expect(frame.outputs).toEqual(direct.snapshot().outputs)
+      if (i === 3) held = frame
+    }
+    expect(held!.inputs).toEqual({ Eye: true, Speed: 2, Lot: 'box 2', Offset: -0 })
+    expect(thread.restart(runs)).toBe(true)
+    expect(thread.snapshot().inputs).toEqual({})
   })
 
   it('shows a frame the inputs the last scan read, its outputs, and the scan counts', () => {

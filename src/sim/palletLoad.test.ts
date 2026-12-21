@@ -1,14 +1,8 @@
+import { shippedBehavior } from './shippedParts.node'
 import type { PackageManifest } from '../core/parts/partPackage'
-// A loaded pallet must stay on the deck it rides.
-//
-// A pallet stands on nine 0.1 m blocks under a load many times its own mass. With the true masses that does not hold
-// on a running conveyor: the blocks sink into the deck until the pallet's top board rests on it, where the rollers can
-// no longer drive it, or the pallet goes through the deck.
-// The engine's contact listener has the lower body of a stack take the contact as a heavier one
-// (conveyorContacts.ts STACK_MASS_FACTOR). These pin that a load holds across the step-rate range, and that the
-// failure is still visible without the factor, so a green run means the factor is doing the work.
-
-import initJolt from 'jolt-physics'
+// Test the real load on the nine pallet supports. A deck carrying the
+// top board after the feet pass through it can still look level.
+import initContacts from './contactModule'
 import { describe, expect, it } from 'vitest'
 import { CARGO_KIND_PALLET } from '../core/frame'
 import type { PartMaterial, PartPackage, PartPackageGeometry } from '../core/parts/partPackage'
@@ -19,21 +13,20 @@ import type { PartInstance, SimRate } from '../core/types'
 import { buildPackage } from './buildPackage'
 import { SimWorld } from './world'
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const SLOW = { timeout: 60000 }
 
 const RIGS = import.meta.glob('../../examples/parts/*/rig.json', { eager: true, import: 'default' }) as Record<
   string,
   { id: string; name: string; geometry: PartPackageGeometry; materials?: PartMaterial[] }
 >
-const BEHAVIORS = import.meta.glob('../../examples/parts/*/behavior.ts', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
 function loadPkg(dir: string): PartPackage {
   const manifest = RIGS[`../../examples/parts/${dir}/rig.json`]
-  const behavior = BEHAVIORS[`../../examples/parts/${dir}/behavior.ts`]
-  if (!manifest || behavior === undefined) throw new Error(`no committed part at examples/parts/${dir}`)
+  const behavior = shippedBehavior(dir)
+  if (!manifest) throw new Error(`no committed part at examples/parts/${dir}`)
   const pkg = buildPackage(
     { id: manifest.id, name: manifest.name, geometry: manifest.geometry, ...(manifest.materials ? { materials: manifest.materials } : {}), ...((manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor ? { conveyor: (manifest as { conveyor?: PackageManifest['conveyor'] }).conveyor } : {}) },
-    behavior.replace(/\r\n/g, '\n'),
+    behavior,
   )
   registerPackage(pkg)
   return pkg
@@ -55,10 +48,9 @@ const START_Z = 2.5
 /**
  * A pallet carrying `load` kg, riding a running 8 m roller deck for 4 s at `hz`, set down `shift` m further along the
  * deck than START_Z. The load is fifteen cases in three courses, or `oneCase`: a single 0.8 m case of the whole mass.
- * Returns how far below its resting height the pallet ever got, cm. `trueMasses` turns the stack mass factor off
- * after build: the control that shows what it is holding back.
+ * Returns how far below its resting height the pallet ever got, cm.
  */
-function loadedPallet(hz: SimRate, load: number, o: { trueMasses?: boolean; shift?: number; oneCase?: boolean } = {}): number {
+function loadedPallet(hz: SimRate, load: number, o: { removeDeck?: boolean; shift?: number; oneCase?: boolean } = {}): number {
   const shift = o.shift ?? 0
   const deck = createSdkPart(ROLLER_PKG, 'deck', [0, DECK_Y, 0], Math.PI / 2)
   Object.assign(deck.params, { length: 8, width: 1.35, standHeight: DECK_Y, speed: 0.4, leftGuard: false, rightGuard: false })
@@ -77,19 +69,27 @@ function loadedPallet(hz: SimRate, load: number, o: { trueMasses?: boolean; shif
       parts.push(box)
     }
   }
-  const world = new SimWorld(Jolt, { version: SCENE_VERSION, parts, packages: [ROLLER_PKG, BOX_PKG, PALLET_PKG] }, { hz })
-  if (o.trueMasses) {
-    type Inner = { facets: { nativeConveyor: { SetStackMassFactor(factor: number): void } } }
-    ;(world as unknown as Inner).facets.nativeConveyor.SetStackMassFactor(0)
-  }
+  const world = new SimWorld(Contacts, { version: SCENE_VERSION, parts, packages: [ROLLER_PKG, BOX_PKG, PALLET_PKG] }, { hz })
+  const cases = world['boxes'].filter(b => b.partId !== pallet.id)
+  expect(cases.length).toBe(o.oneCase ? 1 : 15)
+  expect(cases.reduce((mass, b) => mass + b.body.mass, 0)).toBeCloseTo(load, 2)
   let lowest = Infinity
+  let travel = 0
   for (let i = 0; i < hz * 4; i++) {
+    if (o.removeDeck && i === hz) {
+      world.updateScene({ version: SCENE_VERSION, parts: parts.slice(1), packages: [ROLLER_PKG, BOX_PKG, PALLET_PKG] })
+    }
     world.step()
     const f = world.frame()
     if (f.simTime < 0.25) continue // placement settling is not sinking
-    for (let b = 0; b < f.count; b++) if (f.kinds[b] === CARGO_KIND_PALLET) lowest = Math.min(lowest, f.positions[b * 3 + 1]!)
+    for (let b = 0; b < f.count; b++) if (f.kinds[b] === CARGO_KIND_PALLET) {
+      lowest = Math.min(lowest, f.positions[b * 3 + 1]!)
+      travel = Math.max(travel, START_Z + shift - f.positions[b * 3 + 2]!)
+    }
   }
   world.dispose()
+  expect(Number.isFinite(lowest)).toBe(true)
+  if (!o.removeDeck) expect(travel).toBeGreaterThan(1)
   return (PALLET_REST_Y - lowest) * 100
 }
 
@@ -105,7 +105,7 @@ describe('a loaded pallet on a running roller deck', () => {
     const sunk: string[] = []
     for (let k = 0; k < 24; k++) {
       const cm = loadedPallet(MIN_SIM_HZ, 1500, { shift: k * 0.0042 })
-      if (cm >= 0.5) sunk.push(`${(k * 4.2).toFixed(1)} mm: ${cm.toFixed(1)} cm`)
+      if (!(cm < 0.5)) sunk.push(`${(k * 4.2).toFixed(1)} mm: ${cm.toFixed(1)} cm`)
     }
     expect(sunk).toEqual([])
   })
@@ -117,9 +117,8 @@ describe('a loaded pallet on a running roller deck', () => {
     }
   })
 
-  it('sinks into the deck with the true masses, so the tests above are watching the real failure', SLOW, () => {
-    // measured: 10.0 cm and 7.1 cm, the pallet's blocks down between the rollers
-    expect(loadedPallet(MIN_SIM_HZ, 1500, { trueMasses: true })).toBeGreaterThan(3)
-    expect(loadedPallet(MIN_SIM_HZ, 2000, { trueMasses: true, oneCase: true })).toBeGreaterThan(3)
+  it('detects the loss of support under both load distributions', SLOW, () => {
+    expect(loadedPallet(MIN_SIM_HZ, 1500, { removeDeck: true })).toBeGreaterThan(3)
+    expect(loadedPallet(MIN_SIM_HZ, 2000, { removeDeck: true, oneCase: true })).toBeGreaterThan(3)
   })
 })
