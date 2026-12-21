@@ -1,4 +1,5 @@
 import type { BoxFrame } from '../../core/frame'
+import { prepareCoreWasm } from '../../core/wasmStore'
 import type { PartPackage } from '../../core/parts/partPackage'
 import type { Vec3 } from '../../core/rig/rigPose'
 import type { PartInstance, SceneJSON } from '../../core/types'
@@ -18,6 +19,8 @@ export { ViewScene }
 type Arg<K extends keyof IRenderView> = IRenderView[K] extends (arg: infer A) => void ? A : never
 
 export async function createView(container: HTMLElement, callbacks: ViewCallbacks, signal: AbortSignal, gpu: boolean, immersive = false): Promise<IRenderView | null> {
+  await prepareCoreWasm(['drawing', 'motion'])
+  if (signal.aborted) return null
   const { assets, stage } = sceneAssets()
   const scene = stage ?? new ViewScene(assets)
   let session: Session | null = null

@@ -1,4 +1,5 @@
 import type { SceneJSON } from '../../core/types'
+import { prepareCoreWasm } from '../../core/wasmStore'
 import type { ViewScene } from './session'
 import type { RenderStats } from '../api'
 import { noteGpuError } from '../gpuErrorWatch'
@@ -66,7 +67,7 @@ export function sceneAssets() {
 
 export async function prepareBuilding(scene: SceneJSON) {
   if (!prepared) return
-  const { ViewScene } = await import('./view')
+  const [{ ViewScene }] = await Promise.all([import('./view'), prepareCoreWasm(['drawing', 'motion'])])
   if (!prepared) return
   const stage = prepared.stage ??= new ViewScene(prepared.assets)
   stage.warehouse.sync(scene, new Set())

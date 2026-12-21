@@ -70,3 +70,26 @@ it('delivers a failed speculative fetch to the first mount and retries on the ne
   expect(await moduleFor('WebGPU')).toBe(modules.WebGPU.bindings.Viewer)
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+it('imports the view chunk before core Wasm modules are compiled', async () => {
+  const prepareCoreWasm = vi.fn(() => Promise.resolve())
+  vi.resetModules()
+  vi.doMock('../../core/wasmStore', () => ({
+    prepareCoreWasm,
+    coreWasmModule(name: string) {
+      throw new Error(`Core Wasm module "${name}" is not ready. Await prepareCoreWasm() first.`)
+    },
+  }))
+  try {
+    const { createView } = await import('../wgpu/view')
+    expect(typeof createView).toBe('function')
+
+    const abort = new AbortController()
+    abort.abort()
+    expect(await createView({} as HTMLElement, { onFrame() {}, onError() {}, presenting: () => false }, abort.signal, false)).toBeNull()
+    expect(prepareCoreWasm).toHaveBeenCalledWith(['drawing', 'motion'])
+  } finally {
+    vi.doUnmock('../../core/wasmStore')
+    vi.resetModules()
+  }
+})

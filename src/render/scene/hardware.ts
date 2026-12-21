@@ -30,7 +30,11 @@ function standChannel() {
   }
   return mesh(desc)
 }
-const channel = standChannel()
+// Build extruded hardware profiles on first use so importing the view chunk can run before the drawing Wasm module is ready.
+let channelMesh: Mesh | undefined
+function channel(): Mesh {
+  return channelMesh ??= standChannel()
+}
 
 // One repeat along the rolled section. Keep slots off the top and bottom
 // returns and out of the flat cut ends.
@@ -64,22 +68,22 @@ function sheetAt(h: number, base: number) {
     [h - 5, 3], [b + 1, 3], [b - 1, 5], [a + 1, 5], [a - 1, 3], [base, 3],
   ], h, 5)
 }
-const railWeb = mesh(webAt(170))
+let railWebMesh: Mesh | undefined
 const flangeHeight = 0.005
-const railSeat = mesh(railProfile([[0, 0], [5, 0], [5, 27], [2, 30], [0, 30]], 5, 30))
-const pressedSheet = mesh(sheetAt(155, 5))
-const foldedLip = mesh(railProfile([[5, 0], [5, 20], [2, 20], [0, 18], [0, 14], [2, 12], [2, 0]], 5, 20))
+let railSeatMesh: Mesh | undefined
+let pressedSheetMesh: Mesh | undefined
+let foldedLipMesh: Mesh | undefined
 
 function rollerSection(frame: boolean, h: number, w: number, shapes: MeshCache, seated: boolean) {
   if (frame) {
-    if (w === 0.01 && h >= 0.1) return h === 0.17 ? railWeb : shapes.get(webAt(h * 1000))
-    if (w === 0.03 && h === flangeHeight) return railSeat
+    if (w === 0.01 && h >= 0.1) return h === 0.17 ? (railWebMesh ??= mesh(webAt(170))) : shapes.get(webAt(h * 1000))
+    if (w === 0.03 && h === flangeHeight) return railSeatMesh ??= mesh(railProfile([[0, 0], [5, 0], [5, 27], [2, 30], [0, 30]], 5, 30))
   } else {
     if (w === GUARD_THICKNESS && h >= 0.065) {
-      if (seated && h === 0.155) return pressedSheet
+      if (seated && h === 0.155) return pressedSheetMesh ??= mesh(sheetAt(155, 5))
       return shapes.get(sheetAt(h * 1000, seated ? 5 : 0))
     }
-    if (w === 0.02 && h === 0.005) return foldedLip
+    if (w === 0.02 && h === 0.005) return foldedLipMesh ??= mesh(railProfile([[5, 0], [5, 20], [2, 20], [0, 18], [0, 14], [2, 12], [2, 0]], 5, 20))
   }
 }
 
@@ -106,7 +110,7 @@ export function formedBank(p: Omit<MeshPart, 'desc'>, shape: Mesh, paints: Finis
   if (!p.instances || p.material || p.scroll || p.spin || p.lamps) return
   const { min, max } = shape
   const x = max[0] - min[0], y = max[1] - min[1], z = max[2] - min[2]
-  if (p.finish === 'leg' && (shape.indices.length === 36 || shape.indices.length === channel.indices.length) && x === 1 && y === 1 && z === 1) {
+  if (p.finish === 'leg' && (shape.indices.length === 36 || shape.indices.length === channel().indices.length) && x === 1 && y === 1 && z === 1) {
     return { mesh: shape, surface: tiled(paints.surface(p, undefined, 'steel'), 0.35, 72 / 256, 0, 104 / 256) }
   }
   const cap = p.finish === 'bolt' && z < x && z < y
@@ -148,7 +152,7 @@ export function supports(name: string, shape: RigLegShape, paints: Finishes, inc
   const zinc = paints.surface({ finish: 'bolt', castShadow: false }, undefined, 'steel')
   const station = (base: number[], h: number, dir: number, room = Infinity, slope = 0) => {
     const { boxes, bolts } = rustLegStationMatrices(base, width, h, dir, frame, room, slope)
-    for (const local of boxes) pieces.push({ link: name, mesh: channel, local, surface: steel })
+    for (const local of boxes) pieces.push({ link: name, mesh: channel(), local, surface: steel })
     for (const local of bolts) pieces.push({ link: name, mesh: bolt, local, surface: zinc })
   }
   if (shape.arc) {
