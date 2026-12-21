@@ -11,7 +11,10 @@ dist-viewer/
 src/**/*.d.ts
 src/**/*.d.ts.map
 !src/**/vite-env.d.ts
+!src/core/wasmAsset.d.ts
 !src/plc/st.d.ts
+!src/plc/exchange/exchangeHost.d.ts
+!src/plc/oipPlcExchange.generated.d.ts
 !src/editor/occt-import-js.d.ts
 !src/sim/binary.d.ts
 !src/render/scene/dracoTypes.d.ts

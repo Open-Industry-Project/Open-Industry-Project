@@ -132,6 +132,7 @@ export async function loadOurs(more = {}) {
       ...(await m('/src/editor/links/externalPlc.ts')),
       ...(await m('/src/editor/links/s7Link.ts')),
       ...(await m('/src/editor/links/adsLink.ts')),
+      ...(await m('/src/plc/sourceSplit.ts')),
       ...(await m('/src/plc/exchange/exportText.ts')),
       ...(await m('/src/plc/exchange/export.ts')),
       ...(await m('/src/plc/controller.ts')),

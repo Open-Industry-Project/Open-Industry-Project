@@ -190,6 +190,7 @@ async function loadOurs() {
     const m = async (p) => vite.ssrLoadModule(p)
     return {
       ...(await m('/src/plc/conformanceCases.ts')),
+      ...(await m('/src/plc/sourceSplit.ts')),
       ...(await m('/src/plc/exchange/export.ts')),
       ...(await m('/src/plc/exchange/exportText.ts')),
       ...(await m('/src/plc/exchange/importText.ts')),
