@@ -1,0 +1,162 @@
+oip Platform {
+  param length: number = 4 {
+    min: 0.5,
+    step: 0.1,
+    label: "Length (m)",
+    handle: { kind: "face", axis: "x" },
+    desc: "Deck extent along local X. Drag the dot on either end face to resize in the viewport; the frame, railing and columns reflow to match."
+  };
+  param width: number = 4 {
+    min: 0.5,
+    max: 20,
+    step: 0.1,
+    label: "Width (m)",
+    handle: { kind: "face", axis: "z" },
+    desc: "Deck extent along local Z. Drag the dot on either side face to resize in the viewport."
+  };
+  param height: number = 2 {
+    min: 0.3,
+    max: 8,
+    step: 0.05,
+    rest: "surfaceBelow",
+    label: "Height (m)",
+    desc: "Height of the deck top above whatever it stands on, which is also the column length. The origin is the deck top, so raising the platform regrows the columns to reach the floor rather than leaving them hanging."
+  };
+  param deckSurface: enum = "tread" {
+    options: [{ value: "tread", label: "Tread plate" }, { value: "deck", label: "Solid deck" }],
+    label: "Deck surface",
+    desc: "What the deck is made of. Tread plate is the steel walking surface of an access platform; a solid deck is what an equipment platform carrying conveyors or machines has. Only the look changes."
+  };
+  param color: color = "#506478" { label: "Steel color", desc: "Paint on the supporting frame below the walking surface." };
+  param railColor: color = "#f2bd0f" { label: "Safety color", desc: "Paint on guard rails, toe boards and exposed step edges." };
+  param showRailings: bool = true {
+    label: "Perimeter railing",
+    desc: "Guard railing around the deck edge. Turning it off removes the barrier a walking pilot leans on, not just the visual."
+  };
+  param showSupports: bool = true {
+    label: "Middle supports",
+    desc: "Interior columns under a large deck, in addition to the corner ones. Cosmetic on a small platform, which the corners already carry."
+  };
+
+  draw {
+    // The rig holds the deck, the railings, the columns on their base plates and the webs of the beams. The drawing
+    // adds the flanges of the beams, the shear tabs, the knee braces and the hardware. Pieces that touch overlap by
+    // 0.0005 m, so that no gap shows between them.
+    mesh steel { material: "platformSteel", colorParam: "color" };
+    mesh hardware { material: "platformHardware" };
+
+    // Columns stand at most 2.4 m apart until there are 64 in a row, as in the rig. The rig holds at most 256 columns
+    // in all and its beams have no limit, so on a deck larger than about 57 m by 20 m, or longer than 151 m, the
+    // drawing no longer meets the rig. Without the middle supports only the four at the corners are left.
+    let baysX = showSupports ? min(63, ceil(length / 2.4)) : 1;
+    let baysZ = showSupports ? ceil(width / 2.4) : 1;
+    let pitchX = length / baysX;
+    let pitchZ = width / baysZ;
+
+    // A mesh can hold 200000 vertices. The hardware of a very large deck stops at 150000. The steel always fits.
+    let used = 0;
+
+    // Four anchors hold each base plate. An anchor shows a washer, a nut and the end of its stud.
+    fn anchor(base: vec3) {
+      used = used + 86;
+      if used <= 150000 {
+        let r = 0.022 / sqrt(3);
+        box hardware(vec3(0.0319, 0.0035, 0.0319), add(base, vec3(0, 0.00125, 0)));
+        lathe hardware("y", 6, pi / 2, false, [[r, 0.0025], [r, 0.0151], [0, 0.0151]], base);
+        lathe hardware("y", 6, pi / 2, false, [[0.55 * r, 0.0146], [0.55 * r, 0.0239], [0, 0.0239]], base);
+      }
+    }
+    for i in 0..baysX + 1 {
+      for k in 0..baysZ + 1 {
+        let plate = vec3((i - baysX / 2) * pitchX, 0.008 - height, (k - baysZ / 2) * pitchZ);
+        for x in [-0.07, 0.07] { for z in [-0.07, 0.07] { anchor(add(plate, vec3(x, 0, z))); } }
+      }
+    }
+
+    // The heights of the middle and the underside of the beams.
+    let middle = -0.081;
+    let underside = -0.156;
+
+    // The points and sizes of a beam are given along the beam, in height and across the beam.
+    fn at(alongX: bool, along: number, y: number, across: number) -> vec3 {
+      return alongX ? vec3(along, y, across) : vec3(across, y, along);
+    }
+
+    // A hexagonal head, nut or stud end.
+    fn hex(axis: number, center: vec3, profile: [[number; 2]; 3]) {
+      used = used + 31;
+      if used <= 150000 { lathe hardware(axis, 6, 0, false, profile, center); }
+    }
+    // A bolt across a beam clamps what lies from -half to half. Its head is on the positive side.
+    fn bolt(alongX: bool, center: vec3, half: number) {
+      let axis = alongX ? "z" : "x";
+      let r = 0.018 / sqrt(3);
+      let nut = -half - 0.009;
+      hex(axis, center, [[r, half - 0.0005], [r, half + 0.0063], [0, half + 0.0063]]);
+      hex(axis, center, [[0, nut], [r, nut], [r, 0.0005 - half]]);
+      hex(axis, center, [[0, nut - 0.0054], [0.55 * r, nut - 0.0054], [0.55 * r, nut + 0.0005]]);
+    }
+
+    // A knee brace reaches 0.6 m along a beam and as far down the column. It is shorter under a low deck and in a
+    // short bay, where two must fit with 0.15 m between them. There is none where it would be shorter than 0.2 m.
+    let room = (min(pitchX, pitchZ) - 0.1) / 2 - 0.075;
+    let reach = min(room, min(0.6, (height + underside) * 0.35));
+    let braces = reach < 0.2 ? 0 : 4 * (baysX + baysZ);
+    let bar = [[-0.025, -0.025], [0.025, -0.025], [0.025, 0.025], [-0.025, 0.025]];
+    fn brace(alongX: bool, start: number, side: number, across: number) {
+      // Two cheek plates and a bolt hold each end of the bar. The bar ends inside the plates, which keeps its corner
+      // clear of the flange.
+      let foot = underside - reach;
+      let from = at(alongX, start + side * 0.02, foot + 0.02, across);
+      let to = at(alongX, start + side * (reach - 0.02), underside - 0.02, across);
+      sweep steel(bar, [from, to], true);
+      for d in [0.05, reach - 0.05] {
+        for cheek in [-0.029, 0.029] {
+          box steel(at(alongX, 0.101, 0.101, 0.008), at(alongX, start + side * d, foot + d, across + cheek));
+        }
+        bolt(alongX, at(alongX, start + side * d, foot + d, across), 0.033);
+      }
+    }
+
+    // A shear tab has two bolts, or fewer where a large deck needs the room for its anchors and braces. A bolt counts
+    // as 93 vertices.
+    let tabs = 2 * (baysX * (baysZ + 1) + baysZ * (baysX + 1));
+    let perTab = clamp(floor(((150000 - used) / 93 - 2 * braces) / tabs), 0, 2);
+    fn tab(alongX: bool, start: number, side: number, across: number, face: number) {
+      box steel(at(alongX, 0.0755, 0.11, 0.0085), at(alongX, start + side * 0.03725, middle, across + face * 0.00675));
+      for b in 0..perTab {
+        let y = middle + (b - (perTab - 1) / 2) * 0.0594;
+        bolt(alongX, at(alongX, start + side * 0.0375, y, across + face * 0.004), 0.007);
+      }
+    }
+
+    // Beams run between the columns in both directions. Those on the four sides of the deck have knee braces.
+    for alongX in [true, false] {
+      let bays = alongX ? baysX : baysZ;
+      let last = alongX ? baysZ : baysX;
+      let pitch = alongX ? pitchX : pitchZ;
+      let gap = alongX ? pitchZ : pitchX;
+      for i in 0..bays + 1 {
+        let column = (i - bays / 2) * pitch;
+        for line in 0..last + 1 {
+          let across = (line - last / 2) * gap;
+          // The two flanges reach from this column to the next.
+          if i < bays {
+            for y in [middle - 0.0695, middle + 0.0695] {
+              box steel(at(alongX, pitch - 0.099, 0.011, 0.094), at(alongX, column + pitch / 2, y, across));
+            }
+          }
+          for side in [-1, 1] {
+            if side < 0 ? i > 0 : i < bays {
+              let start = column + side * 0.05;
+              // The tab is on the positive side of the web, or on the inner side at the last beam.
+              tab(alongX, start, side, across, line < last ? 1 : -1);
+              if braces > 0 && (line == 0 || line == last) { brace(alongX, start, side, across); }
+            }
+          }
+        }
+      }
+    }
+  }
+  passive;
+}

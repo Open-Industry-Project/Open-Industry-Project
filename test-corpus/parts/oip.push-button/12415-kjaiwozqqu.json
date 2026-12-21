@@ -1,0 +1,236 @@
+{
+  "format": 7,
+  "id": "oip.push-button",
+  "name": "Push Button",
+  "params": {
+    "emergencyStop": {
+      "default": false,
+      "desc": "A red mushroom head on a yellow station that latches when struck and stays in until it is used again, like twisting a real E-stop out. Its contact is always normally closed, so the tag reads true while the stop is released and false while it is in.",
+      "label": "Emergency stop (mushroom head)",
+      "type": "boolean"
+    },
+    "text": {
+      "default": "STOP",
+      "desc": "The legend plate above the button, the way a lamacoid is mounted. Keep it short enough to read at station distance.",
+      "group": "Face",
+      "label": "Face label",
+      "type": "string"
+    },
+    "buttonColor": {
+      "default": "#b3140f",
+      "desc": "Tint of the cap, and of the lamp when it lights.",
+      "group": "Face",
+      "label": "Button color",
+      "type": "color",
+      "visibleWhen": {
+        "is": false,
+        "param": "emergencyStop"
+      }
+    },
+    "momentary": {
+      "default": true,
+      "desc": "On, each press is a fixed 0.3 s pulse of sim time, like a spring-return start button - so a paused sim holds the pulse rather than letting it expire. Off, the button latches on one press and releases on the next, like a maintained selector.",
+      "label": "Momentary (else maintained latch)",
+      "type": "boolean",
+      "visibleWhen": {
+        "is": false,
+        "param": "emergencyStop"
+      }
+    },
+    "startPressed": {
+      "default": false,
+      "desc": "A maintained button starts latched in, so a run begins with it pressed. A momentary button springs back on its own, so it ignores this.",
+      "group": "Start state",
+      "label": "Starts pressed (maintained only)",
+      "type": "boolean",
+      "visibleWhen": {
+        "is": false,
+        "param": "emergencyStop"
+      }
+    },
+    "startStruck": {
+      "default": false,
+      "desc": "The emergency stop starts latched in, so a run begins with the stop open - the way to check that a line refuses to start until it is twisted out.",
+      "group": "Start state",
+      "label": "Starts struck",
+      "type": "boolean",
+      "visibleWhen": {
+        "is": true,
+        "param": "emergencyStop"
+      }
+    },
+    "normallyClosed": {
+      "default": false,
+      "desc": "Invert the output, so the tag reads true while the button is NOT pressed - the safety convention for a stop button, where a broken wire reads the same as a press.",
+      "label": "Normally closed (inverts the signal)",
+      "type": "boolean",
+      "visibleWhen": {
+        "is": false,
+        "param": "emergencyStop"
+      }
+    },
+    "lampSource": {
+      "default": "press",
+      "desc": "What lights the cap. Follows press echoes this button, the way a contact strapped to the light block would. PLC tag hands the lamp to the program through Lamp tag below - the acknowledge wiring a real panel uses. Always on is a power-on indicator. Unlit is a button with no light block fitted.",
+      "label": "Lamp source",
+      "options": [
+        {
+          "label": "Follows press",
+          "value": "press"
+        },
+        {
+          "label": "PLC tag",
+          "value": "tag"
+        },
+        {
+          "label": "Always on",
+          "value": "on"
+        },
+        {
+          "label": "Unlit",
+          "value": "off"
+        }
+      ],
+      "type": "enum"
+    },
+    "tag": {
+      "default": "",
+      "desc": "Where the button publishes its press for the program to read. Whether true means pressed or at-rest is set by Normally closed above.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Button output tag",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "lampTag": {
+      "default": "",
+      "desc": "Which PLC bool lights the cap, so the program can acknowledge a press rather than just echo it. Read only when Lamp source above is set to PLC tag; left unbound there, the lamp stays dark like an unwired light block.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Lamp tag (PLC lights the cap)",
+      "stType": "BOOL",
+      "type": "tag"
+    }
+  },
+  "behavior": "oip PushButton {\n  param emergencyStop: bool = false {\n    label: \"Emergency stop (mushroom head)\",\n    desc: \"A red mushroom head on a yellow station that latches when struck and stays in until it is used again, like twisting a real E-stop out. Its contact is always normally closed, so the tag reads true while the stop is released and false while it is in.\"\n  };\n  param text: string = \"STOP\" {\n    label: \"Face label\",\n    group: \"Face\",\n    desc: \"The legend plate above the button, the way a lamacoid is mounted. Keep it short enough to read at station distance.\"\n  };\n  param buttonColor: color = \"#b3140f\" {\n    visibleWhen: { param: \"emergencyStop\", is: false },\n    label: \"Button color\",\n    group: \"Face\",\n    desc: \"Tint of the cap, and of the lamp when it lights.\"\n  };\n  param momentary: bool = true {\n    visibleWhen: { param: \"emergencyStop\", is: false },\n    label: \"Momentary (else maintained latch)\",\n    desc: \"On, each press is a fixed 0.3 s pulse of sim time, like a spring-return start button - so a paused sim holds the pulse rather than letting it expire. Off, the button latches on one press and releases on the next, like a maintained selector.\"\n  };\n  param startPressed: bool = false {\n    visibleWhen: { param: \"emergencyStop\", is: false },\n    label: \"Starts pressed (maintained only)\",\n    group: \"Start state\",\n    desc: \"A maintained button starts latched in, so a run begins with it pressed. A momentary button springs back on its own, so it ignores this.\"\n  };\n  param startStruck: bool = false {\n    visibleWhen: { param: \"emergencyStop\", is: true },\n    label: \"Starts struck\",\n    group: \"Start state\",\n    desc: \"The emergency stop starts latched in, so a run begins with the stop open - the way to check that a line refuses to start until it is twisted out.\"\n  };\n  param normallyClosed: bool = false {\n    visibleWhen: { param: \"emergencyStop\", is: false },\n    label: \"Normally closed (inverts the signal)\",\n    desc: \"Invert the output, so the tag reads true while the button is NOT pressed - the safety convention for a stop button, where a broken wire reads the same as a press.\"\n  };\n  param lampSource: enum = \"press\" {\n    label: \"Lamp source\",\n    desc: \"What lights the cap. Follows press echoes this button, the way a contact strapped to the light block would. PLC tag hands the lamp to the program through Lamp tag below - the acknowledge wiring a real panel uses. Always on is a power-on indicator. Unlit is a button with no light block fitted.\",\n    options: [\n      { value: \"press\", label: \"Follows press\" },\n      { value: \"tag\", label: \"PLC tag\" },\n      { value: \"on\", label: \"Always on\" },\n      { value: \"off\", label: \"Unlit\" }\n    ]\n  };\n  output tag: bool = \"\" {\n    label: \"Button output tag\",\n    group: \"Comms\",\n    desc: \"Where the button publishes its press for the program to read. Whether true means pressed or at-rest is set by Normally closed above.\"\n  };\n  input lampTag: bool = \"\" {\n    label: \"Lamp tag (PLC lights the cap)\",\n    group: \"Comms\",\n    desc: \"Which PLC bool lights the cap, so the program can acknowledge a press rather than just echo it. Read only when Lamp source above is set to PLC tag; left unbound there, the lamp stays dark like an unwired light block.\"\n  };\n\n  draw {\n    mesh housing { material: \"gray\", doubleSided: true };\n    mesh yellow { material: \"yellow\", doubleSided: true, omitEmpty: true };\n    mesh bezel { material: \"dark\", doubleSided: true };\n    mesh legend { material: \"light\", doubleSided: true, omitEmpty: true };\n    mesh screws { material: \"bolt\", doubleSided: true };\n    // The head of an emergency stop is red whatever the button color says, so it has a mesh of its own.\n    mesh plunger {\n      link: \"cap\", material: \"cap\", colorParam: \"buttonColor\", omitEmpty: true,\n      lamps: [{ name: \"cap\", emissive: [1, 0.15, 0.12] }]\n    };\n    mesh head {\n      link: \"cap\", material: \"cap\", omitEmpty: true,\n      lamps: [{ name: \"cap\", emissive: [1, 0.15, 0.12] }]\n    };\n    mesh arrow { link: \"cap\", material: \"light\", omitEmpty: true };\n\n    fn polar(radius: number, degrees: number) -> [number; 2] {\n      let angle = degrees * pi / 180;\n      return [radius * cos(angle), radius * sin(angle)];\n    }\n\n    // This block is in millimetres. Its origin is the middle of the front of the lid, and Z points out.\n    place (vec3(0, 0.045, 0.017235), vec3(0.001, 0.001, 0.001)) {\n      let lid = emergencyStop ? yellow : housing;\n      bevelBox housing(vec3(85.339, 85.339, 37.267), vec3(0, 0, -28.739), 0.763);\n      bevelBox lid(vec3(90, 90, 10.106), vec3(0, 0, -5.053), 0.742);\n\n      // A mounting tab with two round holes stands out on both sides of the back.\n      let tab = [[38.814, -40.212], [49.216, -40.212], [50.534, -39.666], [51.081, -38.347],\n        [51.081, 38.347], [50.534, 39.666], [49.216, 40.212], [38.814, 40.212]];\n      let holes = [[[0, 0]; 8]; 2];\n      for i in 0..8 {\n        let p = polar(2.415, i * 45);\n        holes[0][i] = [47.585 + p[0], p[1] - 34.576];\n        holes[1][i] = [47.585 + p[0], p[1] + 34.576];\n      }\n      for turn in [0, pi] {\n        place (vec3(0, 0, -47.373), axisAngle(vec3(0, 0, 1), turn)) {\n          extrude housing(\"z\", -1.547, 0, tab, holes);\n        }\n      }\n\n      // The screws of the lid, each with its turn in degrees. Each is drawn as two halves with the slot between them.\n      let x = 37.203;\n      let y = 37.076;\n      for screw in [[x, y, 26.2], [-x, y, -17.2], [-x, -y, 65.3], [x, -y, -39.2]] {\n        place (vec3(screw[0], screw[1], 0), axisAngle(vec3(0, 0, 1), screw[2] * pi / 180)) {\n          for side in [-1, 1] {\n            extrude screws(\"z\", -1.377, 1.377, [[side * 3.75, 0], [side * 2.652, 2.652], [side * 0.157, 3.685],\n              [side * 0.157, -3.685], [side * 2.652, -2.652]]);\n          }\n        }\n      }\n\n      // The bezel is a raised ring round the socket that the cap moves in.\n      lathe bezel(\"z\", 16, 0, true, [[20.869, 0], [20.869, 2.288], [17.415, 2.288], [17.415, 5.466], [15.254, 5.466],\n        [15.254, -14.809], [0, -14.809]]);\n\n      if emergencyStop {\n        // The neck of the head rises out of a yellow shroud. The gap between the shroud and the head is wider than the\n        // 7 mm that the head travels. The head needs more segments than the smaller plunger to look round.\n        lathe yellow(\"z\", 40, 0, true, [[15.89, 0], [15.89, 10.254], [15.042, 11.949], [11.017, 11.949], [11.017, 0]]);\n        lathe head(\"z\", 32, 0, true, [[10.593, -4.322], [10.593, 22.542], [0, 22.542]]);\n        lathe head(\"z\", 48, 0, true, [[10.593, 22.542], [18.008, 22.542], [19.661, 23.814], [20, 25.932], [20, 32.288],\n          [19.343, 34.195], [17.839, 35.254], [0, 35.254]]);\n\n        // The arrow shows the way to twist the head. Without it nobody could see the round head turn. The outline of\n        // its band runs along the outer edge and back along the inner one.\n        let radius = 9.661;\n        let width = 2.33;\n        let start = 70;\n        let end = -250;\n        let band = [[0, 0]; 58];\n        for i in 0..29 {\n          let angle = start + i * (end - start) / 28;\n          band[i] = polar(radius + width / 2, angle);\n          band[57 - i] = polar(radius - width / 2, angle);\n        }\n        extrude arrow(\"z\", 35.148, 36.525, band);\n        extrude arrow(\"z\", 35.148, 36.525,\n          [polar(radius + 1.3 * width, end), polar(radius, end - 22), polar(radius - 1.3 * width, end)]);\n      } else {\n        // The plate behind the label is arched round the bezel. An emergency stop has its label on the yellow lid.\n        extrude legend(\"z\", 0, 1.038, [[-29.47, 34.47], [-29.47, -0.169],\n          [-22.288, -0.169], [-19.894, 8.559], [-15.763, 15.89], [-8.75, 20.614], [0, 22.267],\n          [8.75, 20.614], [15.763, 15.89], [19.894, 8.559], [22.288, -0.169], [29.47, -0.169], [29.47, 34.47]]);\n        lathe plunger(\"z\", 16, 0, true, [[14.258, -4.322], [14.258, 13.708], [13.517, 14.449], [0, 14.449]]);\n      }\n    }\n  }\n  controller button;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "cap",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "label",
+        "shape": {
+          "kind": "label",
+          "textParam": "text",
+          "size": [
+            0.055,
+            0.015
+          ]
+        },
+        "offset": [
+          0,
+          0.078,
+          0.0205
+        ]
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 0.09,
+      "width": 0.06,
+      "top": 0.09
+    }
+  },
+  "category": "Devices",
+  "interactive": true,
+  "snap": {
+    "mounts": [
+      {
+        "at": [
+          0,
+          0.045,
+          -0.03
+        ],
+        "accepts": "face",
+        "face": "out",
+        "attach": true
+      }
+    ]
+  },
+  "materials": [
+    {
+      "id": "cap",
+      "color": [
+        0.44798841,
+        0.00719441,
+        0.00489631
+      ],
+      "metalness": 0,
+      "roughness": 0.5
+    },
+    {
+      "id": "gray",
+      "color": [
+        0.5826,
+        0.5142,
+        0.509
+      ],
+      "metalness": 0.3394,
+      "roughness": 0.5
+    },
+    {
+      "id": "bolt",
+      "color": [
+        0.7101,
+        0.7101,
+        0.7101
+      ],
+      "metalness": 0.1,
+      "roughness": 0.5
+    },
+    {
+      "id": "dark",
+      "color": [
+        0.064,
+        0.064,
+        0.064
+      ],
+      "metalness": 0.211,
+      "roughness": 0.3624
+    },
+    {
+      "id": "light",
+      "color": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "metalness": 0.1,
+      "roughness": 0.5
+    },
+    {
+      "id": "yellow",
+      "color": [
+        1,
+        0.67385954,
+        0
+      ],
+      "metalness": 0,
+      "roughness": 0.45
+    }
+  ],
+  "sdk": {
+    "level": 59,
+    "of": "v2:9188:28d1nqeo2ji"
+  }
+}

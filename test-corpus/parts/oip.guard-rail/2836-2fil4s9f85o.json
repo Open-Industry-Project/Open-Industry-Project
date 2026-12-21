@@ -1,0 +1,179 @@
+{
+  "format": 7,
+  "id": "oip.guard-rail",
+  "name": "Guard Rail",
+  "params": {
+    "length": {
+      "default": 4,
+      "desc": "Rail run length along local +X. Posts re-space themselves to stay under 2.4 m apart. Drag the dot on either end face to resize in the viewport.",
+      "handle": {
+        "axis": "x",
+        "kind": "face"
+      },
+      "label": "Length (m)",
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "color": {
+      "default": "#f2bd0f",
+      "desc": "Steel tint of the rails and posts.",
+      "label": "Steel color",
+      "type": "color"
+    },
+    "omitPostStart": {
+      "default": false,
+      "desc": "Suppress the post at local -X so a snapped neighbour draws the shared one instead. Snapping sets this for you.",
+      "group": "Posts",
+      "label": "Omit start post",
+      "type": "boolean"
+    },
+    "omitPostEnd": {
+      "default": false,
+      "desc": "Suppress the post at local +X so a snapped neighbour draws the shared one instead. Snapping sets this for you.",
+      "group": "Posts",
+      "label": "Omit end post",
+      "type": "boolean"
+    }
+  },
+  "behavior": "oip GuardRail {\n  param length: number = 4 {\n    min: 0.5, step: 0.1, label: \"Length (m)\", handle: { kind: \"face\", axis: \"x\" },\n    desc: \"Rail run length along local +X. Posts re-space themselves to stay under 2.4 m apart. Drag the dot on either end face to resize in the viewport.\"\n  };\n  param color: color = \"#f2bd0f\" {\n    label: \"Steel color\",\n    desc: \"Steel tint of the rails and posts.\"\n  };\n  param omitPostStart: bool = false {\n    label: \"Omit start post\", group: \"Posts\",\n    desc: \"Suppress the post at local -X so a snapped neighbour draws the shared one instead. Snapping sets this for you.\"\n  };\n  param omitPostEnd: bool = false {\n    label: \"Omit end post\", group: \"Posts\",\n    desc: \"Suppress the post at local +X so a snapped neighbour draws the shared one instead. Snapping sets this for you.\"\n  };\n\n  passive;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "railTop",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.032,
+            0.032
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length"
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.07,
+          0
+        ],
+        "color": [
+          0.949,
+          0.741,
+          0.059
+        ],
+        "colorParam": "color",
+        "collision": "none"
+      },
+      {
+        "name": "railMid",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.032,
+            0.032
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length"
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.54,
+          0
+        ],
+        "color": [
+          0.949,
+          0.741,
+          0.059
+        ],
+        "colorParam": "color",
+        "collision": "none"
+      },
+      {
+        "name": "post",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.04,
+            1.07,
+            0.04
+          ]
+        },
+        "offset": [
+          0,
+          0.535,
+          0
+        ],
+        "color": [
+          0.949,
+          0.741,
+          0.059
+        ],
+        "colorParam": "color",
+        "collision": "none",
+        "array": {
+          "distribute": {
+            "axis": 0,
+            "spanParam": "length",
+            "maxSpacing": 2.4
+          },
+          "omitFirstParam": "omitPostStart",
+          "omitLastParam": "omitPostEnd"
+        }
+      },
+      {
+        "name": "wall",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            1.07,
+            0.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length"
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.535,
+          0
+        ],
+        "hidden": true
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 4,
+      "width": 0.08,
+      "top": 1.07
+    }
+  },
+  "category": "Structure",
+  "snap": {
+    "chain": {
+      "group": "guardRail",
+      "lengthParam": "length",
+      "reach": 3,
+      "omitStartParam": "omitPostStart",
+      "omitEndParam": "omitPostEnd"
+    }
+  },
+  "materials": [],
+  "sdk": {
+    "level": 55,
+    "of": "v2:2022:pqe8ue4d52"
+  }
+}

@@ -1,0 +1,178 @@
+{
+  "format": 7,
+  "id": "oip.unit-load",
+  "name": "Unit Load",
+  "params": {
+    "wrapped": {
+      "attribute": true,
+      "default": false,
+      "desc": "The load is stretch-wrapped: at Run it is one rigid body with film round it, and it carries the mark wrapped for anything downstream that checks. Off, its pieces start loose.",
+      "label": "Stretch wrapped",
+      "type": "boolean"
+    },
+    "loadId": {
+      "attribute": true,
+      "default": "",
+      "desc": "The label on the load (an SSCC, a licence plate). Carried as the mark loadId, so a scanner or a program can tell loads apart.",
+      "label": "Load ID",
+      "type": "string"
+    },
+    "courses": {
+      "default": 3,
+      "desc": "With no cargo filed under the load, it stacks this many courses of cases on a pallet itself (each as tall as Case height; three of 0.4 m is a full load). 0 = the load is the pallet and cases filed under it.",
+      "group": "Stack",
+      "label": "Courses",
+      "max": 4,
+      "min": 0,
+      "step": 1,
+      "type": "number"
+    },
+    "caseHeight": {
+      "default": 0.4,
+      "desc": "Height of each case it stacks itself. The load stands the pallet (Pallet height) plus Courses times this tall, so a load of a given height is its height less the pallet, divided by the courses.",
+      "group": "Stack",
+      "label": "Case height",
+      "max": 1,
+      "min": 0.05,
+      "step": 0.005,
+      "type": "number",
+      "unit": "m"
+    },
+    "mass": {
+      "default": 0,
+      "desc": "Mass of the whole load it stacks itself, pallet included: the pallet keeps its 20 kg and the cases share the rest evenly. 0 = each case is its own 10 kg.",
+      "group": "Stack",
+      "label": "Load mass",
+      "max": 3000,
+      "min": 0,
+      "step": 5,
+      "type": "number",
+      "unit": "kg"
+    },
+    "size": {
+      "default": "1219x1016",
+      "desc": "Footprint of the pallet it stacks on, from the six of ISO 6780. The layer follows it: five cases on the two 1.2 x 1.0 m sizes, four laid straight on 1200 x 800 mm, four in a pinwheel on the square sizes.",
+      "group": "Stack",
+      "label": "Pallet size",
+      "options": [
+        {
+          "label": "48 x 40 in (1219 x 1016 mm)",
+          "value": "1219x1016"
+        },
+        {
+          "label": "1200 x 800 mm",
+          "value": "1200x800"
+        },
+        {
+          "label": "1200 x 1000 mm",
+          "value": "1200x1000"
+        },
+        {
+          "label": "1165 x 1165 mm",
+          "value": "1165x1165"
+        },
+        {
+          "label": "1100 x 1100 mm",
+          "value": "1100x1100"
+        },
+        {
+          "label": "1067 x 1067 mm",
+          "value": "1067x1067"
+        }
+      ],
+      "type": "enum"
+    },
+    "palletHeight": {
+      "default": 0.135,
+      "desc": "Height of the pallet it stacks on. A EUR pallet (1200 x 800 mm) is 0.144 m; the default 0.135 m stacks as every load has.",
+      "group": "Stack",
+      "label": "Pallet height",
+      "max": 0.2,
+      "min": 0.1,
+      "step": 0.001,
+      "type": "number",
+      "unit": "m"
+    },
+    "caseColor": {
+      "default": "#ffffff",
+      "desc": "Tint of the cases it stacks itself. White leaves the cardboard untinted.",
+      "group": "Stack",
+      "label": "Case color",
+      "type": "color"
+    },
+    "filmColor": {
+      "default": "#dcecf2",
+      "desc": "Colour of the stretch film: clear film has a faint blue, and loads are also wrapped in white or black film to hide what is inside.",
+      "group": "Film",
+      "label": "Film color",
+      "type": "color"
+    },
+    "filmOpacity": {
+      "default": 0.42,
+      "desc": "How see-through the film is. Clear film shows the cases through it; white or black film is nearly opaque.",
+      "group": "Film",
+      "label": "Film opacity",
+      "max": 1,
+      "min": 0.1,
+      "step": 0.01,
+      "type": "number",
+      "unit": "%"
+    }
+  },
+  "behavior": "oip UnitLoad {\n  param wrapped: bool = false {\n    attribute: true, label: \"Stretch wrapped\",\n    desc: \"The load is stretch-wrapped: at Run it is one rigid body with film round it, and it carries the mark wrapped for anything downstream that checks. Off, its pieces start loose.\"\n  };\n  param loadId: string = \"\" {\n    attribute: true, label: \"Load ID\",\n    desc: \"The label on the load (an SSCC, a licence plate). Carried as the mark loadId, so a scanner or a program can tell loads apart.\"\n  };\n  param courses: number = 3 {\n    min: 0, max: 4, step: 1, label: \"Courses\", group: \"Stack\",\n    desc: \"With no cargo filed under the load, it stacks this many courses of cases on a pallet itself (each as tall as Case height; three of 0.4 m is a full load). 0 = the load is the pallet and cases filed under it.\"\n  };\n  param caseHeight: number = 0.4 {\n    unit: \"m\", min: 0.05, max: 1, step: 0.005, label: \"Case height\", group: \"Stack\",\n    desc: \"Height of each case it stacks itself. The load stands the pallet (Pallet height) plus Courses times this tall, so a load of a given height is its height less the pallet, divided by the courses.\"\n  };\n  param mass: number = 0 {\n    unit: \"kg\", min: 0, max: 3000, step: 5, label: \"Load mass\", group: \"Stack\",\n    desc: \"Mass of the whole load it stacks itself, pallet included: the pallet keeps its 20 kg and the cases share the rest evenly. 0 = each case is its own 10 kg.\"\n  };\n  param size: enum = \"1219x1016\" {\n    label: \"Pallet size\", group: \"Stack\",\n    options: [\n      { value: \"1219x1016\", label: \"48 x 40 in (1219 x 1016 mm)\" },\n      { value: \"1200x800\", label: \"1200 x 800 mm\" },\n      { value: \"1200x1000\", label: \"1200 x 1000 mm\" },\n      { value: \"1165x1165\", label: \"1165 x 1165 mm\" },\n      { value: \"1100x1100\", label: \"1100 x 1100 mm\" },\n      { value: \"1067x1067\", label: \"1067 x 1067 mm\" }\n    ],\n    desc: \"Footprint of the pallet it stacks on, from the six of ISO 6780. The layer follows it: five cases on the two 1.2 x 1.0 m sizes, four laid straight on 1200 x 800 mm, four in a pinwheel on the square sizes.\"\n  };\n  param palletHeight: number = 0.135 {\n    unit: \"m\", min: 0.1, max: 0.2, step: 0.001, label: \"Pallet height\", group: \"Stack\",\n    desc: \"Height of the pallet it stacks on. A EUR pallet (1200 x 800 mm) is 0.144 m; the default 0.135 m stacks as every load has.\"\n  };\n  param caseColor: color = \"#ffffff\" {\n    label: \"Case color\", group: \"Stack\",\n    desc: \"Tint of the cases it stacks itself. White leaves the cardboard untinted.\"\n  };\n  param filmColor: color = \"#dcecf2\" {\n    label: \"Film color\", group: \"Film\",\n    desc: \"Colour of the stretch film: clear film has a faint blue, and loads are also wrapped in white or black film to hide what is inside.\"\n  };\n  param filmOpacity: number = 0.42 {\n    unit: \"%\", min: 0.1, max: 1, step: 0.01, label: \"Film opacity\", group: \"Film\",\n    desc: \"How see-through the film is. Clear film shows the cases through it; white or black film is nearly opaque.\"\n  };\n\n  // With no children, stack the selected number of courses on the pallet.\n  unit {\n    joinWhen: \"wrapped\",\n    dress: [{ id: \"film\", material: \"film\", when: \"wrapped\", colorParam: \"filmColor\", opacityParam: \"filmOpacity\" }],\n    pieces: { pallet: \"oip.pallet\", case: \"oip.box\" }\n  };\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "origin",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 1.22,
+      "width": 1.02,
+      "top": 1.4
+    }
+  },
+  "category": "Products",
+  "unit": {
+    "dress": [
+      {
+        "colorParam": "filmColor",
+        "id": "film",
+        "material": "film",
+        "opacityParam": "filmOpacity",
+        "when": "wrapped"
+      }
+    ],
+    "joinWhen": "wrapped",
+    "pieces": {
+      "case": "oip.box",
+      "pallet": "oip.pallet"
+    }
+  },
+  "materials": [
+    {
+      "id": "film",
+      "color": [
+        0.716,
+        0.838,
+        0.888
+      ],
+      "metalness": 0,
+      "roughness": 0.2
+    }
+  ],
+  "sdk": {
+    "level": 56,
+    "of": "v2:3767:1afxn37tidf"
+  }
+}

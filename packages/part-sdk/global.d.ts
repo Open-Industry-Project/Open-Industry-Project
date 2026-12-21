@@ -13,7 +13,8 @@ import type { DefinePart } from './index'
 
 declare global {
   /**
-   * Register this script's custom-part behavior. The runtime calls it once when the script loads.
+   * Register a legacy JavaScript custom-part behavior. Frozen at Part SDK level 63; use OIP Script for new parts.
+   * The runtime calls it once when the script loads.
    * Pass the param schema inline and
    * `ctx.params` is typed from it - e.g. `params: { speed: { type: 'number', ... } }` makes
    * `ctx.params.speed` a `number`, not a loose union. Declared `joints`/`grippers`/`lamps`/`servos` names type

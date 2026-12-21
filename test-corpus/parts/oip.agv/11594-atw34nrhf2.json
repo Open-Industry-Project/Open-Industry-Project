@@ -1,0 +1,586 @@
+{
+  "format": 7,
+  "id": "oip.agv",
+  "name": "AGV",
+  "params": {
+    "driveSpeed": {
+      "default": 1,
+      "desc": "How fast the truck travels between waypoints.",
+      "group": "Motion",
+      "label": "Drive speed (m/s)",
+      "max": 5,
+      "min": 0.1,
+      "step": 0.1,
+      "type": "number"
+    },
+    "turnSpeed": {
+      "default": 90,
+      "desc": "How fast it pivots on the spot. Every move turns to face the target, drives, then turns to the waypoint heading, so this sets much of the cycle time on short hops.",
+      "group": "Motion",
+      "label": "Turn speed (°/s)",
+      "max": 360,
+      "min": 10,
+      "step": 1,
+      "type": "number"
+    },
+    "liftSpeed": {
+      "default": 1.2,
+      "desc": "How fast the tines raise and lower to the height the waypoint asks for.",
+      "group": "Motion",
+      "label": "Fork lift speed (m/s)",
+      "max": 5,
+      "min": 0.1,
+      "step": 0.1,
+      "type": "number"
+    },
+    "maxLiftHeight": {
+      "default": 3,
+      "desc": "Ceiling on the tines, whatever a waypoint asks for. Set it to the top beam of the racking the truck actually serves.",
+      "group": "Motion",
+      "label": "Max fork height (m)",
+      "max": 8,
+      "min": 0.1,
+      "step": 0.1,
+      "type": "number"
+    },
+    "forkSpread": {
+      "default": 0.73,
+      "desc": "Blade centre to centre, set the way a fork positioner is set for the pallets a site handles. Between 265-480 mm the forks enter every face of every pallet size. At the default 730 mm they enter the long face of every size and the short face of 1165 x 1165 mm, 1100 x 1100 mm, 1067 x 1067 mm. A face whose bottom boards cross the blades' path is entered over them, 22-25 mm above what the pallet stands on: the long face of 1200 x 800 mm, 1200 x 1000 mm and the short face of 48 x 40 in (1219 x 1016 mm), 1165 x 1165 mm, 1100 x 1100 mm, 1067 x 1067 mm. Taking a pallet through a face the blades do not fit is reported on the truck.",
+      "group": "Forks",
+      "label": "Fork spread",
+      "max": 0.9,
+      "min": 0.25,
+      "step": 0.01,
+      "type": "number",
+      "unit": "m"
+    },
+    "reverseRange": {
+      "default": 3,
+      "desc": "How close a target behind the truck, at about the heading it already holds, has to be for it to back out instead of turning round, the way tines withdraw from a rack bay. 0 means it always turns.",
+      "group": "Motion",
+      "label": "Back-out range",
+      "max": 20,
+      "min": 0,
+      "step": 0.5,
+      "type": "number",
+      "unit": "m"
+    },
+    "commandTag": {
+      "default": "",
+      "desc": "Which row of the waypoint table to drive to, as an index: 0 is home, 1 the second row and so on. Set it BEFORE pulsing execute. An index past the end of the table is ignored, and the truck stays put rather than guessing.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Command tag (0 = home, 1+ = waypoint)",
+      "stType": "INT",
+      "type": "tag"
+    },
+    "executeTag": {
+      "default": "",
+      "desc": "Pulse this false-to-true to start the move. It is edge-triggered, so holding it true does NOT repeat - drop it and raise it again for each move. An edge arriving mid-move is ignored.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Execute tag (rising edge runs the move)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "doneTag": {
+      "default": "",
+      "desc": "True while the truck is parked and ready. It drops for every move it accepts, even one that finishes at once, and comes back once the move is over and Execute is released (or half a second has passed), so wait for it before pulsing Execute again.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Done tag (true while idle)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "forkTag": {
+      "default": "",
+      "desc": "Clamp or release whatever is sitting on the tines. It is read continuously rather than on an edge, so hold it true for the whole carry and drop it only once the load is where it belongs.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Fork tag (true grabs, false releases)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "waypoints": {
+      "arity": 4,
+      "columns": [
+        "x m",
+        "z m",
+        "°",
+        "fork m"
+      ],
+      "default": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          4,
+          0,
+          0,
+          1
+        ],
+        [
+          4,
+          4,
+          90,
+          1
+        ],
+        [
+          0,
+          4,
+          180,
+          0
+        ]
+      ],
+      "desc": "The stops this truck knows, one row each: X and Z in the scene, the heading, and the tine height. Row 0 is home and the command tag picks a row. The tines move while it drives, except on a back-out, where they reach height first.",
+      "group": "Motion",
+      "label": "Waypoints (row 0 = home)",
+      "type": "numberList"
+    }
+  },
+  "behavior": "oip Agv {\n  param driveSpeed: number = 1 {\n    min: 0.1,\n    max: 5,\n    step: 0.1,\n    label: \"Drive speed (m/s)\",\n    group: \"Motion\",\n    desc: \"How fast the truck travels between waypoints.\"\n  };\n  param turnSpeed: number = 90 {\n    min: 10,\n    max: 360,\n    step: 1,\n    label: \"Turn speed (°/s)\",\n    group: \"Motion\",\n    desc: \"How fast it pivots on the spot. Every move turns to face the target, drives, then turns to the waypoint heading, so this sets much of the cycle time on short hops.\"\n  };\n  param liftSpeed: number = 1.2 {\n    min: 0.1,\n    max: 5,\n    step: 0.1,\n    label: \"Fork lift speed (m/s)\",\n    group: \"Motion\",\n    desc: \"How fast the tines raise and lower to the height the waypoint asks for.\"\n  };\n  param maxLiftHeight: number = 3 {\n    min: 0.1,\n    max: 8,\n    step: 0.1,\n    label: \"Max fork height (m)\",\n    group: \"Motion\",\n    desc: \"Ceiling on the tines, whatever a waypoint asks for. Set it to the top beam of the racking the truck actually serves.\"\n  };\n  param forkSpread: number = 0.73 {\n    unit: \"m\",\n    min: 0.25,\n    max: 0.9,\n    step: 0.01,\n    label: \"Fork spread\",\n    group: \"Forks\",\n    desc: \"Blade centre to centre, set the way a fork positioner is set for the pallets a site handles. Between 265-480 mm the forks enter every face of every pallet size. At the default 730 mm they enter the long face of every size and the short face of 1165 x 1165 mm, 1100 x 1100 mm, 1067 x 1067 mm. A face whose bottom boards cross the blades' path is entered over them, 22-25 mm above what the pallet stands on: the long face of 1200 x 800 mm, 1200 x 1000 mm and the short face of 48 x 40 in (1219 x 1016 mm), 1165 x 1165 mm, 1100 x 1100 mm, 1067 x 1067 mm. Taking a pallet through a face the blades do not fit is reported on the truck.\"\n  };\n  param reverseRange: number = 3 {\n    unit: \"m\",\n    min: 0,\n    max: 20,\n    step: 0.5,\n    label: \"Back-out range\",\n    group: \"Motion\",\n    desc: \"How close a target behind the truck, at about the heading it already holds, has to be for it to back out instead of turning round, the way tines withdraw from a rack bay. 0 means it always turns.\"\n  };\n  input commandTag: int = \"\" {\n    label: \"Command tag (0 = home, 1+ = waypoint)\",\n    group: \"Comms\",\n    desc: \"Which row of the waypoint table to drive to, as an index: 0 is home, 1 the second row and so on. Set it BEFORE pulsing execute. An index past the end of the table is ignored, and the truck stays put rather than guessing.\"\n  };\n  input executeTag: bool = \"\" {\n    label: \"Execute tag (rising edge runs the move)\",\n    group: \"Comms\",\n    desc: \"Pulse this false-to-true to start the move. It is edge-triggered, so holding it true does NOT repeat - drop it and raise it again for each move. An edge arriving mid-move is ignored.\"\n  };\n  output doneTag: bool = \"\" {\n    label: \"Done tag (true while idle)\",\n    group: \"Comms\",\n    desc: \"True while the truck is parked and ready. It drops for every move it accepts, even one that finishes at once, and comes back once the move is over and Execute is released (or half a second has passed), so wait for it before pulsing Execute again.\"\n  };\n  input forkTag: bool = \"\" {\n    label: \"Fork tag (true grabs, false releases)\",\n    group: \"Comms\",\n    desc: \"Clamp or release whatever is sitting on the tines. It is read continuously rather than on an edge, so hold it true for the whole carry and drop it only once the load is where it belongs.\"\n  };\n  param waypoints: numberList = [[0, 0, 0, 0], [4, 0, 0, 1], [4, 4, 90, 1], [0, 4, 180, 0]] {\n    columns: [\"x m\", \"z m\", \"°\", \"fork m\"],\n    arity: 4,\n    label: \"Waypoints (row 0 = home)\",\n    group: \"Motion\",\n    desc: \"The stops this truck knows, one row each: X and Z in the scene, the heading, and the tine height. Row 0 is home and the command tag picks a row. The tines move while it drives, except on a back-out, where they reach height first.\"\n  };\n\n  controller agv;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "body",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Body"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          0
+        ]
+      },
+      {
+        "name": "mast",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Mast"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          0
+        ]
+      },
+      {
+        "name": "piston",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Mast_02"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          0
+        ]
+      },
+      {
+        "name": "chassis",
+        "hidden": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            1.48,
+            2.3,
+            1.19
+          ]
+        },
+        "offset": [
+          0.065,
+          1.15,
+          0
+        ]
+      },
+      {
+        "name": "beacon",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.06,
+          "height": 0.1
+        },
+        "offset": [
+          -0.45,
+          2.38,
+          0
+        ],
+        "lamps": [
+          {
+            "emissive": [
+              1,
+              0.55,
+              0
+            ],
+            "offColor": [
+              0.25,
+              0.12,
+              0.02
+            ]
+          }
+        ],
+        "collision": "none"
+      },
+      {
+        "name": "wheelLF",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Wheel_LF"
+        },
+        "offset": [
+          -0.285,
+          0.125,
+          0.41
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          0
+        ]
+      },
+      {
+        "name": "wheelLR",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Wheel_LR"
+        },
+        "offset": [
+          0.625,
+          0.125,
+          0.475
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          0
+        ]
+      },
+      {
+        "name": "wheelRF",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Wheel_RF"
+        },
+        "offset": [
+          -0.285,
+          0.125,
+          -0.41
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          3.141592653589793
+        ]
+      },
+      {
+        "name": "wheelRR",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Wheel_RR"
+        },
+        "offset": [
+          0.625,
+          0.125,
+          -0.475
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          3.141592653589793
+        ]
+      },
+      {
+        "name": "carriage",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.75,
+          0.1,
+          0
+        ]
+      },
+      {
+        "name": "forks",
+        "parent": "carriage",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Forks"
+        },
+        "offset": [
+          -0.75,
+          -0.1,
+          0
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          0
+        ]
+      },
+      {
+        "name": "bladeL",
+        "parent": "carriage",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Fork_L"
+        },
+        "offset": [
+          -0.75,
+          -0.1,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "forkSpread",
+            "scale": -0.5,
+            "add": 0.365
+          }
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          0
+        ]
+      },
+      {
+        "name": "bladeR",
+        "parent": "carriage",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "AGV_Fork_R"
+        },
+        "offset": [
+          -0.75,
+          -0.1,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "forkSpread",
+            "scale": 0.5,
+            "add": -0.365
+          }
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          0
+        ]
+      },
+      {
+        "name": "tineL",
+        "parent": "carriage",
+        "hidden": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            1.26,
+            0.051,
+            0.11
+          ]
+        },
+        "offset": [
+          0.7,
+          -0.07150000000000001,
+          -0.365
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "forkSpread",
+            "scale": -0.5
+          }
+        ]
+      },
+      {
+        "name": "tineR",
+        "parent": "carriage",
+        "hidden": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            1.26,
+            0.051,
+            0.11
+          ]
+        },
+        "offset": [
+          0.7,
+          -0.07150000000000001,
+          0.365
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "forkSpread",
+            "scale": 0.5
+          }
+        ]
+      },
+      {
+        "name": "gripper",
+        "parent": "carriage",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0.45,
+          0
+        ],
+        "grip": {
+          "zone": {
+            "size": [
+              1.26,
+              2.4,
+              1.4
+            ],
+            "offset": [
+              0.19999999999999996,
+              -0.15,
+              0
+            ]
+          },
+          "forks": {
+            "spreadParam": "forkSpread",
+            "bladeWidth": 0.11,
+            "bladeThickness": 0.051
+          }
+        }
+      }
+    ],
+    "joints": [
+      {
+        "name": "lift",
+        "link": "carriage",
+        "type": "prismatic",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "piston",
+        "link": "piston",
+        "type": "prismatic",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": 0,
+        "max": 4,
+        "cosmetic": true
+      },
+      {
+        "name": "wheelLF",
+        "link": "wheelLF",
+        "type": "revolute",
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "min": -3.141592653589793,
+        "max": 3.141592653589793,
+        "cosmetic": true
+      },
+      {
+        "name": "wheelLR",
+        "link": "wheelLR",
+        "type": "revolute",
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "min": -3.141592653589793,
+        "max": 3.141592653589793,
+        "cosmetic": true
+      },
+      {
+        "name": "wheelRF",
+        "link": "wheelRF",
+        "type": "revolute",
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "min": -3.141592653589793,
+        "max": 3.141592653589793,
+        "cosmetic": true
+      },
+      {
+        "name": "wheelRR",
+        "link": "wheelRR",
+        "type": "revolute",
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "min": -3.141592653589793,
+        "max": 3.141592653589793,
+        "cosmetic": true
+      }
+    ],
+    "bounds": {
+      "length": 2.755,
+      "width": 1.26,
+      "top": 2.8,
+      "centerX": 0.7025
+    },
+    "posable": true
+  },
+  "category": "Equipment",
+  "assets": [
+    {
+      "id": "glb",
+      "mime": "model/gltf-binary",
+      "url": "/part-assets/699210dcb314545fd56d5e12996dc8e28820ac159ca18e4729c4a156c1687ed6.glb",
+      "sha256": "699210dcb314545fd56d5e12996dc8e28820ac159ca18e4729c4a156c1687ed6"
+    }
+  ],
+  "materials": [],
+  "sdk": {
+    "level": 56,
+    "of": "v2:7759:2s3ge6snbh"
+  }
+}

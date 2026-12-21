@@ -164,6 +164,11 @@ export interface ParamSpec {
      * Required with {@link dir} on a `'tag'` param. Ignored for non-`'tag'` params.
      */
     stType?: 'BOOL' | 'INT' | 'DINT' | 'REAL' | 'STRING';
+    /** For a tag array, the fixed number of zero-based elements. A callback
+     * reads or writes each element by name, such as `ctx.params.eyes + '[0]'`.
+     * Logic components use an index expression. Omit for a scalar.
+     * Physical components require scalar tag parameters. */
+    length?: number;
     /**
      * For a `'tag'` param: this tag commands the device - the script follows the auto-vs-hand convention
      * (`ctx.tagDriven(tag) ? readTag(tag) : manualLatch`), so while an attached program declares
@@ -591,11 +596,23 @@ export interface ZoneFilter {
     part?: string;
     kind?: 'box' | 'pallet' | 'tote';
 }
+/**
+ * Context handed to JavaScript `init`, `step`, `react` and `dispose` callbacks.
+ * Frozen at Part SDK level 63: existing JavaScript parts still run, and no new members will be added.
+ * Use OIP Script (`behavior.oips`) for new parts.
+ */
 export interface PartContext<P extends ParamSchema = ParamSchema, J extends string = string, G extends string = string, L extends string = string, S extends string = string> {
     /** fixed timestep in seconds (constant - the sim never varies it) */
     readonly dt: number;
     /** simulated seconds elapsed (not wall-clock), deterministic */
     readonly simTime: number;
+    /** One part-local clock. It adds dt on the first read and every step thereafter, including
+     *  skipped calls. Pass a fixed positive period in seconds to wrap, or omit it to count up.
+     *  Reading the clock does not request another call. Use again() while waiting on a deadline. */
+    clock(period?: number): number;
+    /** Call react when the part clock reaches this value, before any wrap. A value already reached
+     *  requests the next step. Each call to react replaces its previous wake request. */
+    wakeAt(seconds: number): void;
     /** exported params, resolved from the schema defaults + the instance's overrides */
     readonly params: ParamsOf<P>;
     /** the part's origin in world space */
@@ -752,6 +769,15 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
      * geometry; setting an unknown name is ignored. Deterministic: command the pose every tick. {@link joints}
      * reads the last command back and {@link measured} the applied position. */
     setJoint(name: string, value: number): void;
+    /** Move a declared non-servo joint toward target by at most |maxDelta| this tick.
+     * The first move starts at initial (default target). Scale multiplies the joint
+     * output only (default 1). The host keeps the unscaled position between calls
+     * and requests another reactive tick while the move is progressing. Reissue
+     * the command until arrival. Multiple requests use the same tick's start. */
+    moveJoint(name: J, target: number, maxDelta: number, options?: {
+        initial?: number;
+        scale?: number;
+    }): void;
     /**
      * Open/close a gripper to carry cargo - the manipulator primitive. `gripper` is a rig link name; when
      * closing (`on=true`) the host attaches the nearest cargo within reach of that link and the cargo moves
@@ -883,6 +909,8 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
      * is fully on and the reading is steady. An unknown link reads 0.
      */
     weight(link: string): number;
+    /** Direct contact with loose cargo on any face of a load-cell link. */
+    contact(link: string): boolean;
     /** read a BOOL PLC tag (device I/O bus); an INT tag reads as `!== 0`, an absent tag as false. On a tag a param
      *  declares REAL it throws: read a set point with {@link readNumber} */
     readTag(name: string): boolean;
@@ -1148,6 +1176,12 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
     magazine(link: string): MagazineState | null;
     /** in `react`: call me on the next tick too; ask on every call while the part is timing or moving something */
     again(): void;
+    /** Return the surface speed in m/s for this tick. One ramp per part.
+     * Accel and decel times are seconds from rest to rated speed and back.
+     * Zero time changes speed instantly. A reversal brakes to zero first.
+     * Initial speed defaults to zero. Repeated commands use the tick's starting
+     * speed. Reissue the command in react, which runs again until target is reached. */
+    rampSpeed(target: number, ratedSpeed: number, accelTime: number, decelTime: number, initial?: number): number;
     /**
      * Count the travel of a surface running at `speed` (m/s): the encoder of a conveyor. The host adds the travel on
      * this tick and on every tick until the part's next call, so a conveyor at a steady speed need not ask to be
@@ -1428,7 +1462,8 @@ export interface GeometryContext {
  * vocabulary for emitting a {@link MeshDescription} without touching the renderer (the geometry analogue of
  * `ctx`'s command surface). Author by composing these deterministic, vertex-budgeted primitives,
  * not by hand-pushing raw vertices, so hand- or machine-authored geometry stays consistent and the host
- * can cap/validate it. The surface is meant to grow, like `ctx`.
+ * can cap/validate it. This JavaScript callback surface is frozen at Part SDK level 63; use OIP Script `draw`
+ * blocks for new procedural meshes.
  */
 export interface GeometryBuilder {
     /**
@@ -1877,6 +1912,258 @@ export type PartSourceManifest = Omit<PackageManifest, 'geometry'> & {
 };
 /** What {@link PartDefinition.rig} returns: a rig geometry ({@link RigGeometry}) without its `kind`. */
 export type PartRigSource = Omit<RigGeometry, 'kind'>;
+/** A beam reading bound to the part's parameter names and an optional indicator. */
+export type BeamComponent<K extends string = string, L extends string = string> = {
+    beam: string;
+    rangeParam: K;
+    tagParam: K;
+    lamp?: L;
+} & ({
+    kind: 'presence';
+    normallyClosedParam?: K;
+    markParam?: K;
+} | {
+    kind: 'distance';
+});
+/** A two-position joint. The stroke is in joint units. A parameterized stroke
+ * subtracts the starting coordinate and its offset from the end coordinate. */
+export interface JointActuatorComponent<K extends string = string, J extends string = string> {
+    kind: 'jointActuator';
+    joint: J;
+    tagParam: K;
+    /** REAL output tag for the current joint position in metres or radians, including while at rest. */
+    positionTagParam?: K;
+    travelSeconds: number;
+    stroke: number | {
+        endParam: K;
+        startParam?: K;
+        startOffset?: number;
+    };
+    /** Boolean hand setting. Use toggles it while the controller releases the tag. */
+    activeParam?: K;
+}
+/** Move from zero toward a REAL target at speedParam metres or radians per second.
+ * targetFrom reads a local REAL output from the preceding step. An undriven target
+ * holds the current position. Limits must include zero and fit the independent joint. */
+export type PositionDriveComponent<K extends string = string, J extends string = string> = {
+    kind: 'positionDrive';
+    joint: J;
+    min: number;
+    max: number;
+    speedParam: K;
+    positionTagParam?: K;
+    /** True only at a driven target within the limits, allowing REAL rounding. */
+    inPositionTagParam?: K;
+} & ({
+    targetTagParam: K;
+    targetFrom?: never;
+} | {
+    targetFrom: K;
+    targetTagParam?: never;
+});
+/** A conveying surface. Speeds are metres per second unless fpm is enabled.
+ * Roller skew is in degrees. An arc turns around the part origin. */
+export type SurfaceDriveComponent<K extends string = string> = {
+    kind: 'surfaceDrive';
+    speedParam: K;
+    setpointTagParam?: K;
+    ratedSpeedParam?: K;
+    fpm?: {
+        enabledParam: K;
+        speedParam: K;
+        setpointTagParam?: K;
+        ratedSpeedParam?: K;
+    };
+    accelTimeParam?: K;
+    decelTimeParam?: K;
+    runTagParam?: K;
+    /** Name of a BOOL output parameter on this part. The previous step's value gates this drive. */
+    runFrom?: K;
+    runningTagParam?: K;
+    velocityTagParam?: K;
+    reverseParam?: K;
+} & ({
+    surface?: 'linear';
+} | {
+    surface: 'roller';
+    skewParam: K;
+} | {
+    surface: 'arc';
+    innerRadiusParam: K;
+    widthParam: K;
+});
+/** Signed travel in metres and an optional one-tick pulse per pitch on the preceding drive. */
+export type EncoderComponent<K extends string = string> = {
+    kind: 'encoder';
+    distanceTagParam?: K;
+    pulseTagParam?: K;
+    pitchParam?: K;
+    pitchUnit?: 'm' | 'in';
+};
+/** Prefix expressions. The third argument of an array read is its zero-based
+ * index. Only the body of an `each` assignment can use `['index']`. */
+export type LogicExpression<K extends string = string, Indexed extends boolean = false> = number | boolean | (Indexed extends true ? readonly ['index'] : never) | readonly ['input' | 'driven' | 'previous' | 'param', K] | readonly ['input' | 'driven' | 'previous', K, LogicExpression<K, Indexed>] | readonly ['state' | 'edge' | 'timer' | 'in', string] | readonly ['state', string, LogicExpression<K, Indexed>] | readonly ['not', LogicExpression<K, Indexed>] | readonly ['+' | '-' | '*' | '/' | '<' | '<=' | '>' | '>=' | '==' | '!=' | 'and' | 'or', LogicExpression<K, Indexed>, LogicExpression<K, Indexed>] | readonly ['if', LogicExpression<K, Indexed>, LogicExpression<K, Indexed>, LogicExpression<K, Indexed>];
+/** A scalar expression, a rule for every element, or a single indexed write.
+ * With `setAt`, other state elements hold and other outputs clear. */
+export type LogicAssignment<K extends string = string> = LogicExpression<K> | readonly ['each', LogicExpression<K, true>] | readonly ['setAt', LogicExpression<K>, LogicExpression<K>];
+/** A named reactive controller. Initial values declare the type of each local.
+ * Edges and timers sample first. Updates and the first enabled transition
+ * commit together, then outputs read the new state. */
+export interface LogicComponent<K extends string = string> {
+    kind: 'logic';
+    name: string;
+    /** An array starts with the same initial value in each element. */
+    state?: Record<string, boolean | number | {
+        length: number;
+        initial: boolean | number;
+    }>;
+    edges?: Record<string, {
+        on: 'rising' | 'falling';
+        when: LogicExpression<K>;
+    }>;
+    timers?: Record<string, {
+        seconds: number | readonly ['param', K];
+        when: LogicExpression<K>;
+    }>;
+    machine?: {
+        initial: string;
+        states: Record<string, readonly {
+            when: LogicExpression<K>;
+            to: string;
+        }[]>;
+    };
+    next?: Record<string, LogicAssignment<K>>;
+    outputs: Partial<Record<K, LogicAssignment<K>>>;
+}
+export type PartComponent<K extends string = string, J extends string = string, L extends string = string, G extends string = string> = LogicComponent<K> | SurfaceDriveComponent<K> | EncoderComponent<K> | BeamComponent<K, L>
+/** Kilograms borne by a solid box link with loadCell enabled. Writes a REAL output. */
+ | {
+    kind: 'loadCell';
+    link: string;
+    tagParam: K;
+}
+/** Direct cargo contact on a solid box link with loadCell enabled. Writes a BOOL output. */
+ | {
+    kind: 'contact';
+    link: string;
+    tagParam: K;
+}
+/** Read one typed product mark or mass (kg) from the beam's hit.
+ * A validTagParam distinguishes absent data from zero and false.
+ * Writes use either two PLC inputs or two previous local outputs. */
+ | (({
+    kind: 'cargoMark';
+    markParam: K;
+} | {
+    kind: 'cargoMass';
+}) & {
+    beam: string;
+    tagParam: K;
+    validTagParam?: K;
+    enableTagParam?: K;
+    valueTagParam?: K;
+    enableFrom?: K;
+    valueFrom?: K;
+}) | {
+    kind: 'color';
+    beam: string;
+    rangeParam: K;
+    tagParam: K;
+    lamp: L;
+    colorsParam: K;
+    toleranceParam: K;
+} | {
+    kind: 'curtain';
+    beam: string;
+    rangeParam: K;
+    tagParam: K;
+    mutingTagParam: K;
+    clearLamp: L;
+    stopLamp: L;
+    mutingLamp: L;
+}
+/** Angle in degrees and speed in degrees per second. */
+ | {
+    kind: 'gate';
+    joint: J;
+    tagParam: K;
+    activeParam: K;
+    angleParam: K;
+    speedParam: K;
+    normallyClosedParam?: K;
+}
+/** A lift in metres with a right-angle conveying surface. */
+ | {
+    kind: 'transfer';
+    joint: J;
+    tagParam: K;
+    activeParam: K;
+    stroke: number;
+    timeParam: K;
+    speedParam: K;
+    setpointTagParam?: K;
+    fpm?: {
+        enabledParam: K;
+        speedParam: K;
+        setpointTagParam?: K;
+    };
+} | JointActuatorComponent<K, J> | PositionDriveComponent<K, J>
+/** A cylinder starts retracted. Stroke is in metres and travel times are in seconds. */
+ | {
+    kind: 'cylinder';
+    joint: J;
+    tagParam: K;
+    activeParam?: K;
+    strokeParam: K;
+    extendTimeParam: K;
+    retractTimeParam?: K;
+    homeLamp?: L;
+    awayLamp?: L;
+}
+/** An optional interlock names a preceding cylinder. It follows the commanded end of travel. */
+ | {
+    kind: 'gripper';
+    gripper: G;
+    tagParam: K;
+    whenExtended?: J;
+    lamp?: L;
+    holdingTagParam?: K;
+} | {
+    kind: 'indicator';
+    tagParam: K;
+    lamp: L;
+    whenExtended?: J;
+}
+/** The driven INT or maskParam lights up to 16 lamps, low bit first. countParam
+ * limits the active lamps. testSeconds enables a hand-operated lamp test. */
+ | {
+    kind: 'lampBank';
+    lamps: readonly L[];
+    tagParam: K;
+    maskParam: K;
+    countParam?: K;
+    testSeconds?: number;
+}
+/** Emits a product immediately on enable and then once per interval, at most once per step. */
+ | {
+    kind: 'spawner';
+    productParam: K;
+    intervalParam: K;
+    offset: [number, number, number];
+    runTagParam?: K;
+    countTagParam?: K;
+    whenExtended?: J;
+}
+/** The optional product filter limits the statistics. Removal covers the entire zone. */
+ | {
+    kind: 'despawner';
+    zone: string;
+    blockTagParam?: K;
+    countOnlyParam?: K;
+    countTagParam?: K;
+    rateTagParam?: K;
+    cycleTagParam?: K;
+};
 export interface PartDefinition<P extends ParamSchema = ParamSchema, J extends string = string, G extends string = string, L extends string = string, S extends string = string> {
     /**
      * The part's manifest, for a part written as one `part.js`: everything a `manifest.json` holds, with the geometry
@@ -1955,6 +2242,8 @@ export interface PartDefinition<P extends ParamSchema = ParamSchema, J extends s
      * that ignores it is unaffected. Determinism is over (params, ctx).
      */
     geometry?(g: GeometryBuilder, params: ParamsOf<P>, ctx: GeometryContext): MeshDescription | MeshPart[];
+    /** Reactive components in declaration order. Use in place of init, step and react. */
+    components?: readonly PartComponent<keyof P & string, J, L, G>[];
     /** One-time setup, run once at the start of the part's first tick, just before that tick's step(): `ctx`
      *  already holds the placed position, the params and the tags, and anything it commands (a joint, a lamp)
      *  takes effect in that tick unless step() overrides it. A throw is reported as that tick's error. */
@@ -1969,8 +2258,9 @@ export interface PartDefinition<P extends ParamSchema = ParamSchema, J extends s
     dispose?(ctx: PartContext<P, J, G, L, S>): void;
 }
 /**
- * The global a part script calls to register itself; provided by the runtime. The `const` type param
+ * The global a legacy JavaScript part script calls to register itself; provided by the runtime. The `const` type param
  * captures the literal param schema so `ctx.params` is precisely typed inside the callbacks.
+ * Frozen at Part SDK level 63: use OIP Script (`behavior.oips`) for new parts.
  */
 export type DefinePart = <const P extends ParamSchema = ParamSchema, const J extends string = string, const G extends string = string, const L extends string = string, const S extends string = string>(def: PartDefinition<P, J, G, L, S>) => void;
 

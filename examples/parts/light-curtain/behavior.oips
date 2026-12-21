@@ -1,0 +1,77 @@
+oip LightCurtain {
+  param width: number = 1.4 {
+    min: 0.3,
+    max: 4,
+    step: 0.01,
+    label: "Protected width (m)",
+    desc: "The clear gap between the two columns, which the beams span. The part origin is its centre, on the floor."
+  };
+  param fieldBottom: number = 0.3 {
+    min: 0,
+    max: 2,
+    step: 0.01,
+    label: "Lowest beam (m)",
+    desc: "Height of the bottom beam above the floor. Where a conveyor passes through, put it just above the conveying surface: nothing can pass below that."
+  };
+  param fieldHeight: number = 0.9 {
+    min: 0.2,
+    max: 2,
+    step: 0.01,
+    label: "Beam span (m)",
+    desc: "From the lowest beam to the highest. The beams stand 0.1 m apart across it, and the columns stand 0.1 m above the top one."
+  };
+  param showBeam: bool = true {
+    label: "Show beams",
+    desc: "Draw the beams in the viewport. A viewing aid only - hiding them does not change what the curtain sees."
+  };
+  output tag: bool = "" {
+    label: "OSSD tag (true = clear)",
+    group: "Comms",
+    desc: "The safety output: true while every beam is clear, false while anything interrupts one. Muting a load through is the program's job: feed this and the muting sensors to a muting block, and its output into the run permit."
+  };
+  input mutingLampTag: bool = "" {
+    label: "Muting lamp tag",
+    group: "Comms",
+    desc: "Optional: the program lights the muting lamp on the emitter's cap with this while it is muting the curtain."
+  };
+
+  draw {
+    // A column is an aluminium profile on a floor plate. The face of its optics window is where the beams leave,
+    // at half the width.
+    mesh columns { material: "housing" };
+    mesh caps { material: "cap" };
+    mesh windows { material: "window" };
+    mesh clearLens { material: "lens", lamps: [{ name: "ossd", emissive: [0.1, 1, 0.2] }] };
+    mesh stopLens { material: "lens", lamps: [{ name: "stop", emissive: [1, 0.06, 0.03] }] };
+    mesh mutingLens { material: "lens", lamps: [{ name: "muting", emissive: [1, 0.45, 0.02] }] };
+
+    let plate = 0.01;
+    let cap = 0.03;
+    let top = fieldBottom + fieldHeight + 0.1;
+    let low = max(plate + cap, fieldBottom - 0.04);
+    let high = fieldBottom + fieldHeight + 0.04;
+    let column = width / 2 + 0.018;
+    for side in [-1, 1] {
+      let x = side * column;
+      box columns(vec3(0.036, top - plate - 2 * cap, 0.05), vec3(x, (plate + top) / 2, 0));
+      box columns(vec3(0.09, plate, 0.11), vec3(x + side * 0.02, plate / 2, 0));
+      for y in [plate + cap / 2, top - cap / 2] { box caps(vec3(0.04, cap, 0.054), vec3(x, y, 0)); }
+      box windows(vec3(0.002, high - low, 0.03), vec3(side * (width / 2 - 0.0005), (low + high) / 2, 0));
+    }
+
+    // The receiver shows its state on its cap. The muting lamp is on the emitter.
+    box clearLens(vec3(0.016, 0.012, 0.016), vec3(column, top + 0.006, -0.012));
+    box stopLens(vec3(0.016, 0.012, 0.016), vec3(column, top + 0.006, 0.012));
+    lathe mutingLens("y", 16, 0, true, [[0, 0], [0.017, 0], [0.017, 0.03], [0.012, 0.045], [0, 0.05]],
+      vec3(-column, top, 0));
+  }
+  component curtain {
+    beam: "beams",
+    rangeParam: "width",
+    tagParam: "tag",
+    mutingTagParam: "mutingLampTag",
+    clearLamp: "ossd",
+    stopLamp: "stop",
+    mutingLamp: "muting"
+  };
+}

@@ -1,0 +1,199 @@
+oip SafetyGate {
+  param length: number = 1 {
+    min: 0.5,
+    max: 6,
+    step: 0.05,
+    label: "Width (m)",
+    desc: "Gate width, hinge post to latch post. Size it to the gap you are closing in the fence line."
+  };
+  param open: bool = false {
+    label: "Open",
+    group: "Start state",
+    desc: "Swing the leaf open. This is the state it starts in; Use swings it by hand, which is how someone in pilot mode walks through the guard line."
+  };
+  param openAngle: number = 110 {
+    min: -180,
+    max: 180,
+    step: 1,
+    label: "Open angle (°)",
+    desc: "How far the leaf swings about the hinge when open. Negative angles swing it the other way, for a gate that has to open into the aisle."
+  };
+  param openSpeed: number = 180 {
+    min: 10,
+    max: 720,
+    step: 5,
+    label: "Open speed (°/s)",
+    desc: "How fast the leaf travels between shut and the open angle."
+  };
+  param normallyClosed: bool = false {
+    label: "Normally closed (inverts the signal)",
+    desc: "Invert the signal this gate publishes, so the tag reads true while the gate is SHUT - the safety convention, where a broken wire and an open gate look the same to the program. Affects the tag only, never the visuals."
+  };
+  param postColor: color = "#f2bd0f" { label: "Post color", group: "Colors", desc: "Post tint." };
+  param meshColor: color = "#0d0d0d" { label: "Mesh color", group: "Colors", desc: "Tint of the leaf frame and the panel it holds." };
+  param handleColor: color = "#c91717" { label: "Handle color", group: "Colors", desc: "Tint of the emergency release handle." };
+  param omitPostStart: bool = false {
+    label: "Omit start post",
+    group: "Posts",
+    desc: "Suppress the post at local -X so a snapped neighbour draws the shared one instead. Snapping sets this for you."
+  };
+  param omitPostEnd: bool = false {
+    label: "Omit end post",
+    group: "Posts",
+    desc: "Suppress the post at local +X so a snapped neighbour draws the shared one instead. Snapping sets this for you."
+  };
+  output tag: bool = "" {
+    label: "Gate signal tag",
+    group: "Comms",
+    desc: "Where the gate publishes its state for the program to read. Whether true means open or shut is set by Normally closed above."
+  };
+
+  draw {
+    // The origin is on the floor, midway between the posts. The leaf hangs on the post at -X.
+    let plate = 0.01;
+    let frame = 0.03;
+    let wire = 0.008;
+    // The floor plate, the anchors, the collars and the leaf follow the size of the post. The fence draws the same
+    // post, and the collision box in the rig is as thick. Change these too. The head of the safety switch, its tongue
+    // and the knuckles of the hinge are drawn for this size.
+    let post = 0.06;
+    let foot = post + 0.06;
+    let anchorAt = post / 2 + 0.013;
+    let collar = post + 0.012;
+    let gap = post / 2 + 0.01;
+
+    mesh posts { material: "postMetal", colorParam: "postColor", omitEmpty: true };
+    mesh fittings { material: "meshMetal", colorParam: "meshColor", omitEmpty: true };
+    mesh leaf { link: "hinge", material: "meshMetal", colorParam: "meshColor" };
+    mesh handles { link: "hinge", material: "handleMetal", colorParam: "handleColor" };
+
+    // A painted box that stands on the floor. The warning stripes follow its texture coordinates. These count from the
+    // floor and from the middle of the post, so the stripes of neighbouring posts line up. There are 0.9 repeats of the
+    // pattern to a metre, and the 0.6 puts the lowest dark band 0.47 m above the floor.
+    let corners = 0;
+    fn painted(width: number, height: number) {
+      let half = width / 2;
+      for axis in 0..3 {
+        for side in [-1, 1] {
+          for corner in [[-1, -1], [1, -1], [1, 1], [-1, 1]] {
+            let p = vec3(0, 0, 0);
+            p[axis] = side;
+            p[mod(axis + 1, 3)] = corner[0] * side;
+            p[mod(axis + 2, 3)] = corner[1];
+            let y = p.y < 0 ? 0 : height;
+            vertex posts(vec3(p.x * half, y, p.z * half), (p.x + p.z) * half * 0.9, y * 0.9 + 0.6);
+          }
+          quad posts(corners, corners + 1, corners + 2, corners + 3);
+          corners = corners + 4;
+        }
+      }
+    }
+
+    // A hexagon on a level face. It points up where side is 1 and down where side is -1. Its open end sinks half a
+    // millimetre into the face.
+    fn hex(m: mesh, foot: vec3, side: number, across: number, height: number) {
+      let r = across / sqrt(3);
+      if side > 0 { lathe m("y", 6, pi / 2, false, [[r, -0.0005], [r, height], [0, height]], foot); }
+      else { lathe m("y", 6, pi / 2, false, [[0, -height], [r, -height], [r, 0.0005]], foot); }
+    }
+
+    // Four anchors hold a floor plate. An anchor shows a washer, a nut and the end of its stud. Each sinks half a
+    // millimetre into the piece below it, so no gap shows.
+    fn anchors() {
+      let r = 0.016 / sqrt(3);
+      for x in [-anchorAt, anchorAt] {
+        for z in [-anchorAt, anchorAt] {
+          let p = vec3(x, plate, z);
+          box fittings(vec3(0.0232, 0.0035, 0.0232), add(p, vec3(0, 0.00125, 0)));
+          lathe fittings("y", 6, pi / 2, false, [[r, 0.0025], [r, 0.0118], [0, 0.0118]], p);
+          lathe fittings("y", 6, pi / 2, false, [[0.55 * r, 0.0113], [0.55 * r, 0.0182], [0, 0.0182]], p);
+        }
+      }
+    }
+
+    // The posts are those of a fence two metres high, so a gate fits into its line. Each has a floor plate, a cap and
+    // two collars. The neighbour in the line draws a post that the gate omits.
+    let top = 2;
+    let low = 0.08;
+    let high = top - low;
+    let collarHeights = [low + 0.2, high - 0.2];
+    for side in [-1, 1] {
+      if side < 0 ? !omitPostStart : !omitPostEnd {
+        place (vec3(side * length / 2, 0, 0)) {
+          painted(post, top);
+          painted(foot, plate);
+          anchors();
+          box fittings(vec3(post * 1.08, 0.03, post * 1.08), vec3(0, top + 0.015, 0));
+          for y in collarHeights { box fittings(vec3(collar, 0.05, collar), vec3(0, y, 0)); }
+
+          // The latch post carries the safety switch, a body with a head on top and a cable gland below. It sits on
+          // the +Z side, out of the way of a leaf that opens toward -Z. With a negative open angle the leaf passes
+          // through it. The head reaches over the frame of the closed leaf. It is deeper than the body, because two
+          // faces in one plane flicker.
+          if side > 0 {
+            box fittings(vec3(0.045, 0.1, 0.034), vec3(-0.0035, 1.19, 0.042));
+            box fittings(vec3(0.07, 0.042, 0.038), vec3(-0.019, 1.259, 0.044));
+            hex(fittings, vec3(-0.0035, 1.14, 0.042), -1, 0.016, 0.012);
+          }
+        }
+      }
+    }
+
+    // The leaf is drawn from the axis of its hinge, which is the centreline of the start post. Its wires divide the
+    // frame evenly, about 0.1 m apart.
+    let from = gap;
+    let to = length - gap;
+    let width = to - from;
+    let height = high - low;
+    for y in [low, high] { box leaf(vec3(width, frame, frame), vec3(length / 2, y, 0)); }
+    for x in [from, to] { box leaf(vec3(frame, height, frame), vec3(x, top / 2, 0)); }
+    let columns = floor(width / 0.1 + 0.5);
+    for i in 1..columns { box leaf(vec3(wire, height, wire), vec3(from + i * width / columns, top / 2, 0)); }
+    let rows = floor(height / 0.1 + 0.5);
+    for i in 1..rows { box leaf(vec3(width, wire, wire), vec3(length / 2, low + i * height / rows, 0)); }
+
+    // A tongue on the frame enters the head of the safety switch when the gate is shut.
+    box leaf(vec3(0.02, 0.02, 0.03), vec3(to - 0.002, 1.261, 0.025));
+
+    // The knuckles above and below each collar of the start post turn with the leaf. They are wide enough to cover the
+    // corners of the post at every angle.
+    for y in collarHeights {
+      for side in [-1, 1] { hex(leaf, vec3(0, y + side * 0.028, 0), side, 0.09, 0.035); }
+    }
+
+    // A plate on the latch side carries a pull handle on each face. The handle is a round bar bent into a D, with a hex
+    // rosette at each foot. Each bend of its path is a quarter circle of seven points.
+    let grip = vec3(to - 0.11, 1, 0);
+    box leaf(vec3(0.22, 0.1, 0.022), grip);
+    let section = [[0, 0]; 12];
+    for i in 0..12 { section[i] = [0.011 * cos(i * pi / 6), 0.011 * sin(i * pi / 6)]; }
+    let leg = 0.075;
+    let bend = 0.028;
+    let path = [vec3(0, 0, 0); 16];
+    path[0] = vec3(-leg, 0, 0.013);
+    path[15] = vec3(leg, 0, 0.013);
+    for i in 0..7 {
+      let x = leg - bend + bend * cos(i * pi / 12);
+      let z = 0.068 - bend + bend * sin(i * pi / 12);
+      path[1 + i] = vec3(-x, 0, z);
+      path[14 - i] = vec3(x, 0, z);
+    }
+    let rosette = 0.03 / sqrt(3);
+    for turn in [0, pi] {
+      place (grip, axisAngle(vec3(0, 1, 0), turn)) {
+        sweep handles(section, path);
+        for x in [-leg, leg] {
+          lathe handles("z", 6, 0, false, [[rosette, 0.0105], [rosette, 0.015], [0, 0.015]], vec3(x, 0, 0));
+        }
+      }
+    }
+  }
+  component gate {
+    joint: "swing",
+    tagParam: "tag",
+    activeParam: "open",
+    angleParam: "openAngle",
+    speedParam: "openSpeed",
+    normallyClosedParam: "normallyClosed"
+  };
+}

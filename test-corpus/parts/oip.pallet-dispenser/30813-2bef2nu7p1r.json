@@ -1,0 +1,724 @@
+{
+  "format": 7,
+  "id": "oip.pallet-dispenser",
+  "name": "Pallet Dispenser",
+  "params": {
+    "capacity": {
+      "default": 10,
+      "desc": "How many empty pallets a full magazine holds: the positions it grips, from the bottom up. A stack loaded taller than this keeps the pallets above the top position, standing loose on the stack.",
+      "label": "Magazine capacity",
+      "max": 10,
+      "min": 1,
+      "step": 1,
+      "type": "number"
+    },
+    "stock": {
+      "default": 0,
+      "desc": "Retired: place pallets in the magazine instead (Fill, in the Inspector). A scene saved with a count here still starts with that many new pallets when none are placed.",
+      "hidden": true,
+      "label": "Pallets at start",
+      "max": 10,
+      "min": 0,
+      "step": 1,
+      "type": "number"
+    },
+    "autoFeed": {
+      "default": true,
+      "desc": "With no program driving the dispense tag, keep the bay stocked: set down the next pallet whenever the last one has been carried clear. Off, it dispenses only on Use.",
+      "label": "Auto dispense",
+      "type": "boolean"
+    },
+    "autoRefill": {
+      "default": false,
+      "desc": "Fill an empty magazine with new pallets a few seconds after the last one leaves it and the bay is clear. Off (the default), it waits to be loaded: set a stack of two or more pallets down in it from its open -Z side.",
+      "label": "Reload by itself when empty",
+      "type": "boolean"
+    },
+    "liftSpeed": {
+      "default": 0.15,
+      "desc": "Carriage speed up and down. A cycle travels about two pallet heights plus the hold gap twice, so this sets most of the cycle time.",
+      "group": "Machine",
+      "label": "Lift speed (m/s)",
+      "max": 0.6,
+      "min": 0.03,
+      "step": 0.01,
+      "type": "number"
+    },
+    "forkTime": {
+      "default": 0.6,
+      "desc": "How long the forks take to go in or out of a pallet.",
+      "group": "Machine",
+      "label": "Fork stroke time (s)",
+      "max": 3,
+      "min": 0.2,
+      "step": 0.05,
+      "type": "number"
+    },
+    "standHeight": {
+      "default": 1,
+      "desc": "Height of the conveying surface the pallets are set down on. The part stands with its origin on that surface, and its columns run from here down to the floor.",
+      "label": "Stand height (m)",
+      "max": 2.5,
+      "min": 0.2,
+      "step": 0.01,
+      "type": "number"
+    },
+    "frameColor": {
+      "default": "#24507a",
+      "desc": "Paint of the columns, beams, ties and knee braces.",
+      "group": "Colors",
+      "label": "Frame color",
+      "type": "color"
+    },
+    "guardColor": {
+      "default": "#f2bd0f",
+      "desc": "Paint of the magazine guides and the lift carriage, the parts that move or touch the pallets.",
+      "group": "Colors",
+      "label": "Guide color",
+      "type": "color"
+    },
+    "palletSize": {
+      "default": "1219x1016",
+      "desc": "The pallets it holds: its guides and forks are set for this footprint, Fill places pallets of it, and the new pallets it makes are this size.",
+      "group": "Pallet",
+      "label": "Pallet size",
+      "options": [
+        {
+          "label": "48 x 40 in (1219 x 1016 mm)",
+          "value": "1219x1016"
+        },
+        {
+          "label": "1200 x 800 mm",
+          "value": "1200x800"
+        },
+        {
+          "label": "1200 x 1000 mm",
+          "value": "1200x1000"
+        },
+        {
+          "label": "1165 x 1165 mm",
+          "value": "1165x1165"
+        },
+        {
+          "label": "1100 x 1100 mm",
+          "value": "1100x1100"
+        },
+        {
+          "label": "1067 x 1067 mm",
+          "value": "1067x1067"
+        }
+      ],
+      "type": "enum"
+    },
+    "palletColor": {
+      "default": "#ffffff",
+      "desc": "Tint over the pallet wood of the new pallets it is filled with (Pallets at start, Reload by itself). White leaves them untinted, like a hand-placed pallet. A pallet loaded into it keeps its own.",
+      "group": "Pallet",
+      "label": "Pallet color",
+      "type": "color"
+    },
+    "mass": {
+      "default": 25,
+      "desc": "Mass of the new pallets it is filled with. A pallet loaded into it keeps its own.",
+      "group": "Pallet",
+      "label": "Mass (kg)",
+      "max": 200,
+      "min": 1,
+      "step": 1,
+      "type": "number"
+    },
+    "dispenseTag": {
+      "autoWhenDriven": true,
+      "default": "",
+      "desc": "Each rising edge dispenses ONE pallet; holding it true does not dispense more. While a program drives this tag it owns the machine: Use and Auto dispense stand aside.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Dispense tag (rising edge)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "enableTag": {
+      "default": "",
+      "desc": "The dispenser moves only while this is true. Drop it and the carriage and forks stop where they are, holding the stack; raise it and the cycle carries on from there. A request while it is false is refused. Wire it to the line running, so a Stop or a trip holds the dispense and a Start finishes it. Until a program drives it, or with it empty, the dispenser is always enabled, so a merely-typed tag does not hold it.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Enable tag",
+      "onlyWhenDriven": true,
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "busyTag": {
+      "default": "",
+      "desc": "True from a dispense request until the stack is lifted clear of the pallet it set down. Hold the conveyor under the magazine until it falls.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Busy tag",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "bayTag": {
+      "default": "",
+      "desc": "The bay photo-eye: true while a pallet stands under the magazine. A line that keeps one pallet waiting dispenses whenever this is false and it is not busy.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Pallet in bay tag",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "countTag": {
+      "default": "",
+      "desc": "Running total of pallets set down.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Dispensed count tag",
+      "stType": "DINT",
+      "type": "tag"
+    },
+    "levelTag": {
+      "default": "",
+      "desc": "How many pallets are still in the magazine. Zero means it is parked, waiting to be loaded.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Pallets left tag",
+      "stType": "INT",
+      "type": "tag"
+    }
+  },
+  "behavior": "oip PalletDispenser {\n  param capacity: number = 10 {\n    min: 1,\n    max: 10,\n    step: 1,\n    label: \"Magazine capacity\",\n    desc: \"How many empty pallets a full magazine holds: the positions it grips, from the bottom up. A stack loaded taller than this keeps the pallets above the top position, standing loose on the stack.\"\n  };\n  param stock: number = 0 {\n    min: 0,\n    max: 10,\n    step: 1,\n    hidden: true,\n    label: \"Pallets at start\",\n    desc: \"Retired: place pallets in the magazine instead (Fill, in the Inspector). A scene saved with a count here still starts with that many new pallets when none are placed.\"\n  };\n  param autoFeed: bool = true {\n    label: \"Auto dispense\",\n    desc: \"With no program driving the dispense tag, keep the bay stocked: set down the next pallet whenever the last one has been carried clear. Off, it dispenses only on Use.\"\n  };\n  param autoRefill: bool = false {\n    label: \"Reload by itself when empty\",\n    desc: \"Fill an empty magazine with new pallets a few seconds after the last one leaves it and the bay is clear. Off (the default), it waits to be loaded: set a stack of two or more pallets down in it from its open -Z side.\"\n  };\n  param liftSpeed: number = 0.15 {\n    min: 0.03,\n    max: 0.6,\n    step: 0.01,\n    label: \"Lift speed (m/s)\",\n    group: \"Machine\",\n    desc: \"Carriage speed up and down. A cycle travels about two pallet heights plus the hold gap twice, so this sets most of the cycle time.\"\n  };\n  param forkTime: number = 0.6 {\n    min: 0.2,\n    max: 3,\n    step: 0.05,\n    label: \"Fork stroke time (s)\",\n    group: \"Machine\",\n    desc: \"How long the forks take to go in or out of a pallet.\"\n  };\n  param standHeight: number = 1 {\n    min: 0.2,\n    max: 2.5,\n    step: 0.01,\n    label: \"Stand height (m)\",\n    desc: \"Height of the conveying surface the pallets are set down on. The part stands with its origin on that surface, and its columns run from here down to the floor.\"\n  };\n  param frameColor: color = \"#24507a\" {\n    label: \"Frame color\",\n    group: \"Colors\",\n    desc: \"Paint of the columns, beams, ties and knee braces.\"\n  };\n  param guardColor: color = \"#f2bd0f\" {\n    label: \"Guide color\",\n    group: \"Colors\",\n    desc: \"Paint of the magazine guides and the lift carriage, the parts that move or touch the pallets.\"\n  };\n  param palletSize: enum = \"1219x1016\" {\n    label: \"Pallet size\",\n    group: \"Pallet\",\n    desc: \"The pallets it holds: its guides and forks are set for this footprint, Fill places pallets of it, and the new pallets it makes are this size.\",\n    options: [\n      { value: \"1219x1016\", label: \"48 x 40 in (1219 x 1016 mm)\" },\n      { value: \"1200x800\", label: \"1200 x 800 mm\" },\n      { value: \"1200x1000\", label: \"1200 x 1000 mm\" },\n      { value: \"1165x1165\", label: \"1165 x 1165 mm\" },\n      { value: \"1100x1100\", label: \"1100 x 1100 mm\" },\n      { value: \"1067x1067\", label: \"1067 x 1067 mm\" }\n    ]\n  };\n  param palletColor: color = \"#ffffff\" {\n    label: \"Pallet color\",\n    group: \"Pallet\",\n    desc: \"Tint over the pallet wood of the new pallets it is filled with (Pallets at start, Reload by itself). White leaves them untinted, like a hand-placed pallet. A pallet loaded into it keeps its own.\"\n  };\n  param mass: number = 25 {\n    min: 1,\n    max: 200,\n    step: 1,\n    label: \"Mass (kg)\",\n    group: \"Pallet\",\n    desc: \"Mass of the new pallets it is filled with. A pallet loaded into it keeps its own.\"\n  };\n  input dispenseTag: bool = \"\" {\n    autoWhenDriven: true,\n    label: \"Dispense tag (rising edge)\",\n    group: \"Comms\",\n    desc: \"Each rising edge dispenses ONE pallet; holding it true does not dispense more. While a program drives this tag it owns the machine: Use and Auto dispense stand aside.\"\n  };\n  input enableTag: bool = \"\" {\n    onlyWhenDriven: true,\n    label: \"Enable tag\",\n    group: \"Comms\",\n    desc: \"The dispenser moves only while this is true. Drop it and the carriage and forks stop where they are, holding the stack; raise it and the cycle carries on from there. A request while it is false is refused. Wire it to the line running, so a Stop or a trip holds the dispense and a Start finishes it. Until a program drives it, or with it empty, the dispenser is always enabled, so a merely-typed tag does not hold it.\"\n  };\n  output busyTag: bool = \"\" {\n    label: \"Busy tag\",\n    group: \"Comms\",\n    desc: \"True from a dispense request until the stack is lifted clear of the pallet it set down. Hold the conveyor under the magazine until it falls.\"\n  };\n  output bayTag: bool = \"\" {\n    label: \"Pallet in bay tag\",\n    group: \"Comms\",\n    desc: \"The bay photo-eye: true while a pallet stands under the magazine. A line that keeps one pallet waiting dispenses whenever this is false and it is not busy.\"\n  };\n  output countTag: dint = \"\" { label: \"Dispensed count tag\", group: \"Comms\", desc: \"Running total of pallets set down.\" };\n  output levelTag: int = \"\" {\n    label: \"Pallets left tag\",\n    group: \"Comms\",\n    desc: \"How many pallets are still in the magazine. Zero means it is parked, waiting to be loaded.\"\n  };\n\n  draw {\n    // The origin is on top of the conveyor, under the middle of the magazine. Four columns hold the guides around a\n    // stack of pallets. A carriage slides on the columns at each end, and its forks enter the pallets along X. The side\n    // at -Z stays open for a fork truck, which can only carry a pallet by its long sides.\n    mesh frame { material: \"frame\", colorParam: \"frameColor\" };\n    mesh guides { material: \"guide\", colorParam: \"guardColor\" };\n    mesh dark { material: \"dark\" };\n    mesh panel { material: \"panel\" };\n    mesh metal { material: \"alu\" };\n\n    // The moving parts are drawn for the +X end, which is named east in the rig. Their instances repeat them at the\n    // west end, turned by 180 degrees.\n    mesh carriage { link: \"carriage\", material: \"guide\", colorParam: \"guardColor\", instanced: true };\n    mesh carriageMetal { link: \"carriage\", material: \"alu\", instanced: true };\n    mesh forkWest { link: \"forkW\", material: \"steel\", instanced: true };\n    mesh forkEast { link: \"forkE\", material: \"steel\", instanced: true };\n\n    // Length and width of the pallets. The first pair is the 48 x 40 in pallet, which the app rounds to 1.22 x 1.02 m.\n    let length = 1.22;\n    let width = 1.02;\n    if palletSize == \"1200x800\" { length = 1.2; width = 0.8; }\n    else if palletSize == \"1200x1000\" { length = 1.2; width = 1; }\n    else if palletSize == \"1165x1165\" { length = 1.165; width = 1.165; }\n    else if palletSize == \"1100x1100\" { length = 1.1; width = 1.1; }\n    else if palletSize == \"1067x1067\" { length = 1.067; width = 1.067; }\n\n    // The columns stand at plus and minus these distances. Their collision boxes in the rig have the same places and\n    // the same top. Beams join the columns at the top, and ties join them lower down, around the stack. A full\n    // magazine reaches up to 1.6 m.\n    let columnX = 0.86;\n    let columnZ = 0.7;\n    let top = 1.95;\n    let tieY = 1.2;\n\n    // A channel along Z. Its web stands at x = face, and its flanges point away from the pallets.\n    fn channel(m: mesh, half: number, face: number, low: number, high: number, flange: number, wall: number) {\n      let web = face + wall;\n      let edge = face + flange;\n      extrude m(\"z\", -half, half, [[face, low], [edge, low], [edge, low + wall], [web, low + wall],\n        [web, high - wall], [edge, high - wall], [edge, high], [face, high]]);\n    }\n\n    // A square with its corners cut off.\n    fn octagon(half: number, cut: number) -> [[number; 2]; 8] {\n      let d = half - cut;\n      return [[-half, -d], [-d, -half], [d, -half], [half, -d], [half, d], [d, half], [-d, half], [-half, d]];\n    }\n\n    // A hex head, 20 mm across its flats, on a face across X or Z. It points to the given side, 1 or -1, and sinks\n    // 0.5 mm into the face so that no gap shows.\n    let head = 0.02 / sqrt(3);\n    fn bolt(m: mesh, axis: number, side: number, p: vec3) {\n      if side > 0 { lathe m(axis, 6, 0, false, [[head, -0.0005], [head, 0.008], [0, 0.008]], p); }\n      else { lathe m(axis, 6, 0, false, [[0, -0.008], [head, -0.008], [head, 0.0005]], p); }\n    }\n\n    // A base plate with a fin against each face of the column. Every anchor shows a washer, a nut and a stud end.\n    fn foot() {\n      box dark(vec3(0.26, 0.012, 0.26), vec3(0, 0.006, 0));\n      for turn in 0..4 {\n        place (vec3(0, 0.012, 0), axisAngle(vec3(0, 1, 0), turn * pi / 2)) {\n          extrude frame(\"z\", -0.005, 0.005, [[0.06, 0], [0.12, 0], [0.06, 0.14]]);\n        }\n      }\n      for x in [-0.095, 0.095] {\n        for z in [-0.095, 0.095] {\n          place (vec3(x, 0.012, z)) {\n            box dark(vec3(0.029, 0.0035, 0.029), vec3(0, 0.00125, 0));\n            lathe dark(\"y\", 6, pi / 2, false, [[head, 0.0025], [head, 0.014], [0, 0.014]]);\n            lathe dark(\"y\", 6, pi / 2, false, [[0.55 * head, 0.0135], [0.55 * head, 0.022], [0, 0.022]]);\n          }\n        }\n      }\n    }\n\n    // A column. A slot in its outer side, dark inside, ends below the top beams. The lift screw stands in the slot\n    // between a bearing and a gearbox, so the drive nut of the carriage can reach it. A pillow block beside the gearbox\n    // carries the lift shaft.\n    fn column(end: number, closed: bool) {\n      extrude frame(\"y\", 0.012 - standHeight, top - 0.12, [[-0.06, -0.055], [-0.055, -0.06], [0.055, -0.06],\n        [0.06, -0.055], [0.06, 0.055], [0.055, 0.06], [0.03, 0.06], [0.03, 0.01], [-0.03, 0.01], [-0.03, 0.06],\n        [-0.055, 0.06], [-0.06, 0.055]]);\n      box frame(vec3(0.12, 0.12, 0.12), vec3(0, top - 0.06, 0));\n      box dark(vec3(0.059, top - 0.1, 0.004), vec3(0, top / 2 - 0.07, 0.011));\n      box dark(vec3(0.06, 0.035, 0.048), vec3(0, -0.031, 0.034));\n      lathe metal(\"y\", 10, 0, true, [[0.016, -0.035], [0.016, top - 0.115]], vec3(0, 0, 0.035));\n      box dark(vec3(0.108, 0.094, 0.11), vec3(0, top + 0.047, 0));\n      box metal(vec3(0.112, 0.01, 0.114), vec3(0, top + 0.099, 0));\n      extrude dark(\"x\", end * -0.205, end * -0.164, [[top, -0.046], [top + 0.06, -0.046], [top + 0.084, -0.022],\n        [top + 0.084, 0.022], [top + 0.06, 0.046], [top, 0.046]]);\n\n      // Knee braces under both beams. On the open side they clear a full magazine.\n      let bar = [[-0.03, -0.03], [0.03, -0.03], [0.03, 0.03], [-0.03, 0.03]];\n      sweep frame(bar, [vec3(end * -0.05, top - 0.42, 0), vec3(end * -0.36, top - 0.11, 0)], true);\n      sweep frame(bar, [vec3(0, top - 0.4, -0.05), vec3(0, top - 0.09, -0.36)], true);\n\n      // Bolts through the braces, the beams and the ties. The two that hold a side beam are staggered, the upper one\n      // toward the west end. On the open side, which is drawn turned by 180 degrees, that is toward +X.\n      let west = closed ? -0.03 : 0.03;\n      let sideBolts = [vec3(end * -0.31, top - 0.15, 0.03), vec3(end * -0.08, top - 0.37, 0.03),\n        vec3(west, top - 0.04, 0.06), vec3(-west, top - 0.08, 0.06)];\n      let endBolts = [vec3(0.03, top - 0.13, -0.31), vec3(0.03, top - 0.35, -0.08), vec3(0.06, top - 0.05, -0.03),\n        vec3(0.06, tieY, -0.025), vec3(0.06, tieY, 0.025)];\n      for p in sideBolts { bolt(dark, \"z\", 1, p); }\n      for p in endBolts { bolt(dark, \"x\", end, vec3(end * p.x, p.y, p.z)); }\n      if closed { for x in [-0.043, 0.043] { bolt(dark, \"z\", 1, vec3(x, tieY, 0.06)); } }\n    }\n\n    // A magazine guide, measured from its inner corner, which stands 15 mm off the pallets. On the closed side it is an\n    // angle around the corner of the stack. On the open side its short leg points away from the pallets, so a truck can\n    // still set a stack down.\n    let guideX = length / 2 + 0.015;\n    let guideZ = width / 2 + 0.015;\n    fn guide(end: number, closed: bool) {\n      let wall = end * 0.008;\n      let outline = closed\n        ? [[0, -0.11], [wall, -0.11], [wall, 0.008], [end * -0.11, 0.008], [end * -0.11, 0], [0, 0]]\n        : [[0, -0.11], [wall, -0.11], [wall, 0], [end * 0.025, 0], [end * 0.025, 0.008], [0, 0.008]];\n      extrude guides(\"y\", 0.46, top + 0.02, outline);\n\n      // Arms reach to the faces of the end beam and the end tie. The top flares outward.\n      let beam = columnX - 0.05 - guideX;\n      let tie = columnX - 0.04 - guideX;\n      box guides(vec3(beam - 0.008, 0.07, 0.06), vec3(end * (beam + 0.008) / 2, top - 0.055, -0.031));\n      box guides(vec3(tie - 0.008, 0.06, 0.06), vec3(end * (tie + 0.008) / 2, tieY, -0.031));\n      place (vec3(wall / 2, top + 0.02, -0.055), axisAngle(vec3(0, 0, 1), end * -0.4)) {\n        box guides(vec3(0.008, 0.14, 0.11), vec3(0, 0.07, 0));\n      }\n      // The second leg of the angle has an arm to the side tie and a flare of its own.\n      if closed {\n        let back = columnZ - 0.04 - guideZ;\n        box guides(vec3(0.06, 0.06, back - 0.008), vec3(end * -0.031, tieY, (back + 0.008) / 2));\n        place (vec3(end * -0.055, top + 0.02, 0.004), axisAngle(vec3(1, 0, 0), 0.4)) {\n          box guides(vec3(0.11, 0.14, 0.008), vec3(0, 0.07, 0));\n        }\n      }\n    }\n\n    // Half of the frame: the beam and tie at +X, the beam at +Z, and the columns, guides and lift shaft along it.\n    // Turned by 180 degrees it makes the other half. The open side has no tie, so nothing is in the way of a stack.\n    for closed in [true, false] {\n      place (vec3(0, 0, 0), axisAngle(vec3(0, 1, 0), closed ? 0 : pi)) {\n        channel(frame, columnZ - 0.06, columnX - 0.05, top - 0.1, top, 0.1, 0.012);\n        channel(frame, columnZ - 0.06, columnX - 0.04, tieY - 0.04, tieY + 0.04, 0.08, 0.009);\n        // A quarter turn lays the next two along X, at +Z.\n        place (vec3(0, 0, 0), axisAngle(vec3(0, 1, 0), -pi / 2)) {\n          channel(frame, columnX - 0.06, columnZ - 0.05, top - 0.12, top, 0.1, 0.012);\n          if closed { channel(frame, columnX - 0.06, columnZ - 0.04, tieY - 0.04, tieY + 0.04, 0.08, 0.009); }\n        }\n        lathe metal(\"x\", 10, 0, true, [[0.022, -columnX], [0.022, columnX]], vec3(0, top + 0.045, columnZ));\n        for end in [-1, 1] {\n          place (vec3(end * columnX, 0, columnZ)) { column(end, closed); }\n          place (vec3(end * columnX, -standHeight, columnZ)) { foot(); }\n          place (vec3(end * guideX, 0, guideZ)) { guide(end, closed); }\n        }\n      }\n    }\n\n    // The lift drive on the end beam at +X, measured from the axis of the motor. The cross shaft below that axis links\n    // the two sides. The motor enters the reducer at right angles to the shaft.\n    place (vec3(columnX, top + 0.095, 0)) {\n      lathe metal(\"z\", 10, 0, true, [[0.022, -columnZ], [0.022, columnZ]], vec3(0, -0.05, 0));\n      box metal(vec3(0.16, 0.016, 0.24), vec3(0, -0.087, 0));\n      bevelBox frame(vec3(0.16, 0.159, 0.186), vec3(0, 0.0005, 0), 0.004);\n      lathe metal(\"x\", 14, 0, true, [[0.079, -0.115], [0.079, -0.079]]);\n      // Twelve cooling fins stand around the motor. Each corner of a fin is a share of the spacing and a radius.\n      let fin = [[0, 0.061], [0.07, 0.079], [0.28, 0.079], [0.35, 0.061]];\n      let housing = [[0, 0]; 48];\n      for i in 0..12 {\n        for j in 0..4 {\n          let angle = (i + fin[j][0]) * pi / 6;\n          housing[4 * i + j] = [fin[j][1] * cos(angle), fin[j][1] * sin(angle)];\n        }\n      }\n      extrude dark(\"x\", -0.345, -0.115, housing);\n      // The end bell and the terminal box of the motor.\n      lathe metal(\"x\", 12, 0, true, [[0, -0.4], [0.061, -0.4], [0.078, -0.381], [0.078, -0.344]]);\n      box dark(vec3(0.105, 0.051, 0.082), vec3(-0.21, 0.076, 0));\n    }\n\n    // A photo-eye and its reflector, on brackets on the columns at -X. Both are only drawn. The zone `bay` of the rig\n    // senses the pallet.\n    for side in [-1, 1] {\n      place (vec3(-columnX, 0.07, side * columnZ)) {\n        box metal(vec3(0.045, 0.012, 0.065), vec3(0, -0.102, side * -0.092));\n        box metal(vec3(0.045, 0.096, 0.01), vec3(0, -0.05, side * -0.12));\n        box dark(vec3(0.06, 0.08, 0.04), vec3(0, 0, side * -0.112));\n        box metal(vec3(0.042, 0.055, 0.004), vec3(0, 0, side * -0.133));\n      }\n    }\n\n    // The operator station, measured from the middle of its door. A bracket holds it off the column, so the sleeve of\n    // the carriage can pass behind it. A dark gap shows between the enclosure and the door.\n    place (vec3(columnX + 0.23, 0.58, columnZ)) {\n      box frame(vec3(0.052, 0.19, 0.1), vec3(-0.144, 0.15, 0));\n      bevelBox panel(vec3(0.11, 0.52, 0.4), vec3(-0.063, 0, 0), 0.004, [\"x-\"]);\n      box dark(vec3(0.004, 0.51, 0.39), vec3(-0.007, 0, 0));\n      bevelBox panel(vec3(0.006, 0.504, 0.384), vec3(-0.003, 0, 0), 0.003, [\"x-\"]);\n      // A rain hood and a nameplate.\n      box panel(vec3(0.138, 0.015, 0.43), vec3(-0.049, 0.2675, 0));\n      box metal(vec3(0.004, 0.03, 0.18), vec3(0.001, 0.22, 0));\n      // The bezels of the two lamps, with a label under each. The lamps are links of the rig.\n      for z in [-0.08, 0.08] {\n        lathe metal(\"x\", 12, 0, true, [[0.036, -0.001], [0.036, 0.012], [0.032, 0.016], [0.025, 0.016]],\n          vec3(0, 0.14, z));\n        box dark(vec3(0.003, 0.016, 0.078), vec3(0.001, 0.071, z));\n      }\n      // Two hinges and the pull handle.\n      for y in [-0.185, 0.185] { box dark(vec3(0.018, 0.07, 0.017), vec3(-0.002, y, -0.195)); }\n      extrude dark(\"z\", 0.15, 0.17, [[0, -0.07], [0.032, -0.07], [0.032, 0.06], [0, 0.06], [0, 0.044], [0.018, 0.044],\n        [0.018, -0.054], [0, -0.054]]);\n      // The electrical warning sign. Each layer stands 1 mm in front of the one before.\n      place (vec3(0, -0.04, 0)) {\n        extrude dark(\"x\", -0.0005, 0.001, [[0.055, 0], [-0.041, -0.056], [-0.041, 0.056]]);\n        extrude guides(\"x\", 0.0005, 0.002, [[0.043, 0], [-0.035, -0.046], [-0.035, 0.046]]);\n        extrude dark(\"x\", 0.0015, 0.003, [[0.025, -0.001], [0.001, 0.013], [-0.002, 0.001], [-0.028, 0.007],\n          [0.004, -0.013], [0.006, -0.002], [0.025, -0.009]]);\n      }\n      // Ventilation slots, and a plate underneath with three cable glands.\n      for i in 0..4 { box dark(vec3(0.003, 0.008, 0.18), vec3(0.001, i * 0.018 - 0.202, 0)); }\n      box dark(vec3(0.088, 0.015, 0.36), vec3(-0.064, -0.2675, 0));\n      for z in [-0.1, 0, 0.1] {\n        lathe dark(\"y\", 6, 0, false, [[0, -0.31], [0.014, -0.31], [0.014, -0.27]], vec3(-0.064, 0, z));\n      }\n    }\n\n    // The carriage is a beam with a block at each end that joins it to a sleeve. The sleeves slide on the columns with\n    // 7 mm of clearance, and only the drive nuts reach into the slots. Heights on the moving parts count from the\n    // underside of the lowest pallet on the forks.\n    channel(carriage, columnZ - 0.09, columnX - 0.2, 0.14, 0.3, 0.115, 0.015);\n    let bore = [[-0.067, -0.067], [0.067, -0.067], [0.067, 0.067], [-0.067, 0.067]];\n    for side in [-1, 1] {\n      place (vec3(columnX, 0, side * columnZ)) {\n        box carriage(vec3(0.115, 0.16, 0.04), vec3(-0.1425, 0.22, side * -0.07));\n        extrude carriage(\"y\", 0, 0.34, octagon(0.085, 0.013), [bore]);\n        box carriageMetal(vec3(0.05, 0.18, 0.055), vec3(0, 0.17, side * 0.0425));\n        // Guide shoes.\n        for y in [0.06, 0.28] {\n          box carriage(vec3(0.009, 0.054, 0.116), vec3(0.0895, y, 0));\n          for z in [-0.035, 0.035] { bolt(carriageMetal, \"x\", 1, vec3(0.094, y, z)); }\n        }\n      }\n    }\n\n    // Two cylinders hang under brackets on the beam and move the forks by 230 mm. At the end of that stroke the bar of\n    // the forks is still 20 mm away from them.\n    let cylinderZ = 0.45;\n    for side in [-1, 1] {\n      place (vec3(0, 0.08, side * cylinderZ)) {\n        box carriage(vec3(0.5, 0.02, 0.094), vec3(1.025, 0.07, 0));\n        extrude carriage(\"z\", -0.006, 0.006, [[0.674, 0.08], [0.674, 0.195], [1.012, 0.08]]);\n        for cap in [[1.01, 1.029], [1.259, 1.273]] {\n          extrude carriage(\"x\", cap[0], cap[1], octagon(0.0425, 0.008));\n          box carriage(vec3(cap[1] - cap[0], 0.018, 0.063), vec3((cap[0] + cap[1]) / 2, 0.0515, 0));\n        }\n        lathe carriageMetal(\"x\", 14, 0, true, [[0.032, 1.028], [0.032, 1.26]]);\n        // Tie rods hold the caps together.\n        for y in [-0.031, 0.031] {\n          for z in [-0.031, 0.031] {\n            lathe carriageMetal(\"x\", 6, 0, true, [[0.0045, 1.025], [0.0045, 1.279], [0, 1.279]], vec3(0, y, z));\n          }\n        }\n      }\n    }\n\n    // The forks reach 200 mm into a pallet. Each tine runs halfway between the middle row of blocks and the outer row,\n    // which is centred 50 mm inside the edge. Its height suits the fork pockets of all sizes. Only its tip tapers, so\n    // its top face lies level under the deck. The rods stay inside the cylinders over the whole stroke.\n    let tip = length / 2 - 0.2;\n    let tine = (width / 2 - 0.05) / 2;\n    for fork in [forkWest, forkEast] {\n      bevelBox fork(vec3(0.05, 0.08, 1), vec3(0.735, 0.08, 0), 0.004);\n      for side in [-1, 1] {\n        extrude fork(\"z\", side * tine - 0.05, side * tine + 0.05, [[tip, 0.0615], [tip + 0.045, 0.0395],\n          [0.71, 0.0395], [0.71, 0.0795], [tip + 0.022, 0.0795], [tip, 0.0745]], [], 0.003);\n        lathe fork(\"x\", 10, 0, true, [[0.014, 0.755], [0.014, 1.03]], vec3(0, 0.08, side * cylinderZ));\n      }\n    }\n\n    for m in [carriage, carriageMetal, forkEast] { instance m(vec3(0, 0, 0)); }\n    for m in [carriage, carriageMetal, forkWest] { instance m(vec3(0, 0, 0), axisAngle(vec3(0, 1, 0), pi)); }\n  }\n  controller dispenser;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "carriage",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.25,
+          0
+        ]
+      },
+      {
+        "name": "forkW",
+        "parent": "carriage",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "forkE",
+        "parent": "carriage",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "pos",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.25,
+          0
+        ],
+        "grip": {
+          "zone": {
+            "size": [
+              0.6,
+              0.108,
+              0.5
+            ],
+            "offset": [
+              0,
+              0.0675,
+              0
+            ]
+          }
+        },
+        "array": {
+          "count": "capacity",
+          "step": [
+            0,
+            0.135,
+            0
+          ],
+          "posable": true
+        }
+      },
+      {
+        "name": "colWN",
+        "hidden": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.12,
+            2.95,
+            0.12
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "standHeight",
+              "scale": 1,
+              "add": 1.95
+            }
+          ]
+        },
+        "offset": [
+          -0.86,
+          0.475,
+          -0.7
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "standHeight",
+            "scale": -0.5,
+            "add": 0.975
+          }
+        ]
+      },
+      {
+        "name": "colWS",
+        "hidden": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.12,
+            2.95,
+            0.12
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "standHeight",
+              "scale": 1,
+              "add": 1.95
+            }
+          ]
+        },
+        "offset": [
+          -0.86,
+          0.475,
+          0.7
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "standHeight",
+            "scale": -0.5,
+            "add": 0.975
+          }
+        ]
+      },
+      {
+        "name": "colEN",
+        "hidden": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.12,
+            2.95,
+            0.12
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "standHeight",
+              "scale": 1,
+              "add": 1.95
+            }
+          ]
+        },
+        "offset": [
+          0.86,
+          0.475,
+          -0.7
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "standHeight",
+            "scale": -0.5,
+            "add": 0.975
+          }
+        ]
+      },
+      {
+        "name": "colES",
+        "hidden": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.12,
+            2.95,
+            0.12
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "standHeight",
+              "scale": 1,
+              "add": 1.95
+            }
+          ]
+        },
+        "offset": [
+          0.86,
+          0.475,
+          0.7
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "standHeight",
+            "scale": -0.5,
+            "add": 0.975
+          }
+        ]
+      },
+      {
+        "name": "bay",
+        "hidden": true,
+        "collision": "none",
+        "shape": {
+          "kind": "box",
+          "size": [
+            1,
+            0.16,
+            0.8
+          ]
+        },
+        "offset": [
+          0,
+          0.08,
+          0
+        ],
+        "zone": {
+          "size": [
+            1,
+            0.16,
+            0.8
+          ]
+        }
+      },
+      {
+        "name": "magazine",
+        "hidden": true,
+        "collision": "none",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.5,
+            1.7,
+            0.5
+          ]
+        },
+        "offset": [
+          0,
+          0.85,
+          0
+        ],
+        "zone": {
+          "size": [
+            0.5,
+            1.7,
+            0.5
+          ]
+        }
+      },
+      {
+        "name": "seat",
+        "hidden": true,
+        "collision": "none",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.5,
+            0.06,
+            0.5
+          ]
+        },
+        "offset": [
+          0,
+          0.0675,
+          0
+        ],
+        "zone": {
+          "size": [
+            0.5,
+            0.06,
+            0.5
+          ]
+        }
+      },
+      {
+        "name": "second",
+        "hidden": true,
+        "collision": "none",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.5,
+            0.06,
+            0.5
+          ]
+        },
+        "offset": [
+          0,
+          0.2025,
+          0
+        ],
+        "zone": {
+          "size": [
+            0.5,
+            0.06,
+            0.5
+          ]
+        }
+      },
+      {
+        "name": "held",
+        "hidden": true,
+        "collision": "none",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.5,
+            1.35,
+            0.5
+          ]
+        },
+        "offset": [
+          0,
+          0.925,
+          0
+        ],
+        "zone": {
+          "size": [
+            0.5,
+            1.35,
+            0.5
+          ]
+        }
+      },
+      {
+        "name": "ready",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.026,
+          "height": 0.03
+        },
+        "offset": [
+          1.105,
+          0.72,
+          0.62
+        ],
+        "rotation": [
+          0,
+          0,
+          1.57079633
+        ],
+        "lamps": [
+          {
+            "emissive": [
+              0.0137,
+              0.4508,
+              0.0423
+            ],
+            "offColor": [
+              0.0048,
+              0.0423,
+              0.0086
+            ]
+          }
+        ],
+        "collision": "none"
+      },
+      {
+        "name": "low",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.026,
+          "height": 0.03
+        },
+        "offset": [
+          1.105,
+          0.72,
+          0.78
+        ],
+        "rotation": [
+          0,
+          0,
+          1.57079633
+        ],
+        "lamps": [
+          {
+            "emissive": [
+              0.8879,
+              0.3613,
+              0.0048
+            ],
+            "offColor": [
+              0.0685,
+              0.0319,
+              0.0024
+            ]
+          }
+        ],
+        "collision": "none"
+      }
+    ],
+    "joints": [
+      {
+        "name": "lift",
+        "link": "carriage",
+        "type": "prismatic",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -0.26,
+        "max": 0.01
+      },
+      {
+        "name": "forkW",
+        "link": "forkW",
+        "type": "prismatic",
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "min": 0,
+        "max": 0.24
+      },
+      {
+        "name": "forkE",
+        "link": "forkE",
+        "type": "prismatic",
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "min": 0,
+        "max": 0.24
+      }
+    ],
+    "bounds": {
+      "length": 2.56,
+      "width": 1.745,
+      "centerZ": 0.0425,
+      "top": 2.15,
+      "bottom": -1,
+      "params": [
+        {
+          "field": "bottom",
+          "param": "standHeight",
+          "scale": -1
+        }
+      ]
+    }
+  },
+  "category": "Equipment",
+  "interactive": true,
+  "materials": [
+    {
+      "id": "frame",
+      "color": [
+        0.0176,
+        0.0802,
+        0.1946
+      ],
+      "metalness": 0.05,
+      "roughness": 0.36
+    },
+    {
+      "id": "guide",
+      "color": [
+        0.8879,
+        0.5089,
+        0.0048
+      ],
+      "metalness": 0.04,
+      "roughness": 0.33
+    },
+    {
+      "id": "dark",
+      "color": [
+        0.0369,
+        0.0467,
+        0.0595
+      ],
+      "metalness": 0.46,
+      "roughness": 0.48
+    },
+    {
+      "id": "panel",
+      "color": [
+        0.6654,
+        0.6939,
+        0.7157
+      ],
+      "metalness": 0.06,
+      "roughness": 0.39
+    },
+    {
+      "id": "alu",
+      "color": [
+        0.5395,
+        0.6038,
+        0.6584
+      ],
+      "metalness": 0.82,
+      "roughness": 0.3
+    },
+    {
+      "id": "steel",
+      "color": [
+        0.314,
+        0.3663,
+        0.4179
+      ],
+      "metalness": 0.86,
+      "roughness": 0.34
+    }
+  ],
+  "holds": {
+    "part": "oip.pallet",
+    "positions": [
+      "pos#0",
+      "pos#1",
+      "pos#2",
+      "pos#3",
+      "pos#4",
+      "pos#5",
+      "pos#6",
+      "pos#7",
+      "pos#8",
+      "pos#9"
+    ],
+    "limitParam": "capacity",
+    "params": {
+      "size": "palletSize"
+    }
+  },
+  "sdk": {
+    "level": 59,
+    "of": "v2:25793:1kfryx7rb7y"
+  }
+}

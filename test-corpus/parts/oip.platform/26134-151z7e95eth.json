@@ -1,0 +1,1931 @@
+{
+  "format": 7,
+  "id": "oip.platform",
+  "name": "Platform",
+  "params": {
+    "length": {
+      "default": 4,
+      "desc": "Deck extent along local X. Drag the dot on either end face to resize in the viewport; the frame, railing and columns reflow to match.",
+      "handle": {
+        "axis": "x",
+        "kind": "face"
+      },
+      "label": "Length (m)",
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "width": {
+      "default": 4,
+      "desc": "Deck extent along local Z. Drag the dot on either side face to resize in the viewport.",
+      "handle": {
+        "axis": "z",
+        "kind": "face"
+      },
+      "label": "Width (m)",
+      "max": 20,
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "height": {
+      "default": 2,
+      "desc": "Height of the deck top above whatever it stands on, which is also the column length. The origin is the deck top, so raising the platform regrows the columns to reach the floor rather than leaving them hanging.",
+      "label": "Height (m)",
+      "max": 8,
+      "min": 0.3,
+      "rest": "surfaceBelow",
+      "step": 0.05,
+      "type": "number"
+    },
+    "deckSurface": {
+      "default": "tread",
+      "desc": "What the deck is made of. Tread plate is the steel walking surface of an access platform; a solid deck is what an equipment platform carrying conveyors or machines has. Only the look changes.",
+      "label": "Deck surface",
+      "options": [
+        {
+          "label": "Tread plate",
+          "value": "tread"
+        },
+        {
+          "label": "Solid deck",
+          "value": "deck"
+        }
+      ],
+      "type": "enum"
+    },
+    "color": {
+      "default": "#506478",
+      "desc": "Paint on the supporting frame below the walking surface.",
+      "label": "Steel color",
+      "type": "color"
+    },
+    "railColor": {
+      "default": "#f2bd0f",
+      "desc": "Paint on guard rails, toe boards and exposed step edges.",
+      "label": "Safety color",
+      "type": "color"
+    },
+    "showRailings": {
+      "default": true,
+      "desc": "Guard railing around the deck edge. Turning it off removes the barrier a walking pilot leans on, not just the visual.",
+      "label": "Perimeter railing",
+      "type": "boolean"
+    },
+    "showSupports": {
+      "default": true,
+      "desc": "Interior columns under a large deck, in addition to the corner ones. Cosmetic on a small platform, which the corners already carry.",
+      "label": "Middle supports",
+      "type": "boolean"
+    }
+  },
+  "behavior": "oip Platform {\n  param length: number = 4 {\n    min: 0.5,\n    step: 0.1,\n    label: \"Length (m)\",\n    handle: { kind: \"face\", axis: \"x\" },\n    desc: \"Deck extent along local X. Drag the dot on either end face to resize in the viewport; the frame, railing and columns reflow to match.\"\n  };\n  param width: number = 4 {\n    min: 0.5,\n    max: 20,\n    step: 0.1,\n    label: \"Width (m)\",\n    handle: { kind: \"face\", axis: \"z\" },\n    desc: \"Deck extent along local Z. Drag the dot on either side face to resize in the viewport.\"\n  };\n  param height: number = 2 {\n    min: 0.3,\n    max: 8,\n    step: 0.05,\n    rest: \"surfaceBelow\",\n    label: \"Height (m)\",\n    desc: \"Height of the deck top above whatever it stands on, which is also the column length. The origin is the deck top, so raising the platform regrows the columns to reach the floor rather than leaving them hanging.\"\n  };\n  param deckSurface: enum = \"tread\" {\n    options: [{ value: \"tread\", label: \"Tread plate\" }, { value: \"deck\", label: \"Solid deck\" }],\n    label: \"Deck surface\",\n    desc: \"What the deck is made of. Tread plate is the steel walking surface of an access platform; a solid deck is what an equipment platform carrying conveyors or machines has. Only the look changes.\"\n  };\n  param color: color = \"#506478\" { label: \"Steel color\", desc: \"Paint on the supporting frame below the walking surface.\" };\n  param railColor: color = \"#f2bd0f\" { label: \"Safety color\", desc: \"Paint on guard rails, toe boards and exposed step edges.\" };\n  param showRailings: bool = true {\n    label: \"Perimeter railing\",\n    desc: \"Guard railing around the deck edge. Turning it off removes the barrier a walking pilot leans on, not just the visual.\"\n  };\n  param showSupports: bool = true {\n    label: \"Middle supports\",\n    desc: \"Interior columns under a large deck, in addition to the corner ones. Cosmetic on a small platform, which the corners already carry.\"\n  };\n\n  draw {\n    // The rig holds the deck, the railings, the columns on their base plates and the webs of the beams. The drawing\n    // adds the flanges of the beams, the shear tabs, the knee braces and the hardware. Pieces that touch overlap by\n    // 0.0005 m, so that no gap shows between them.\n    mesh steel { material: \"platformSteel\", colorParam: \"color\" };\n    mesh hardware { material: \"platformHardware\" };\n\n    // Columns stand at most 2.4 m apart until there are 64 in a row, as in the rig. The rig holds at most 256 columns\n    // in all and its beams have no limit, so on a deck larger than about 57 m by 20 m, or longer than 151 m, the\n    // drawing no longer meets the rig. Without the middle supports only the four at the corners are left.\n    let baysX = showSupports ? min(63, ceil(length / 2.4)) : 1;\n    let baysZ = showSupports ? ceil(width / 2.4) : 1;\n    let pitchX = length / baysX;\n    let pitchZ = width / baysZ;\n\n    // A mesh can hold 200000 vertices. The hardware of a very large deck stops at 150000. The steel always fits.\n    let used = 0;\n\n    // Four anchors hold each base plate. An anchor shows a washer, a nut and the end of its stud.\n    fn anchor(base: vec3) {\n      used = used + 86;\n      if used <= 150000 {\n        let r = 0.022 / sqrt(3);\n        box hardware(vec3(0.0319, 0.0035, 0.0319), add(base, vec3(0, 0.00125, 0)));\n        lathe hardware(\"y\", 6, pi / 2, false, [[r, 0.0025], [r, 0.0151], [0, 0.0151]], base);\n        lathe hardware(\"y\", 6, pi / 2, false, [[0.55 * r, 0.0146], [0.55 * r, 0.0239], [0, 0.0239]], base);\n      }\n    }\n    for i in 0..baysX + 1 {\n      for k in 0..baysZ + 1 {\n        let plate = vec3((i - baysX / 2) * pitchX, 0.008 - height, (k - baysZ / 2) * pitchZ);\n        for x in [-0.07, 0.07] { for z in [-0.07, 0.07] { anchor(add(plate, vec3(x, 0, z))); } }\n      }\n    }\n\n    // The heights of the middle and the underside of the beams.\n    let middle = -0.081;\n    let underside = -0.156;\n\n    // The points and sizes of a beam are given along the beam, in height and across the beam.\n    fn at(alongX: bool, along: number, y: number, across: number) -> vec3 {\n      return alongX ? vec3(along, y, across) : vec3(across, y, along);\n    }\n\n    // A hexagonal head, nut or stud end.\n    fn hex(axis: number, center: vec3, profile: [[number; 2]; 3]) {\n      used = used + 31;\n      if used <= 150000 { lathe hardware(axis, 6, 0, false, profile, center); }\n    }\n    // A bolt across a beam clamps what lies from -half to half. Its head is on the positive side.\n    fn bolt(alongX: bool, center: vec3, half: number) {\n      let axis = alongX ? \"z\" : \"x\";\n      let r = 0.018 / sqrt(3);\n      let nut = -half - 0.009;\n      hex(axis, center, [[r, half - 0.0005], [r, half + 0.0063], [0, half + 0.0063]]);\n      hex(axis, center, [[0, nut], [r, nut], [r, 0.0005 - half]]);\n      hex(axis, center, [[0, nut - 0.0054], [0.55 * r, nut - 0.0054], [0.55 * r, nut + 0.0005]]);\n    }\n\n    // A knee brace reaches 0.6 m along a beam and as far down the column. It is shorter under a low deck and in a\n    // short bay, where two must fit with 0.15 m between them. There is none where it would be shorter than 0.2 m.\n    let room = (min(pitchX, pitchZ) - 0.1) / 2 - 0.075;\n    let reach = min(room, min(0.6, (height + underside) * 0.35));\n    let braces = reach < 0.2 ? 0 : 4 * (baysX + baysZ);\n    let bar = [[-0.025, -0.025], [0.025, -0.025], [0.025, 0.025], [-0.025, 0.025]];\n    fn brace(alongX: bool, start: number, side: number, across: number) {\n      // Two cheek plates and a bolt hold each end of the bar. The bar ends inside the plates, which keeps its corner\n      // clear of the flange.\n      let foot = underside - reach;\n      let from = at(alongX, start + side * 0.02, foot + 0.02, across);\n      let to = at(alongX, start + side * (reach - 0.02), underside - 0.02, across);\n      sweep steel(bar, [from, to], true);\n      for d in [0.05, reach - 0.05] {\n        for cheek in [-0.029, 0.029] {\n          box steel(at(alongX, 0.101, 0.101, 0.008), at(alongX, start + side * d, foot + d, across + cheek));\n        }\n        bolt(alongX, at(alongX, start + side * d, foot + d, across), 0.033);\n      }\n    }\n\n    // A shear tab has two bolts, or fewer where a large deck needs the room for its anchors and braces. A bolt counts\n    // as 93 vertices.\n    let tabs = 2 * (baysX * (baysZ + 1) + baysZ * (baysX + 1));\n    let perTab = clamp(floor(((150000 - used) / 93 - 2 * braces) / tabs), 0, 2);\n    fn tab(alongX: bool, start: number, side: number, across: number, face: number) {\n      box steel(at(alongX, 0.0755, 0.11, 0.0085), at(alongX, start + side * 0.03725, middle, across + face * 0.00675));\n      for b in 0..perTab {\n        let y = middle + (b - (perTab - 1) / 2) * 0.0594;\n        bolt(alongX, at(alongX, start + side * 0.0375, y, across + face * 0.004), 0.007);\n      }\n    }\n\n    // Beams run between the columns in both directions. Those on the four sides of the deck have knee braces.\n    for alongX in [true, false] {\n      let bays = alongX ? baysX : baysZ;\n      let last = alongX ? baysZ : baysX;\n      let pitch = alongX ? pitchX : pitchZ;\n      let gap = alongX ? pitchZ : pitchX;\n      for i in 0..bays + 1 {\n        let column = (i - bays / 2) * pitch;\n        for line in 0..last + 1 {\n          let across = (line - last / 2) * gap;\n          // The two flanges reach from this column to the next.\n          if i < bays {\n            for y in [middle - 0.0695, middle + 0.0695] {\n              box steel(at(alongX, pitch - 0.099, 0.011, 0.094), at(alongX, column + pitch / 2, y, across));\n            }\n          }\n          for side in [-1, 1] {\n            if side < 0 ? i > 0 : i < bays {\n              let start = column + side * 0.05;\n              // The tab is on the positive side of the web, or on the inner side at the last beam.\n              tab(alongX, start, side, across, line < last ? 1 : -1);\n              if braces > 0 && (line == 0 || line == last) { brace(alongX, start, side, across); }\n            }\n          }\n        }\n      }\n    }\n  }\n  passive;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "deck",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.006,
+            4
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.003,
+          0
+        ],
+        "finish": "tread",
+        "finishParam": "deckSurface",
+        "notchable": true
+      },
+      {
+        "name": "colLF",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.1,
+            1.994,
+            0.1
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "height",
+              "scale": 1,
+              "add": -0.006
+            }
+          ]
+        },
+        "offset": [
+          -2,
+          -1.003,
+          -2
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5
+          },
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -0.5,
+            "add": -0.003
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54
+      },
+      {
+        "name": "colLR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.1,
+            1.994,
+            0.1
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "height",
+              "scale": 1,
+              "add": -0.006
+            }
+          ]
+        },
+        "offset": [
+          -2,
+          -1.003,
+          2
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5
+          },
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -0.5,
+            "add": -0.003
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54
+      },
+      {
+        "name": "colRF",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.1,
+            1.994,
+            0.1
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "height",
+              "scale": 1,
+              "add": -0.006
+            }
+          ]
+        },
+        "offset": [
+          2,
+          -1.003,
+          -2
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5
+          },
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -0.5,
+            "add": -0.003
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54
+      },
+      {
+        "name": "colRR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.1,
+            1.994,
+            0.1
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "height",
+              "scale": 1,
+              "add": -0.006
+            }
+          ]
+        },
+        "offset": [
+          2,
+          -1.003,
+          2
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5
+          },
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -0.5,
+            "add": -0.003
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54
+      },
+      {
+        "name": "columnGrid",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.1,
+            1.994,
+            0.1
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "height",
+              "scale": 1,
+              "add": -0.006
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -1.003,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -0.5,
+            "add": -0.003
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "array": {
+          "grid": {
+            "x": {
+              "sizeParam": "length",
+              "maxSpacing": 2.4,
+              "size": 4
+            },
+            "z": {
+              "sizeParam": "width",
+              "maxSpacing": 2.4,
+              "size": 4
+            }
+          }
+        },
+        "showParam": "showSupports"
+      },
+      {
+        "name": "plateLF",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.2,
+            0.008,
+            0.2
+          ]
+        },
+        "offset": [
+          -2,
+          -1.996,
+          -2
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5
+          },
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -1,
+            "add": 0.004
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none"
+      },
+      {
+        "name": "plateLR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.2,
+            0.008,
+            0.2
+          ]
+        },
+        "offset": [
+          -2,
+          -1.996,
+          2
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5
+          },
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -1,
+            "add": 0.004
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none"
+      },
+      {
+        "name": "plateRF",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.2,
+            0.008,
+            0.2
+          ]
+        },
+        "offset": [
+          2,
+          -1.996,
+          -2
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5
+          },
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -1,
+            "add": 0.004
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none"
+      },
+      {
+        "name": "plateRR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.2,
+            0.008,
+            0.2
+          ]
+        },
+        "offset": [
+          2,
+          -1.996,
+          2
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5
+          },
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -1,
+            "add": 0.004
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none"
+      },
+      {
+        "name": "plateGrid",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.2,
+            0.008,
+            0.2
+          ]
+        },
+        "offset": [
+          0,
+          -1.996,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": -1,
+            "add": 0.004
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "array": {
+          "grid": {
+            "x": {
+              "sizeParam": "length",
+              "maxSpacing": 2.4,
+              "size": 4
+            },
+            "z": {
+              "sizeParam": "width",
+              "maxSpacing": 2.4,
+              "size": 4
+            }
+          }
+        },
+        "showParam": "showSupports"
+      },
+      {
+        "name": "beamXN",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.129,
+            0.006
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.081,
+          -2
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none"
+      },
+      {
+        "name": "beamXP",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.129,
+            0.006
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.081,
+          2
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none"
+      },
+      {
+        "name": "beamZN",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.006,
+            0.129,
+            4
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          -2,
+          -0.081,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none"
+      },
+      {
+        "name": "beamZP",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.006,
+            0.129,
+            4
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          2,
+          -0.081,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none"
+      },
+      {
+        "name": "beamGridX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.129,
+            0.006
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.081,
+          0
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "array": {
+          "distribute": {
+            "axis": 2,
+            "spanParam": "width",
+            "maxSpacing": 2.4
+          }
+        },
+        "showParam": "showSupports"
+      },
+      {
+        "name": "beamGridZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.006,
+            0.129,
+            4
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.081,
+          0
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "array": {
+          "distribute": {
+            "axis": 0,
+            "spanParam": "length",
+            "maxSpacing": 2.4
+          }
+        },
+        "showParam": "showSupports"
+      },
+      {
+        "name": "postXN",
+        "onEdge": "negX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.04,
+            1.091,
+            0.04
+          ]
+        },
+        "offset": [
+          -2.02,
+          0.5455,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 2,
+            "spanParam": "width",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "shoeXN",
+        "onEdge": "negX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.054,
+            0.135,
+            0.054
+          ]
+        },
+        "offset": [
+          -2.02,
+          0.061500000000000006,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 2,
+            "spanParam": "width",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "railTopXN",
+        "onEdge": "negX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.032,
+            0.032,
+            4.072
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1,
+              "add": 0.072
+            }
+          ]
+        },
+        "offset": [
+          -2.02,
+          1.07,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "railMidXN",
+        "onEdge": "negX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.032,
+            0.032,
+            4.072
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1,
+              "add": 0.072
+            }
+          ]
+        },
+        "offset": [
+          -2.02,
+          0.54,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "toeXN",
+        "onEdge": "negX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.02,
+            0.10600000000000001,
+            4.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1,
+              "add": 0.06
+            }
+          ]
+        },
+        "offset": [
+          -2.02,
+          0.047,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "wallXN",
+        "onEdge": "negX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.06,
+            1.07,
+            4.1
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1,
+              "add": 0.1
+            }
+          ]
+        },
+        "offset": [
+          -2.02,
+          0.535,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "hidden": true,
+        "showParam": "showRailings"
+      },
+      {
+        "name": "postXP",
+        "onEdge": "posX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.04,
+            1.091,
+            0.04
+          ]
+        },
+        "offset": [
+          2.02,
+          0.5455,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 2,
+            "spanParam": "width",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "shoeXP",
+        "onEdge": "posX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.054,
+            0.135,
+            0.054
+          ]
+        },
+        "offset": [
+          2.02,
+          0.061500000000000006,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 2,
+            "spanParam": "width",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "railTopXP",
+        "onEdge": "posX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.032,
+            0.032,
+            4.072
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1,
+              "add": 0.072
+            }
+          ]
+        },
+        "offset": [
+          2.02,
+          1.07,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "railMidXP",
+        "onEdge": "posX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.032,
+            0.032,
+            4.072
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1,
+              "add": 0.072
+            }
+          ]
+        },
+        "offset": [
+          2.02,
+          0.54,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "toeXP",
+        "onEdge": "posX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.02,
+            0.10600000000000001,
+            4.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1,
+              "add": 0.06
+            }
+          ]
+        },
+        "offset": [
+          2.02,
+          0.047,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "wallXP",
+        "onEdge": "posX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.06,
+            1.07,
+            4.1
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1,
+              "add": 0.1
+            }
+          ]
+        },
+        "offset": [
+          2.02,
+          0.535,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "hidden": true,
+        "showParam": "showRailings"
+      },
+      {
+        "name": "postZN",
+        "onEdge": "negZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.04,
+            1.091,
+            0.04
+          ]
+        },
+        "offset": [
+          0,
+          0.5455,
+          -2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 0,
+            "spanParam": "length",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "shoeZN",
+        "onEdge": "negZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.054,
+            0.135,
+            0.054
+          ]
+        },
+        "offset": [
+          0,
+          0.061500000000000006,
+          -2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 0,
+            "spanParam": "length",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "railTopZN",
+        "onEdge": "negZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4.072,
+            0.032,
+            0.032
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": 0.072
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.07,
+          -2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "railMidZN",
+        "onEdge": "negZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4.072,
+            0.032,
+            0.032
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": 0.072
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.54,
+          -2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "toeZN",
+        "onEdge": "negZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4.06,
+            0.10600000000000001,
+            0.02
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": 0.06
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.047,
+          -2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "wallZN",
+        "onEdge": "negZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4.1,
+            1.07,
+            0.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": 0.1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.535,
+          -2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "hidden": true,
+        "showParam": "showRailings"
+      },
+      {
+        "name": "postZP",
+        "onEdge": "posZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.04,
+            1.091,
+            0.04
+          ]
+        },
+        "offset": [
+          0,
+          0.5455,
+          2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 0,
+            "spanParam": "length",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "shoeZP",
+        "onEdge": "posZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.054,
+            0.135,
+            0.054
+          ]
+        },
+        "offset": [
+          0,
+          0.061500000000000006,
+          2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 0,
+            "spanParam": "length",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "railTopZP",
+        "onEdge": "posZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4.072,
+            0.032,
+            0.032
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": 0.072
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.07,
+          2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "railMidZP",
+        "onEdge": "posZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4.072,
+            0.032,
+            0.032
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": 0.072
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.54,
+          2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "toeZP",
+        "onEdge": "posZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4.06,
+            0.10600000000000001,
+            0.02
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": 0.06
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.047,
+          2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "wallZP",
+        "onEdge": "posZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4.1,
+            1.07,
+            0.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": 0.1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.535,
+          2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "hidden": true,
+        "showParam": "showRailings"
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 4,
+      "width": 4,
+      "top": 1.07,
+      "bottom": -2,
+      "params": [
+        {
+          "field": "length",
+          "param": "length"
+        },
+        {
+          "field": "width",
+          "param": "width"
+        },
+        {
+          "field": "bottom",
+          "param": "height",
+          "scale": -1
+        }
+      ]
+    }
+  },
+  "category": "Structure",
+  "snap": {
+    "surfaces": [
+      {
+        "kind": "deck",
+        "lengthParam": "length",
+        "widthParam": "width",
+        "heightParam": "height"
+      }
+    ],
+    "tile": {
+      "group": "platformDeck",
+      "lengthParam": "length",
+      "widthParam": "width"
+    }
+  },
+  "materials": [
+    {
+      "id": "platformSteel",
+      "color": [
+        0.08,
+        0.127,
+        0.188
+      ],
+      "metalness": 0.08,
+      "roughness": 0.54
+    },
+    {
+      "id": "platformHardware",
+      "color": [
+        0.05,
+        0.052,
+        0.058
+      ],
+      "metalness": 0.15,
+      "roughness": 0.5
+    }
+  ],
+  "sdk": {
+    "level": 59,
+    "of": "v2:24259:2e0ex1n93w5"
+  }
+}

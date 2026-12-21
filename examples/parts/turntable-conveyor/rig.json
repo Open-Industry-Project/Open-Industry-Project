@@ -61,6 +61,7 @@
       {
         "name": "drum",
         "parent": "deck",
+        "hidden": true,
         "shape": {
           "kind": "cylinder",
           "radius": 1.093,
@@ -443,11 +444,25 @@
             0.26,
             0.02,
             0.26
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.43,
+              "max": 0.26
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 0.43,
+              "max": 0.26
+            }
           ]
         },
         "offset": [
           0.43840620433565947,
-          -0.95,
+          -0.94,
           0.4384062043356594
         ],
         "offsetParams": [
@@ -462,7 +477,8 @@
           {
             "axis": 1,
             "param": "standHeight",
-            "scale": -1
+            "scale": -1,
+            "add": 0.01
           },
           {
             "axis": 2,
@@ -484,11 +500,25 @@
             0.26,
             0.02,
             0.26
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.43,
+              "max": 0.26
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 0.43,
+              "max": 0.26
+            }
           ]
         },
         "offset": [
           -0.4384062043356594,
-          -0.95,
+          -0.94,
           0.43840620433565947
         ],
         "offsetParams": [
@@ -503,7 +533,8 @@
           {
             "axis": 1,
             "param": "standHeight",
-            "scale": -1
+            "scale": -1,
+            "add": 0.01
           },
           {
             "axis": 2,
@@ -525,11 +556,25 @@
             0.26,
             0.02,
             0.26
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.43,
+              "max": 0.26
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 0.43,
+              "max": 0.26
+            }
           ]
         },
         "offset": [
           -0.4384062043356596,
-          -0.95,
+          -0.94,
           -0.4384062043356594
         ],
         "offsetParams": [
@@ -544,7 +589,8 @@
           {
             "axis": 1,
             "param": "standHeight",
-            "scale": -1
+            "scale": -1,
+            "add": 0.01
           },
           {
             "axis": 2,
@@ -566,11 +612,25 @@
             0.26,
             0.02,
             0.26
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.43,
+              "max": 0.26
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 0.43,
+              "max": 0.26
+            }
           ]
         },
         "offset": [
           0.43840620433565936,
-          -0.95,
+          -0.94,
           -0.4384062043356596
         ],
         "offsetParams": [
@@ -585,7 +645,8 @@
           {
             "axis": 1,
             "param": "standHeight",
-            "scale": -1
+            "scale": -1,
+            "add": 0.01
           },
           {
             "axis": 2,
@@ -3295,6 +3356,310 @@
         ],
         "metalness": 0,
         "roughness": 0.9,
+        "collision": "none"
+      },
+      {
+        "name": "anchor0Back",
+        "parent": "foot0",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.012,
+          "height": 0.014,
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.021,
+              "max": 0.012
+            }
+          ]
+        },
+        "offset": [
+          -0.094,
+          0.017,
+          -0.094
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "width",
+            "scale": -0.19,
+            "min": -0.094
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.19,
+            "min": -0.094
+          }
+        ],
+        "finish": "bolt",
+        "collision": "none"
+      },
+      {
+        "name": "anchor0Front",
+        "parent": "foot0",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.012,
+          "height": 0.014,
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.021,
+              "max": 0.012
+            }
+          ]
+        },
+        "offset": [
+          0.094,
+          0.017,
+          0.094
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "width",
+            "scale": 0.19,
+            "max": 0.094
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.19,
+            "max": 0.094
+          }
+        ],
+        "finish": "bolt",
+        "collision": "none"
+      },
+      {
+        "name": "anchor1Back",
+        "parent": "foot1",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.012,
+          "height": 0.014,
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.021,
+              "max": 0.012
+            }
+          ]
+        },
+        "offset": [
+          -0.094,
+          0.017,
+          -0.094
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "width",
+            "scale": -0.19,
+            "min": -0.094
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.19,
+            "min": -0.094
+          }
+        ],
+        "finish": "bolt",
+        "collision": "none"
+      },
+      {
+        "name": "anchor1Front",
+        "parent": "foot1",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.012,
+          "height": 0.014,
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.021,
+              "max": 0.012
+            }
+          ]
+        },
+        "offset": [
+          0.094,
+          0.017,
+          0.094
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "width",
+            "scale": 0.19,
+            "max": 0.094
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.19,
+            "max": 0.094
+          }
+        ],
+        "finish": "bolt",
+        "collision": "none"
+      },
+      {
+        "name": "anchor2Back",
+        "parent": "foot2",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.012,
+          "height": 0.014,
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.021,
+              "max": 0.012
+            }
+          ]
+        },
+        "offset": [
+          -0.094,
+          0.017,
+          -0.094
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "width",
+            "scale": -0.19,
+            "min": -0.094
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.19,
+            "min": -0.094
+          }
+        ],
+        "finish": "bolt",
+        "collision": "none"
+      },
+      {
+        "name": "anchor2Front",
+        "parent": "foot2",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.012,
+          "height": 0.014,
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.021,
+              "max": 0.012
+            }
+          ]
+        },
+        "offset": [
+          0.094,
+          0.017,
+          0.094
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "width",
+            "scale": 0.19,
+            "max": 0.094
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.19,
+            "max": 0.094
+          }
+        ],
+        "finish": "bolt",
+        "collision": "none"
+      },
+      {
+        "name": "anchor3Back",
+        "parent": "foot3",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.012,
+          "height": 0.014,
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.021,
+              "max": 0.012
+            }
+          ]
+        },
+        "offset": [
+          -0.094,
+          0.017,
+          -0.094
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "width",
+            "scale": -0.19,
+            "min": -0.094
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.19,
+            "min": -0.094
+          }
+        ],
+        "finish": "bolt",
+        "collision": "none"
+      },
+      {
+        "name": "anchor3Front",
+        "parent": "foot3",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.012,
+          "height": 0.014,
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "width",
+              "scale": 0.021,
+              "max": 0.012
+            }
+          ]
+        },
+        "offset": [
+          0.094,
+          0.017,
+          0.094
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "width",
+            "scale": 0.19,
+            "max": 0.094
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.19,
+            "max": 0.094
+          }
+        ],
+        "finish": "bolt",
         "collision": "none"
       }
     ],

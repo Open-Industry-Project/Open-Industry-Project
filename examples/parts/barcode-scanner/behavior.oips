@@ -1,0 +1,133 @@
+oip BarcodeScanner {
+  param width: number = 1 {
+    min: 0.4,
+    max: 3,
+    step: 0.01,
+    label: "Clear width (m)",
+    desc: "The gap between the two columns, across the direction of travel. Wider than the conveyor, so the columns stand clear of its legs."
+  };
+  param surfaceHeight: number = 0.8 {
+    min: 0.2,
+    max: 2,
+    step: 0.01,
+    label: "Conveyor height (m)",
+    desc: "Height of the conveying surface under the arch: the bottom of the read zone."
+  };
+  param clearance: number = 0.6 {
+    min: 0.2,
+    max: 2,
+    step: 0.01,
+    label: "Clearance (m)",
+    desc: "From the conveying surface up to the scanner head. The tallest load must pass under it; the read zone fills that height."
+  };
+  param readDepth: number = 0.5 {
+    min: 0.1,
+    max: 2,
+    step: 0.05,
+    label: "Read depth (m)",
+    desc: "How far along the direction of travel (local Z) the read window reaches, centred under the head. A case is read as it crosses the scan line once its CENTRE is in the window, and the scan window lights while one is."
+  };
+  param codeMark: string = "code" {
+    label: "Code attribute",
+    desc: "The product attribute the label carries, read off each case into the label tag as it is printed, and into the code tag when it is a number or digits in text. A case without it reads an empty label and 0."
+  };
+  param showBeam: bool = false { label: "Show scan line", desc: "Draw the scan line across the conveyor. A viewing aid only." };
+  param beamColor: color = "#f2bd0f" { label: "Beam color", desc: "Paint of the crossbeam the head hangs from." };
+  output readTag: bool = "" {
+    label: "Good read tag (pulse)",
+    group: "Comms",
+    desc: "Goes true for a quarter of a second each time a case is read. Take its rising edge to count or to act on a read."
+  };
+  output countTag: dint = "" {
+    label: "Read count tag",
+    group: "Comms",
+    desc: "Running total of cases read this run. It only ever climbs."
+  };
+  output codeTag: dint = "" {
+    label: "Code tag (the last code read)",
+    group: "Comms",
+    desc: "The code on the label of the last case read, set on the same scan the good-read pulse rises. It holds until the next read."
+  };
+  output labelTag: string = "" {
+    label: "Label tag (the last label read, as text)",
+    group: "Comms",
+    desc: "The label of the last case read as it is printed, letters and all, for a STRING variable. Set on the same scan the good-read pulse rises, and it holds until the next read."
+  };
+
+  draw {
+    // An arch over the conveyor: two columns of slotted aluminium profile on floor plates, and a beam across their
+    // tops. The scanner head hangs under the middle of the beam with its window at the clearance height. The origin is
+    // on the floor, in the middle of the arch.
+    mesh columns { material: "housing" };
+    mesh beam { material: "cap", colorParam: "beamColor" };
+    // Everything dark, such as the scanner head, the brackets, the bolts and the slots of the columns.
+    mesh dark { material: "head" };
+    mesh window { material: "lens", lamps: [{ name: "scan", emissive: [1, 0.05, 0.03] }] };
+    mesh beacon { material: "lens", lamps: [{ name: "read", emissive: [0.1, 1, 0.2] }] };
+
+    let bevel = 0.003;
+    let plate = 0.012;
+    // The columns end under the beam, 0.12 m above the underside of the window. If they went on into the beam, the
+    // faces that both have in common would flicker.
+    let top = surfaceHeight + clearance + 0.12;
+
+    // A hex nut or bolt head, `across` wide over its flats.
+    fn hex(axis: number, center: vec3, across: number, height: number) {
+      let r = across / sqrt(3);
+      lathe dark(axis, 6, 0, false, [[0, -height / 2], [r, -height / 2], [r, height / 2], [0, height / 2]], center);
+    }
+
+    bevelBox beam(vec3(width + 0.1, 0.08, 0.1), vec3(0, top + 0.04, 0), bevel);
+
+    // Both sides are drawn alike, with X pointing into the arch from the middle of the column.
+    for i in 0..2 {
+      place (vec3((i - 0.5) * (width + 0.05), 0, 0), axisAngle(vec3(0, 1, 0), i * pi)) {
+        bevelBox columns(vec3(0.05, top - plate, 0.1), vec3(0, (plate + top) / 2, 0), bevel, ["y-", "y+"]);
+        bevelBox columns(vec3(0.14, plate, 0.22), vec3(0, plate / 2, 0), bevel, ["y-"]);
+        // The end cap of the beam.
+        bevelBox dark(vec3(0.008, 0.074, 0.094), vec3(-0.029, top + 0.04, 0), bevel, ["x+"]);
+
+        // The slots in the four faces of the column are dark strips.
+        let low = plate + 0.02;
+        let high = top - 0.01;
+        for face in [-1, 1] {
+          box dark(vec3(0.0016, high - low, 0.008), vec3(face * 0.0256, (low + high) / 2, 0));
+          box dark(vec3(0.008, high - low, 0.0016), vec3(0, (low + high) / 2, face * 0.0506));
+
+          // An anchor through the floor plate: washer, nut and the end of the stud.
+          box dark(vec3(0.03, 0.003, 0.03), vec3(0, 0.0135, face * 0.08));
+          hex("y", vec3(0, 0.0205, face * 0.08), 0.02, 0.011);
+          hex("y", vec3(0, 0.03, face * 0.08), 0.011, 0.008);
+
+          // A corner bracket between the column and the beam, with two bolts.
+          extrude dark("z", face * 0.05, face * 0.054, [[0.025, top], [0.105, top], [0.025, top - 0.08]]);
+          hex("z", vec3(0.077, top - 0.014, face * 0.057), 0.014, 0.006);
+          hex("z", vec3(0.039, top - 0.052, face * 0.057), 0.014, 0.006);
+        }
+      }
+    }
+
+    // The scanner head, with Y counted from the underside of its window.
+    place (vec3(0, surfaceHeight + clearance, 0)) {
+      box window(vec3(0.2, 0.01, 0.06), vec3(0, 0.005, 0));
+      // From the bottom up: the bezel of the window, the body, and the bracket that holds the body under the beam.
+      bevelBox dark(vec3(0.24, 0.012, 0.096), vec3(0, 0.016, 0), bevel);
+      bevelBox dark(vec3(0.22, 0.08, 0.09), vec3(0, 0.052, 0), bevel);
+      bevelBox dark(vec3(0.1, 0.028, 0.07), vec3(0, 0.106, 0), bevel, ["y+"]);
+      for side in [-1, 1] {
+        // Three cooling fins, and a bolt up into the beam.
+        for z in [-0.03, 0, 0.03] { box dark(vec3(0.012, 0.052, 0.004), vec3(side * 0.116, 0.061, z)); }
+        hex("y", vec3(side * 0.03, 0.117, side * 0.045), 0.014, 0.006);
+      }
+      // The cable leaves the body through a hex gland and goes up into the beam.
+      hex("y", vec3(0.075, 0.098, 0), 0.01905, 0.012);
+      lathe dark("y", 10, 0, true, [[0, 0.104], [0.005, 0.104], [0.005, 0.12], [0, 0.12]], vec3(0.075, 0, 0));
+    }
+
+    // The beacon for a good read stands on a collar on top of the beam.
+    let foot = vec3(0, top + 0.08, 0);
+    lathe dark("y", 20, 0, true, [[0, 0], [0.037, 0], [0.037, 0.008], [0, 0.008]], foot);
+    lathe beacon("y", 16, 0, true, [[0, 0], [0.03, 0], [0.03, 0.03], [0.02, 0.05], [0, 0.056]], foot);
+  }
+  controller scanner;
+}

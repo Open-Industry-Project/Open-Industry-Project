@@ -1,0 +1,176 @@
+{
+  "format": 7,
+  "id": "oip.light-curtain",
+  "name": "Light Curtain",
+  "params": {
+    "width": {
+      "default": 1.4,
+      "desc": "The clear gap between the two columns, which the beams span. The part origin is its centre, on the floor.",
+      "label": "Protected width (m)",
+      "max": 4,
+      "min": 0.3,
+      "step": 0.01,
+      "type": "number"
+    },
+    "fieldBottom": {
+      "default": 0.3,
+      "desc": "Height of the bottom beam above the floor. Where a conveyor passes through, put it just above the conveying surface: nothing can pass below that.",
+      "label": "Lowest beam (m)",
+      "max": 2,
+      "min": 0,
+      "step": 0.01,
+      "type": "number"
+    },
+    "fieldHeight": {
+      "default": 0.9,
+      "desc": "From the lowest beam to the highest. The beams stand 0.1 m apart across it, and the columns stand 0.1 m above the top one.",
+      "label": "Beam span (m)",
+      "max": 2,
+      "min": 0.2,
+      "step": 0.01,
+      "type": "number"
+    },
+    "showBeam": {
+      "default": true,
+      "desc": "Draw the beams in the viewport. A viewing aid only - hiding them does not change what the curtain sees.",
+      "label": "Show beams",
+      "type": "boolean"
+    },
+    "tag": {
+      "default": "",
+      "desc": "The safety output: true while every beam is clear, false while anything interrupts one. Muting a load through is the program's job: feed this and the muting sensors to a muting block, and its output into the run permit.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "OSSD tag (true = clear)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "mutingLampTag": {
+      "default": "",
+      "desc": "Optional: the program lights the muting lamp on the emitter's cap with this while it is muting the curtain.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Muting lamp tag",
+      "stType": "BOOL",
+      "type": "tag"
+    }
+  },
+  "behavior": "oip LightCurtain {\n  param width: number = 1.4 {\n    min: 0.3,\n    max: 4,\n    step: 0.01,\n    label: \"Protected width (m)\",\n    desc: \"The clear gap between the two columns, which the beams span. The part origin is its centre, on the floor.\"\n  };\n  param fieldBottom: number = 0.3 {\n    min: 0,\n    max: 2,\n    step: 0.01,\n    label: \"Lowest beam (m)\",\n    desc: \"Height of the bottom beam above the floor. Where a conveyor passes through, put it just above the conveying surface: nothing can pass below that.\"\n  };\n  param fieldHeight: number = 0.9 {\n    min: 0.2,\n    max: 2,\n    step: 0.01,\n    label: \"Beam span (m)\",\n    desc: \"From the lowest beam to the highest. The beams stand 0.1 m apart across it, and the columns stand 0.1 m above the top one.\"\n  };\n  param showBeam: bool = true {\n    label: \"Show beams\",\n    desc: \"Draw the beams in the viewport. A viewing aid only - hiding them does not change what the curtain sees.\"\n  };\n  output tag: bool = \"\" {\n    label: \"OSSD tag (true = clear)\",\n    group: \"Comms\",\n    desc: \"The safety output: true while every beam is clear, false while anything interrupts one. Muting a load through is the program's job: feed this and the muting sensors to a muting block, and its output into the run permit.\"\n  };\n  input mutingLampTag: bool = \"\" {\n    label: \"Muting lamp tag\",\n    group: \"Comms\",\n    desc: \"Optional: the program lights the muting lamp on the emitter's cap with this while it is muting the curtain.\"\n  };\n\n  draw {\n    // A column is an aluminium profile on a floor plate. The face of its optics window is where the beams leave,\n    // at half the width.\n    mesh columns { material: \"housing\" };\n    mesh caps { material: \"cap\" };\n    mesh windows { material: \"window\" };\n    mesh clearLens { material: \"lens\", lamps: [{ name: \"ossd\", emissive: [0.1, 1, 0.2] }] };\n    mesh stopLens { material: \"lens\", lamps: [{ name: \"stop\", emissive: [1, 0.06, 0.03] }] };\n    mesh mutingLens { material: \"lens\", lamps: [{ name: \"muting\", emissive: [1, 0.45, 0.02] }] };\n\n    let plate = 0.01;\n    let cap = 0.03;\n    let top = fieldBottom + fieldHeight + 0.1;\n    let low = max(plate + cap, fieldBottom - 0.04);\n    let high = fieldBottom + fieldHeight + 0.04;\n    let column = width / 2 + 0.018;\n    for side in [-1, 1] {\n      let x = side * column;\n      box columns(vec3(0.036, top - plate - 2 * cap, 0.05), vec3(x, (plate + top) / 2, 0));\n      box columns(vec3(0.09, plate, 0.11), vec3(x + side * 0.02, plate / 2, 0));\n      for y in [plate + cap / 2, top - cap / 2] { box caps(vec3(0.04, cap, 0.054), vec3(x, y, 0)); }\n      box windows(vec3(0.002, high - low, 0.03), vec3(side * (width / 2 - 0.0005), (low + high) / 2, 0));\n    }\n\n    // The receiver shows its state on its cap. The muting lamp is on the emitter.\n    box clearLens(vec3(0.016, 0.012, 0.016), vec3(column, top + 0.006, -0.012));\n    box stopLens(vec3(0.016, 0.012, 0.016), vec3(column, top + 0.006, 0.012));\n    lathe mutingLens(\"y\", 16, 0, true, [[0, 0], [0.017, 0], [0.017, 0.03], [0.012, 0.045], [0, 0.05]],\n      vec3(-column, top, 0));\n  }\n  component curtain {\n    beam: \"beams\",\n    rangeParam: \"width\",\n    tagParam: \"tag\",\n    mutingTagParam: \"mutingLampTag\",\n    clearLamp: \"ossd\",\n    stopLamp: \"stop\",\n    mutingLamp: \"muting\"\n  };\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "field",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.3,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "fieldBottom"
+          }
+        ]
+      },
+      {
+        "name": "beams",
+        "parent": "field",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          -0.7,
+          0.45,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "width",
+            "scale": -0.5
+          },
+          {
+            "axis": 1,
+            "param": "fieldHeight",
+            "scale": 0.5
+          }
+        ],
+        "beam": {
+          "range": 1.4,
+          "rangeParam": "width",
+          "showParam": "showBeam",
+          "axis": [
+            1,
+            0,
+            0
+          ]
+        },
+        "array": {
+          "pitch": {
+            "axis": 1,
+            "spanParam": "fieldHeight",
+            "spanAdd": 0.1,
+            "pitch": 0.1
+          }
+        }
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 1.57,
+      "width": 0.11,
+      "top": 1.4
+    }
+  },
+  "category": "Devices",
+  "materials": [
+    {
+      "id": "housing",
+      "color": [
+        0.479,
+        0.509,
+        0.539
+      ],
+      "metalness": 0.6,
+      "roughness": 0.35
+    },
+    {
+      "id": "cap",
+      "color": [
+        0.888,
+        0.508,
+        0.005
+      ],
+      "metalness": 0.1,
+      "roughness": 0.45
+    },
+    {
+      "id": "window",
+      "color": [
+        0.012,
+        0.01,
+        0.01
+      ],
+      "metalness": 0,
+      "roughness": 0.15
+    },
+    {
+      "id": "lens",
+      "color": [
+        0.18,
+        0.18,
+        0.18
+      ],
+      "metalness": 0,
+      "roughness": 0.3
+    }
+  ],
+  "sdk": {
+    "level": 59,
+    "of": "v2:4362:1szkxxihvz6"
+  }
+}

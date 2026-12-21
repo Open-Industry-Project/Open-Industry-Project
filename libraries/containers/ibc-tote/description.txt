@@ -1,1 +1,1 @@
-A 1000 litre intermediate bulk container: a tank in a steel cage on its own pallet base. Forks pick it up through the base as they do a pallet, it carries a second tote stacked on top, and a stretch wrap starts from its base. Empty it weighs about 65 kg; set the mass for a full one.
+A 1,000-litre tank in a steel cage with a pallet base. Pick it up with forks, stack a second tote on top or wrap it from the base. The default mass of 65 kg represents an empty tote. Set the total mass for a filled tank.

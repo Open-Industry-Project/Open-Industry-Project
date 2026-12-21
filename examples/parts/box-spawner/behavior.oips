@@ -1,0 +1,96 @@
+oip ProductSpawner {
+  param boxesPerMinute: number = 45 {
+    unit: "/min", min: 0, max: 1000, step: 0.1, label: "Feed rate",
+    desc: "Items per minute. A rate under 1 feeds a slow line: 0.6 is one item every 100 s. 0 halts the feed without pausing the part, so the timer restarts cleanly when you raise it again."
+  };
+  param fixedRate: bool = true {
+    label: "Fixed rate (off = ±50% jitter)",
+    desc: "On, items arrive on an exact metronome. Off, each gap is randomised between half and one-and-a-half times the nominal period, which is what an untidy real feed looks like downstream."
+  };
+  param product: string = "oip.box" {
+    product: true, settings: "productSettings", label: "Product",
+    desc: "The cargo part every item is, from the parts in the project: dropped as if placed, with its own size, colour, mass and product attributes. Every item appears with its underside 0.4 m below the origin of the spawner, at the tip of the drop cone, whatever the product (for a Unit Load, the underside of its pallet). Set the cone tip on the conveyor, or above it, and the item lands standing on it. Its settings show below it. A Box takes the size, colour and mass under Box instead."
+  };
+  param productSettings: string = "" {
+    hidden: true, label: "Product settings",
+    desc: "Settings of the chosen product, as JSON. Edited under Product."
+  };
+  param boxColor: color = "#ffffff" {
+    label: "Box color", group: "Box", visibleWhen: { param: "product", is: "oip.box" },
+    desc: "Tint for every spawned box. Ignored once the cycle list below is non-empty."
+  };
+  param boxColors: color = "" {
+    list: true, label: "Colors (cycle)",
+    desc: "Colors handed out one per item, in order, overriding the colour of the product (or the Box color). Useful for telling sorted lanes apart at a glance. Leave empty to use the single colour."
+  };
+  param mixAttribute: string = "" {
+    label: "Vary attribute",
+    desc: "A product attribute each item starts with, from the values below: a label code, a destination. A scanner reads it, and a program routes by it. Empty for none. For several at once, name them comma-separated: \"metal, code\"."
+  };
+  param mixValues: string = "" {
+    label: "Values (cycle)",
+    desc: "The values handed out one per item, comma-separated, in order: \"1, 2, 2, 3\". Numbers stay numbers, true and false are booleans, anything else is text. Digits with a leading zero (0012345) stay text, as a label prints them. They advance with the colour cycle, so item n takes value n and colour n. With several attributes named, each item is their values in that order joined by \"|\": \"false|A1, false|A2, true|A3\"."
+  };
+  param randomColors: bool = false {
+    label: "Random order",
+    desc: "Give each item a colour and a value drawn at random from the cycle lists instead of walking them in order."
+  };
+  param length: number = 0.6 {
+    min: 0.1, step: 0.05, label: "Box length (m)", group: "Box", visibleWhen: { param: "product", is: "oip.box" },
+    desc: "Extent along local X of each spawned box. Ignored while Random size is on."
+  };
+  param width: number = 0.4 {
+    min: 0.1, step: 0.05, label: "Box width (m)", group: "Box", visibleWhen: { param: "product", is: "oip.box" },
+    desc: "Extent along local Z of each spawned box. Ignored while Random size is on."
+  };
+  param height: number = 0.4 {
+    min: 0.1, step: 0.05, label: "Box height (m)", group: "Box", visibleWhen: { param: "product", is: "oip.box" },
+    desc: "Extent along local Y of each spawned box. Ignored while Random size is on."
+  };
+  param randomSize: bool = false {
+    label: "Random size", group: "Box", visibleWhen: { param: "product", is: "oip.box" },
+    desc: "Give each box a random size and IGNORE the three dimensions above. The random range is fixed by the part (0.4-0.8 long, 0.3-0.5 high, 0.3-0.5 wide), not derived from them."
+  };
+  param mass: number = 10 {
+    min: 0.01, max: 2000, step: 0.1, label: "Mass (kg)", group: "Box", visibleWhen: { param: "product", is: "oip.box" },
+    desc: "Mass given to every spawned box, whatever its size."
+  };
+  param turn: number = 0 {
+    unit: "°", min: -180, max: 180, step: 1, label: "Turn",
+    desc: "How far each item is turned about the vertical from the way the spawner faces, positive counter-clockwise seen from above. 90 drops a box crosswise."
+  };
+  param turnSpread: number = 0 {
+    unit: "°", min: 0, max: 180, step: 5, label: "Random turn (±)",
+    desc: "Turn each item a random amount up to this far either side of Turn. 0 drops every item the same way. 15 is an untidy feed for a squaring bed or a length check; 180 is any way round, as parcels tipped from a chute lie."
+  };
+  param disable: bool = false {
+    label: "Paused",
+    desc: "Stop spawning entirely. Use (C, or E while walking) is a separate hand stop: it pauses and resumes the feed during a run without changing this setting, and is cleared when the run stops."
+  };
+  param release: enum = "interval" {
+    label: "Release",
+    options: [
+      { value: "interval", label: "Steady interval" },
+      { value: "enable", label: "On each enable" }
+    ],
+    desc: "What reopening the gate (Paused, Use, the conveyor interlock, the run tag) does. Steady interval: items come at the feed rate and the gap since the last one is always kept, so a short pulse may drop nothing. On each enable: an item drops the moment the gate opens, then more at the feed rate while it stays open, so each pulse of the run tag the part sees dispenses one. It reads the run tag once a sim step, so a pulse of one PLC scan can be missed: hold it until the count tag moves."
+  };
+  param keepSpacing: bool = false {
+    visibleWhen: { param: "release", is: "interval" }, label: "Keep spacing while held",
+    desc: "Hold the interval while the feed is held instead of letting it run down, so boxes dropped onto a conveyor that stops with this spawner (give both the same run tag) stay one pitch apart however often the pair stops."
+  };
+  param conveyorId: partRef = "" {
+    label: "Pause when conveyor stopped",
+    desc: "Interlock: while the named conveyor is stopped, this spawner holds. Wire that conveyor to the PLC and the feed gates itself, with no tag of its own."
+  };
+  input runTag: bool = "" {
+    onlyWhenDriven: true, label: "Run tag (spawn only while true)", group: "Comms",
+    desc: "Gate the feed from the program. A tag that is an output of the attached program holds the feed from the first step of the run until the program sets it TRUE. A tag no program outputs gates nothing: the spawner keeps running, so a merely-named tag is not a stopped feed."
+  };
+  output countTag: dint = "" {
+    label: "Spawned count tag", group: "Comms",
+    desc: "Running total of boxes this spawner has dispensed. Subtract the despawner counts to get the work in progress."
+  };
+
+  controller boxFeed;
+}

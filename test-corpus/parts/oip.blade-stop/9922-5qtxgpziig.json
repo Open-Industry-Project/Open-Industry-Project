@@ -1,0 +1,220 @@
+{
+  "format": 7,
+  "id": "oip.blade-stop",
+  "name": "Blade Stop",
+  "params": {
+    "width": {
+      "default": 1.524,
+      "desc": "Blade width across the lane. Size it to span the conveying surface, or cargo rides past the end of the blade.",
+      "label": "Width (m)",
+      "max": 2,
+      "min": 0.1,
+      "step": 0.05,
+      "type": "number"
+    },
+    "active": {
+      "default": false,
+      "desc": "Raise the blade to stop cargo. This is the state it starts in; Use cycles it by hand. While a program drives the tag below, that program owns it instead.",
+      "group": "Start state",
+      "label": "Active",
+      "type": "boolean"
+    },
+    "raiseHeight": {
+      "default": 0.04,
+      "desc": "How far the blade top stands above the conveying surface once raised - the height of the stop cargo meets. At rest the top parks just below the surface, so raising this lengthens the stroke.",
+      "label": "Raise height (m)",
+      "max": 0.5,
+      "min": 0.02,
+      "step": 0.01,
+      "type": "number"
+    },
+    "airPressureHeight": {
+      "default": 0.07,
+      "desc": "Mount height of the whole moving assembly - pistons, blade and rods together - above the housing. Trim it to sit the mechanism correctly against a particular deck; it shifts the REST position, not the stroke.",
+      "label": "Air pressure height (m)",
+      "max": 0.12,
+      "min": 0,
+      "step": 0.005,
+      "type": "number"
+    },
+    "tag": {
+      "autoWhenDriven": true,
+      "default": "",
+      "desc": "Raise the blade from the program. While a program drives this tag it OWNS the blade stop, so a hand Use in pilot mode is refused with \"In auto - PLC controlled\".",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Raise tag (true raises the blade)",
+      "stType": "BOOL",
+      "type": "tag"
+    }
+  },
+  "behavior": "oip BladeStop {\n  param width: number = 1.524 {\n    min: 0.1,\n    max: 2,\n    step: 0.05,\n    label: \"Width (m)\",\n    desc: \"Blade width across the lane. Size it to span the conveying surface, or cargo rides past the end of the blade.\"\n  };\n  param active: bool = false {\n    label: \"Active\",\n    group: \"Start state\",\n    desc: \"Raise the blade to stop cargo. This is the state it starts in; Use cycles it by hand. While a program drives the tag below, that program owns it instead.\"\n  };\n  param raiseHeight: number = 0.04 {\n    min: 0.02,\n    max: 0.5,\n    step: 0.01,\n    label: \"Raise height (m)\",\n    desc: \"How far the blade top stands above the conveying surface once raised - the height of the stop cargo meets. At rest the top parks just below the surface, so raising this lengthens the stroke.\"\n  };\n  param airPressureHeight: number = 0.07 {\n    min: 0,\n    max: 0.12,\n    step: 0.005,\n    label: \"Air pressure height (m)\",\n    desc: \"Mount height of the whole moving assembly - pistons, blade and rods together - above the housing. Trim it to sit the mechanism correctly against a particular deck; it shifts the REST position, not the stroke.\"\n  };\n  input tag: bool = \"\" {\n    autoWhenDriven: true,\n    label: \"Raise tag (true raises the blade)\",\n    group: \"Comms\",\n    desc: \"Raise the blade from the program. While a program drives this tag it OWNS the blade stop, so a hand Use in pilot mode is refused with \\\"In auto - PLC controlled\\\".\"\n  };\n\n  draw {\n    mesh steel { material: \"steel\", doubleSided: true };\n    mesh plate { material: \"plate\", doubleSided: true };\n    mesh black { material: \"belt\", doubleSided: true };\n    mesh blade { material: \"blade\", link: \"bladeRoot\", doubleSided: true };\n    mesh posts { material: \"steel\", link: \"bladeRoot\", doubleSided: true };\n    mesh rods { material: \"plate\", link: \"bladeRoot\", doubleSided: true };\n\n    // The outer and inner faces of the end plates. A stop narrower than 0.189 m keeps that width, because its cylinders\n    // need the room.\n    let outer = max(width / 2, 0.0945);\n    let inner = outer - 0.0225;\n    let bevel = 0.0009;\n\n    // The housing is a floor, a wall with a rail at its upper edge, a rubber strip on top and two end plates. Sides\n    // that touch a neighbour keep square edges. Heights are negative because the conveying surface is at zero.\n    let bottom = -0.5295;\n    let floorTop = -0.50781;\n    let railLow = -0.138495;\n    let railTop = -0.129045;\n    let top = -0.12;\n    let wall = 0.02979;\n\n    // A weld along the wall, where it meets the floor or the rail. Give its edges counterclockwise around the wall.\n    fn weld(x0: number, y0: number, x1: number, y1: number) {\n      quad plate(vec3(x0, y0, -inner), vec3(x1, y1, -inner), vec3(x1, y1, inner), vec3(x0, y0, inner));\n    }\n\n    // The blade stands at x = 0, 43 mm from the middle of the housing.\n    place (vec3(0.04338, 0, 0)) {\n      bevelBox steel(vec3(0.18, floorTop - bottom, 2 * inner), vec3(0, (bottom + floorTop) / 2, 0), bevel);\n      bevelBox plate(vec3(wall, railTop - floorTop, 2 * inner), vec3(wall / 2, (floorTop + railTop) / 2, 0), bevel,\n        [\"y-\", \"y+\"]);\n      bevelBox steel(vec3(0.09 - wall - bevel, railTop - railLow, 2 * inner),\n        vec3((0.09 + wall + bevel) / 2, (railLow + railTop) / 2, 0), bevel, [\"x-\", \"y+\"]);\n      weld(wall + bevel, floorTop, wall, floorTop + bevel);\n      weld(wall, railLow - bevel, wall + bevel, railLow);\n      weld(0, floorTop + bevel, -bevel, floorTop);\n      // The strip runs on into the end plates, which hide its bevelled ends.\n      bevelBox black(vec3(0.09, top - railTop, 2 * (inner + bevel)), vec3(0.045, (railTop + top) / 2, 0), bevel,\n        [\"y-\"]);\n      for side in [-1, 1] {\n        bevelBox steel(vec3(0.18, top - bottom, outer - inner),\n          vec3(0, (bottom + top) / 2, side * (outer + inner) / 2), bevel);\n      }\n    }\n\n    // The heights below are for an airPressureHeight of 0.07. For other values the link bladeRoot moves the blade, and\n    // lift moves the cylinders. Rods and cylinders fit a stroke of 110 mm. A longer one would pull the rods out, so it\n    // makes both longer, until the cylinders are 10 mm above the floor.\n    let lift = airPressureHeight - 0.07;\n    let stroke = raiseHeight - (airPressureHeight - 0.12);\n    let room = lift - 0.314555 - floorTop;\n    let extra = clamp(stroke - 0.11, 0, room - 0.01);\n\n    // The head of a bolt on the outer face of a post.\n    fn head(side: number, y: number, turn: number, r: number, tip: number) {\n      lathe rods(\"z\", 6, side * turn, false, [[0, 0], [r, 0], [r, 0.00243], [tip, 0.00333], [0, 0.00333]],\n        vec3(-side * 0.0000135, y, 0.00432));\n    }\n\n    // The blade reaches from post to post, and each post stands on the rod of a cylinder. The end at -Z is turned half\n    // way round, so that +Z points outward at both. The sizes were measured, so some parts are a fraction of a\n    // millimetre off centre.\n    let post = outer - 0.045225;\n    bevelBox blade(vec3(0.02259, 0.110745, 2 * (post - 0.00684)), vec3(0.000045, -0.1068575, 0), bevel);\n    for side in [-1, 1] {\n      let facing = side > 0 ? quat(0, 0, 0, 1) : quat(0, 1, 0, 0);\n\n      // The cylinder is a tube between two blocks, with a gland where the rod comes out.\n      place (vec3(0.0000675, lift, side * post), facing) {\n        for y in [-0.205835, -0.305195 - extra] {\n          bevelBox black(vec3(0.047835, 0.01872, 0.04788), vec3(0, y, 0), bevel);\n        }\n        lathe plate(\"y\", 8, 0, true,\n          [[0, -0.29912 - extra], [0.019395, -0.29912 - extra], [0.019395, -0.21191], [0, -0.21191]]);\n        lathe steel(\"y\", 8, 0, true,\n          [[0, -0.19958], [0.0117675, -0.19958], [0.0117675, -0.19157], [0.0108225, -0.19067], [0, -0.19067]],\n          vec3(0, 0, -0.0000225));\n      }\n\n      // The rod ends in a clamp. One bolt holds the post in the clamp and two hold the blade.\n      place (vec3(0.000045, 0, side * post), facing) {\n        lathe rods(\"y\", 8, 0, true,\n          [[0, -0.309425 - extra], [0.0065025, -0.309425 - extra], [0.0065025, -0.18725], [0, -0.18725]],\n          vec3(side * 0.0000225, 0, -0.0000225));\n        bevelBox posts(vec3(0.01593, 0.02025, 0.02133), vec3(0, -0.17735, 0), bevel);\n        bevelBox posts(vec3(0.02259, 0.130455, 0.01062), vec3(0, -0.1166675, 0), bevel);\n        lathe rods(\"z\", 6, side * 0.8692, false,\n          [[0, -0.012915], [0.0044505, -0.012915], [0.005454, -0.012015],\n            [0.005454, 0.012015], [0.0044505, 0.012915], [0, 0.012915]],\n          vec3(-side * 0.0003465, -0.1775525, -0.000315));\n        head(side, -0.066749, 0.1885, 0.004752, 0.003744);\n        head(side, -0.149171, 0.5585, 0.0047745, 0.003708);\n      }\n    }\n  }\n  component jointActuator {\n    joint: \"raise\",\n    tagParam: \"tag\",\n    activeParam: \"active\",\n    travelSeconds: 0.15,\n    stroke: { endParam: \"raiseHeight\", startParam: \"airPressureHeight\", startOffset: -0.12 }\n  };\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "bladeRoot",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "airPressureHeight",
+            "scale": 1,
+            "add": -0.07
+          }
+        ]
+      },
+      {
+        "name": "collider",
+        "parent": "bladeRoot",
+        "hidden": true,
+        "throughDeck": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.03,
+            0.19,
+            1.524
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "raiseHeight",
+              "scale": 1,
+              "add": 0.15
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.145,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "raiseHeight",
+            "scale": -0.5,
+            "add": -0.125
+          }
+        ]
+      },
+      {
+        "name": "baseCollider",
+        "hidden": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.16,
+            0.1,
+            1.524
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.17,
+          0
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "name": "raise",
+        "link": "bladeRoot",
+        "type": "prismatic",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": 0,
+        "max": 0.62
+      }
+    ],
+    "bounds": {
+      "length": 0.2,
+      "width": 1.524,
+      "top": 0.5,
+      "bottom": -0.5295,
+      "params": [
+        {
+          "field": "width",
+          "param": "width"
+        }
+      ]
+    }
+  },
+  "category": "Equipment",
+  "interactive": true,
+  "useParam": "active",
+  "snap": {
+    "track": {
+      "fitWidthParam": "width"
+    }
+  },
+  "materials": [
+    {
+      "id": "steel",
+      "color": [
+        0.2204,
+        0.2204,
+        0.2204
+      ],
+      "metalness": 0.1,
+      "roughness": 0.5
+    },
+    {
+      "id": "plate",
+      "color": [
+        0.8809,
+        0.8809,
+        0.8809
+      ],
+      "metalness": 0.1,
+      "roughness": 0.4657
+    },
+    {
+      "id": "belt",
+      "color": [
+        0.0122,
+        0.0122,
+        0.0122
+      ],
+      "metalness": 0,
+      "roughness": 1
+    },
+    {
+      "id": "blade",
+      "color": [
+        0.8006,
+        0.3333,
+        0.0482
+      ],
+      "metalness": 0,
+      "roughness": 0.7886
+    }
+  ],
+  "sdk": {
+    "level": 59,
+    "of": "v2:8455:22y98grej0a"
+  }
+}

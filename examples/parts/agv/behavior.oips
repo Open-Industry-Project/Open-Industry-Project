@@ -1,0 +1,81 @@
+oip Agv {
+  param driveSpeed: number = 1 {
+    min: 0.1,
+    max: 5,
+    step: 0.1,
+    label: "Drive speed (m/s)",
+    group: "Motion",
+    desc: "How fast the truck travels between waypoints."
+  };
+  param turnSpeed: number = 90 {
+    min: 10,
+    max: 360,
+    step: 1,
+    label: "Turn speed (°/s)",
+    group: "Motion",
+    desc: "How fast it pivots on the spot. Every move turns to face the target, drives, then turns to the waypoint heading, so this sets much of the cycle time on short hops."
+  };
+  param liftSpeed: number = 1.2 {
+    min: 0.1,
+    max: 5,
+    step: 0.1,
+    label: "Fork lift speed (m/s)",
+    group: "Motion",
+    desc: "How fast the tines raise and lower to the height the waypoint asks for."
+  };
+  param maxLiftHeight: number = 3 {
+    min: 0.1,
+    max: 8,
+    step: 0.1,
+    label: "Max fork height (m)",
+    group: "Motion",
+    desc: "Ceiling on the tines, whatever a waypoint asks for. Set it to the top beam of the racking the truck actually serves."
+  };
+  param forkSpread: number = 0.73 {
+    unit: "m",
+    min: 0.25,
+    max: 0.9,
+    step: 0.01,
+    label: "Fork spread",
+    group: "Forks",
+    desc: "Blade centre to centre, set the way a fork positioner is set for the pallets a site handles. Between 265-480 mm the forks enter every face of every pallet size. At the default 730 mm they enter the long face of every size and the short face of 1165 x 1165 mm, 1100 x 1100 mm, 1067 x 1067 mm. A face whose bottom boards cross the blades' path is entered over them, 22-25 mm above what the pallet stands on: the long face of 1200 x 800 mm, 1200 x 1000 mm and the short face of 48 x 40 in (1219 x 1016 mm), 1165 x 1165 mm, 1100 x 1100 mm, 1067 x 1067 mm. Taking a pallet through a face the blades do not fit is reported on the truck."
+  };
+  param reverseRange: number = 3 {
+    unit: "m",
+    min: 0,
+    max: 20,
+    step: 0.5,
+    label: "Back-out range",
+    group: "Motion",
+    desc: "How close a target behind the truck, at about the heading it already holds, has to be for it to back out instead of turning round, the way tines withdraw from a rack bay. 0 means it always turns."
+  };
+  input commandTag: int = "" {
+    label: "Command tag (0 = home, 1+ = waypoint)",
+    group: "Comms",
+    desc: "Which row of the waypoint table to drive to, as an index: 0 is home, 1 the second row and so on. Set it BEFORE pulsing execute. An index past the end of the table is ignored, and the truck stays put rather than guessing."
+  };
+  input executeTag: bool = "" {
+    label: "Execute tag (rising edge runs the move)",
+    group: "Comms",
+    desc: "Pulse this false-to-true to start the move. It is edge-triggered, so holding it true does NOT repeat - drop it and raise it again for each move. An edge arriving mid-move is ignored."
+  };
+  output doneTag: bool = "" {
+    label: "Done tag (true while idle)",
+    group: "Comms",
+    desc: "True while the truck is parked and ready. It drops for every move it accepts, even one that finishes at once, and comes back once the move is over and Execute is released (or half a second has passed), so wait for it before pulsing Execute again."
+  };
+  input forkTag: bool = "" {
+    label: "Fork tag (true grabs, false releases)",
+    group: "Comms",
+    desc: "Clamp or release whatever is sitting on the tines. It is read continuously rather than on an edge, so hold it true for the whole carry and drop it only once the load is where it belongs."
+  };
+  param waypoints: numberList = [[0, 0, 0, 0], [4, 0, 0, 1], [4, 4, 90, 1], [0, 4, 180, 0]] {
+    columns: ["x m", "z m", "°", "fork m"],
+    arity: 4,
+    label: "Waypoints (row 0 = home)",
+    group: "Motion",
+    desc: "The stops this truck knows, one row each: X and Z in the scene, the heading, and the tine height. Row 0 is home and the command tag picks a row. The tines move while it drives, except on a back-out, where they reach height first."
+  };
+
+  controller agv;
+}

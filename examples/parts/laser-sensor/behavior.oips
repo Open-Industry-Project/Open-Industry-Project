@@ -1,0 +1,89 @@
+oip LaserSensor {
+  param maxRange: number = 4 {
+    min: 0.1,
+    max: 10,
+    step: 0.05,
+    label: "Max range (m)",
+    desc: "How far down the beam a target is still measured. The beam is cast along local +Z, so aim the sensor by rotating it."
+  };
+  param showBeam: bool = true {
+    label: "Show beam",
+    desc: "Draw the beam line in the viewport. A viewing aid only - hiding it does not change what the sensor measures."
+  };
+  output distanceTag: real = "" {
+    label: "Distance tag",
+    unit: "m",
+    group: "Comms",
+    desc: "Where the measured distance to the target is published, in metres. With nothing in range it reads the max range rather than 0, so compare against that to detect an empty beam."
+  };
+
+  draw {
+    // The origin is level with the lower end of the plug, in the middle of the width. The front faces +Z.
+    mesh body { material: "amber", doubleSided: true };
+    mesh trim { material: "dark", doubleSided: true };
+    mesh window { material: "lilac", doubleSided: true };
+    mesh black { material: "black", doubleSided: true };
+    mesh display { material: "orange", doubleSided: true };
+    mesh lights { material: "gray", doubleSided: true };
+
+    // Half the width of the housing.
+    let half = 0.057;
+
+    // The outline of a hole that runs from side to side near the back of the body.
+    fn hole(y: number) -> [[number; 2]; 16] {
+      let points = [[0, 0]; 16];
+      for i in 0..16 {
+        let a = i * pi / 8;
+        points[i] = [y + 0.0033 * cos(a), -0.058 + 0.0033 * sin(a)];
+      }
+      return points;
+    }
+
+    // The outline of a rectangle from (x0, y0) to (x1, y1). Each corner is a quarter of a circle with four points.
+    fn rounded(x0: number, y0: number, x1: number, y1: number, r: number) -> [[number; 2]; 16] {
+      let points = [[0, 0]; 16];
+      for corner in 0..4 {
+        let x = corner < 2 ? x1 - r : x0 + r;
+        let y = corner == 0 || corner == 3 ? y0 + r : y1 - r;
+        for k in 0..4 {
+          let a = (corner - 1) * pi / 2 + k * pi / 6;
+          points[4 * corner + k] = [x + r * cos(a), y + r * sin(a)];
+        }
+      }
+      return points;
+    }
+
+    // The body, and the dark cap in front of it. Their edges are square where they meet.
+    extrude body("x", -half, half, [[0.038, -0.0735], [0.038, 0.04], [0.152, 0.04], [0.152, -0.0735]],
+      [hole(0.058), hole(0.132)], 0.002, [1]);
+    bevelBox trim(vec3(2 * half, 0.114, 0.032), vec3(0, 0.095, 0.056), 0.002, ["z-"]);
+
+    // The window in the cap, and the four screws of the cap. The beam starts at the face of the window.
+    extrude window("z", 0.072, 0.074, rounded(-0.04, 0.055, 0.04, 0.135, 0.002), [], 0.0005);
+    for x in [-0.0495, 0.0495] {
+      for y in [0.0455, 0.1445] {
+        lathe black("z", 12, 0, true, [[0, 0], [0.0045, 0], [0.0045, 0.0006], [0.003, 0.0012], [0, 0.0012]],
+          vec3(x, y, 0.072));
+      }
+    }
+
+    // A label on each side.
+    let label = rounded(0.05, -0.0435, 0.14, 0.032, 0.004);
+    for side in [-1, 1] { extrude trim("x", side * half, side * (half + 0.0008), label); }
+
+    // The panel on top, with the display and two status lights.
+    extrude trim("y", 0.152, 0.153, rounded(-0.044, -0.0635, 0.044, 0.032, 0.004), [], 0.0003);
+    extrude display("y", 0.153, 0.1536, rounded(-0.034, -0.012, 0.034, 0.022, 0.003));
+    for x in [-0.013, 0.013] {
+      lathe lights("y", 16, 0, true, [[0, 0], [0.004, 0], [0.004, 0.0008], [0, 0.0012]], vec3(x, 0.153, -0.038));
+    }
+
+    // The plug below the body, with its coupling nut.
+    place (vec3(0, 0, -0.01)) {
+      lathe black("y", 24, 0, true,
+        [[0, 0], [0.0078, 0], [0.0085, 0.0008], [0.0085, 0.01], [0.009, 0.02], [0.009, 0.038], [0, 0.038]]);
+      lathe black("y", 6, 0, false, [[0, 0.01], [0.0115, 0.01], [0.0115, 0.021], [0, 0.021]]);
+    }
+  }
+  component distance { beam: "lens", rangeParam: "maxRange", tagParam: "distanceTag", lamp: "led" };
+}

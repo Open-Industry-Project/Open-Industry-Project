@@ -1,0 +1,195 @@
+{
+  "format": 7,
+  "id": "oip.pallet-spawner",
+  "name": "Pallet Spawner",
+  "params": {
+    "palletsPerMinute": {
+      "default": 12,
+      "desc": "Pallets per minute. 0 halts the magazine without pausing the part.",
+      "label": "Feed rate",
+      "max": 200,
+      "min": 0,
+      "step": 1,
+      "type": "number",
+      "unit": "/min"
+    },
+    "fixedRate": {
+      "default": true,
+      "desc": "On, pallets arrive on an exact metronome. Off, each gap is randomised between half and one-and-a-half times the nominal period.",
+      "label": "Fixed rate (off = ±50% jitter)",
+      "type": "boolean"
+    },
+    "product": {
+      "default": "oip.pallet",
+      "desc": "The cargo part every drop is, from the parts in the project: dispensed as if placed, with its own size, colour, mass and product attributes. A Unit Load is a loaded pallet, and it appears with the underside of the pallet 0.2 m below the origin. A Pallet takes the size, colour and mass below.",
+      "label": "Product",
+      "product": true,
+      "type": "string"
+    },
+    "palletSize": {
+      "default": "1219x1016",
+      "desc": "Footprint of every dispensed pallet, from the six of ISO 6780 (the same choice as the Size of a placed Pallet).",
+      "group": "Pallet",
+      "label": "Pallet size",
+      "options": [
+        {
+          "label": "48 x 40 in (1219 x 1016 mm)",
+          "value": "1219x1016"
+        },
+        {
+          "label": "1200 x 800 mm",
+          "value": "1200x800"
+        },
+        {
+          "label": "1200 x 1000 mm",
+          "value": "1200x1000"
+        },
+        {
+          "label": "1165 x 1165 mm",
+          "value": "1165x1165"
+        },
+        {
+          "label": "1100 x 1100 mm",
+          "value": "1100x1100"
+        },
+        {
+          "label": "1067 x 1067 mm",
+          "value": "1067x1067"
+        }
+      ],
+      "type": "enum",
+      "visibleWhen": {
+        "is": "oip.pallet",
+        "param": "product"
+      }
+    },
+    "palletColor": {
+      "default": "#ffffff",
+      "desc": "Tint multiplied over the pallet wood model. Leave it white unless you want dispensed pallets to read differently from hand-placed ones beside them.",
+      "group": "Pallet",
+      "label": "Pallet color",
+      "type": "color",
+      "visibleWhen": {
+        "is": "oip.pallet",
+        "param": "product"
+      }
+    },
+    "mass": {
+      "default": 25,
+      "desc": "Mass given to every dispensed pallet, before anything is stacked on it.",
+      "group": "Pallet",
+      "label": "Mass (kg)",
+      "max": 200,
+      "min": 1,
+      "step": 1,
+      "type": "number",
+      "visibleWhen": {
+        "is": "oip.pallet",
+        "param": "product"
+      }
+    },
+    "disable": {
+      "default": false,
+      "desc": "Stop dispensing entirely. Use (C, or E while walking) is a separate hand stop: it pauses and resumes the magazine during a run without changing this setting, and is cleared when the run stops.",
+      "label": "Paused",
+      "type": "boolean"
+    },
+    "conveyorId": {
+      "default": "",
+      "desc": "Interlock: while the named conveyor is stopped, this spawner holds. Wire that conveyor to the PLC and the feed gates itself, with no tag of its own.",
+      "label": "Pause when conveyor stopped",
+      "type": "partRef"
+    },
+    "runTag": {
+      "default": "",
+      "desc": "Gate the magazine from the program. Note this only takes over once a program actually DRIVES the tag - until then the spawner keeps running, so a merely-declared tag is not a stopped feed.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Run tag (spawn only while true)",
+      "onlyWhenDriven": true,
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "countTag": {
+      "default": "",
+      "desc": "Running total of pallets this spawner has dispensed. Subtract the despawner counts to get the work in progress.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Spawned count tag",
+      "stType": "DINT",
+      "type": "tag"
+    }
+  },
+  "behavior": "oip PalletSpawner {\n  param palletsPerMinute: number = 12 {\n    unit: \"/min\", min: 0, max: 200, step: 1, label: \"Feed rate\",\n    desc: \"Pallets per minute. 0 halts the magazine without pausing the part.\"\n  };\n  param fixedRate: bool = true {\n    label: \"Fixed rate (off = ±50% jitter)\",\n    desc: \"On, pallets arrive on an exact metronome. Off, each gap is randomised between half and one-and-a-half times the nominal period.\"\n  };\n  param product: string = \"oip.pallet\" {\n    product: true, label: \"Product\",\n    desc: \"The cargo part every drop is, from the parts in the project: dispensed as if placed, with its own size, colour, mass and product attributes. A Unit Load is a loaded pallet, and it appears with the underside of the pallet 0.2 m below the origin. A Pallet takes the size, colour and mass below.\"\n  };\n  param palletSize: enum = \"1219x1016\" {\n    label: \"Pallet size\", group: \"Pallet\", visibleWhen: { param: \"product\", is: \"oip.pallet\" },\n    options: [\n      { value: \"1219x1016\", label: \"48 x 40 in (1219 x 1016 mm)\" },\n      { value: \"1200x800\", label: \"1200 x 800 mm\" },\n      { value: \"1200x1000\", label: \"1200 x 1000 mm\" },\n      { value: \"1165x1165\", label: \"1165 x 1165 mm\" },\n      { value: \"1100x1100\", label: \"1100 x 1100 mm\" },\n      { value: \"1067x1067\", label: \"1067 x 1067 mm\" }\n    ],\n    desc: \"Footprint of every dispensed pallet, from the six of ISO 6780 (the same choice as the Size of a placed Pallet).\"\n  };\n  param palletColor: color = \"#ffffff\" {\n    label: \"Pallet color\", group: \"Pallet\", visibleWhen: { param: \"product\", is: \"oip.pallet\" },\n    desc: \"Tint multiplied over the pallet wood model. Leave it white unless you want dispensed pallets to read differently from hand-placed ones beside them.\"\n  };\n  param mass: number = 25 {\n    min: 1, max: 200, step: 1, label: \"Mass (kg)\", group: \"Pallet\", visibleWhen: { param: \"product\", is: \"oip.pallet\" },\n    desc: \"Mass given to every dispensed pallet, before anything is stacked on it.\"\n  };\n  param disable: bool = false {\n    label: \"Paused\",\n    desc: \"Stop dispensing entirely. Use (C, or E while walking) is a separate hand stop: it pauses and resumes the magazine during a run without changing this setting, and is cleared when the run stops.\"\n  };\n  param conveyorId: partRef = \"\" {\n    label: \"Pause when conveyor stopped\",\n    desc: \"Interlock: while the named conveyor is stopped, this spawner holds. Wire that conveyor to the PLC and the feed gates itself, with no tag of its own.\"\n  };\n  input runTag: bool = \"\" {\n    onlyWhenDriven: true, label: \"Run tag (spawn only while true)\", group: \"Comms\",\n    desc: \"Gate the magazine from the program. Note this only takes over once a program actually DRIVES the tag - until then the spawner keeps running, so a merely-declared tag is not a stopped feed.\"\n  };\n  output countTag: dint = \"\" {\n    label: \"Spawned count tag\", group: \"Comms\",\n    desc: \"Running total of pallets this spawner has dispensed. Subtract the despawner counts to get the work in progress.\"\n  };\n\n  controller palletFeed;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "marker",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "color": [
+          0.2122,
+          0.4564,
+          0.6939
+        ],
+        "opacity": 0.3,
+        "outline": [
+          0.3467,
+          0.6445,
+          0.8714
+        ],
+        "collision": "none"
+      },
+      {
+        "name": "dropCone",
+        "shape": {
+          "kind": "cone",
+          "radius": 0.07,
+          "height": 0.16
+        },
+        "offset": [
+          0,
+          -0.38,
+          0
+        ],
+        "rotation": [
+          3.141592653589793,
+          0,
+          0
+        ],
+        "color": [
+          0.3467,
+          0.6445,
+          0.8714
+        ],
+        "opacity": 0.8
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 0.5,
+      "width": 0.5,
+      "top": 0.5,
+      "bottom": -0.46
+    }
+  },
+  "category": "Products",
+  "interactive": true,
+  "materials": [],
+  "sdk": {
+    "level": 56,
+    "of": "v2:3761:gbiy0ol5v7"
+  }
+}

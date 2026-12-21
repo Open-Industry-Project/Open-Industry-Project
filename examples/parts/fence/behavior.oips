@@ -1,0 +1,123 @@
+oip Fence {
+  param length: number = 4 {
+    min: 0.2,
+    step: 0.1,
+    label: "Length (m)",
+    handle: { kind: "face", axis: "x" },
+    desc: "Fence run length along local +X. Drag the dot on either end face to resize in the viewport; short runs are legitimate filler panels where a guard line meets a machine."
+  };
+  param height: number = 2 {
+    min: 0.5,
+    max: 4,
+    step: 0.1,
+    label: "Height (m)",
+    handle: { kind: "face", axis: "y" },
+    desc: "Panel height. The base stays on the floor and the top face moves, so the viewport dot drags the top."
+  };
+  param postColor: color = "#f2bd0f" { label: "Post color", group: "Colors", desc: "Post tint." };
+  param meshColor: color = "#0d0d0d" { label: "Mesh color", group: "Colors", desc: "Tint of the frame and the wire panel it holds." };
+  param omitPostStart: bool = false {
+    label: "Omit start post",
+    group: "Posts",
+    desc: "Suppress the post at local -X so a snapped neighbour draws the shared one instead. Snapping sets this for you."
+  };
+  param omitPostEnd: bool = false {
+    label: "Omit end post",
+    group: "Posts",
+    desc: "Suppress the post at local +X so a snapped neighbour draws the shared one instead. Snapping sets this for you."
+  };
+
+  draw {
+    // The origin is on the floor, in the middle of the run, which goes along X.
+    let frame = 0.03;
+    let plate = 0.01;
+    // The floor plate, the anchors, the collars and the panels follow the size of the post. The safety gate draws the
+    // same post, and the collision box in the rig is as thick. Change these too.
+    let post = 0.06;
+    let foot = post + 0.06;
+    let anchorAt = post / 2 + 0.013;
+    let collar = post + 0.012;
+    let gap = post / 2 + 0.01;
+
+    mesh posts { material: "postMetal", colorParam: "postColor", omitEmpty: true };
+    mesh panels { material: "meshMetal", colorParam: "meshColor", omitEmpty: true };
+
+    // A painted box that stands on the floor. The warning stripes follow its texture coordinates. These count from the
+    // floor and from the middle of the post, so the stripes of neighbouring posts line up. There are 0.9 repeats of the
+    // pattern to a metre, and the 0.6 puts the lowest dark band 0.47 m above the floor.
+    let corners = 0;
+    fn painted(width: number, height: number) {
+      let half = width / 2;
+      for axis in 0..3 {
+        for side in [-1, 1] {
+          for corner in [[-1, -1], [1, -1], [1, 1], [-1, 1]] {
+            let p = vec3(0, 0, 0);
+            p[axis] = side;
+            p[mod(axis + 1, 3)] = corner[0] * side;
+            p[mod(axis + 2, 3)] = corner[1];
+            let y = p.y < 0 ? 0 : height;
+            vertex posts(vec3(p.x * half, y, p.z * half), (p.x + p.z) * half * 0.9, y * 0.9 + 0.6);
+          }
+          quad posts(corners, corners + 1, corners + 2, corners + 3);
+          corners = corners + 4;
+        }
+      }
+    }
+
+    // Four anchors hold a floor plate. An anchor shows a washer, a nut and the end of its stud. Each sinks half a
+    // millimetre into the piece below it, so no gap shows.
+    fn anchors() {
+      let r = 0.016 / sqrt(3);
+      for x in [-anchorAt, anchorAt] {
+        for z in [-anchorAt, anchorAt] {
+          let p = vec3(x, plate, z);
+          box panels(vec3(0.0232, 0.0035, 0.0232), add(p, vec3(0, 0.00125, 0)));
+          lathe panels("y", 6, pi / 2, false, [[r, 0.0025], [r, 0.0118], [0, 0.0118]], p);
+          lathe panels("y", 6, pi / 2, false, [[0.55 * r, 0.0113], [0.55 * r, 0.0182], [0, 0.0182]], p);
+        }
+      }
+    }
+
+    let spans = ceil(length / 1.5);
+    let pitch = length / spans;
+    let low = min(0.08, height * 0.1);
+    let high = height - low;
+    // The collars sit near the top and the bottom of the panel. A low panel has one, halfway up.
+    let inset = 0.2;
+    let tall = high - low > 3 * inset;
+    let clampLow = tall ? low + inset : (low + high) / 2;
+    let clampHigh = tall ? high - inset : clampLow;
+
+    for i in 0..spans + 1 {
+      if !(i == 0 && omitPostStart) && !(i == spans && omitPostEnd) {
+        place (vec3(i * pitch - length / 2, 0, 0)) {
+          painted(post, height);
+          painted(foot, plate);
+          anchors();
+          box panels(vec3(post * 1.08, 0.03, post * 1.08), vec3(0, height + 0.015, 0));
+          box panels(vec3(collar, 0.05, collar), vec3(0, clampLow, 0));
+          if tall { box panels(vec3(collar, 0.05, collar), vec3(0, clampHigh, 0)); }
+        }
+      }
+    }
+
+    // The panel of a span. Its wires divide the frame evenly, about 0.1 m apart.
+    for i in 0..spans {
+      let from = i * pitch - length / 2 + gap;
+      let to = (i + 1) * pitch - length / 2 - gap;
+      let wide = to - from;
+      let middle = vec3((from + to) / 2, (low + high) / 2, 0);
+      for y in [low, high] { box panels(vec3(wide, frame, frame), vec3(middle.x, y, 0)); }
+      for x in [from, to] { box panels(vec3(frame, high - low, frame), vec3(x, middle.y, 0)); }
+      let columns = floor(wide / 0.1 + 0.5);
+      for k in 1..columns {
+        box panels(vec3(0.008, high - low, 0.008), vec3(from + k * wide / columns, middle.y, 0));
+      }
+      let rows = floor((high - low) / 0.1 + 0.5);
+      for k in 1..rows {
+        box panels(vec3(wide, 0.008, 0.008), vec3(middle.x, low + k * (high - low) / rows, 0));
+      }
+    }
+  }
+  passive;
+}

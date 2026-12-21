@@ -63,12 +63,12 @@
     "bounds": { "length": 4.0, "width": 2.9, "top": 2.25, "bottom": -1, "params": [{ "field": "bottom", "param": "standHeight", "scale": -1 }] }
   },
   "materials": [
-    { "id": "frame", "color": [0.0176, 0.0802, 0.1946], "metalness": 0.2, "roughness": 0.55 },
-    { "id": "arm", "color": [0.8879, 0.5089, 0.0048], "metalness": 0.1, "roughness": 0.5 },
-    { "id": "dark", "color": [0.0194, 0.0222, 0.0262], "metalness": 0.2, "roughness": 0.6 },
-    { "id": "panel", "color": [0.5841, 0.6105, 0.6445], "metalness": 0.1, "roughness": 0.5 },
-    { "id": "alu", "color": [0.4793, 0.5149, 0.5647], "metalness": 0.5, "roughness": 0.35 },
-    { "id": "steel", "color": [0.1095, 0.1274, 0.15], "metalness": 0.4, "roughness": 0.45 },
+    { "id": "frame", "color": [0.0176, 0.0802, 0.1946], "metalness": 0.03, "roughness": 0.43 },
+    { "id": "arm", "color": [0.8879, 0.5089, 0.0048], "metalness": 0.03, "roughness": 0.38 },
+    { "id": "dark", "color": [0.0194, 0.0222, 0.0262], "metalness": 0.23, "roughness": 0.48 },
+    { "id": "panel", "color": [0.5841, 0.6105, 0.6445], "metalness": 0.03, "roughness": 0.39 },
+    { "id": "alu", "color": [0.4793, 0.5149, 0.5647], "metalness": 0.79, "roughness": 0.31 },
+    { "id": "steel", "color": [0.225, 0.252, 0.284], "metalness": 0.81, "roughness": 0.36 },
     { "id": "film", "color": [0.716, 0.838, 0.888], "metalness": 0, "roughness": 0.2 }
   ]
 }

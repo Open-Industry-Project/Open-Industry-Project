@@ -1,0 +1,320 @@
+oip StretchWrapper {
+  param rpm: number = 18 {
+    unit: "rpm",
+    min: 4,
+    max: 30,
+    step: 1,
+    label: "Arm speed",
+    group: "Wrap cycle",
+    desc: "How fast the arm turns while wrapping. The carriage climbs in step with it, so this sets the cycle time, not the spiral."
+  };
+  param overlap: number = 60 {
+    unit: "%",
+    min: 0,
+    max: 90,
+    step: 5,
+    label: "Film overlap",
+    group: "Wrap cycle",
+    desc: "How much of each band the next turn of the spiral covers. The carriage climbs with the arm, one film width less this per turn, so the overlap holds at any arm speed. Wrapped loads are usually run at 50-70%."
+  };
+  param liftSpeed: number = 0.15 {
+    min: 0.03,
+    max: 0.6,
+    step: 0.01,
+    label: "Carriage speed (m/s)",
+    group: "Wrap cycle",
+    desc: "How fast the film carriage travels when it is not climbing the spiral: it drops to the base and comes back down from the top at twice this."
+  };
+  param baseTurns: number = 1.5 {
+    min: 0,
+    max: 6,
+    step: 0.5,
+    label: "Base wraps",
+    group: "Wrap cycle",
+    desc: "Turns at the bottom before the climb: the film run down over the pallet boards is what ties the load to its pallet."
+  };
+  param topTurns: number = 1.5 {
+    min: 0,
+    max: 6,
+    step: 0.5,
+    label: "Top wraps",
+    group: "Wrap cycle",
+    desc: "Turns at the top of the load before the carriage comes back down."
+  };
+  param autoWrap: bool = true {
+    label: "Auto wrap",
+    desc: "With no program driving the start tag, wrap a load once it has stood in the station for a moment, and only once. Off, it wraps only on Use."
+  };
+  param standHeight: number = 1 {
+    min: 0.2,
+    max: 2.5,
+    step: 0.01,
+    label: "Stand height (m)",
+    desc: "Height of the conveying surface the load stands on. The part stands with its origin on that surface, and its column runs from here down to the floor."
+  };
+  param frameColor: color = "#24507a" {
+    label: "Frame color",
+    group: "Colors",
+    desc: "Paint of the column, the boom and its knee brace."
+  };
+  param armColor: color = "#f2bd0f" {
+    label: "Arm color",
+    group: "Colors",
+    desc: "Paint of the rotating arm and its mast, the parts that sweep round the load."
+  };
+  param showBeam: bool = false {
+    label: "Show beams",
+    desc: "Draw the station eye and the film carriage eye. Off by default: the carriage eye turns with the arm."
+  };
+  input startTag: bool = "" {
+    autoWhenDriven: true,
+    label: "Start tag (rising edge)",
+    group: "Comms",
+    desc: "Each rising edge starts ONE wrap cycle on the load in the station; holding it true does not wrap again. While a program drives this tag it owns the machine: Use and Auto wrap stand aside."
+  };
+  input enableTag: bool = "" {
+    onlyWhenDriven: true,
+    label: "Enable tag",
+    group: "Comms",
+    desc: "The wrapper moves only while this is true. Drop it and the arm brakes to a stop where it is and the carriage holds; raise it and the cycle carries on from there. A start while it is false is ignored. Wire it to the line running, so a Stop or a trip holds the wrap and a Start finishes it. Until a program drives it, or with it empty, the wrapper is always enabled, so a merely-typed tag does not hold it."
+  };
+  output busyTag: bool = "" {
+    label: "Busy tag",
+    group: "Comms",
+    desc: "True from a start until the arm has parked beside the column. Hold the conveyor while it is true: the arm is turning around the load."
+  };
+  output doneTag: bool = "" {
+    label: "Done tag",
+    group: "Comms",
+    desc: "True once the load in the station is wrapped and the arm is parked, until the load leaves. Carry on down the line when it goes true."
+  };
+  output inPositionTag: bool = "" {
+    label: "In position tag",
+    group: "Comms",
+    desc: "The station eye, across the line just downstream of the wrap axis: true while a load blocks it. Stop the conveyor on it and the load comes to rest centred under the arm."
+  };
+
+  draw {
+    // The origin is on the wrap axis, at the height of the conveying surface. A column beside the line carries the
+    // bridge. The arm turns under the bridge and takes the film carriage around the load.
+    mesh frame { material: "frame", colorParam: "frameColor" };
+    mesh dark { material: "dark" };
+    mesh panel { material: "panel" };
+    mesh steel { material: "steel" };
+    mesh arm { link: "arm", material: "arm", colorParam: "armColor" };
+    mesh armDark { link: "arm", material: "dark" };
+    mesh armAlu { link: "arm", material: "alu" };
+    mesh carriage { link: "carriage", material: "steel" };
+    mesh carriageAlu { link: "carriage", material: "alu" };
+    mesh carriageDark { link: "carriage", material: "dark" };
+    mesh film { link: "carriage", material: "film" };
+
+    // A hex head, nut or stud end on a face across the axis. It points up the axis for side 1 and down for side -1.
+    // The profile runs up the axis in both cases, or the surface would face inward.
+    fn hex(m: mesh, axis: number, at: vec3, side: number, across: number, high: number) {
+      let r = across / sqrt(3);
+      let head = side > 0 ? [[r, 0], [r, high], [0, high]] : [[0, -high], [r, -high], [r, 0]];
+      lathe m(axis, 6, 0, false, head, at);
+    }
+
+    // A beam in the XY plane with mitred bends. A mitre is the lower and the upper corner at an end or a bend, each as
+    // x and y. A beam with fewer than six repeats its last one. The flanges stand out 15 mm from the web on each side.
+    fn beam(m: mesh, mitres: [[number; 4]; 6], half: number) {
+      let outline = [[0, 0]; 12];
+      // The lower flange, the web and the upper flange: where each starts and ends in the depth, and half its width.
+      for band in [[0, 0.16, half], [0.16, 0.84, half - 0.015], [0.84, 1, half]] {
+        // The outline follows the lower line of the band and comes back along the upper line.
+        for i in 0..6 {
+          let mitre = mitres[i];
+          let run = mitre[2] - mitre[0];
+          let rise = mitre[3] - mitre[1];
+          outline[i] = [mitre[0] + run * band[0], mitre[1] + rise * band[0]];
+          outline[11 - i] = [mitre[0] + run * band[1], mitre[1] + rise * band[1]];
+        }
+        extrude m("z", -band[2], band[2], outline);
+      }
+    }
+
+    // The column reaches from the floor up to the bridge. It stands on a base plate with four gussets. Each corner of
+    // the plate has an anchor: a washer, a nut and the end of the stud. Heights here count from the top of the plate.
+    let columnX = 1.7;
+    let base = 0.012 - standHeight;
+    place (vec3(columnX, base, 0)) {
+      let tall = 1.8 - base;
+      box dark(vec3(0.44, 0.012, 0.44), vec3(0, -0.006, 0));
+      bevelBox frame(vec3(0.16, tall, 0.16), vec3(0, tall / 2, 0), 0.006);
+      for turn in 0..4 {
+        place (vec3(0, 0, 0), axisAngle(vec3(0, 1, 0), turn * pi / 2)) {
+          extrude frame("z", -0.006, 0.006, [[0.08, 0], [0.19, 0], [0.08, 0.2]]);
+        }
+      }
+      for x in [-0.16, 0.16] {
+        for z in [-0.16, 0.16] {
+          box steel(vec3(0.036, 0.004, 0.036), vec3(x, 0.002, z));
+          hex(dark, "y", vec3(x, 0.004, z), 1, 0.022, 0.012);
+          hex(steel, "y", vec3(x, 0.016, z), 1, 0.012, 0.008);
+        }
+      }
+    }
+
+    // The raised end of the arm passes under the raised part of the bridge with 18 mm between them. The bridge has a
+    // cap at one end and a bolted plate at the other. The beacon of the rig stands on the disc above the column.
+    beam(frame, [[-0.22, 1.8, -0.22, 1.95], [0.61, 1.8, 0.52, 1.95], [0.79, 2.187, 0.731, 2.247],
+      [1.486, 2.187, 1.536, 2.247], [1.608, 1.8, 1.643, 1.95], [1.78, 1.8, 1.78, 1.95]], 0.09);
+    box dark(vec3(0.012, 0.14, 0.17), vec3(-0.226, 1.875, 0));
+    box frame(vec3(0.014, 0.175, 0.22), vec3(columnX + 0.087, 1.8725, 0));
+    for y in [1.82, 1.93] {
+      for z in [-0.07, 0.07] { hex(steel, "x", vec3(columnX + 0.094, y, z), 1, 0.022, 0.009); }
+    }
+    lathe dark("y", 12, 0, true, [[0.055, 1.95], [0.055, 1.958], [0, 1.958]], vec3(columnX, 0, 0));
+
+    // Two knee plates tie the bridge to the column. They stay outside the circle that the arm sweeps.
+    let knee = [[1.486, 2.187], [1.608, 1.8], [1.62, 1.8], [1.62, 1.36], [1.548, 1.36], [1.478, 1.65], [1.478, 2.187]];
+    let cutout = [[1.51, 1.95], [1.535, 1.95], [1.585, 1.79], [1.585, 1.555], [1.554, 1.555], [1.51, 1.696]];
+    for side in [-1, 1] {
+      extrude frame("z", side * 0.053, side * 0.065, knee, [cutout]);
+      hex(steel, "z", vec3(1.505, 2.007, side * 0.065), side, 0.025, 0.011);
+      hex(steel, "z", vec3(1.573, 1.427, side * 0.065), side, 0.025, 0.011);
+    }
+
+    // The slewing ring holds the arm under the bridge. The gearbox that turns it stands on a bolted plate on top of the
+    // bridge and has a round cover on each side.
+    lathe dark("y", 16, 0, true,
+      [[0.131, 1.68], [0.131, 1.709], [0.115, 1.709], [0.115, 1.78], [0.15, 1.78], [0.15, 1.8], [0, 1.8]]);
+    box steel(vec3(0.34, 0.015, 0.28), vec3(0, 1.9575, 0));
+    for x in [-0.145, 0.145] {
+      for z in [-0.115, 0.115] { hex(dark, "y", vec3(x, 1.965, z), 1, 0.02, 0.008); }
+    }
+    extrude dark("z", -0.094, 0.094,
+      [[-0.12, 1.965], [0.12, 1.965], [0.12, 2.13], [0.09, 2.16], [-0.065, 2.16], [-0.12, 2.105]]);
+    lathe steel("z", 12, 0, true,
+      [[0, -0.11], [0.064, -0.11], [0.071, -0.094], [0.071, 0.094], [0.064, 0.11], [0, 0.11]], vec3(0, 2.056, 0));
+    for side in [-1, 1] { hex(dark, "z", vec3(0, 2.056, side * 0.11), side, 0.053, 0.01); }
+
+    // The motor lies along X. One outline goes around its ten cooling fins. The four corners of a fin are given as
+    // angle and radius.
+    place (vec3(0, 2.06, 0)) {
+      let fin = [[-0.105, 0.064], [-0.068, 0.078], [0.068, 0.078], [0.105, 0.064]];
+      let outline = [[0, 0]; 40];
+      for i in 0..10 {
+        for corner in 0..4 {
+          let angle = i * pi / 5 + fin[corner][0];
+          let r = fin[corner][1];
+          outline[4 * i + corner] = [r * cos(angle), r * sin(angle)];
+        }
+      }
+      extrude dark("x", 0.12, 0.44, outline);
+      // The terminal box sits on top. The fan guard at the end has five slats across its opening.
+      bevelBox steel(vec3(0.1, 0.06, 0.09), vec3(0.25, 0.09, 0), 0.01, ["y-", "z-", "z+"]);
+      let opening = 0.061;
+      lathe steel("x", 12, 0, true, [[0.063, 0.44], [0.082, 0.45], [0.082, 0.488], [0.071, 0.5], [0.059, 0.5]]);
+      lathe dark("x", 12, 0, true, [[opening, 0.487], [opening, 0.498], [0, 0.498]]);
+      for y in [-0.038, -0.019, 0, 0.019, 0.038] {
+        box steel(vec3(0.006, 0.006, 2 * sqrt(opening * opening - y * y)), vec3(0.502, y, 0));
+      }
+    }
+
+    // The control cabinet hangs on the outer face of the column. On a low stand it is shorter, to clear the gussets.
+    let bottom = max(-0.35, base + 0.2);
+    place (vec3(columnX + 0.08, bottom, 0)) {
+      let tall = 0.45 - bottom;
+      // The body, the seal and the door with its two hinges sit under a folded rain hood.
+      bevelBox panel(vec3(0.208, tall, 0.5), vec3(0.104, tall / 2, 0), 0.005);
+      box dark(vec3(0.004, tall - 0.016, 0.484), vec3(0.21, tall / 2, 0));
+      bevelBox panel(vec3(0.008, tall - 0.028, 0.472), vec3(0.216, tall / 2, 0), 0.0025);
+      for y in [0.08, tall - 0.15] {
+        lathe dark("y", 8, 0, true, [[0, 0], [0.009, 0], [0.009, 0.075], [0, 0.075]], vec3(0.216, y, -0.243));
+      }
+      extrude panel("z", -0.268, 0.268, [[0, tall], [0.23, tall], [0.23, tall - 0.017], [0.242, tall - 0.017],
+        [0.242, tall + 0.012], [0, tall + 0.016]]);
+      // Louvres cover the vents on both sides.
+      for side in [-1, 1] {
+        box dark(vec3(0.128, 0.134, 0.002), vec3(0.101, 0.123, side * 0.251));
+        for i in 0..5 {
+          let y = 0.059 + 0.026 * i;
+          extrude panel("x", 0.035, 0.167, [[y, side * 0.252], [y, side * 0.263], [y + 0.022, side * 0.252]]);
+        }
+      }
+      // The latch and the nameplate are on the door. Three cable glands hang from a plate underneath.
+      box dark(vec3(0.008, 0.122, 0.04), vec3(0.224, 0.178, 0.203));
+      box steel(vec3(0.01, 0.1, 0.018), vec3(0.233, 0.177, 0.203));
+      box steel(vec3(0.003, 0.042, 0.144), vec3(0.2215, tall - 0.059, -0.122));
+      box dark(vec3(0.19, 0.016, 0.44), vec3(0.105, -0.008, 0));
+      for z in [-0.12, 0, 0.12] { hex(steel, "y", vec3(0.11, -0.016, z), -1, 0.028, 0.034); }
+    }
+
+    // The station eye looks across the line from a bar that a bolted collar holds on the column. The rig starts the
+    // light beam at this point, in the middle of the bezel.
+    let eye = vec3(1.42, 0.6, -0.53);
+    bevelBox steel(vec3(0.184, 0.09, 0.184), vec3(columnX, eye.y, 0), 0.004);
+    for z in [-0.05, 0.05] { hex(dark, "x", vec3(columnX + 0.092, eye.y, z), 1, 0.02, 0.008); }
+    box steel(vec3(0.06, 0.06, 0.468), vec3(columnX - 0.02, eye.y, -0.326));
+    bevelBox dark(vec3(0.207, 0.1, 0.08), vec3(1.5465, eye.y, eye.z), 0.006);
+    lathe steel("x", 10, 0, true, [[0.023, 0], [0.033, 0], [0.033, 0.023]], eye);
+    lathe dark("x", 10, 0, true, [[0, 0.005], [0.024, 0.005]], eye);
+
+    // The arm has its origin at the pivot, 1.66 m up, and hangs from the slewing ring on a thrust flange. Its end is
+    // raised so that the carriage passes under it at full lift with a gap of 16 mm.
+    lathe armAlu("y", 16, 0, true, [[0, -0.06], [0.142, -0.06], [0.16, -0.045], [0.16, 0.02], [0, 0.02]]);
+    let tip = [1.42, 0.454, 1.42, 0.509];
+    beam(arm, [[-0.12, -0.1, -0.12, 0], [0.76, -0.1, 0.686, 0], [1.045, 0.454, 0.996, 0.509], tip, tip, tip], 0.07);
+    box armDark(vec3(0.012, 0.053, 0.136), vec3(1.426, 0.4815, 0));
+
+    // Four counterweight plates sit on two tie rods behind the pivot.
+    for x in [-0.45, -0.38, -0.31, -0.24] {
+      extrude armDark("x", x, x + 0.065, [[-0.14, -0.087], [-0.14, 0.087], [-0.107, 0.12], [0.001, 0.12],
+        [0.02, 0.101], [0.02, -0.101], [0.001, -0.12], [-0.107, -0.12]]);
+    }
+    for z in [-0.04, 0.04] {
+      lathe armAlu("x", 6, 0, true, [[0.014, -0.45], [0.014, -0.1]], vec3(0, -0.06, z));
+      hex(armAlu, "x", vec3(-0.45, -0.06, z), -1, 0.032, 0.014);
+      hex(armDark, "x", vec3(-0.464, -0.06, z), -1, 0.016, 0.01);
+    }
+
+    // The mast hangs from the tip between two bolted plates, which are cut back to clear the carriage at full lift.
+    // The carriage runs on the polished ways at the sides of the mast and rests on the stop at its foot.
+    bevelBox arm(vec3(0.1, 2.084, 0.11), vec3(1.35, -0.588, 0), 0.008, ["y-", "y+"]);
+    box armDark(vec3(0.12, 0.03, 0.14), vec3(1.35, -1.645, 0));
+    for side in [-1, 1] {
+      extrude arm("z", side * 0.055, side * 0.077,
+        [[1.148, 0.499], [1.405, 0.499], [1.405, 0.268], [1.32, 0.268], [1.304, 0.451], [1.148, 0.457]]);
+      extrude armAlu("y", -1.63, 0.268,
+        [[1.316, side * 0.055], [1.326, side * 0.063], [1.374, side * 0.063], [1.384, side * 0.055]]);
+      hex(armDark, "z", vec3(1.205, 0.477, side * 0.077), side, 0.022, 0.01);
+      hex(armDark, "z", vec3(1.35, 0.324, side * 0.077), side, 0.022, 0.01);
+    }
+
+    // The carriage has its origin 0.13 m from the axis of the mast, toward the load, level with the top of the foot.
+    // Its U-shaped shoe slides on the ways with a gap of 2 mm. A spine joins the shoe to two plates, which hold the
+    // film roll and two pre-stretch rollers.
+    extrude carriage("y", 0.2, 0.36, [[0.06, -0.085], [0.185, -0.085], [0.2, -0.07], [0.2, 0.07], [0.185, 0.085],
+      [0.06, 0.085], [0.06, 0.065], [0.183, 0.065], [0.183, -0.065], [0.06, -0.065]]);
+    bevelBox carriage(vec3(0.03, 0.52, 0.142), vec3(0.055, 0.28, 0), 0.004);
+    for y in [0, 0.54] {
+      extrude carriage("y", y, y + 0.02, [[-0.13, -0.052], [-0.036, -0.13], [0.062, -0.13], [0.078, -0.114],
+        [0.078, 0.114], [0.062, 0.13], [-0.036, 0.13], [-0.13, 0.052]]);
+    }
+    for side in [-1, 1] {
+      // A roller has a collar at each end and a nut on the upper plate.
+      let roller = vec3(0, 0, side * 0.095);
+      lathe carriageAlu("y", 12, 0, true, [[0.022, 0.03], [0.022, 0.53]], roller);
+      lathe carriageDark("y", 12, 0, true, [[0.025, 0.02], [0.022, 0.03]], roller);
+      lathe carriageDark("y", 12, 0, true, [[0.022, 0.53], [0.025, 0.54]], roller);
+      hex(carriageDark, "y", vec3(0, 0.56, side * 0.095), 1, 0.03, 0.008);
+      hex(carriageDark, "y", vec3(0.045, 0.56, side * 0.105), 1, 0.018, 0.007);
+      hex(carriageDark, "x", vec3(0.2, 0.28 + side * 0.04, 0), 1, 0.018, 0.007);
+    }
+
+    // The app draws the film from the inner side of the roll to the load, so the roll must keep this place and size.
+    let spindle = vec3(-0.06, 0, 0);
+    lathe film("y", 20, 0, true, [[0, 0.03], [0.055, 0.03], [0.055, 0.53], [0, 0.53]], spindle);
+    lathe carriageDark("y", 12, 0, true, [[0.037, 0.02], [0.037, 0.54]], spindle);
+    lathe carriageAlu("y", 12, 0, true, [[0.034, 0.56], [0.03, 0.568], [0, 0.568]], spindle);
+
+    // The eye that finds the top of the load hangs from the upper plate. The rig starts the light beam in its bezel.
+    box carriage(vec3(0.01, 0.05, 0.044), vec3(-0.124, 0.515, 0));
+    box carriageDark(vec3(0.018, 0.04, 0.05), vec3(-0.125, 0.47, 0));
+    lathe carriageAlu("x", 8, 0, true, [[0.009, 0], [0.014, 0], [0.014, 0.006]], vec3(-0.14, 0.47, 0));
+  }
+  controller wrapper;
+}

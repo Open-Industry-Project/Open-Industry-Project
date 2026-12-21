@@ -1,0 +1,206 @@
+{
+  "format": 7,
+  "id": "oip.diffuse-sensor",
+  "name": "Photo Eye",
+  "params": {
+    "maxRange": {
+      "default": 2,
+      "desc": "How far down the beam a target still counts as present. The beam is cast along local +Z, so aim the sensor by rotating it; snapping it onto a conveyor guard fits this range across the lane for you.",
+      "label": "Max range (m)",
+      "max": 10,
+      "min": 0.1,
+      "step": 0.05,
+      "type": "number"
+    },
+    "mode": {
+      "default": "diffuse",
+      "desc": "How the eye is installed. Diffuse: the target itself reflects the light back to the eye, so nothing stands opposite it. Retro-reflective: the eye looks at a reflector on the far side of the lane and a target breaking that beam is detected; the reflector is drawn at Max range, so snapping the eye onto a conveyor guard puts it on the far guard. In the sim both detect the same way: a target in the beam before Max range.",
+      "label": "Sensing mode",
+      "options": [
+        {
+          "label": "Diffuse",
+          "value": "diffuse"
+        },
+        {
+          "label": "Retro-reflective",
+          "value": "retro"
+        }
+      ],
+      "type": "enum"
+    },
+    "bracketDrop": {
+      "default": 0.02,
+      "desc": "How far the eye's bracket sits below the conveyor surface it mounts on; negative raises it. The beam crosses the lane 0.1 m above the bracket, so 0.02 puts it 0.08 m over the rollers, inside a case. Raise it where the beam must cross something higher, such as a pallet's top deck: lower down, a beam across a pallet passes between its blocks.",
+      "label": "Bracket below the rail (m)",
+      "max": 0.05,
+      "min": -0.1,
+      "step": 0.005,
+      "type": "number"
+    },
+    "showBeam": {
+      "default": true,
+      "desc": "Draw the beam line in the viewport. A viewing aid only - hiding it does not change what the sensor detects.",
+      "label": "Show beam",
+      "type": "boolean"
+    },
+    "normallyClosed": {
+      "default": false,
+      "desc": "Invert the output, so the tag reads true when NOTHING is detected. The beam colour still follows the real detection, not the inverted signal.",
+      "label": "Normally closed (inverts the signal)",
+      "type": "boolean"
+    },
+    "mark": {
+      "default": "",
+      "desc": "Count a target only if a machine upstream left this mark on it (wrapped, or a label a labeller wrote). Empty: anything in the beam counts. This is how a program checks a product, not just its presence - a load that was never wrapped reads as clear.",
+      "label": "Only marked targets",
+      "suggest": "marks",
+      "type": "string"
+    },
+    "tag": {
+      "default": "",
+      "desc": "Where the photoeye publishes presence for the program to read. Whether true means blocked or clear is set by Normally closed above.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Presence tag",
+      "stType": "BOOL",
+      "type": "tag"
+    }
+  },
+  "behavior": "oip DiffuseSensor {\n  param maxRange: number = 2 {\n    min: 0.1,\n    max: 10,\n    step: 0.05,\n    label: \"Max range (m)\",\n    desc: \"How far down the beam a target still counts as present. The beam is cast along local +Z, so aim the sensor by rotating it; snapping it onto a conveyor guard fits this range across the lane for you.\"\n  };\n  param mode: enum = \"diffuse\" {\n    label: \"Sensing mode\",\n    desc: \"How the eye is installed. Diffuse: the target itself reflects the light back to the eye, so nothing stands opposite it. Retro-reflective: the eye looks at a reflector on the far side of the lane and a target breaking that beam is detected; the reflector is drawn at Max range, so snapping the eye onto a conveyor guard puts it on the far guard. In the sim both detect the same way: a target in the beam before Max range.\",\n    options: [{ value: \"diffuse\", label: \"Diffuse\" }, { value: \"retro\", label: \"Retro-reflective\" }]\n  };\n  param bracketDrop: number = 0.02 {\n    min: -0.1,\n    max: 0.05,\n    step: 0.005,\n    label: \"Bracket below the rail (m)\",\n    desc: \"How far the eye's bracket sits below the conveyor surface it mounts on; negative raises it. The beam crosses the lane 0.1 m above the bracket, so 0.02 puts it 0.08 m over the rollers, inside a case. Raise it where the beam must cross something higher, such as a pallet's top deck: lower down, a beam across a pallet passes between its blocks.\"\n  };\n  param showBeam: bool = true {\n    label: \"Show beam\",\n    desc: \"Draw the beam line in the viewport. A viewing aid only - hiding it does not change what the sensor detects.\"\n  };\n  param normallyClosed: bool = false {\n    label: \"Normally closed (inverts the signal)\",\n    desc: \"Invert the output, so the tag reads true when NOTHING is detected. The beam colour still follows the real detection, not the inverted signal.\"\n  };\n  param mark: string = \"\" {\n    suggest: \"marks\",\n    label: \"Only marked targets\",\n    desc: \"Count a target only if a machine upstream left this mark on it (wrapped, or a label a labeller wrote). Empty: anything in the beam counts. This is how a program checks a product, not just its presence - a load that was never wrapped reads as clear.\"\n  };\n  output tag: bool = \"\" {\n    label: \"Presence tag\",\n    group: \"Comms\",\n    desc: \"Where the photoeye publishes presence for the program to read. Whether true means blocked or clear is set by Normally closed above.\"\n  };\n\n  draw {\n    // The origin is level with the lower end of the plug, in the middle of the width. The front faces +Z.\n    mesh body { material: \"body\", doubleSided: true };\n    mesh lens { material: \"lens\", doubleSided: true };\n    mesh black { material: \"black\", doubleSided: true };\n    mesh pot { material: \"pot\", doubleSided: true };\n    mesh steel { material: \"steel\", doubleSided: true };\n    mesh reflector { material: \"reflector\", doubleSided: true, omitEmpty: true };\n    mesh holder { material: \"steel\", doubleSided: true, omitEmpty: true };\n\n    // Half the width of the housing, and the Z of its front.\n    let half = 0.0225;\n    let front = 0.037;\n\n    // Two holes run through the housing from side to side. The heads of their bolts sit on the bracket, which is 3 mm\n    // thick.\n    let bolts = [vec3(half + 0.003, 0.048, 0.026), vec3(half + 0.003, 0.138, 0.026)];\n    fn hole(bolt: vec3) -> [[number; 2]; 16] {\n      let points = [[0, 0]; 16];\n      for i in 0..16 {\n        let a = i * pi / 8;\n        points[i] = [bolt.y + 0.0042 * cos(a), bolt.z + 0.0042 * sin(a)];\n      }\n      return points;\n    }\n    extrude body(\"x\", -half, half, [[0.036, -0.012], [0.036, front], [0.15, front], [0.15, -0.036], [0.06, -0.036]],\n      [hole(bolts[0]), hole(bolts[1])], 0.0015);\n\n    // The window stands 0.8 mm out of the housing, and the beam leaves through it at y = 0.1. Its sides slope, so its\n    // face is a little smaller than its rim. Each corner is a quarter of a circle with four points.\n    let rim = [vec3(0, 0, 0); 16];\n    let face = [vec3(0, 0, 0); 16];\n    for corner in 0..4 {\n      let x = corner < 2 ? 0.013 : -0.013;\n      let y = corner == 0 || corner == 3 ? 0.066 : 0.11;\n      for k in 0..4 {\n        let a = (corner - 1) * pi / 2 + k * pi / 6;\n        rim[4 * corner + k] = vec3(x + 0.004 * cos(a), y + 0.004 * sin(a), front);\n        face[4 * corner + k] = vec3(x + 0.0037 * cos(a), y + 0.0037 * sin(a), front + 0.0008);\n      }\n    }\n    for i in 0..16 {\n      let next = mod(i + 1, 16);\n      quad lens(rim[i], rim[next], face[next], face[i]);\n      if i > 1 { triangle lens(face[0], face[i - 1], face[i]); }\n    }\n\n    // The cap, and on it the pot that sets the sensitivity, with a slot for a screwdriver.\n    bevelBox black(vec3(2 * half, 0.005, 0.069), vec3(0, 0.1525, -0.0015), 0.001, [\"y-\"]);\n    lathe pot(\"y\", 12, 0, true, [[0.0055, 0], [0.0055, 0.0038], [0.0047, 0.0045], [0, 0.0045]], vec3(0, 0.155, -0.012));\n    box black(vec3(0.008, 0.0008, 0.0012), vec3(0, 0.1596, -0.012));\n\n    // The plug below the housing, with its coupling nut.\n    place (vec3(0, 0, 0.0125)) {\n      lathe black(\"y\", 12, 0, true, [[0, 0], [0.0048, 0], [0.0052, 0.0005], [0.0052, 0.009]]);\n      lathe black(\"y\", 6, 0, false, [[0, 0.009], [0.0072, 0.009], [0.0072, 0.018], [0, 0.018]]);\n      lathe black(\"y\", 12, 0, true, [[0.0056, 0.018], [0.0056, 0.019], [0.0068, 0.022], [0.0068, 0.036]]);\n    }\n\n    // The bracket bolts to the side frame of a conveyor. Here Z is the distance from the edge of the bed. The wall of\n    // the frame is 10 mm out. Its top lip reaches 30 mm at y = 0.02, and a guard on the lip reaches 15 mm. The plate\n    // goes around them, and below the heads of the axles the toe lies flat on the wall.\n    let boltHead = [[0, 0], [0.0065, 0], [0.0065, 0.004], [0, 0.004]];\n    fn bracket(m: mesh, top: number, inner: number) {\n      extrude m(\"x\", -0.003, 0, [[top, inner], [top, 0.046], [-0.07, 0.046], [-0.07, 0.013], [-0.025, 0.013],\n        [-0.025, 0.033], [0.023, 0.033], [0.023, inner]]);\n      box m(vec3(0.052, 0.045, 0.003), vec3(-0.026, -0.0475, 0.0115));\n      for y in [-0.06, -0.035] { lathe m(\"z\", 6, 0, false, boltHead, vec3(-0.03224, y, 0.013)); }\n    }\n\n    // The sensor faces the bed from 20 mm outside its edge, so its bracket is turned half way round.\n    place (vec3(half, 0, front + 0.02), quat(0, 1, 0, 0)) { bracket(steel, 0.148, 0.023); }\n    for bolt in bolts { lathe steel(\"x\", 6, 0, false, boltHead, bolt); }\n\n    // The reflector stands at maxRange, in a ring on a plate. When the sensor snaps to a conveyor, maxRange puts the\n    // reflector 20 mm outside the far edge of the bed, so the same bracket holds it. Its meshes are separate, so that\n    // sensors with different ranges share the meshes of the housing.\n    if mode == \"retro\" {\n      let far = front + maxRange;\n      place (vec3(0, 0.1, far)) {\n        lathe reflector(\"z\", 24, 0, true, [[0, 0], [0.023, 0], [0.025, 0.002], [0.025, 0.008], [0, 0.008]]);\n        lathe holder(\"z\", 24, 0, true, [[0.025, 0.001], [0.028, 0.001], [0.028, 0.009], [0.025, 0.009]]);\n        box holder(vec3(0.09, 0.064, 0.003), vec3(0.013, 0, 0.0095));\n        lathe holder(\"z\", 6, 0, false, boltHead, vec3(0, 0, 0.011));\n      }\n      place (vec3(0.058, 0, far - 0.02)) { bracket(holder, 0.132, 0.028); }\n    }\n  }\n  component presence {\n    beam: \"lens\",\n    rangeParam: \"maxRange\",\n    tagParam: \"tag\",\n    lamp: \"led\",\n    normallyClosedParam: \"normallyClosed\",\n    markParam: \"mark\"\n  };\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "lens",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.1,
+          0.037
+        ],
+        "beam": {
+          "range": 10,
+          "rangeParam": "maxRange",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "led",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.014,
+            0.008,
+            0.012
+          ]
+        },
+        "offset": [
+          0,
+          0.124,
+          0.034
+        ],
+        "lamps": [
+          {
+            "emissive": [
+              1,
+              0.35,
+              0
+            ]
+          }
+        ]
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 0.045,
+      "width": 0.073,
+      "top": 0.16
+    }
+  },
+  "category": "Devices",
+  "snap": {
+    "mounts": [
+      {
+        "at": [
+          0,
+          0,
+          0.037
+        ],
+        "accepts": "conveyorGuard",
+        "face": "in",
+        "outwardOffset": 0.02,
+        "yOffset": 0.02,
+        "yOffsetParam": "bracketDrop",
+        "fitRangeParam": "maxRange"
+      }
+    ]
+  },
+  "materials": [
+    {
+      "id": "body",
+      "color": [
+        0.63770563,
+        0.21222135,
+        0.03189377
+      ],
+      "metalness": 0.511,
+      "roughness": 0.361
+    },
+    {
+      "id": "black",
+      "color": [
+        0.00232198,
+        0.00232198,
+        0.00232198
+      ],
+      "metalness": 0,
+      "roughness": 0.55
+    },
+    {
+      "id": "lens",
+      "color": [
+        0.00232198,
+        0.00116099,
+        0.00116099
+      ],
+      "metalness": 0,
+      "roughness": 0.35
+    },
+    {
+      "id": "pot",
+      "color": [
+        0.26327341,
+        0.26327341,
+        0.26327341
+      ],
+      "metalness": 0.3,
+      "roughness": 0.45
+    },
+    {
+      "id": "steel",
+      "color": [
+        0.47699978,
+        0.50707851,
+        0.53823552
+      ],
+      "metalness": 0.8,
+      "roughness": 0.38
+    },
+    {
+      "id": "reflector",
+      "color": [
+        0.52252155,
+        0.00309598,
+        0.00232198
+      ],
+      "metalness": 0.1,
+      "roughness": 0.25
+    }
+  ],
+  "sdk": {
+    "level": 59,
+    "of": "v2:8835:8fe01l2zud"
+  }
+}

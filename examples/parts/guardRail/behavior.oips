@@ -1,0 +1,20 @@
+oip GuardRail {
+  param length: number = 4 {
+    min: 0.5, step: 0.1, label: "Length (m)", handle: { kind: "face", axis: "x" },
+    desc: "Rail run length along local +X. Posts re-space themselves to stay under 2.4 m apart. Drag the dot on either end face to resize in the viewport."
+  };
+  param color: color = "#f2bd0f" {
+    label: "Steel color",
+    desc: "Steel tint of the rails and posts."
+  };
+  param omitPostStart: bool = false {
+    label: "Omit start post", group: "Posts",
+    desc: "Suppress the post at local -X so a snapped neighbour draws the shared one instead. Snapping sets this for you."
+  };
+  param omitPostEnd: bool = false {
+    label: "Omit end post", group: "Posts",
+    desc: "Suppress the post at local +X so a snapped neighbour draws the shared one instead. Snapping sets this for you."
+  };
+
+  passive;
+}

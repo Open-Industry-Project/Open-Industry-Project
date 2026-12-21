@@ -1,0 +1,108 @@
+{
+  "format": 7,
+  "id": "oip.shape",
+  "name": "Shape",
+  "params": {
+    "shape": {
+      "default": "box",
+      "desc": "Which primitive is built. All four are sized by the same three dimensions below, so switching kind keeps the footprint you already set.",
+      "label": "Shape",
+      "options": [
+        {
+          "label": "Box",
+          "value": "box"
+        },
+        {
+          "label": "Cylinder",
+          "value": "cylinder"
+        },
+        {
+          "label": "Cone",
+          "value": "cone"
+        },
+        {
+          "label": "Ramp",
+          "value": "ramp"
+        }
+      ],
+      "type": "enum"
+    },
+    "length": {
+      "default": 1,
+      "desc": "Extent along local X, with a viewport dot on each end face. A round shape takes its X radius from half of this, so a cylinder whose length and width differ is an elliptical one.",
+      "handle": {
+        "axis": "x",
+        "kind": "face"
+      },
+      "label": "Length X (m)",
+      "max": 40,
+      "min": 0.02,
+      "step": 0.05,
+      "type": "number"
+    },
+    "width": {
+      "default": 1,
+      "desc": "Extent along local Z, with a viewport dot on each side face. A round shape takes its Z radius from half of this.",
+      "handle": {
+        "axis": "z",
+        "kind": "face"
+      },
+      "label": "Width Z (m)",
+      "max": 40,
+      "min": 0.02,
+      "step": 0.05,
+      "type": "number"
+    },
+    "height": {
+      "default": 1,
+      "desc": "Extent along local Y. The shape is BASE-ORIGIN, sitting on local y=0, so it seats flat on the floor or a deck and grows upward.",
+      "handle": {
+        "axis": "y",
+        "kind": "face"
+      },
+      "label": "Height Y (m)",
+      "max": 20,
+      "min": 0.02,
+      "step": 0.05,
+      "type": "number"
+    },
+    "sides": {
+      "default": 20,
+      "desc": "How many facets go around a cylinder or cone. No effect on a box or a ramp.",
+      "group": "Shape",
+      "label": "Sides",
+      "max": 48,
+      "min": 3,
+      "step": 1,
+      "type": "number"
+    },
+    "color": {
+      "default": "#9aa3ad",
+      "desc": "Surface tint.",
+      "label": "Color",
+      "type": "color"
+    },
+    "solid": {
+      "default": true,
+      "desc": "Give the shape a collision hull, so cargo and a walking pilot are stopped by it. The hull is exact for all four shapes, which is what lets a ramp actually be walked up rather than colliding as a full block. Clear it for pure massing or decoration.",
+      "group": "Physics",
+      "label": "Solid (blocks cargo)",
+      "type": "boolean"
+    }
+  },
+  "behavior": "oip Shape {\n  param shape: enum = \"box\" {\n    label: \"Shape\",\n    desc: \"Which primitive is built. All four are sized by the same three dimensions below, so switching kind keeps the footprint you already set.\",\n    options: [\n      { value: \"box\", label: \"Box\" },\n      { value: \"cylinder\", label: \"Cylinder\" },\n      { value: \"cone\", label: \"Cone\" },\n      { value: \"ramp\", label: \"Ramp\" }\n    ]\n  };\n  param length: number = 1 {\n    min: 0.02,\n    max: 40,\n    step: 0.05,\n    label: \"Length X (m)\",\n    handle: { kind: \"face\", axis: \"x\" },\n    desc: \"Extent along local X, with a viewport dot on each end face. A round shape takes its X radius from half of this, so a cylinder whose length and width differ is an elliptical one.\"\n  };\n  param width: number = 1 {\n    min: 0.02,\n    max: 40,\n    step: 0.05,\n    label: \"Width Z (m)\",\n    handle: { kind: \"face\", axis: \"z\" },\n    desc: \"Extent along local Z, with a viewport dot on each side face. A round shape takes its Z radius from half of this.\"\n  };\n  param height: number = 1 {\n    min: 0.02,\n    max: 20,\n    step: 0.05,\n    label: \"Height Y (m)\",\n    handle: { kind: \"face\", axis: \"y\" },\n    desc: \"Extent along local Y. The shape is BASE-ORIGIN, sitting on local y=0, so it seats flat on the floor or a deck and grows upward.\"\n  };\n  param sides: number = 20 {\n    min: 3,\n    max: 48,\n    step: 1,\n    label: \"Sides\",\n    group: \"Shape\",\n    desc: \"How many facets go around a cylinder or cone. No effect on a box or a ramp.\"\n  };\n  param color: color = \"#9aa3ad\" { label: \"Color\", desc: \"Surface tint.\" };\n  param solid: bool = true {\n    label: \"Solid (blocks cargo)\",\n    group: \"Physics\",\n    desc: \"Give the shape a collision hull, so cargo and a walking pilot are stopped by it. The hull is exact for all four shapes, which is what lets a ramp actually be walked up rather than colliding as a full block. Clear it for pure massing or decoration.\"\n  };\n\n  draw {\n    // One mesh stops cargo and the other does not. Only one of them gets a shape.\n    mesh block { finish: \"mesh\", colorParam: \"color\", collision: \"hull\", omitEmpty: true };\n    mesh hollow { finish: \"mesh\", colorParam: \"color\", omitEmpty: true };\n    let body = solid ? block : hollow;\n\n    let x = length / 2;\n    let z = width / 2;\n    if shape == \"box\" {\n      box body(vec3(length, height, width), vec3(0, height / 2, 0));\n    } else if shape == \"ramp\" {\n      // The deck climbs from the floor at -X to full height at +X, so cargo slides down toward -X.\n      extrude body(\"z\", -z, z, [[-x, 0], [x, 0], [x, height]]);\n    } else {\n      // A round shape of radius 1, stretched to the length and the width. The first corner points to +X.\n      place (vec3(0, 0, 0), vec3(x, 1, z)) {\n        let n = clamp(floor(sides + 0.5), 3, 48);\n        if shape == \"cone\" {\n          lathe body(\"y\", n, 0, false, [[0, 0], [1, 0], [0, height]]);\n        } else {\n          // The wall shades as a round surface.\n          lathe body(\"y\", n, 0, true, [[0, 0], [1, 0], [1, height], [0, height]]);\n        }\n      }\n    }\n  }\n  passive;\n}\n",
+  "geometry": {
+    "kind": "drawn",
+    "bounds": {
+      "length": 1,
+      "width": 1,
+      "top": 1
+    }
+  },
+  "category": "Structure",
+  "materials": [],
+  "sdk": {
+    "level": 59,
+    "of": "v2:3376:18yws1yzjxb"
+  }
+}

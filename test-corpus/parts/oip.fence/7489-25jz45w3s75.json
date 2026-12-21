@@ -1,0 +1,161 @@
+{
+  "format": 7,
+  "id": "oip.fence",
+  "name": "Fence",
+  "params": {
+    "length": {
+      "default": 4,
+      "desc": "Fence run length along local +X. Drag the dot on either end face to resize in the viewport; short runs are legitimate filler panels where a guard line meets a machine.",
+      "handle": {
+        "axis": "x",
+        "kind": "face"
+      },
+      "label": "Length (m)",
+      "min": 0.2,
+      "step": 0.1,
+      "type": "number"
+    },
+    "height": {
+      "default": 2,
+      "desc": "Panel height. The base stays on the floor and the top face moves, so the viewport dot drags the top.",
+      "handle": {
+        "axis": "y",
+        "kind": "face"
+      },
+      "label": "Height (m)",
+      "max": 4,
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "postColor": {
+      "default": "#f2bd0f",
+      "desc": "Post tint.",
+      "group": "Colors",
+      "label": "Post color",
+      "type": "color"
+    },
+    "meshColor": {
+      "default": "#0d0d0d",
+      "desc": "Tint of the frame and the wire panel it holds.",
+      "group": "Colors",
+      "label": "Mesh color",
+      "type": "color"
+    },
+    "omitPostStart": {
+      "default": false,
+      "desc": "Suppress the post at local -X so a snapped neighbour draws the shared one instead. Snapping sets this for you.",
+      "group": "Posts",
+      "label": "Omit start post",
+      "type": "boolean"
+    },
+    "omitPostEnd": {
+      "default": false,
+      "desc": "Suppress the post at local +X so a snapped neighbour draws the shared one instead. Snapping sets this for you.",
+      "group": "Posts",
+      "label": "Omit end post",
+      "type": "boolean"
+    }
+  },
+  "behavior": "oip Fence {\n  param length: number = 4 {\n    min: 0.2,\n    step: 0.1,\n    label: \"Length (m)\",\n    handle: { kind: \"face\", axis: \"x\" },\n    desc: \"Fence run length along local +X. Drag the dot on either end face to resize in the viewport; short runs are legitimate filler panels where a guard line meets a machine.\"\n  };\n  param height: number = 2 {\n    min: 0.5,\n    max: 4,\n    step: 0.1,\n    label: \"Height (m)\",\n    handle: { kind: \"face\", axis: \"y\" },\n    desc: \"Panel height. The base stays on the floor and the top face moves, so the viewport dot drags the top.\"\n  };\n  param postColor: color = \"#f2bd0f\" { label: \"Post color\", group: \"Colors\", desc: \"Post tint.\" };\n  param meshColor: color = \"#0d0d0d\" { label: \"Mesh color\", group: \"Colors\", desc: \"Tint of the frame and the wire panel it holds.\" };\n  param omitPostStart: bool = false {\n    label: \"Omit start post\",\n    group: \"Posts\",\n    desc: \"Suppress the post at local -X so a snapped neighbour draws the shared one instead. Snapping sets this for you.\"\n  };\n  param omitPostEnd: bool = false {\n    label: \"Omit end post\",\n    group: \"Posts\",\n    desc: \"Suppress the post at local +X so a snapped neighbour draws the shared one instead. Snapping sets this for you.\"\n  };\n\n  draw {\n    // The origin is on the floor, in the middle of the run, which goes along X.\n    let frame = 0.03;\n    let plate = 0.01;\n    // The floor plate, the anchors, the collars and the panels follow the size of the post. The safety gate draws the\n    // same post, and the collision box in the rig is as thick. Change these too.\n    let post = 0.06;\n    let foot = post + 0.06;\n    let anchorAt = post / 2 + 0.013;\n    let collar = post + 0.012;\n    let gap = post / 2 + 0.01;\n\n    mesh posts { material: \"postMetal\", colorParam: \"postColor\", omitEmpty: true };\n    mesh panels { material: \"meshMetal\", colorParam: \"meshColor\", omitEmpty: true };\n\n    // A painted box that stands on the floor. The warning stripes follow its texture coordinates. These count from the\n    // floor and from the middle of the post, so the stripes of neighbouring posts line up. There are 0.9 repeats of the\n    // pattern to a metre, and the 0.6 puts the lowest dark band 0.47 m above the floor.\n    let corners = 0;\n    fn painted(width: number, height: number) {\n      let half = width / 2;\n      for axis in 0..3 {\n        for side in [-1, 1] {\n          for corner in [[-1, -1], [1, -1], [1, 1], [-1, 1]] {\n            let p = vec3(0, 0, 0);\n            p[axis] = side;\n            p[mod(axis + 1, 3)] = corner[0] * side;\n            p[mod(axis + 2, 3)] = corner[1];\n            let y = p.y < 0 ? 0 : height;\n            vertex posts(vec3(p.x * half, y, p.z * half), (p.x + p.z) * half * 0.9, y * 0.9 + 0.6);\n          }\n          quad posts(corners, corners + 1, corners + 2, corners + 3);\n          corners = corners + 4;\n        }\n      }\n    }\n\n    // Four anchors hold a floor plate. An anchor shows a washer, a nut and the end of its stud. Each sinks half a\n    // millimetre into the piece below it, so no gap shows.\n    fn anchors() {\n      let r = 0.016 / sqrt(3);\n      for x in [-anchorAt, anchorAt] {\n        for z in [-anchorAt, anchorAt] {\n          let p = vec3(x, plate, z);\n          box panels(vec3(0.0232, 0.0035, 0.0232), add(p, vec3(0, 0.00125, 0)));\n          lathe panels(\"y\", 6, pi / 2, false, [[r, 0.0025], [r, 0.0118], [0, 0.0118]], p);\n          lathe panels(\"y\", 6, pi / 2, false, [[0.55 * r, 0.0113], [0.55 * r, 0.0182], [0, 0.0182]], p);\n        }\n      }\n    }\n\n    let spans = ceil(length / 1.5);\n    let pitch = length / spans;\n    let low = min(0.08, height * 0.1);\n    let high = height - low;\n    // The collars sit near the top and the bottom of the panel. A low panel has one, halfway up.\n    let inset = 0.2;\n    let tall = high - low > 3 * inset;\n    let clampLow = tall ? low + inset : (low + high) / 2;\n    let clampHigh = tall ? high - inset : clampLow;\n\n    for i in 0..spans + 1 {\n      if !(i == 0 && omitPostStart) && !(i == spans && omitPostEnd) {\n        place (vec3(i * pitch - length / 2, 0, 0)) {\n          painted(post, height);\n          painted(foot, plate);\n          anchors();\n          box panels(vec3(post * 1.08, 0.03, post * 1.08), vec3(0, height + 0.015, 0));\n          box panels(vec3(collar, 0.05, collar), vec3(0, clampLow, 0));\n          if tall { box panels(vec3(collar, 0.05, collar), vec3(0, clampHigh, 0)); }\n        }\n      }\n    }\n\n    // The panel of a span. Its wires divide the frame evenly, about 0.1 m apart.\n    for i in 0..spans {\n      let from = i * pitch - length / 2 + gap;\n      let to = (i + 1) * pitch - length / 2 - gap;\n      let wide = to - from;\n      let middle = vec3((from + to) / 2, (low + high) / 2, 0);\n      for y in [low, high] { box panels(vec3(wide, frame, frame), vec3(middle.x, y, 0)); }\n      for x in [from, to] { box panels(vec3(frame, high - low, frame), vec3(x, middle.y, 0)); }\n      let columns = floor(wide / 0.1 + 0.5);\n      for k in 1..columns {\n        box panels(vec3(0.008, high - low, 0.008), vec3(from + k * wide / columns, middle.y, 0));\n      }\n      let rows = floor((high - low) / 0.1 + 0.5);\n      for k in 1..rows {\n        box panels(vec3(wide, 0.008, 0.008), vec3(middle.x, low + k * (high - low) / rows, 0));\n      }\n    }\n  }\n  passive;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "barrier",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            2,
+            0.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            },
+            {
+              "axis": 1,
+              "param": "height",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": 0.5
+          }
+        ],
+        "hidden": true
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 4,
+      "width": 0.12,
+      "top": 2
+    }
+  },
+  "category": "Structure",
+  "snap": {
+    "chain": {
+      "group": "barrierFence",
+      "lengthParam": "length",
+      "reach": 1,
+      "omitStartParam": "omitPostStart",
+      "omitEndParam": "omitPostEnd"
+    }
+  },
+  "materials": [
+    {
+      "id": "postMetal",
+      "color": [
+        0.949,
+        0.741,
+        0.059
+      ],
+      "metalness": 0,
+      "roughness": 0.38,
+      "pattern": {
+        "kind": "stripes",
+        "angle": 135,
+        "ratio": 0.055,
+        "colors": [
+          [
+            0.014,
+            0.016,
+            0.02
+          ],
+          [
+            1,
+            1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "id": "meshMetal",
+      "color": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "metalness": 0.04,
+      "roughness": 0.43
+    }
+  ],
+  "sdk": {
+    "level": 59,
+    "of": "v2:6277:1361rahvziw"
+  }
+}

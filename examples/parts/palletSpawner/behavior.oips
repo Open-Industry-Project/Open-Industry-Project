@@ -1,0 +1,52 @@
+oip PalletSpawner {
+  param palletsPerMinute: number = 12 {
+    unit: "/min", min: 0, max: 200, step: 1, label: "Feed rate",
+    desc: "Pallets per minute. 0 halts the magazine without pausing the part."
+  };
+  param fixedRate: bool = true {
+    label: "Fixed rate (off = ±50% jitter)",
+    desc: "On, pallets arrive on an exact metronome. Off, each gap is randomised between half and one-and-a-half times the nominal period."
+  };
+  param product: string = "oip.pallet" {
+    product: true, label: "Product",
+    desc: "The cargo part every drop is, from the parts in the project: dispensed as if placed, with its own size, colour, mass and product attributes. A Unit Load is a loaded pallet, and it appears with the underside of the pallet 0.2 m below the origin. A Pallet takes the size, colour and mass below."
+  };
+  param palletSize: enum = "1219x1016" {
+    label: "Pallet size", group: "Pallet", visibleWhen: { param: "product", is: "oip.pallet" },
+    options: [
+      { value: "1219x1016", label: "48 x 40 in (1219 x 1016 mm)" },
+      { value: "1200x800", label: "1200 x 800 mm" },
+      { value: "1200x1000", label: "1200 x 1000 mm" },
+      { value: "1165x1165", label: "1165 x 1165 mm" },
+      { value: "1100x1100", label: "1100 x 1100 mm" },
+      { value: "1067x1067", label: "1067 x 1067 mm" }
+    ],
+    desc: "Footprint of every dispensed pallet, from the six of ISO 6780 (the same choice as the Size of a placed Pallet)."
+  };
+  param palletColor: color = "#ffffff" {
+    label: "Pallet color", group: "Pallet", visibleWhen: { param: "product", is: "oip.pallet" },
+    desc: "Tint multiplied over the pallet wood model. Leave it white unless you want dispensed pallets to read differently from hand-placed ones beside them."
+  };
+  param mass: number = 25 {
+    min: 1, max: 200, step: 1, label: "Mass (kg)", group: "Pallet", visibleWhen: { param: "product", is: "oip.pallet" },
+    desc: "Mass given to every dispensed pallet, before anything is stacked on it."
+  };
+  param disable: bool = false {
+    label: "Paused",
+    desc: "Stop dispensing entirely. Use (C, or E while walking) is a separate hand stop: it pauses and resumes the magazine during a run without changing this setting, and is cleared when the run stops."
+  };
+  param conveyorId: partRef = "" {
+    label: "Pause when conveyor stopped",
+    desc: "Interlock: while the named conveyor is stopped, this spawner holds. Wire that conveyor to the PLC and the feed gates itself, with no tag of its own."
+  };
+  input runTag: bool = "" {
+    onlyWhenDriven: true, label: "Run tag (spawn only while true)", group: "Comms",
+    desc: "Gate the magazine from the program. Note this only takes over once a program actually DRIVES the tag - until then the spawner keeps running, so a merely-declared tag is not a stopped feed."
+  };
+  output countTag: dint = "" {
+    label: "Spawned count tag", group: "Comms",
+    desc: "Running total of pallets this spawner has dispensed. Subtract the despawner counts to get the work in progress."
+  };
+
+  controller palletFeed;
+}

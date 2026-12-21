@@ -1,0 +1,156 @@
+oip FloorMarking {
+  param length: number = 2 {
+    min: 0.1,
+    step: 0.1,
+    label: "Length (m)",
+    handle: { kind: "face", axis: "x" },
+    desc: "Extent along local X. Drag the dot on either end face to resize in the viewport."
+  };
+  param width: number = 8 {
+    min: 0.1,
+    max: 30,
+    step: 0.1,
+    label: "Width (m)",
+    handle: { kind: "face", axis: "z" },
+    desc: "Extent along local Z. Drag the dot on either side face to resize in the viewport."
+  };
+  param style: enum = "hazard" {
+    label: "Style",
+    desc: "Which pattern is painted into the rectangle. Border draws an outline only and leaves the interior bare floor; every other style covers the whole footprint.",
+    options: [
+      { value: "solid", label: "Solid" },
+      { value: "hazard", label: "Hazard stripes" },
+      { value: "dashed", label: "Dashed" },
+      { value: "border", label: "Border" },
+      { value: "stripes", label: "Stripes" }
+    ]
+  };
+  param stripeSize: number = 0.3 {
+    min: 0.05,
+    max: 2,
+    step: 0.05,
+    label: "Stripe size (m)",
+    group: "Pattern",
+    desc: "Width of one stripe or dash (the pattern repeats every two of them). Bands are phased from this part's own origin, so two markings laid end to end won't necessarily line up."
+  };
+  param borderWidth: number = 0.1 {
+    min: 0.02,
+    max: 1,
+    step: 0.01,
+    label: "Border width (m)",
+    group: "Pattern",
+    desc: "Width of the border band. Only the Border style draws one."
+  };
+  param primaryColor: color = "#f2b705" {
+    label: "Primary color",
+    group: "Colors",
+    alpha: true,
+    desc: "The base colour: the solid fill, the first hazard/stripe band, the dashed field, the border itself. Always painted, and always opaque - the bands are geometry, so partial alpha does nothing here."
+  };
+  param secondaryColor: color = "#1a1a1a" {
+    label: "Secondary color",
+    group: "Colors",
+    alpha: true,
+    desc: "The alternating colour: the second hazard/stripe band and the dashes. Take its alpha all the way to zero to drop those bands entirely and leave bare floor between the primary ones; any other alpha paints opaque. Unused by Solid and Border."
+  };
+
+  draw {
+    mesh primary { finish: "mesh", colorParam: "primaryColor" };
+    mesh secondary { finish: "mesh", colorParam: "secondaryColor", omitEmpty: true };
+
+    // The marking lies 10 mm above the floor, because two faces in one plane flicker.
+    let y = 0.01;
+    let halfLength = length / 2;
+    let halfWidth = width / 2;
+    let long = max(length, width);
+    let short = min(length, width);
+
+    // A flat rectangle that faces up.
+    fn rectangle(m: mesh, center: vec3, sizeX: number, sizeZ: number) {
+      place (center, vec3(sizeX, 1, sizeZ)) {
+        quad m(vec3(-0.5, 0, -0.5), vec3(-0.5, 0, 0.5), vec3(0.5, 0, 0.5), vec3(0.5, 0, -0.5));
+      }
+    }
+
+    // A straight stripe or a dash. It takes up stripeSize of the longer side, and start is measured from the middle of
+    // the marking. Only the part inside the marking is drawn. A part shorter than 0.001 mm comes from rounding and is
+    // left out.
+    fn bar(m: mesh, start: number, breadth: number) {
+      let from = max(start, -long / 2);
+      let to = min(start + stripeSize, long / 2);
+      if to - from > 0.000001 {
+        let middle = (from + to) / 2;
+        if length >= width { rectangle(m, vec3(middle, y, 0), to - from, breadth); }
+        else { rectangle(m, vec3(0, y, middle), breadth, to - from); }
+      }
+    }
+
+    // The edges of a hazard stripe are diagonal lines, and x + z has the same value all along such a line. This is the
+    // point where the line leaves the marking, toward -X where side is -1 and toward +X where side is 1.
+    fn end(sum: number, side: number) -> vec3 {
+      let x = side * min(halfLength, halfWidth + side * sum);
+      return vec3(x, y, sum - x);
+    }
+
+    // At the four corners of the marking, x + z is -reach, -turn, turn and reach.
+    let reach = halfLength + halfWidth;
+    let turn = halfLength - halfWidth;
+
+    // A triangle without area is left out, because the drawing would fail.
+    fn piece(m: mesh, a: vec3, b: vec3, c: vec3) {
+      if cross(sub(b, a), sub(c, a)).y > 0 { triangle m(a, b, c); }
+    }
+
+    // A hazard stripe between two such lines. At both ends of the marking a stripe runs to a point. Where a corner of
+    // the marking lies inside the stripe, one more triangle fills it.
+    fn diagonal(m: mesh, start: number) {
+      let from = max(start, -reach);
+      let to = min(start + stripeSize, reach);
+      let a = end(from, -1);
+      let b = end(to, -1);
+      let c = end(to, 1);
+      let d = end(from, 1);
+      piece(m, a, b, c);
+      piece(m, a, c, d);
+      if from < -turn && -turn < to { piece(m, a, end(-turn, -1), b); }
+      if from < turn && turn < to { piece(m, c, end(turn, 1), d); }
+    }
+
+    // The stripes alternate between the two colors. A fully transparent second color leaves bare floor.
+    let both = opacity(secondaryColor) > 0;
+    fn paint(i: number) -> mesh { return mod(i, 2) == 0 ? primary : secondary; }
+
+    if style == "hazard" {
+      // The stripes count from the middle of the marking.
+      let count = ceil(reach / stripeSize);
+      for i in -count..count {
+        if both || mod(i, 2) == 0 { diagonal(paint(i), i * stripeSize); }
+      }
+    } else if style == "stripes" {
+      // The stripes count from one end of the marking.
+      for i in 0..ceil(long / stripeSize) {
+        if both || mod(i, 2) == 0 { bar(paint(i), i * stripeSize - long / 2, short); }
+      }
+    } else if style == "border" {
+      // The two sides along Z take the whole width, and the other two fit between them if there is room.
+      let border = min(borderWidth, short / 2);
+      for side in [-1, 1] {
+        rectangle(primary, vec3(side * (length - border) / 2, y, 0), border, width);
+        if length > 2 * border {
+          rectangle(primary, vec3(0, y, side * (width - border) / 2), length - 2 * border, border);
+        }
+      }
+    } else {
+      rectangle(primary, vec3(0, y, 0), length, width);
+      if style == "dashed" && both {
+        // The dashes run along the middle of the field. They lie 0.6 mm above it, so that the two do not flicker.
+        place (vec3(0, 0.0006, 0)) {
+          let pitch = 2 * stripeSize;
+          let count = ceil(long / 2 / pitch);
+          for i in -count..count { bar(secondary, i * pitch, short / 5); }
+        }
+      }
+    }
+  }
+  passive;
+}

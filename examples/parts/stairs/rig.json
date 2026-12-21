@@ -99,7 +99,7 @@
             0
           ]
         },
-        "finish": "tread",
+        "finish": "leg",
         "notchable": true,
         "anchor": "floor",
         "collision": "none"
@@ -153,12 +153,14 @@
           0.96018478
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
-        "showParam": "showHandrails",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -210,12 +212,14 @@
           0.96018478
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
-        "showParam": "showHandrails",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -243,12 +247,14 @@
         ],
         "anchor": "floor",
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
-        "showParam": "showHandrails",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -276,12 +282,14 @@
         ],
         "anchor": "floor",
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
-        "showParam": "showHandrails",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -320,12 +328,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
-        "showParam": "showHandrails",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -364,12 +374,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
-        "showParam": "showHandrails",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -432,11 +444,14 @@
           0.96018478
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none"
       },
@@ -489,11 +504,14 @@
           0.96018478
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none"
       },
@@ -546,11 +564,14 @@
           0.96018478
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none"
       },
@@ -603,11 +624,14 @@
           0.96018478
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none"
       },
@@ -635,11 +659,14 @@
         ],
         "anchor": "floor",
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none"
       },
@@ -667,11 +694,14 @@
         ],
         "anchor": "floor",
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none"
       },
@@ -750,11 +780,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none",
         "dropWhenMounted": true
@@ -794,11 +827,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none",
         "dropWhenMounted": true
@@ -838,11 +874,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none",
         "dropWhenMounted": true
@@ -882,23 +921,26 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none",
         "dropWhenMounted": true
       },
       {
-        "name": "landPost0L",
+        "name": "headPostL",
         "shape": {
           "kind": "box",
           "size": [
-            0.04,
+            0.044,
             1.091,
-            0.04
+            0.044
           ]
         },
         "offset": [
@@ -926,23 +968,25 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
-        "collision": "none",
-        "dropWhenMounted": true
+        "collision": "none"
       },
       {
-        "name": "landPost0R",
+        "name": "headPostR",
         "shape": {
           "kind": "box",
           "size": [
-            0.04,
+            0.044,
             1.091,
-            0.04
+            0.044
           ]
         },
         "offset": [
@@ -970,14 +1014,16 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
-        "collision": "none",
-        "dropWhenMounted": true
+        "collision": "none"
       },
       {
         "name": "landPost1L",
@@ -1014,11 +1060,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none",
         "dropWhenMounted": true
@@ -1058,12 +1107,466 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "showParam": "showHandrails",
+        "collision": "none",
+        "dropWhenMounted": true
+      },
+      {
+        "name": "landBeamL",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.89412135,
+            0.12,
+            0.075
+          ]
+        },
+        "offset": [
+          3.39293932,
+          1.893,
+          -0.575
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "numSteps",
+            "scale": 0.28,
+            "add": 0.31293932
+          },
+          {
+            "axis": 1,
+            "param": "numSteps",
+            "scale": 0.178,
+            "add": -0.065
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": 0.025
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
-        "showParam": "showHandrails",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "dropWhenMounted": true
+      },
+      {
+        "name": "landLegL",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.09,
+            1.819,
+            0.09
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "numSteps",
+              "scale": 0.178,
+              "add": -0.139
+            }
+          ]
+        },
+        "offset": [
+          3.73,
+          0.9235,
+          -0.548
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "numSteps",
+            "scale": 0.28,
+            "add": 0.65
+          },
+          {
+            "axis": 1,
+            "param": "numSteps",
+            "scale": 0.089,
+            "add": -0.0555
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": 0.052
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "dropWhenMounted": true
+      },
+      {
+        "name": "landBraceL",
+        "parent": "landBeamL",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62982756,
+            0.05,
+            0.05
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "numSteps",
+              "scale": 0.15103801,
+              "add": -0.06794541,
+              "max": 0.6298275605729691
+            }
+          ]
+        },
+        "offset": [
+          0.08706068,
+          -0.265,
+          0.01
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "numSteps",
+            "scale": -0.0534,
+            "add": 0.33376067,
+            "min": 0.087060675
+          },
+          {
+            "axis": 1,
+            "param": "numSteps",
+            "scale": -0.0534,
+            "add": -0.0183,
+            "min": -0.265
+          }
+        ],
+        "rotation": [
+          0,
+          0,
+          -0.7853981633974483
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "dropWhenMounted": true
+      },
+      {
+        "name": "landBaseL",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.18,
+            0.014,
+            0.14
+          ]
+        },
+        "offset": [
+          3.73,
+          0.007,
+          -0.548
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "numSteps",
+            "scale": 0.28,
+            "add": 0.65
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": 0.052
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "dropWhenMounted": true
+      },
+      {
+        "name": "landBeamR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.89412135,
+            0.12,
+            0.075
+          ]
+        },
+        "offset": [
+          3.39293932,
+          1.893,
+          0.575
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "numSteps",
+            "scale": 0.28,
+            "add": 0.31293932
+          },
+          {
+            "axis": 1,
+            "param": "numSteps",
+            "scale": 0.178,
+            "add": -0.065
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": -0.025
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "dropWhenMounted": true
+      },
+      {
+        "name": "landLegR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.09,
+            1.819,
+            0.09
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "numSteps",
+              "scale": 0.178,
+              "add": -0.139
+            }
+          ]
+        },
+        "offset": [
+          3.73,
+          0.9235,
+          0.548
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "numSteps",
+            "scale": 0.28,
+            "add": 0.65
+          },
+          {
+            "axis": 1,
+            "param": "numSteps",
+            "scale": 0.089,
+            "add": -0.0555
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": -0.052
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "dropWhenMounted": true
+      },
+      {
+        "name": "landBraceR",
+        "parent": "landBeamR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62982756,
+            0.05,
+            0.05
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "numSteps",
+              "scale": 0.15103801,
+              "add": -0.06794541,
+              "max": 0.6298275605729691
+            }
+          ]
+        },
+        "offset": [
+          0.08706068,
+          -0.265,
+          -0.01
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "numSteps",
+            "scale": -0.0534,
+            "add": 0.33376067,
+            "min": 0.087060675
+          },
+          {
+            "axis": 1,
+            "param": "numSteps",
+            "scale": -0.0534,
+            "add": -0.0183,
+            "min": -0.265
+          }
+        ],
+        "rotation": [
+          0,
+          0,
+          -0.7853981633974483
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "dropWhenMounted": true
+      },
+      {
+        "name": "landBaseR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.18,
+            0.014,
+            0.14
+          ]
+        },
+        "offset": [
+          3.73,
+          0.007,
+          0.548
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "numSteps",
+            "scale": 0.28,
+            "add": 0.65
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": -0.052
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "dropWhenMounted": true
+      },
+      {
+        "name": "landTie",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.08,
+            0.105,
+            1.075
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1,
+              "add": -0.125
+            }
+          ]
+        },
+        "offset": [
+          3.73,
+          1.9005,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "numSteps",
+            "scale": 0.28,
+            "add": 0.65
+          },
+          {
+            "axis": 1,
+            "param": "numSteps",
+            "scale": 0.178,
+            "add": -0.0575
+          }
+        ],
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "dropWhenMounted": true
       },
@@ -1103,11 +1606,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none",
         "dropWhenMounted": true
@@ -1148,11 +1654,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "showParam": "showHandrails",
         "collision": "none",
         "dropWhenMounted": true
@@ -1371,14 +1880,24 @@
   },
   "materials": [
     {
+      "id": "stairRail",
+      "color": [
+        0.888,
+        0.509,
+        0.005
+      ],
+      "metalness": 0.08,
+      "roughness": 0.54
+    },
+    {
       "id": "stairSteel",
       "color": [
-        0.949,
-        0.741,
-        0.059
+        0.08,
+        0.127,
+        0.188
       ],
-      "metalness": 0.3,
-      "roughness": 0.6
+      "metalness": 0.08,
+      "roughness": 0.54
     },
     {
       "id": "stairHardware",

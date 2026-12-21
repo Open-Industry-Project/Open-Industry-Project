@@ -1,0 +1,12 @@
+oip IbcTote {
+  param mass: number = 65 {
+    min: 40, max: 1400, step: 5, label: "Mass (kg)",
+    desc: "Physical mass. Empty is about 65 kg. Full of water, about 1065 kg."
+  };
+  param color: color = "#eef0ea" {
+    label: "Tank color",
+    desc: "The tank inside the cage. The cage and base stay bare steel."
+  };
+
+  passive;
+}

@@ -1,0 +1,170 @@
+oip TurntableConveyor {
+  param width: number = 1.524 {
+    min: 0.3,
+    step: 0.05,
+    label: "Lane width (m)",
+    group: "Size",
+    desc: "Width of the conveying lane across the deck. Size it to the conveyors it indexes between, since the lane is what actually carries product once the deck has settled."
+  };
+  param standHeight: number = 0.95 {
+    min: 0.1,
+    max: 3,
+    step: 0.01,
+    rest: "surfaceBelow",
+    label: "Stand height (m)",
+    desc: "Height of the deck above whatever is beneath it, which sets the leg length. The host fills this in when you drop or snap the turntable, so raising it regrows the legs to reach."
+  };
+  param fpmUnits: bool = true {
+    whenAbsent: false,
+    imperialUnits: true,
+    label: "PLC speed in FPM",
+    desc: "The unit the PLC commands this conveyor in. On: feet per minute. Off: metres per second. The speed tag is a REAL either way, so switching changes what its value means and never how the program declares it. Set by the scene Units (Scene Properties), which switch every conveyor together, so the Inspector does not show it. A conveyor saved before this switch existed is in metres per second."
+  };
+  param speedFpm: number = 197 {
+    min: -600,
+    max: 600,
+    step: 1,
+    unit: "FPM",
+    label: "Speed",
+    visibleWhen: { param: "fpmUnits", is: true },
+    desc: "Surface speed in feet per minute. Negative runs it backwards. A program can command this through the FPM speed tag below."
+  };
+  param speed: number = 1 {
+    unit: "m/s",
+    visibleWhen: { param: "fpmUnits", is: false },
+    min: -3,
+    max: 3,
+    step: 0.1,
+    label: "Speed",
+    desc: "How fast the lane conveys once the deck has SETTLED at its target angle. While the deck is still slewing the lane carries nothing forward - product just rides round with the platter - so this only applies between moves. Negative runs the lane backwards."
+  };
+  param deckAngleDeg: number = 0 {
+    min: -180,
+    max: 180,
+    step: 15,
+    label: "Deck angle (°)",
+    desc: "Target angle for the deck, which then slews to it and holds. This is the whole control surface with no tags named: an angled cross-feed you aim from the Inspector rather than a self-runner. A program commands it through the angle tag below instead."
+  };
+  param rotationSpeedDeg: number = 20 {
+    unit: "°/s",
+    min: 1,
+    max: 360,
+    step: 5,
+    label: "Rotation speed",
+    desc: "TOP slew rate, reached through a fixed acceleration ramp rather than instantly. The default indexes 90 degrees in about 5 seconds including both ramps, which is where real units sit - winding it much higher asks more of the deck than a real drive delivers, and product slides."
+  };
+  input angleTag: real = "" {
+    setpointFor: "deckAngleDeg",
+    label: "Target angle tag",
+    group: "Comms",
+    desc: "The program commands the deck angle here, replacing the Deck angle field above. On the first scan the part SEEDS the tag with the authored angle, so a program that has not written yet does not slam the deck to zero."
+  };
+  input speedTag: real = "" {
+    visibleWhen: { param: "fpmUnits", is: false },
+    setpointFor: "speed",
+    label: "Speed tag",
+    group: "Comms",
+    desc: "The program commands lane speed here, replacing the Speed field above. Careful: once BOUND this takes over even if no program drives it, and an undriven tag reads 0."
+  };
+  input speedFpmTag: real = "" {
+    setpointFor: "speedFpm",
+    label: "Speed tag",
+    group: "Comms",
+    visibleWhen: { param: "fpmUnits", is: true },
+    desc: "The program commands surface speed here in feet per minute, replacing the Speed field above, which then shows the live value read-only. Once BOUND this takes over even if no program writes it, so an unwritten tag holds the conveyor at 0."
+  };
+  output doneTag: bool = "" {
+    label: "Done tag (true once settled)",
+    group: "Comms",
+    desc: "Handshake back to the program: true once the deck has stopped at its target angle. Wait on this before commanding the lane to run, or product is pushed at a deck still turning under it."
+  };
+  input enableTag: bool = "" {
+    onlyWhenDriven: true,
+    label: "Enable tag",
+    group: "Comms",
+    desc: "The deck turns only while this is true. Drop it mid-turn and the deck brakes to a stop where it is, still holding its load; raise it and the turn finishes. Lane speed is not affected: command that through the speed tag. Until a program drives it, or with it empty, the deck is always enabled, so a merely-typed tag does not hold it."
+  };
+
+  draw {
+    // All of this turns with the plate, which is a link of the rig. The tops of the rollers are at y = 0.
+    mesh rollers { link: "roller", finish: "roller", spin: { radius: 0.04, speed: "rollerSpeed" }, instanced: true };
+    mesh rails { link: "roller", finish: "frame", instanced: true };
+    mesh bolts { link: "roller", finish: "bolt", instanced: true, castShadow: false };
+    mesh skirt { link: "roller", finish: "frame", omitEmpty: true };
+    mesh band { link: "roller", finish: "leg", omitEmpty: true };
+
+    let radius = 0.04;
+    let pitch = 0.13;
+    let halfLane = width / 2;
+    let plateRadius = 0.75 * width;
+    let plateTop = -0.072;
+
+    // The grain of the steel is mapped at the size drawn here and not at the size of a copy. A radius of 120 mm gives
+    // the rollers the same grain as on the roller conveyor.
+    lathe rollers("z", 18, pi / 18, true, [
+      [0, -0.938], [0.063, -0.938], [0.074, -0.9199], [0.104, -0.9199],
+      [0.109, -0.9371], [0.117, -0.9371], [0.12, -0.9351],
+      [0.12, 0.9351], [0.117, 0.9371], [0.109, 0.9371], [0.104, 0.9199],
+      [0.074, 0.9199], [0.063, 0.938], [0, 0.938]
+    ]);
+    // A rail of 1 m, and a bolt with a radius and a height of 1 m. The scale of each copy gives it its size.
+    extrude rails("x", -0.5, 0.5, [[0, 0], [0.056, 0], [0.06, 0.004], [0.06, 0.01], [0.011, 0.01], [0.005, 0.016],
+      [0.005, 0.025], [0, 0.025]]);
+    lathe bolts("z", 10, 0, true, [[1.3, -0.5], [1.3, -0.24], [0.78, -0.24]]);
+    lathe bolts("z", 6, pi / 2, false, [[1, -0.24], [1, 0.36], [0.88, 0.5], [0, 0.5]]);
+
+    // Both are drawn for the +Z side of the lane. A half turn faces them to the other side.
+    fn facing(side: number) -> quat { return side < 0 ? quat(0, 1, 0, 0) : quat(0, 0, 0, 1); }
+
+    // A roller reaches to the sides of the lane, or to 60 mm from the edge of the plate where that comes first. Those
+    // that reach within 10 mm of the sides of the lane share two long rails. Each shorter one has two holders of its
+    // own, cut from the same section.
+    let bedRadius = plateRadius - 0.06;
+    let rows = floor(bedRadius / pitch);
+    let railLength = 0;
+    for row in -rows..rows + 1 {
+      let x = row * pitch;
+      let halfLength = min(halfLane, sqrt(bedRadius * bedRadius - x * x));
+      // At some widths the last row has no room for a roller.
+      if halfLength > 0.02 {
+        instance rollers(vec3(x, -radius, 0), vec3(radius / 0.12, radius / 0.12, halfLength / 0.9371));
+        let short = halfLength < halfLane - 0.01;
+        let seat = short ? halfLength : halfLane;
+        if !short { railLength = max(railLength, 2 * x + 0.06); }
+        for side in [-1, 1] {
+          if short { instance rails(vec3(x, plateTop, side * seat), facing(side), vec3(0.06, 1, 1)); }
+          // The motor drives the middle roller from the +Z side, where a bolt would be in its way.
+          if row != 0 || side < 0 {
+            instance bolts(vec3(x, -radius, side * (seat + 0.018)), facing(side), vec3(0.012, 0.012, 0.016));
+          }
+        }
+      }
+    }
+    for side in [-1, 1] { instance rails(vec3(0, plateTop, side * halfLane), facing(side), vec3(railLength, 1, 1)); }
+
+    // The plate has 32 flat sides. The bolts round it sit on the flats, so their number divides 32.
+    let count = plateRadius < 0.5 ? 8 : plateRadius < 0.95 ? 16 : 32;
+    let flat = plateRadius * cos(pi / 32) + 0.005;
+    for i in 0..count {
+      let a = 2 * pi * i / count + pi / 32;
+      instance bolts(vec3(flat * cos(a), plateTop - 0.06, flat * sin(a)), axisAngle(vec3(0, 1, 0), pi / 2 - a),
+        vec3(0.012, 0.012, 0.01));
+    }
+
+    // The skirt hangs from the plate, which is 100 mm thick, and ends 50 mm above the floor, or at y = -0.5 on a high
+    // stand. It is open underneath, because the legs stand still inside it. Its hems get smaller on a low stand, and a
+    // very low one has no skirt.
+    let top = plateTop - 0.1;
+    let bottom = max(-0.5, 0.05 - standHeight);
+    let depth = top - bottom;
+    if depth > 0.01 {
+      let r = plateRadius - 0.05;
+      let hem = min(0.024, depth / 5);
+      let fold = min(0.006, hem / 3);
+      lathe skirt("y", 64, 0, true, [[r - fold, bottom], [r, bottom + fold], [r, bottom + hem],
+        [r - fold, bottom + hem + fold], [r - fold, top - hem - fold], [r, top - hem]]);
+      lathe band("y", 64, 0, true, [[r, top - hem], [r + fold, top - hem + fold], [r + fold, top - fold], [r, top]]);
+    }
+  }
+  controller turntable;
+}

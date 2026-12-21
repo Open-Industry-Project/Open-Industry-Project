@@ -1,0 +1,712 @@
+{
+  "format": 7,
+  "id": "oip.rack",
+  "name": "Rack",
+  "params": {
+    "length": {
+      "default": 5.4,
+      "desc": "Rack width along local X, the run of bays. Drag the dot on either end face to resize in the viewport; while auto poles are on that drag snaps to whole bays, so the rack always ends on an upright.",
+      "group": "Size",
+      "handle": {
+        "axis": "x",
+        "bayGateParam": "enableAutoPoles",
+        "bayParam": "poleInterval",
+        "kind": "face"
+      },
+      "label": "Width (m)",
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "depth": {
+      "default": 1.1,
+      "desc": "Frame depth along local Z, front upright to back upright. Real frames are about 1.07 m (42 in), a little less than the pallet, so a 1.22 m (48 in) pallet overhangs each load beam. Drag the dot on either side face to resize in the viewport.",
+      "group": "Size",
+      "handle": {
+        "axis": "z",
+        "kind": "face"
+      },
+      "label": "Depth (m)",
+      "max": 4,
+      "min": 0.4,
+      "step": 0.05,
+      "type": "number"
+    },
+    "numShelves": {
+      "default": 4,
+      "desc": "How many shelf levels sit above the floor. With the spacing below, this is what sets the total height.",
+      "group": "Size",
+      "label": "Shelves",
+      "max": 10,
+      "min": 1,
+      "step": 1,
+      "type": "number"
+    },
+    "shelfSpacing": {
+      "default": 1.6,
+      "desc": "Vertical gap between shelf levels. Leave room for the tallest load you mean to store, plus the truck reaching it.",
+      "group": "Size",
+      "label": "Shelf spacing (m)",
+      "max": 3,
+      "min": 0.5,
+      "step": 0.05,
+      "type": "number"
+    },
+    "enableAutoPoles": {
+      "default": true,
+      "desc": "Stand an end frame at every bay along the width. Off leaves four corner posts only, which reads as a light shelving unit rather than pallet racking.",
+      "group": "Size",
+      "label": "Auto poles",
+      "type": "boolean"
+    },
+    "poleInterval": {
+      "default": 2.7,
+      "desc": "Centre-to-centre spacing of the end frames along the width: one bay. Real bays are 2.4-2.7 m (96-108 in), two pallets wide. This is also the step a viewport resize of the width snaps to.",
+      "group": "Size",
+      "label": "Bay width (m)",
+      "max": 4,
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "shelfColor": {
+      "default": "#8e939a",
+      "desc": "Tint of the shelf decking.",
+      "group": "Colors",
+      "label": "Shelf color",
+      "type": "color"
+    },
+    "frameColor": {
+      "default": "#2e5c96",
+      "desc": "Tint of the uprights and the bracing between them.",
+      "group": "Colors",
+      "label": "Frame color",
+      "type": "color"
+    },
+    "beamColor": {
+      "default": "#e86a1c",
+      "desc": "Tint of the load beams under each shelf.",
+      "group": "Colors",
+      "label": "Beam color",
+      "type": "color"
+    },
+    "aisle": {
+      "default": "",
+      "desc": "Text on a sign across the top of each end frame, such as AISLE 03. Leave it empty for no sign.",
+      "group": "Labels",
+      "label": "Aisle sign",
+      "type": "string"
+    },
+    "locationLabels": {
+      "default": true,
+      "desc": "A location label on the front and back load beam of every bay at every level: a bar code, the bay number and the level, the way a warehouse system names each slot.",
+      "group": "Labels",
+      "label": "Location labels",
+      "type": "boolean"
+    }
+  },
+  "behavior": "oip Rack {\n  param length: number = 5.4 {\n    min: 0.5,\n    step: 0.1,\n    label: \"Width (m)\",\n    handle: { kind: \"face\", axis: \"x\", bayParam: \"poleInterval\", bayGateParam: \"enableAutoPoles\" },\n    group: \"Size\",\n    desc: \"Rack width along local X, the run of bays. Drag the dot on either end face to resize in the viewport; while auto poles are on that drag snaps to whole bays, so the rack always ends on an upright.\"\n  };\n  param depth: number = 1.1 {\n    min: 0.4,\n    max: 4,\n    step: 0.05,\n    label: \"Depth (m)\",\n    handle: { kind: \"face\", axis: \"z\" },\n    group: \"Size\",\n    desc: \"Frame depth along local Z, front upright to back upright. Real frames are about 1.07 m (42 in), a little less than the pallet, so a 1.22 m (48 in) pallet overhangs each load beam. Drag the dot on either side face to resize in the viewport.\"\n  };\n  param numShelves: number = 4 {\n    min: 1,\n    max: 10,\n    step: 1,\n    label: \"Shelves\",\n    group: \"Size\",\n    desc: \"How many shelf levels sit above the floor. With the spacing below, this is what sets the total height.\"\n  };\n  param shelfSpacing: number = 1.6 {\n    min: 0.5,\n    max: 3,\n    step: 0.05,\n    label: \"Shelf spacing (m)\",\n    group: \"Size\",\n    desc: \"Vertical gap between shelf levels. Leave room for the tallest load you mean to store, plus the truck reaching it.\"\n  };\n  param enableAutoPoles: bool = true {\n    label: \"Auto poles\",\n    group: \"Size\",\n    desc: \"Stand an end frame at every bay along the width. Off leaves four corner posts only, which reads as a light shelving unit rather than pallet racking.\"\n  };\n  param poleInterval: number = 2.7 {\n    min: 0.5,\n    max: 4,\n    step: 0.1,\n    label: \"Bay width (m)\",\n    group: \"Size\",\n    desc: \"Centre-to-centre spacing of the end frames along the width: one bay. Real bays are 2.4-2.7 m (96-108 in), two pallets wide. This is also the step a viewport resize of the width snaps to.\"\n  };\n  param shelfColor: color = \"#8e939a\" { label: \"Shelf color\", group: \"Colors\", desc: \"Tint of the shelf decking.\" };\n  param frameColor: color = \"#2e5c96\" {\n    label: \"Frame color\",\n    group: \"Colors\",\n    desc: \"Tint of the uprights and the bracing between them.\"\n  };\n  param beamColor: color = \"#e86a1c\" { label: \"Beam color\", group: \"Colors\", desc: \"Tint of the load beams under each shelf.\" };\n  param aisle: string = \"\" {\n    label: \"Aisle sign\",\n    group: \"Labels\",\n    desc: \"Text on a sign across the top of each end frame, such as AISLE 03. Leave it empty for no sign.\"\n  };\n  param locationLabels: bool = true {\n    label: \"Location labels\",\n    group: \"Labels\",\n    desc: \"A location label on the front and back load beam of every bay at every level: a bar code, the bay number and the level, the way a warehouse system names each slot.\"\n  };\n\n  draw {\n    mesh frame { material: \"rackFrame\", colorParam: \"frameColor\" };\n    mesh hardware { material: \"rackHardware\" };\n    mesh deck { material: \"rackDeck\", colorParam: \"shelfColor\", omitEmpty: true };\n    mesh labels { material: \"rackLabel\", omitEmpty: true };\n\n    // The rig holds the uprights, the load beams and the signs. This block draws the rest: connectors, lacing,\n    // footplates, caps, labels, slots and decking. The origin is on the floor, in the middle of the rack.\n\n    // The end frames stand evenly spaced along the width, the first and the last at its ends. A rack shorter than one\n    // bay gets a frame in the middle, as in the rig.\n    let levels = floor(numShelves + 0.5);\n    let posts = 2;\n    if enableAutoPoles {\n      let bays = floor(length / poleInterval + 0.000001);\n      posts = bays < 1 ? 3 : min(64, bays + 1);\n    }\n    let bay = length / (posts - 1);\n    // Half the width of an upright.\n    let half = 0.04;\n    let row = depth / 2;\n    let top = levels * shelfSpacing + 0.15;\n\n    // A very large rack stops adding to a mesh at 150000 vertices. A mesh can hold 200000.\n    let used = 0;\n    let deckUsed = 0;\n    fn block(m: mesh, low: vec3, high: vec3) { box m(sub(high, low), scale(add(low, high), 0.5)); }\n    fn piece(low: vec3, high: vec3) {\n      used = used + 24;\n      if used <= 150000 { block(hardware, low, high); }\n    }\n    fn wire(low: vec3, high: vec3) {\n      deckUsed = deckUsed + 24;\n      if deckUsed <= 150000 { block(deck, low, high); }\n    }\n    // A hex head, nut or stud end that stands on a face across X and points to that side.\n    fn hex(p: vec3, side: number, across: number, high: number) {\n      used = used + 31;\n      if used <= 150000 {\n        let r = across / sqrt(3);\n        if side > 0 { lathe hardware(\"x\", 6, 0, false, [[r, -0.0005], [r, high], [0, high]], p); }\n        else { lathe hardware(\"x\", 6, 0, false, [[0, -high], [r, -high], [r, 0.0005]], p); }\n      }\n    }\n\n    // The connector at the end of a beam hangs below it and takes two bolts. An upright has one on each side that\n    // a beam arrives from.\n    for i in 0..posts {\n      let x = i * bay - length / 2;\n      for z in [-row, row] {\n        for side in [-1, 1] {\n          if side < 0 ? i > 0 : i < posts - 1 {\n            let near = x + side * (half - 0.0005);\n            let far = x + side * (half + 0.005);\n            for level in 1..levels + 1 {\n              let y = level * shelfSpacing;\n              block(frame, vec3(min(near, far), y - 0.18, z - 0.033), vec3(max(near, far), y + 0.027, z + 0.033));\n              hex(vec3(far, y - 0.118, z), side, 0.014, 0.005);\n              hex(vec3(far, y - 0.152, z), side, 0.014, 0.005);\n            }\n          }\n        }\n      }\n    }\n\n    // A lacing bolt goes through the upright, or through the connectors where they cover it. The top of a beam is 0.03 m\n    // above its shelf and the beam is 0.12 m high. The connector starts 3 mm below that top and ends 0.09 m below the\n    // beam. Half a bolt is 0.01 m.\n    fn covered(y: number) -> bool {\n      let found = false;\n      for level in 1..levels + 1 {\n        let beam = level * shelfSpacing + 0.03;\n        found = found || (y > beam - 0.12 - 0.09 - 0.01 && y < beam - 0.003 + 0.01);\n      }\n      return found;\n    }\n    fn bolt(i: number, side: number, y: number) {\n      let x = i * bay - length / 2;\n      let z = side * (row - 0.02);\n      let plate = covered(y) ? 0.005 : 0;\n      let left = x - half - (i > 0 ? plate : 0);\n      hex(vec3(x + half + (i < posts - 1 ? plate : 0), y, z), 1, 0.02, 0.007);\n      hex(vec3(left, y, z), -1, 0.02, 0.01);\n      hex(vec3(left - 0.01, y, z), -1, 0.011, 0.006);\n    }\n    fn strut(x: number, z0: number, y0: number, z1: number, y1: number) {\n      place (vec3(x, (y0 + y1) / 2, (z0 + z1) / 2), axisAngle(vec3(1, 0, 0), atan2(y0 - y1, z1 - z0))) {\n        box frame(vec3(0.035, 0.035, hypot(y1 - y0, z1 - z0)), vec3(0, 0, 0));\n      }\n    }\n    // The lacing of an end frame is a strut near the bottom, one near the top, and diagonals between them in panels\n    // about 1 m high. The ends of a strut run 10 mm into the uprights.\n    let laceLow = 0.15;\n    let laceHigh = top - 0.1;\n    let inner = row - half + 0.01;\n    let panels = max(1, floor(laceHigh - laceLow + 0.5));\n    for i in 0..posts {\n      let x = i * bay - length / 2;\n      for y in [laceLow, laceHigh] {\n        strut(x, -inner, y, inner, y);\n        bolt(i, -1, y);\n        bolt(i, 1, y);\n      }\n      for j in 0..panels {\n        let low = laceLow + (laceHigh - laceLow) * j / panels;\n        let high = laceLow + (laceHigh - laceLow) * (j + 1) / panels;\n        let side = mod(j, 2) == 0 ? -1 : 1;\n        strut(x, side * inner, low, -side * inner, high);\n        if j > 0 { bolt(i, side, low); }\n      }\n    }\n\n    // A footplate does not reach past the outer faces of the corner uprights. It has an anchor on each side where it\n    // runs out far enough.\n    let edge = vec3(length / 2 + half - 0.001, 0, row + half - 0.001);\n    for i in 0..posts {\n      let x = i * bay - length / 2;\n      let x0 = max(-edge.x, x - half - 0.045);\n      let x1 = min(edge.x, x + half + 0.045);\n      for z in [-row, row] {\n        block(frame, vec3(x0, 0, max(-edge.z, z - half - 0.025)), vec3(x1, 0.008, min(edge.z, z + half + 0.025)));\n        for side in [-1, 1] {\n          let run = side < 0 ? x - half - x0 : x1 - x - half;\n          if run >= 0.0319 {\n            let at = vec3(x + side * (half + run / 2), 0, z);\n            let r = 0.022 / sqrt(3);\n            piece(vec3(at.x - 0.01595, 0.0075, z - 0.01595), vec3(at.x + 0.01595, 0.011, z + 0.01595));\n            used = used + 62;\n            if used <= 150000 {\n              lathe hardware(\"y\", 6, pi / 2, false, [[r, 0.0105], [r, 0.0231], [0, 0.0231]], at);\n              lathe hardware(\"y\", 6, pi / 2, false, [[0.55 * r, 0.0226], [0.55 * r, 0.0319], [0, 0.0319]], at);\n            }\n          }\n        }\n      }\n    }\n    // A cap on top of every upright.\n    for i in 0..posts {\n      let x = i * bay - length / 2;\n      for z in [-row, row] {\n        piece(vec3(x - half - 0.002, top - 0.02, z - half - 0.002), vec3(x + half + 0.002, top + 0.008, z + half + 0.002));\n      }\n    }\n\n    // A label sits on the front and the back beam of every bay. It carries the bay, a dash and the last figure of the\n    // level in seven-segment figures, then a bar code. Bays count from the -X end on both faces, so a slot has one\n    // number.\n    // Printing is measured from the lower left corner of the plate, as its reader sees it.\n    fn print(at: vec3, side: number, u0: number, v0: number, u1: number, v1: number) {\n      let x0 = at.x + side * (u0 - 0.085);\n      let x1 = at.x + side * (u1 - 0.085);\n      let z0 = at.z + side * 0.0015;\n      let z1 = at.z + side * 0.0026;\n      piece(vec3(min(x0, x1), at.y + v0 - 0.04, min(z0, z1)), vec3(max(x0, x1), at.y + v1 - 0.04, max(z0, z1)));\n    }\n    // A figure is the sum of 1, 2, 4, 8, 16, 32 and 64 for its strokes: top, upper right, lower right, bottom, lower\n    // left, upper left and middle. A stroke gives the place of its two ends in the figure.\n    let digits = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111];\n    let strokes = [[0, 1, 1, 1], [1, 0.5, 1, 1], [1, 0, 1, 0.5], [0, 0, 1, 0], [0, 0, 0, 0.5], [0, 0.5, 0, 1], [0, 0.5, 1, 0.5]];\n    let bar = 0.0016;\n    if locationLabels && bay >= 0.29 {\n      for i in 0..posts - 1 {\n        for j in 0..levels {\n          let figures = [digits[floor((i + 1) / 10)], digits[mod(i + 1, 10)], 64, digits[mod(j + 1, 10)]];\n          for side in [-1, 1] {\n            let at = vec3((i + 0.5) * bay - length / 2, (j + 1) * shelfSpacing - 0.03, side * (row + 0.025));\n            let z0 = at.z - side * 0.0005;\n            let z1 = at.z + side * 0.002;\n            block(labels, vec3(at.x - 0.085, at.y - 0.04, min(z0, z1)), vec3(at.x + 0.085, at.y + 0.04, max(z0, z1)));\n            let u = 0.01;\n            for figure in figures {\n              let rest = figure;\n              for s in strokes {\n                if mod(rest, 2) == 1 {\n                  print(at, side, u + s[0] * 0.0125, 0.021 + s[1] * 0.0335,\n                    u + s[2] * 0.0125 + 0.0045, 0.0255 + s[3] * 0.0335);\n                }\n                rest = floor(rest / 2);\n              }\n              u = u + 0.023;\n            }\n            // Bars of one to three modules and gaps of one or two follow a sequence that each label starts at its own\n            // number.\n            u = u + 0.004;\n            let end = 0.17 - 0.008 - 2 * bar;\n            let seed = i * 31 + j * 7 + (side < 0 ? 1 : 17);\n            print(at, side, u, 0.014, u + bar, 0.066);\n            u = u + 2 * bar;\n            while u < end {\n              seed = mod(seed * 1103515245 + 12345, 2147483648);\n              let wide = bar * (1 + mod(floor(seed / 65536), 3));\n              if u + wide > end { u = end; }\n              else {\n                print(at, side, u, 0.014, u + wide, 0.066);\n                seed = mod(seed * 1103515245 + 12345, 2147483648);\n                u = u + (wide + bar * (1 + mod(floor(seed / 65536), 2)));\n              }\n            }\n            print(at, side, 0.162 - bar, 0.014, 0.162, 0.066);\n          }\n        }\n      }\n    }\n\n    // Two columns of teardrop slots run up the aisle face of every upright. On a huge rack they take the room that\n    // the hardware left, with a wider pitch.\n    let pitch = 0.1;\n    while 4 * posts * floor((top - 0.05) / pitch) * 5 > 150000 - used && pitch < 1 { pitch = pitch * 1.25; }\n    let slots = 0;\n    for i in 0..posts {\n      for side in [-1, 1] {\n        for j in 1..floor((top - 0.065) / pitch) + 1 {\n          for column in [-0.02, 0.02] {\n            used = used + 5;\n            if used <= 150000 {\n              for p in [[0, -3], [1, -1], [1, 3], [-1, 3], [-1, -1]] {\n                vertex hardware(vec3(i * bay - length / 2 + column + side * p[0] * 0.006, j * pitch + p[1] * 0.005,\n                  side * (row + half + 0.0015)));\n              }\n              for k in 1..4 { triangle hardware(slots, slots + k, slots + k + 1); }\n              slots = slots + 5;\n            }\n          }\n        }\n      }\n    }\n\n    // Welded mesh decking lies on every level in panels, wires along X on top of wires along Z, with channels from\n    // front to back under them. A huge rack gets a wider mesh. Where that is not enough, the highest levels stay bare.\n    let clear = bay - 2 * half - 0.012;\n    let count = ceil(clear / 1.25);\n    let wide = (clear - (count - 1) * 0.012) / count;\n    let z0 = 0.023 - row;\n    let z1 = -z0;\n    if wide > 0.024 && z1 - z0 > 0.024 {\n      let gap = 0.1;\n      let boxes = (posts - 1) * count * levels;\n      while boxes * (floor(wide / gap + 0.5) + floor((z1 - z0) / gap + 0.5) + 5) * 24 > 150000 && gap < 1 {\n        gap = gap * 1.25;\n      }\n      let across = max(1, floor((z1 - z0 - 0.004) / gap + 0.5));\n      let along = max(1, floor(wide / gap + 0.5));\n      for level in 1..levels + 1 {\n        let y = level * shelfSpacing + 0.02;\n        for i in 0..posts - 1 {\n          for panel in 0..count {\n            if deckUsed < 150000 {\n              let x0 = i * bay - length / 2 + half + 0.006 + panel * (wide + 0.012);\n              let x1 = x0 + wide;\n              for k in 0..across + 1 {\n                let z = z0 + 0.005 + (z1 - z0 - 0.01) * k / across;\n                wire(vec3(x0, y - 0.006, z - 0.003), vec3(x1, y, z + 0.003));\n              }\n              for k in 0..along + 1 {\n                let x = x0 + 0.003 + (wide - 0.006) * k / along;\n                wire(vec3(x - 0.003, y - 0.012, z0), vec3(x + 0.003, y - 0.0055, z1));\n              }\n              for k in [-1, 0, 1] {\n                if k == 0 || wide > 0.36 {\n                  let x = (x0 + x1) / 2 + k * (wide / 2 - 0.12);\n                  wire(vec3(x - 0.015, y - 0.052, z0), vec3(x + 0.015, y - 0.0115, z1));\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n  passive;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "postLF",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.08,
+            6.55,
+            0.08
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "numShelves",
+              "mulParam": "shelfSpacing",
+              "add": 0.15
+            }
+          ]
+        },
+        "offset": [
+          -2.7,
+          3.275,
+          -0.55
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5
+          },
+          {
+            "axis": 1,
+            "param": "numShelves",
+            "mulParam": "shelfSpacing",
+            "scale": 0.5,
+            "add": 0.075
+          },
+          {
+            "axis": 2,
+            "param": "depth",
+            "scale": -0.5
+          }
+        ],
+        "color": [
+          0.028,
+          0.107,
+          0.314
+        ],
+        "colorParam": "frameColor",
+        "finish": "frame",
+        "metalness": 0,
+        "roughness": 0.8
+      },
+      {
+        "name": "postLR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.08,
+            6.55,
+            0.08
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "numShelves",
+              "mulParam": "shelfSpacing",
+              "add": 0.15
+            }
+          ]
+        },
+        "offset": [
+          -2.7,
+          3.275,
+          0.55
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5
+          },
+          {
+            "axis": 1,
+            "param": "numShelves",
+            "mulParam": "shelfSpacing",
+            "scale": 0.5,
+            "add": 0.075
+          },
+          {
+            "axis": 2,
+            "param": "depth",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.028,
+          0.107,
+          0.314
+        ],
+        "colorParam": "frameColor",
+        "finish": "frame",
+        "metalness": 0,
+        "roughness": 0.8
+      },
+      {
+        "name": "postRF",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.08,
+            6.55,
+            0.08
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "numShelves",
+              "mulParam": "shelfSpacing",
+              "add": 0.15
+            }
+          ]
+        },
+        "offset": [
+          2.7,
+          3.275,
+          -0.55
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5
+          },
+          {
+            "axis": 1,
+            "param": "numShelves",
+            "mulParam": "shelfSpacing",
+            "scale": 0.5,
+            "add": 0.075
+          },
+          {
+            "axis": 2,
+            "param": "depth",
+            "scale": -0.5
+          }
+        ],
+        "color": [
+          0.028,
+          0.107,
+          0.314
+        ],
+        "colorParam": "frameColor",
+        "finish": "frame",
+        "metalness": 0,
+        "roughness": 0.8
+      },
+      {
+        "name": "postRR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.08,
+            6.55,
+            0.08
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "numShelves",
+              "mulParam": "shelfSpacing",
+              "add": 0.15
+            }
+          ]
+        },
+        "offset": [
+          2.7,
+          3.275,
+          0.55
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5
+          },
+          {
+            "axis": 1,
+            "param": "numShelves",
+            "mulParam": "shelfSpacing",
+            "scale": 0.5,
+            "add": 0.075
+          },
+          {
+            "axis": 2,
+            "param": "depth",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.028,
+          0.107,
+          0.314
+        ],
+        "colorParam": "frameColor",
+        "finish": "frame",
+        "metalness": 0,
+        "roughness": 0.8
+      },
+      {
+        "name": "poleGrid",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.08,
+            6.55,
+            0.08
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "numShelves",
+              "mulParam": "shelfSpacing",
+              "add": 0.15
+            }
+          ]
+        },
+        "offset": [
+          0,
+          3.275,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "numShelves",
+            "mulParam": "shelfSpacing",
+            "scale": 0.5,
+            "add": 0.075
+          }
+        ],
+        "color": [
+          0.028,
+          0.107,
+          0.314
+        ],
+        "colorParam": "frameColor",
+        "finish": "frame",
+        "metalness": 0,
+        "roughness": 0.8,
+        "collision": "none",
+        "array": {
+          "grid": {
+            "x": {
+              "sizeParam": "length",
+              "pitchParam": "poleInterval",
+              "size": 5.4,
+              "pitch": 2.7
+            },
+            "z": {
+              "sizeParam": "depth",
+              "pitchParam": "depth",
+              "size": 1.1,
+              "pitch": 1.1
+            }
+          }
+        },
+        "showParam": "enableAutoPoles"
+      },
+      {
+        "name": "shelf",
+        "shape": {
+          "kind": "box",
+          "size": [
+            5.4,
+            0.04,
+            1.1
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            },
+            {
+              "axis": 2,
+              "param": "depth",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.6,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "shelfSpacing",
+            "scale": 1
+          }
+        ],
+        "color": [
+          0.275,
+          0.296,
+          0.319
+        ],
+        "colorParam": "shelfColor",
+        "metalness": 0,
+        "roughness": 0.8,
+        "array": {
+          "count": "numShelves",
+          "step": [
+            0,
+            1.6,
+            0
+          ],
+          "stepParams": [
+            {
+              "axis": 1,
+              "param": "shelfSpacing"
+            }
+          ]
+        },
+        "hidden": true
+      },
+      {
+        "name": "beamFront",
+        "shape": {
+          "kind": "box",
+          "size": [
+            5.32,
+            0.12,
+            0.05
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": -0.08
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.57,
+          -0.55
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "shelfSpacing",
+            "scale": 1,
+            "add": -0.03
+          },
+          {
+            "axis": 2,
+            "param": "depth",
+            "scale": -0.5
+          }
+        ],
+        "color": [
+          0.807,
+          0.147,
+          0.013
+        ],
+        "colorParam": "beamColor",
+        "finish": "frame",
+        "metalness": 0,
+        "roughness": 0.8,
+        "array": {
+          "count": "numShelves",
+          "step": [
+            0,
+            1.6,
+            0
+          ],
+          "stepParams": [
+            {
+              "axis": 1,
+              "param": "shelfSpacing"
+            }
+          ]
+        }
+      },
+      {
+        "name": "beamBack",
+        "shape": {
+          "kind": "box",
+          "size": [
+            5.32,
+            0.12,
+            0.05
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1,
+              "add": -0.08
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.57,
+          0.55
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "shelfSpacing",
+            "scale": 1,
+            "add": -0.03
+          },
+          {
+            "axis": 2,
+            "param": "depth",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.807,
+          0.147,
+          0.013
+        ],
+        "colorParam": "beamColor",
+        "finish": "frame",
+        "metalness": 0,
+        "roughness": 0.8,
+        "array": {
+          "count": "numShelves",
+          "step": [
+            0,
+            1.6,
+            0
+          ],
+          "stepParams": [
+            {
+              "axis": 1,
+              "param": "shelfSpacing"
+            }
+          ]
+        }
+      },
+      {
+        "name": "aisleSignL",
+        "shape": {
+          "kind": "label",
+          "textParam": "aisle",
+          "size": [
+            1.1,
+            0.32
+          ],
+          "color": [
+            0.05,
+            0.06,
+            0.09
+          ]
+        },
+        "offset": [
+          -2.77,
+          6.25,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5,
+            "add": -0.07
+          },
+          {
+            "axis": 1,
+            "param": "numShelves",
+            "mulParam": "shelfSpacing",
+            "add": -0.15
+          }
+        ],
+        "rotation": [
+          0,
+          -1.5707963267948966,
+          0
+        ]
+      },
+      {
+        "name": "aisleSignR",
+        "shape": {
+          "kind": "label",
+          "textParam": "aisle",
+          "size": [
+            1.1,
+            0.32
+          ],
+          "color": [
+            0.05,
+            0.06,
+            0.09
+          ]
+        },
+        "offset": [
+          2.77,
+          6.25,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5,
+            "add": 0.07
+          },
+          {
+            "axis": 1,
+            "param": "numShelves",
+            "mulParam": "shelfSpacing",
+            "add": -0.15
+          }
+        ],
+        "rotation": [
+          0,
+          1.5707963267948966,
+          0
+        ]
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 5.4,
+      "width": 1.1,
+      "top": 6.55,
+      "params": [
+        {
+          "field": "length",
+          "param": "length"
+        },
+        {
+          "field": "width",
+          "param": "depth"
+        },
+        {
+          "field": "top",
+          "param": "numShelves",
+          "mulParam": "shelfSpacing",
+          "add": 0.15
+        }
+      ]
+    }
+  },
+  "category": "Structure",
+  "snap": {
+    "flush": true
+  },
+  "materials": [
+    {
+      "id": "rackFrame",
+      "color": [
+        0.028,
+        0.107,
+        0.314
+      ],
+      "metalness": 0,
+      "roughness": 0.8
+    },
+    {
+      "id": "rackHardware",
+      "color": [
+        0.05,
+        0.052,
+        0.058
+      ],
+      "metalness": 0.15,
+      "roughness": 0.5
+    },
+    {
+      "id": "rackDeck",
+      "color": [
+        0.275,
+        0.296,
+        0.319
+      ],
+      "metalness": 0.81,
+      "roughness": 0.49
+    },
+    {
+      "id": "rackLabel",
+      "color": [
+        0.82,
+        0.82,
+        0.8
+      ],
+      "metalness": 0,
+      "roughness": 0.7
+    }
+  ],
+  "sdk": {
+    "level": 59,
+    "of": "v2:20284:tkh4g78gdo"
+  }
+}

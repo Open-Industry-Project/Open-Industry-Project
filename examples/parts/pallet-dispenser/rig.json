@@ -478,8 +478,8 @@
         0.0802,
         0.1946
       ],
-      "metalness": 0.2,
-      "roughness": 0.55
+      "metalness": 0.05,
+      "roughness": 0.36
     },
     {
       "id": "guide",
@@ -488,48 +488,48 @@
         0.5089,
         0.0048
       ],
-      "metalness": 0.1,
-      "roughness": 0.5
+      "metalness": 0.04,
+      "roughness": 0.33
     },
     {
       "id": "dark",
       "color": [
-        0.0194,
-        0.0222,
-        0.0262
+        0.0369,
+        0.0467,
+        0.0595
       ],
-      "metalness": 0.2,
-      "roughness": 0.6
+      "metalness": 0.46,
+      "roughness": 0.48
     },
     {
       "id": "panel",
       "color": [
-        0.5841,
-        0.6105,
-        0.6445
+        0.6654,
+        0.6939,
+        0.7157
       ],
-      "metalness": 0.1,
-      "roughness": 0.5
+      "metalness": 0.06,
+      "roughness": 0.39
     },
     {
       "id": "alu",
       "color": [
-        0.4793,
-        0.5149,
-        0.5647
+        0.5395,
+        0.6038,
+        0.6584
       ],
-      "metalness": 0.5,
-      "roughness": 0.35
+      "metalness": 0.82,
+      "roughness": 0.3
     },
     {
       "id": "steel",
       "color": [
-        0.1095,
-        0.1274,
-        0.15
+        0.314,
+        0.3663,
+        0.4179
       ],
-      "metalness": 0.4,
-      "roughness": 0.45
+      "metalness": 0.86,
+      "roughness": 0.34
     }
   ]
 }

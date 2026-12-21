@@ -1,0 +1,44 @@
+oip Despawner {
+  param length: number = 2 {
+    min: 0.05, max: 4, step: 0.05, label: "Length (m)",
+    desc: "Local X extent of the volume that removes cargo. An item is removed on the first step its centre is inside, so the volume may be smaller than the item: cover the path its centre takes. It is looked at once a step, so it must be longer than an item travels in one step: at 60 steps a second, 0.05 m takes cargo moving up to 3 m/s."
+  };
+  param width: number = 2 {
+    min: 0.05, max: 4, step: 0.05, label: "Width (m)",
+    desc: "Local Z extent of the volume that removes cargo."
+  };
+  param height: number = 1 {
+    min: 0.05, max: 4, step: 0.05, label: "Height (m)",
+    desc: "Local Y extent of the volume that removes cargo."
+  };
+  param countOnly: string = "" {
+    product: true, label: "Count only",
+    desc: "Count just this product, so a tote carrying a case counts once and a unit load counts as one load, not as its pallet and each case. Everything in the mouth is still removed. (none) counts every body that goes in."
+  };
+  param showReadout: bool = false {
+    label: "Show readout",
+    desc: "Show the count, rate and cycle time on a plate above the volume. A viewing aid only: the displays and tags publish the same numbers either way."
+  };
+  output countTag: int = "" {
+    label: "Throughput count tag", group: "Comms",
+    desc: "Running total of what this despawner has removed, published for the program to read: every body, so a pallet with 16 cases on it adds 17, or just the product Count only names. It only ever climbs, so take differences over time to get a rate."
+  };
+  output rateTag: real = "" {
+    label: "Throughput rate tag", unit: "/min", group: "Comms",
+    desc: "Items removed per minute of simulated time, averaged over the whole run so far."
+  };
+  output cycleTag: real = "" {
+    label: "Average cycle time tag", unit: "s", group: "Comms",
+    desc: "Average time, in simulated seconds, from an item coming into being (spawned, or already in the scene when the run started) to its removal here. 0 until the first item arrives."
+  };
+  input blockTag: bool = "" {
+    label: "Block tag (pause removal while true)", group: "Comms",
+    desc: "While the program holds this true, nothing is removed and cargo backs up into the mouth - the way to model a downstream line that has stopped taking product."
+  };
+
+  // Count only filters the readout. Every product leaves the line.
+  component despawner {
+    zone: "mouth", blockTagParam: "blockTag", countOnlyParam: "countOnly",
+    countTagParam: "countTag", rateTagParam: "rateTag", cycleTagParam: "cycleTag"
+  };
+}

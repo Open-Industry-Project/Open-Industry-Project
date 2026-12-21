@@ -1,0 +1,382 @@
+{
+  "format": 7,
+  "id": "oip.spur-conveyor",
+  "name": "Spur Belt Conveyor",
+  "params": {
+    "length": {
+      "default": 2,
+      "desc": "Bed length along travel, measured down the centreline. The end faces stay splayed at the angles below as it grows, so the short side and long side keep their difference.",
+      "group": "Size",
+      "handle": {
+        "angleBackParam": "angleBackDeg",
+        "angleFrontParam": "angleFrontDeg",
+        "axis": "x",
+        "kind": "face"
+      },
+      "label": "Length (m)",
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "width": {
+      "default": 1.524,
+      "desc": "Bed width across travel. Drag the dot on either side face to resize in the viewport.",
+      "group": "Size",
+      "handle": {
+        "axis": "z",
+        "kind": "face"
+      },
+      "label": "Width (m)",
+      "min": 0.2,
+      "step": 0.05,
+      "type": "number"
+    },
+    "height": {
+      "default": 0.17,
+      "desc": "Depth of the belt loop, deck down to underside, which also sets the end drum size and the depth of the side frame. Set it to the Frame height of the conveyor this spur merges onto so the two frames line up. NOT the height off the floor - that is Stand height below.",
+      "group": "Size",
+      "label": "Frame height (m)",
+      "max": 0.6,
+      "min": 0.1,
+      "step": 0.01,
+      "type": "number"
+    },
+    "fpmUnits": {
+      "default": true,
+      "desc": "The unit the PLC commands this conveyor in. On: feet per minute. Off: metres per second. The speed tag is a REAL either way, so switching changes what its value means and never how the program declares it. Set by the scene Units (Scene Properties), which switch every conveyor together, so the Inspector does not show it. A conveyor saved before this switch existed is in metres per second.",
+      "imperialUnits": true,
+      "label": "PLC speed in FPM",
+      "type": "boolean",
+      "whenAbsent": false
+    },
+    "speedFpm": {
+      "default": 394,
+      "desc": "Surface speed in feet per minute. Negative runs it backwards. A program can command this through the FPM speed tag below.",
+      "label": "Speed",
+      "max": 600,
+      "min": -600,
+      "step": 1,
+      "type": "number",
+      "unit": "FPM",
+      "visibleWhen": {
+        "is": true,
+        "param": "fpmUnits"
+      }
+    },
+    "speed": {
+      "default": 2,
+      "desc": "Surface speed carried along the bed. Negative runs it backwards, which is the ONLY way to reverse flow - rotating the part 180 degrees moves its ends and their splay instead. A program can command this through the speed tag below.",
+      "label": "Speed",
+      "max": 3,
+      "min": -3,
+      "step": 0.1,
+      "type": "number",
+      "unit": "m/s",
+      "visibleWhen": {
+        "is": false,
+        "param": "fpmUnits"
+      }
+    },
+    "accelTime": {
+      "default": 0.5,
+      "desc": "How long the drive takes to bring the conveyor from stopped up to its rated speed (the speed that reads 30, under Comms > Feedback), like the acceleration time set on a VFD. A smaller change takes proportionally less. 0 starts instantly.",
+      "label": "Accel time",
+      "max": 30,
+      "min": 0,
+      "step": 0.1,
+      "type": "number",
+      "unit": "s"
+    },
+    "decelTime": {
+      "default": 0.5,
+      "desc": "How long the drive takes to bring the conveyor from rated speed down to a stop. Cargo keeps travelling while it does, so a box stopped at a photo-eye ends up past it. 0 stops instantly.",
+      "label": "Decel time",
+      "max": 30,
+      "min": 0,
+      "step": 0.1,
+      "type": "number",
+      "unit": "s"
+    },
+    "friction": {
+      "default": 0.59,
+      "desc": "Grip between the running surface and a standard carton, the figure a belt datasheet quotes. A smooth PVC belt is about 0.4, a rough-top incline belt about 0.9 and a low-friction plastic modular belt about 0.2, made for product to slide while it accumulates. Bare steel rollers are about 0.4. Other cargo grips by its own friction against the same surface.",
+      "label": "Friction",
+      "min": 0,
+      "step": 0.01,
+      "type": "number"
+    },
+    "angleFrontDeg": {
+      "default": 30,
+      "desc": "Splay angle of the DISCHARGE end face. This is what makes the part a spur: an angled face merges flush onto the side of a straight conveyor instead of butting square against it. 0 leaves the end square.",
+      "group": "Ends",
+      "label": "Front angle (°)",
+      "max": 60,
+      "min": -60,
+      "step": 1,
+      "type": "number"
+    },
+    "angleBackDeg": {
+      "default": 0,
+      "desc": "Splay angle of the INFEED end face. Leave it at 0 for a spur fed square from behind; angle it too when the piece has to sit between two angled neighbours.",
+      "group": "Ends",
+      "label": "Back angle (°)",
+      "max": 60,
+      "min": -60,
+      "step": 1,
+      "type": "number"
+    },
+    "conveyorCount": {
+      "default": 20,
+      "desc": "How many narrow parallel belt loops fan across the width. More strips give a smoother angled face, since each one is clipped to the splay and the end staircases in steps of one strip.",
+      "label": "Belt strips",
+      "max": 20,
+      "min": 1,
+      "step": 1,
+      "type": "number"
+    },
+    "beltColor": {
+      "default": "#ffffff",
+      "desc": "Tint multiplied into the belt weave. White leaves the fabric at full brightness; a dark tint multiplies it down toward black.",
+      "label": "Belt color",
+      "type": "color"
+    },
+    "beltTexture": {
+      "default": "standard",
+      "desc": "Which surface the belt wears. Arrows carry directional chevrons that scroll along travel, the cheapest way to make flow direction readable in a screenshot. Modular plastic is hinged modules laid in rows and staggered like brickwork; slat is narrower slats, each one piece across the belt. Those two are what a turning deck really runs on, and on a turn their rows fan with the radius the way the real belt does.",
+      "label": "Belt surface",
+      "options": [
+        {
+          "label": "Standard",
+          "value": "standard"
+        },
+        {
+          "label": "Arrows (shows flow)",
+          "value": "alternate"
+        },
+        {
+          "label": "Modular plastic",
+          "value": "modular"
+        },
+        {
+          "label": "Slat",
+          "value": "slat"
+        }
+      ],
+      "type": "enum"
+    },
+    "leftGuard": {
+      "default": true,
+      "desc": "Guard wall down the left side, looking along travel. A real barrier, so turning it off lets cargo leave the bed sideways - which on a spur is usually the point.",
+      "group": "Guards",
+      "label": "Left guard",
+      "type": "boolean"
+    },
+    "rightGuard": {
+      "default": true,
+      "desc": "Guard wall down the right side, looking along travel. A real barrier, so turning it off lets cargo leave the bed sideways.",
+      "group": "Guards",
+      "label": "Right guard",
+      "type": "boolean"
+    },
+    "guardHeight": {
+      "default": 0.15,
+      "desc": "How far the side guards stand above the conveying surface. Lower them to see and reach a small product, raise them for tall cartons on a fast line. Each conveyor keeps its own height, so two that meet with different heights show a step at the joint. A photo eye mounted on a guard looks across 0.08 m above the surface: over a guard lower than that, through a hole in a taller one.",
+      "group": "Guards",
+      "label": "Guard height (m)",
+      "max": 0.5,
+      "min": 0.06,
+      "step": 0.01,
+      "type": "number"
+    },
+    "guardHoles": {
+      "arity": 3,
+      "default": [],
+      "desc": "Where sensor beams cross the side guards. Worked out by the host from the scene; not for editing.",
+      "group": "Guards",
+      "hidden": true,
+      "label": "Guard holes [x m, y m, side ±1]",
+      "type": "numberList"
+    },
+    "guardExtents": {
+      "arity": 3,
+      "default": [],
+      "desc": "Where the rails and guards STOP on each side, in bed-local X. Normally written by the host: when this spur merges flush onto another conveyor, this retracts the rails to its outer wall instead of running them through its frame. Worked out by the host from the scene; not for editing.",
+      "group": "Guards",
+      "hidden": true,
+      "label": "Rail extents [side ±1, back m, front m]",
+      "type": "numberList"
+    },
+    "guardMitres": {
+      "arity": 3,
+      "default": [],
+      "desc": "Where a guard end is cut at an angle to meet the guard of the conveyor this one merges with. Worked out by the host from the scene; not for editing.",
+      "group": "Guards",
+      "hidden": true,
+      "label": "Guard mitres [x m, c, side ±1]",
+      "type": "numberList"
+    },
+    "guardGaps": {
+      "arity": 3,
+      "default": [],
+      "desc": "Where the guards are opened, for a device whose arms cross them. Worked out by the host from the scene; not for editing.",
+      "group": "Guards",
+      "hidden": true,
+      "label": "Guard gaps [x0 m, x1 m, side ±1]",
+      "type": "numberList"
+    },
+    "railCuts": {
+      "arity": 3,
+      "default": [],
+      "desc": "Where a frame rail end is cut to fit against the frame of the conveyor this one merges onto. Worked out by the host from the scene; not for editing.",
+      "group": "Guards",
+      "hidden": true,
+      "label": "Rail cuts [x m, c, side ±1]",
+      "type": "numberList"
+    },
+    "standHeight": {
+      "default": 2,
+      "desc": "Height of the deck above whatever is beneath it, which sets the leg length. The host fills this in when you drop or snap the conveyor, so the legs reach the floor - or a platform crossing underneath - without you measuring. Pin it by hand when you want a deliberate height.",
+      "label": "Stand height (m)",
+      "max": 3,
+      "min": 0.1,
+      "rest": "surfaceBelow",
+      "step": 0.01,
+      "type": "number"
+    },
+    "speedTag": {
+      "default": "",
+      "desc": "The program commands surface speed here, replacing the Speed field above, which then shows the live value read-only. Careful: once BOUND this takes over even if no program drives it, and an undriven tag reads 0 - so a half-wired conveyor sits still rather than running at its authored speed.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Speed tag",
+      "setpointFor": "speed",
+      "stType": "REAL",
+      "type": "tag",
+      "visibleWhen": {
+        "is": false,
+        "param": "fpmUnits"
+      }
+    },
+    "speedFpmTag": {
+      "default": "",
+      "desc": "The program commands surface speed here in feet per minute, replacing the Speed field above, which then shows the live value read-only. Once BOUND this takes over even if no program writes it, so an unwritten tag holds the conveyor at 0.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Speed tag",
+      "setpointFor": "speedFpm",
+      "stType": "REAL",
+      "type": "tag",
+      "visibleWhen": {
+        "is": true,
+        "param": "fpmUnits"
+      }
+    },
+    "runTag": {
+      "default": "",
+      "desc": "Start/stop gate: false forces the speed to 0 whatever the setpoint says. Unlike the speed tag, this only takes effect once a program actually DRIVES it, so binding it alone will not stop the belt.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Run tag (belt runs while true)",
+      "onlyWhenDriven": true,
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "runningTag": {
+      "default": "",
+      "desc": "Feedback the conveyor publishes for the program to read: true whenever it is actually moving. This is the EFFECTIVE speed, gates included, so a run tag holding it at zero reads false here.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Running tag (true while moving)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "speedAt30": {
+      "default": 2,
+      "desc": "The surface speed this conveyor reaches when its drive turns at 30. It scales the velocity tag: running at exactly this speed reads 30.",
+      "group": "Comms/Feedback",
+      "label": "Speed that reads 30 (m/s)",
+      "max": 10,
+      "min": 0.01,
+      "step": 0.01,
+      "type": "number",
+      "visibleWhen": {
+        "is": false,
+        "param": "fpmUnits"
+      }
+    },
+    "speedAt30Fpm": {
+      "default": 394,
+      "desc": "The surface speed, in feet per minute, this conveyor reaches when its drive turns at 30. It scales the velocity tag: running at exactly this speed reads 30.",
+      "group": "Comms/Feedback",
+      "label": "Speed that reads 30 (FPM)",
+      "max": 2000,
+      "min": 1,
+      "step": 1,
+      "type": "number",
+      "visibleWhen": {
+        "is": true,
+        "param": "fpmUnits"
+      }
+    },
+    "velocityTag": {
+      "default": "",
+      "desc": "Drive feedback the program reads: the effective speed as a share of the speed at 30 revolutions, times 30. Stopped reads 0, and a run tag holding the conveyor still counts as stopped.",
+      "dir": "out",
+      "group": "Comms/Feedback",
+      "label": "Velocity tag (30 at the speed above)",
+      "stType": "REAL",
+      "type": "tag"
+    },
+    "inchesPerPulse": {
+      "default": 1,
+      "desc": "How far the surface travels between pulses on the pulse tag. A pulse cannot be finer than one simulation step, so a fast conveyor at a fine pitch needs a higher project simHz.",
+      "group": "Comms/Feedback",
+      "label": "Travel per pulse (in)",
+      "max": 100,
+      "min": 0.05,
+      "step": 0.05,
+      "type": "number"
+    },
+    "pulseTag": {
+      "default": "",
+      "desc": "An encoder for the program to count: TRUE for one simulation step each time the surface has travelled the inches above, in either direction, and FALSE otherwise.",
+      "dir": "out",
+      "group": "Comms/Feedback",
+      "label": "Pulse tag (one per pitch)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "encoderTag": {
+      "default": "",
+      "desc": "Odometer of surface travel in metres, integrated on sim time: it climbs while the conveyor runs forward and counts back while it reverses. Latch it when a photo-eye sees a box, then act once it has advanced a known distance - the standard way to track product without a sensor at every station.",
+      "dir": "out",
+      "group": "Comms/Feedback",
+      "label": "Encoder tag (travel)",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "m"
+    }
+  },
+  "behavior": "oip SpurConveyor {\n  param length: number = 2 {\n    min: 0.5,\n    step: 0.1,\n    label: \"Length (m)\",\n    group: \"Size\",\n    handle: { kind: \"face\", axis: \"x\", angleFrontParam: \"angleFrontDeg\", angleBackParam: \"angleBackDeg\" },\n    desc: \"Bed length along travel, measured down the centreline. The end faces stay splayed at the angles below as it grows, so the short side and long side keep their difference.\"\n  };\n  param width: number = 1.524 {\n    min: 0.2,\n    step: 0.05,\n    label: \"Width (m)\",\n    group: \"Size\",\n    handle: { kind: \"face\", axis: \"z\" },\n    desc: \"Bed width across travel. Drag the dot on either side face to resize in the viewport.\"\n  };\n  param height: number = 0.17 {\n    min: 0.1,\n    max: 0.6,\n    step: 0.01,\n    label: \"Frame height (m)\",\n    group: \"Size\",\n    desc: \"Depth of the belt loop, deck down to underside, which also sets the end drum size and the depth of the side frame. Set it to the Frame height of the conveyor this spur merges onto so the two frames line up. NOT the height off the floor - that is Stand height below.\"\n  };\n  param fpmUnits: bool = true {\n    whenAbsent: false,\n    imperialUnits: true,\n    label: \"PLC speed in FPM\",\n    desc: \"The unit the PLC commands this conveyor in. On: feet per minute. Off: metres per second. The speed tag is a REAL either way, so switching changes what its value means and never how the program declares it. Set by the scene Units (Scene Properties), which switch every conveyor together, so the Inspector does not show it. A conveyor saved before this switch existed is in metres per second.\"\n  };\n  param speedFpm: number = 394 {\n    min: -600,\n    max: 600,\n    step: 1,\n    unit: \"FPM\",\n    label: \"Speed\",\n    visibleWhen: { param: \"fpmUnits\", is: true },\n    desc: \"Surface speed in feet per minute. Negative runs it backwards. A program can command this through the FPM speed tag below.\"\n  };\n  param speed: number = 2 {\n    unit: \"m/s\",\n    visibleWhen: { param: \"fpmUnits\", is: false },\n    min: -3,\n    max: 3,\n    step: 0.1,\n    label: \"Speed\",\n    desc: \"Surface speed carried along the bed. Negative runs it backwards, which is the ONLY way to reverse flow - rotating the part 180 degrees moves its ends and their splay instead. A program can command this through the speed tag below.\"\n  };\n  param accelTime: number = 0.5 {\n    unit: \"s\",\n    min: 0,\n    max: 30,\n    step: 0.1,\n    label: \"Accel time\",\n    desc: \"How long the drive takes to bring the conveyor from stopped up to its rated speed (the speed that reads 30, under Comms > Feedback), like the acceleration time set on a VFD. A smaller change takes proportionally less. 0 starts instantly.\"\n  };\n  param decelTime: number = 0.5 {\n    unit: \"s\",\n    min: 0,\n    max: 30,\n    step: 0.1,\n    label: \"Decel time\",\n    desc: \"How long the drive takes to bring the conveyor from rated speed down to a stop. Cargo keeps travelling while it does, so a box stopped at a photo-eye ends up past it. 0 stops instantly.\"\n  };\n  param friction: number = 0.59 {\n    min: 0,\n    step: 0.01,\n    label: \"Friction\",\n    desc: \"Grip between the running surface and a standard carton, the figure a belt datasheet quotes. A smooth PVC belt is about 0.4, a rough-top incline belt about 0.9 and a low-friction plastic modular belt about 0.2, made for product to slide while it accumulates. Bare steel rollers are about 0.4. Other cargo grips by its own friction against the same surface.\"\n  };\n  param angleFrontDeg: number = 30 {\n    min: -60,\n    max: 60,\n    step: 1,\n    label: \"Front angle (°)\",\n    group: \"Ends\",\n    desc: \"Splay angle of the DISCHARGE end face. This is what makes the part a spur: an angled face merges flush onto the side of a straight conveyor instead of butting square against it. 0 leaves the end square.\"\n  };\n  param angleBackDeg: number = 0 {\n    min: -60,\n    max: 60,\n    step: 1,\n    label: \"Back angle (°)\",\n    group: \"Ends\",\n    desc: \"Splay angle of the INFEED end face. Leave it at 0 for a spur fed square from behind; angle it too when the piece has to sit between two angled neighbours.\"\n  };\n  param conveyorCount: number = 20 {\n    min: 1,\n    max: 20,\n    step: 1,\n    label: \"Belt strips\",\n    desc: \"How many narrow parallel belt loops fan across the width. More strips give a smoother angled face, since each one is clipped to the splay and the end staircases in steps of one strip.\"\n  };\n  param beltColor: color = \"#ffffff\" {\n    label: \"Belt color\",\n    desc: \"Tint multiplied into the belt weave. White leaves the fabric at full brightness; a dark tint multiplies it down toward black.\"\n  };\n  param beltTexture: enum = \"standard\" {\n    label: \"Belt surface\",\n    desc: \"Which surface the belt wears. Arrows carry directional chevrons that scroll along travel, the cheapest way to make flow direction readable in a screenshot. Modular plastic is hinged modules laid in rows and staggered like brickwork; slat is narrower slats, each one piece across the belt. Those two are what a turning deck really runs on, and on a turn their rows fan with the radius the way the real belt does.\",\n    options: [\n      { value: \"standard\", label: \"Standard\" },\n      { value: \"alternate\", label: \"Arrows (shows flow)\" },\n      { value: \"modular\", label: \"Modular plastic\" },\n      { value: \"slat\", label: \"Slat\" }\n    ]\n  };\n  param leftGuard: bool = true {\n    label: \"Left guard\",\n    group: \"Guards\",\n    desc: \"Guard wall down the left side, looking along travel. A real barrier, so turning it off lets cargo leave the bed sideways - which on a spur is usually the point.\"\n  };\n  param rightGuard: bool = true {\n    label: \"Right guard\",\n    group: \"Guards\",\n    desc: \"Guard wall down the right side, looking along travel. A real barrier, so turning it off lets cargo leave the bed sideways.\"\n  };\n  param guardHeight: number = 0.15 {\n    min: 0.06,\n    max: 0.5,\n    step: 0.01,\n    label: \"Guard height (m)\",\n    group: \"Guards\",\n    desc: \"How far the side guards stand above the conveying surface. Lower them to see and reach a small product, raise them for tall cartons on a fast line. Each conveyor keeps its own height, so two that meet with different heights show a step at the joint. A photo eye mounted on a guard looks across 0.08 m above the surface: over a guard lower than that, through a hole in a taller one.\"\n  };\n  param guardHoles: numberList = [] {\n    arity: 3,\n    hidden: true,\n    label: \"Guard holes [x m, y m, side ±1]\",\n    group: \"Guards\",\n    desc: \"Where sensor beams cross the side guards. Worked out by the host from the scene; not for editing.\"\n  };\n  param guardExtents: numberList = [] {\n    hidden: true,\n    arity: 3,\n    label: \"Rail extents [side ±1, back m, front m]\",\n    group: \"Guards\",\n    desc: \"Where the rails and guards STOP on each side, in bed-local X. Normally written by the host: when this spur merges flush onto another conveyor, this retracts the rails to its outer wall instead of running them through its frame. Worked out by the host from the scene; not for editing.\"\n  };\n  param guardMitres: numberList = [] {\n    arity: 3,\n    hidden: true,\n    label: \"Guard mitres [x m, c, side ±1]\",\n    group: \"Guards\",\n    desc: \"Where a guard end is cut at an angle to meet the guard of the conveyor this one merges with. Worked out by the host from the scene; not for editing.\"\n  };\n  param guardGaps: numberList = [] {\n    arity: 3,\n    hidden: true,\n    label: \"Guard gaps [x0 m, x1 m, side ±1]\",\n    group: \"Guards\",\n    desc: \"Where the guards are opened, for a device whose arms cross them. Worked out by the host from the scene; not for editing.\"\n  };\n  param railCuts: numberList = [] {\n    arity: 3,\n    hidden: true,\n    label: \"Rail cuts [x m, c, side ±1]\",\n    group: \"Guards\",\n    desc: \"Where a frame rail end is cut to fit against the frame of the conveyor this one merges onto. Worked out by the host from the scene; not for editing.\"\n  };\n  param standHeight: number = 2 {\n    min: 0.1,\n    max: 3,\n    step: 0.01,\n    rest: \"surfaceBelow\",\n    label: \"Stand height (m)\",\n    desc: \"Height of the deck above whatever is beneath it, which sets the leg length. The host fills this in when you drop or snap the conveyor, so the legs reach the floor - or a platform crossing underneath - without you measuring. Pin it by hand when you want a deliberate height.\"\n  };\n  input speedTag: real = \"\" {\n    visibleWhen: { param: \"fpmUnits\", is: false },\n    setpointFor: \"speed\",\n    label: \"Speed tag\",\n    group: \"Comms\",\n    desc: \"The program commands surface speed here, replacing the Speed field above, which then shows the live value read-only. Careful: once BOUND this takes over even if no program drives it, and an undriven tag reads 0 - so a half-wired conveyor sits still rather than running at its authored speed.\"\n  };\n  input speedFpmTag: real = \"\" {\n    setpointFor: \"speedFpm\",\n    label: \"Speed tag\",\n    group: \"Comms\",\n    visibleWhen: { param: \"fpmUnits\", is: true },\n    desc: \"The program commands surface speed here in feet per minute, replacing the Speed field above, which then shows the live value read-only. Once BOUND this takes over even if no program writes it, so an unwritten tag holds the conveyor at 0.\"\n  };\n  input runTag: bool = \"\" {\n    onlyWhenDriven: true,\n    label: \"Run tag (belt runs while true)\",\n    group: \"Comms\",\n    desc: \"Start/stop gate: false forces the speed to 0 whatever the setpoint says. Unlike the speed tag, this only takes effect once a program actually DRIVES it, so binding it alone will not stop the belt.\"\n  };\n  output runningTag: bool = \"\" {\n    label: \"Running tag (true while moving)\",\n    group: \"Comms\",\n    desc: \"Feedback the conveyor publishes for the program to read: true whenever it is actually moving. This is the EFFECTIVE speed, gates included, so a run tag holding it at zero reads false here.\"\n  };\n  param speedAt30: number = 2 {\n    min: 0.01,\n    max: 10,\n    step: 0.01,\n    label: \"Speed that reads 30 (m/s)\",\n    group: \"Comms/Feedback\",\n    visibleWhen: { param: \"fpmUnits\", is: false },\n    desc: \"The surface speed this conveyor reaches when its drive turns at 30. It scales the velocity tag: running at exactly this speed reads 30.\"\n  };\n  param speedAt30Fpm: number = 394 {\n    min: 1,\n    max: 2000,\n    step: 1,\n    label: \"Speed that reads 30 (FPM)\",\n    group: \"Comms/Feedback\",\n    visibleWhen: { param: \"fpmUnits\", is: true },\n    desc: \"The surface speed, in feet per minute, this conveyor reaches when its drive turns at 30. It scales the velocity tag: running at exactly this speed reads 30.\"\n  };\n  output velocityTag: real = \"\" {\n    label: \"Velocity tag (30 at the speed above)\",\n    group: \"Comms/Feedback\",\n    desc: \"Drive feedback the program reads: the effective speed as a share of the speed at 30 revolutions, times 30. Stopped reads 0, and a run tag holding the conveyor still counts as stopped.\"\n  };\n  param inchesPerPulse: number = 1 {\n    min: 0.05,\n    max: 100,\n    step: 0.05,\n    label: \"Travel per pulse (in)\",\n    group: \"Comms/Feedback\",\n    desc: \"How far the surface travels between pulses on the pulse tag. A pulse cannot be finer than one simulation step, so a fast conveyor at a fine pitch needs a higher project simHz.\"\n  };\n  output pulseTag: bool = \"\" {\n    label: \"Pulse tag (one per pitch)\",\n    group: \"Comms/Feedback\",\n    desc: \"An encoder for the program to count: TRUE for one simulation step each time the surface has travelled the inches above, in either direction, and FALSE otherwise.\"\n  };\n  output encoderTag: real = \"\" {\n    label: \"Encoder tag (travel)\",\n    unit: \"m\",\n    group: \"Comms/Feedback\",\n    desc: \"Odometer of surface travel in metres, integrated on sim time: it climbs while the conveyor runs forward and counts back while it reverses. Latch it when a photo-eye sees a box, then act once it has advanced a known distance - the standard way to track product without a sensor at every station.\"\n  };\n\n  drawing spurConveyor;\n  component surfaceDrive {\n    surface: \"linear\",\n    speedParam: \"speed\",\n    ratedSpeedParam: \"speedAt30\",\n    setpointTagParam: \"speedTag\",\n    fpm: {\n      enabledParam: \"fpmUnits\",\n      speedParam: \"speedFpm\",\n      ratedSpeedParam: \"speedAt30Fpm\",\n      setpointTagParam: \"speedFpmTag\"\n    },\n    runTagParam: \"runTag\",\n    runningTagParam: \"runningTag\",\n    velocityTagParam: \"velocityTag\",\n    accelTimeParam: \"accelTime\",\n    decelTimeParam: \"decelTime\"\n  };\n  component encoder {\n    distanceTagParam: \"encoderTag\",\n    pulseTagParam: \"pulseTag\",\n    pitchParam: \"inchesPerPulse\",\n    pitchUnit: \"in\"\n  };\n}\n",
+  "geometry": {
+    "kind": "drawn",
+    "bounds": {
+      "length": 2.8798818102449895,
+      "width": 1.524,
+      "top": 2.3
+    },
+    "conveys": true
+  },
+  "category": "Equipment",
+  "materials": [],
+  "conveyor": {
+    "bed": "spur",
+    "surface": "belt",
+    "speedParam": "speed",
+    "frictionParam": "friction"
+  },
+  "sdk": {
+    "level": 56,
+    "of": "v2:13401:1zdrz6kx0wn"
+  }
+}

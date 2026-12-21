@@ -93,11 +93,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
-        "colorParam": "color"
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54
       },
       {
         "name": "colLR",
@@ -141,11 +144,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
-        "colorParam": "color"
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54
       },
       {
         "name": "colRF",
@@ -189,11 +195,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
-        "colorParam": "color"
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54
       },
       {
         "name": "colRR",
@@ -237,11 +246,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
-        "colorParam": "color"
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54
       },
       {
         "name": "columnGrid",
@@ -275,11 +287,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "array": {
           "grid": {
@@ -331,11 +346,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -372,11 +390,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -413,11 +434,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -454,11 +478,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -485,11 +512,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "array": {
           "grid": {
@@ -513,7 +543,7 @@
           "kind": "box",
           "size": [
             4,
-            0.15,
+            0.129,
             0.006
           ],
           "sizeParams": [
@@ -537,11 +567,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -550,7 +583,7 @@
           "kind": "box",
           "size": [
             4,
-            0.15,
+            0.129,
             0.006
           ],
           "sizeParams": [
@@ -574,11 +607,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -587,7 +623,7 @@
           "kind": "box",
           "size": [
             0.006,
-            0.15,
+            0.129,
             4
           ],
           "sizeParams": [
@@ -611,11 +647,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -624,7 +663,7 @@
           "kind": "box",
           "size": [
             0.006,
-            0.15,
+            0.129,
             4
           ],
           "sizeParams": [
@@ -648,11 +687,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none"
       },
       {
@@ -661,7 +703,7 @@
           "kind": "box",
           "size": [
             4,
-            0.15,
+            0.129,
             0.006
           ],
           "sizeParams": [
@@ -678,11 +720,14 @@
           0
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "array": {
           "distribute": {
@@ -699,7 +744,7 @@
           "kind": "box",
           "size": [
             0.006,
-            0.15,
+            0.129,
             4
           ],
           "sizeParams": [
@@ -716,11 +761,14 @@
           0
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.08,
+          0.127,
+          0.188
         ],
         "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "array": {
           "distribute": {
@@ -755,13 +803,6 @@
             "add": -0.02
           }
         ],
-        "color": [
-          0.949,
-          0.741,
-          0.059
-        ],
-        "colorParam": "color",
-        "collision": "none",
         "array": {
           "distribute": {
             "axis": 2,
@@ -770,6 +811,60 @@
             "maxSpacing": 2.4
           }
         },
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "shoeXN",
+        "onEdge": "negX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.054,
+            0.135,
+            0.054
+          ]
+        },
+        "offset": [
+          -2.02,
+          0.061500000000000006,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 2,
+            "spanParam": "width",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
         "showParam": "showRailings"
       },
       {
@@ -805,11 +900,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -846,11 +944,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -861,7 +962,7 @@
           "kind": "box",
           "size": [
             0.02,
-            0.1,
+            0.10600000000000001,
             4.06
           ],
           "sizeParams": [
@@ -875,7 +976,7 @@
         },
         "offset": [
           -2.02,
-          0.05,
+          0.047,
           0
         ],
         "offsetParams": [
@@ -887,11 +988,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -954,13 +1058,6 @@
             "add": 0.02
           }
         ],
-        "color": [
-          0.949,
-          0.741,
-          0.059
-        ],
-        "colorParam": "color",
-        "collision": "none",
         "array": {
           "distribute": {
             "axis": 2,
@@ -969,6 +1066,60 @@
             "maxSpacing": 2.4
           }
         },
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "shoeXP",
+        "onEdge": "posX",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.054,
+            0.135,
+            0.054
+          ]
+        },
+        "offset": [
+          2.02,
+          0.061500000000000006,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 2,
+            "spanParam": "width",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
         "showParam": "showRailings"
       },
       {
@@ -1004,11 +1155,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -1045,11 +1199,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -1060,7 +1217,7 @@
           "kind": "box",
           "size": [
             0.02,
-            0.1,
+            0.10600000000000001,
             4.06
           ],
           "sizeParams": [
@@ -1074,7 +1231,7 @@
         },
         "offset": [
           2.02,
-          0.05,
+          0.047,
           0
         ],
         "offsetParams": [
@@ -1086,11 +1243,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -1153,13 +1313,6 @@
             "add": -0.02
           }
         ],
-        "color": [
-          0.949,
-          0.741,
-          0.059
-        ],
-        "colorParam": "color",
-        "collision": "none",
         "array": {
           "distribute": {
             "axis": 0,
@@ -1168,6 +1321,60 @@
             "maxSpacing": 2.4
           }
         },
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "shoeZN",
+        "onEdge": "negZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.054,
+            0.135,
+            0.054
+          ]
+        },
+        "offset": [
+          0,
+          0.061500000000000006,
+          -2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 0,
+            "spanParam": "length",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
         "showParam": "showRailings"
       },
       {
@@ -1203,11 +1410,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -1244,11 +1454,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -1259,7 +1472,7 @@
           "kind": "box",
           "size": [
             4.06,
-            0.1,
+            0.10600000000000001,
             0.02
           ],
           "sizeParams": [
@@ -1273,7 +1486,7 @@
         },
         "offset": [
           0,
-          0.05,
+          0.047,
           -2.02
         ],
         "offsetParams": [
@@ -1285,11 +1498,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -1352,13 +1568,6 @@
             "add": 0.02
           }
         ],
-        "color": [
-          0.949,
-          0.741,
-          0.059
-        ],
-        "colorParam": "color",
-        "collision": "none",
         "array": {
           "distribute": {
             "axis": 0,
@@ -1367,6 +1576,60 @@
             "maxSpacing": 2.4
           }
         },
+        "color": [
+          0.888,
+          0.509,
+          0.005
+        ],
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
+        "showParam": "showRailings"
+      },
+      {
+        "name": "shoeZP",
+        "onEdge": "posZ",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.054,
+            0.135,
+            0.054
+          ]
+        },
+        "offset": [
+          0,
+          0.061500000000000006,
+          2.02
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.02
+          }
+        ],
+        "array": {
+          "distribute": {
+            "axis": 0,
+            "spanParam": "length",
+            "spanAdd": 0.04,
+            "maxSpacing": 2.4
+          }
+        },
+        "color": [
+          0.08,
+          0.127,
+          0.188
+        ],
+        "colorParam": "color",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
+        "collision": "none",
         "showParam": "showRailings"
       },
       {
@@ -1402,11 +1665,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -1443,11 +1709,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -1458,7 +1727,7 @@
           "kind": "box",
           "size": [
             4.06,
-            0.1,
+            0.10600000000000001,
             0.02
           ],
           "sizeParams": [
@@ -1472,7 +1741,7 @@
         },
         "offset": [
           0,
-          0.05,
+          0.047,
           2.02
         ],
         "offsetParams": [
@@ -1484,11 +1753,14 @@
           }
         ],
         "color": [
-          0.949,
-          0.741,
-          0.059
+          0.888,
+          0.509,
+          0.005
         ],
-        "colorParam": "color",
+        "colorParam": "railColor",
+        "finish": "frame",
+        "metalness": 0.08,
+        "roughness": 0.54,
         "collision": "none",
         "showParam": "showRailings"
       },
@@ -1555,12 +1827,12 @@
     {
       "id": "platformSteel",
       "color": [
-        0.949,
-        0.741,
-        0.059
+        0.08,
+        0.127,
+        0.188
       ],
-      "metalness": 0.2,
-      "roughness": 0.5
+      "metalness": 0.08,
+      "roughness": 0.54
     },
     {
       "id": "platformHardware",

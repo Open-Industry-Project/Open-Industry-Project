@@ -1,0 +1,64 @@
+{
+  "format": 7,
+  "id": "oip.bollards",
+  "name": "Safety Bollards",
+  "params": {
+    "count": {
+      "default": 5,
+      "desc": "How many posts in the row. They stand along local X, centred on the part origin.",
+      "label": "Posts",
+      "max": 16,
+      "min": 1,
+      "step": 1,
+      "type": "number"
+    },
+    "spacing": {
+      "default": 1.2,
+      "desc": "Centre-to-centre gap between posts. The posts are only drawn and stop nothing.",
+      "label": "Spacing (m)",
+      "max": 3,
+      "min": 0.4,
+      "step": 0.05,
+      "type": "number"
+    },
+    "height": {
+      "default": 0.9,
+      "desc": "Height of each post above the floor.",
+      "label": "Height (m)",
+      "max": 1.5,
+      "min": 0.4,
+      "step": 0.05,
+      "type": "number"
+    },
+    "radius": {
+      "default": 0.06,
+      "desc": "Thickness of each post.",
+      "label": "Post radius (m)",
+      "max": 0.2,
+      "min": 0.03,
+      "step": 0.005,
+      "type": "number"
+    },
+    "color": {
+      "default": "#f2b90c",
+      "desc": "Post tint.",
+      "label": "Color",
+      "type": "color"
+    }
+  },
+  "behavior": "oip Bollards {\n  param count: number = 5 {\n    min: 1,\n    max: 16,\n    step: 1,\n    label: \"Posts\",\n    desc: \"How many posts in the row. They stand along local X, centred on the part origin.\"\n  };\n  param spacing: number = 1.2 {\n    min: 0.4,\n    max: 3,\n    step: 0.05,\n    label: \"Spacing (m)\",\n    desc: \"Centre-to-centre gap between posts. The posts are only drawn and stop nothing.\"\n  };\n  param height: number = 0.9 {\n    min: 0.4,\n    max: 1.5,\n    step: 0.05,\n    label: \"Height (m)\",\n    desc: \"Height of each post above the floor.\"\n  };\n  param radius: number = 0.06 { min: 0.03, max: 0.2, step: 0.005, label: \"Post radius (m)\", desc: \"Thickness of each post.\" };\n  param color: color = \"#f2b90c\" { label: \"Color\", desc: \"Post tint.\" };\n\n  draw {\n    mesh posts { finish: \"guard\", colorParam: \"color\", instanced: true };\n    mesh plates { finish: \"guard\", colorParam: \"color\", instanced: true };\n    mesh anchors { finish: \"bolt\", instanced: true };\n\n    // Each shape is a stack of rings of corners. Its faces share these corners, so the edges shade as if they were\n    // rounded. The edges of a lathe or a box would be sharp.\n    fn ring(m: mesh, sides: number, start: number, r: number, y: number) {\n      for k in 0..sides {\n        let a = start + 2 * pi * k / sides;\n        vertex m(vec3(r * cos(a), y, r * sin(a)));\n      }\n    }\n    // The faces of a stack are walls between the rings, a flat top and, if `closed`, an underside. `first` is the\n    // number of its first corner on the mesh.\n    fn faces(m: mesh, first: number, sides: number, rings: number, closed: bool) {\n      for i in 0..rings - 1 {\n        let low = first + i * sides;\n        let high = low + sides;\n        for k in 0..sides {\n          let next = mod(k + 1, sides);\n          quad m(low + k, high + k, high + next, low + next);\n        }\n      }\n      let top = first + (rings - 1) * sides;\n      for k in 1..sides - 1 {\n        triangle m(top, top + k + 1, top + k);\n        if closed { triangle m(first, first + k, first + k + 1); }\n      }\n    }\n\n    // A post has 16 sides and a chamfered top. It is drawn with a radius and a height of 1.\n    for p in [[1, 0], [1, 0.86], [0.6, 1]] { ring(posts, 16, 0, p[0], p[1]); }\n    faces(posts, 0, 16, 3, true);\n\n    // A base plate is a square from -1 to 1 with a thickness of 1.\n    for y in [0, 1] { ring(plates, 4, pi / 4, sqrt(2), y); }\n    faces(plates, 0, 4, 2, true);\n\n    // An M12 anchor is drawn at its real size. It is a hex nut with the end of the stud above it.\n    for y in [0, 0.01] { ring(anchors, 6, pi / 6, 0.011, y); }\n    faces(anchors, 0, 6, 2, false);\n    for y in [0.01, 0.022] { ring(anchors, 8, 0, 0.006, y); }\n    faces(anchors, 12, 8, 2, false);\n\n    // The size is in the scale of each copy. That way rows of every size share these shapes and are drawn together.\n    let n = floor(count + 0.5);\n    let half = 2.25 * radius;\n    let thick = 0.012;\n    let anchor = 0.72 * half;\n    for i in 0..n {\n      let x = (i - (n - 1) / 2) * spacing;\n      instance posts(vec3(x, 0, 0), vec3(radius, height, radius));\n      instance plates(vec3(x, 0, 0), vec3(half, thick, half));\n      for dx in [-anchor, anchor] {\n        for z in [-anchor, anchor] { instance anchors(vec3(x + dx, thick, z), vec3(1, 1, 1)); }\n      }\n    }\n  }\n  passive;\n}\n",
+  "geometry": {
+    "kind": "drawn",
+    "bounds": {
+      "length": 5.07,
+      "width": 0.27,
+      "top": 0.9
+    }
+  },
+  "category": "Structure",
+  "materials": [],
+  "sdk": {
+    "level": 59,
+    "of": "v2:3596:2fpj0teo7d9"
+  }
+}

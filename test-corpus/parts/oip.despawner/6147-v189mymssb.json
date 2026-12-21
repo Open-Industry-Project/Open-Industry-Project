@@ -1,0 +1,216 @@
+{
+  "format": 7,
+  "id": "oip.despawner",
+  "name": "Despawner",
+  "params": {
+    "length": {
+      "default": 2,
+      "desc": "Local X extent of the volume that removes cargo. An item is removed on the first step its centre is inside, so the volume may be smaller than the item: cover the path its centre takes. It is looked at once a step, so it must be longer than an item travels in one step: at 60 steps a second, 0.05 m takes cargo moving up to 3 m/s.",
+      "label": "Length (m)",
+      "max": 4,
+      "min": 0.05,
+      "step": 0.05,
+      "type": "number"
+    },
+    "width": {
+      "default": 2,
+      "desc": "Local Z extent of the volume that removes cargo.",
+      "label": "Width (m)",
+      "max": 4,
+      "min": 0.05,
+      "step": 0.05,
+      "type": "number"
+    },
+    "height": {
+      "default": 1,
+      "desc": "Local Y extent of the volume that removes cargo.",
+      "label": "Height (m)",
+      "max": 4,
+      "min": 0.05,
+      "step": 0.05,
+      "type": "number"
+    },
+    "countOnly": {
+      "default": "",
+      "desc": "Count just this product, so a tote carrying a case counts once and a unit load counts as one load, not as its pallet and each case. Everything in the mouth is still removed. (none) counts every body that goes in.",
+      "label": "Count only",
+      "product": true,
+      "type": "string"
+    },
+    "showReadout": {
+      "default": false,
+      "desc": "Show the count, rate and cycle time on a plate above the volume. A viewing aid only: the displays and tags publish the same numbers either way.",
+      "label": "Show readout",
+      "type": "boolean"
+    },
+    "countTag": {
+      "default": "",
+      "desc": "Running total of what this despawner has removed, published for the program to read: every body, so a pallet with 16 cases on it adds 17, or just the product Count only names. It only ever climbs, so take differences over time to get a rate.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Throughput count tag",
+      "stType": "INT",
+      "type": "tag"
+    },
+    "rateTag": {
+      "default": "",
+      "desc": "Items removed per minute of simulated time, averaged over the whole run so far.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Throughput rate tag",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "/min"
+    },
+    "cycleTag": {
+      "default": "",
+      "desc": "Average time, in simulated seconds, from an item coming into being (spawned, or already in the scene when the run started) to its removal here. 0 until the first item arrives.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Average cycle time tag",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "s"
+    },
+    "blockTag": {
+      "default": "",
+      "desc": "While the program holds this true, nothing is removed and cargo backs up into the mouth - the way to model a downstream line that has stopped taking product.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Block tag (pause removal while true)",
+      "stType": "BOOL",
+      "type": "tag"
+    }
+  },
+  "behavior": "oip Despawner {\n  param length: number = 2 {\n    min: 0.05, max: 4, step: 0.05, label: \"Length (m)\",\n    desc: \"Local X extent of the volume that removes cargo. An item is removed on the first step its centre is inside, so the volume may be smaller than the item: cover the path its centre takes. It is looked at once a step, so it must be longer than an item travels in one step: at 60 steps a second, 0.05 m takes cargo moving up to 3 m/s.\"\n  };\n  param width: number = 2 {\n    min: 0.05, max: 4, step: 0.05, label: \"Width (m)\",\n    desc: \"Local Z extent of the volume that removes cargo.\"\n  };\n  param height: number = 1 {\n    min: 0.05, max: 4, step: 0.05, label: \"Height (m)\",\n    desc: \"Local Y extent of the volume that removes cargo.\"\n  };\n  param countOnly: string = \"\" {\n    product: true, label: \"Count only\",\n    desc: \"Count just this product, so a tote carrying a case counts once and a unit load counts as one load, not as its pallet and each case. Everything in the mouth is still removed. (none) counts every body that goes in.\"\n  };\n  param showReadout: bool = false {\n    label: \"Show readout\",\n    desc: \"Show the count, rate and cycle time on a plate above the volume. A viewing aid only: the displays and tags publish the same numbers either way.\"\n  };\n  output countTag: int = \"\" {\n    label: \"Throughput count tag\", group: \"Comms\",\n    desc: \"Running total of what this despawner has removed, published for the program to read: every body, so a pallet with 16 cases on it adds 17, or just the product Count only names. It only ever climbs, so take differences over time to get a rate.\"\n  };\n  output rateTag: real = \"\" {\n    label: \"Throughput rate tag\", unit: \"/min\", group: \"Comms\",\n    desc: \"Items removed per minute of simulated time, averaged over the whole run so far.\"\n  };\n  output cycleTag: real = \"\" {\n    label: \"Average cycle time tag\", unit: \"s\", group: \"Comms\",\n    desc: \"Average time, in simulated seconds, from an item coming into being (spawned, or already in the scene when the run started) to its removal here. 0 until the first item arrives.\"\n  };\n  input blockTag: bool = \"\" {\n    label: \"Block tag (pause removal while true)\", group: \"Comms\",\n    desc: \"While the program holds this true, nothing is removed and cargo backs up into the mouth - the way to model a downstream line that has stopped taking product.\"\n  };\n\n  // Count only filters the readout. Every product leaves the line.\n  component despawner {\n    zone: \"mouth\", blockTagParam: \"blockTag\", countOnlyParam: \"countOnly\",\n    countTagParam: \"countTag\", rateTagParam: \"rateTag\", cycleTagParam: \"cycleTag\"\n  };\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "mouth",
+        "shape": {
+          "kind": "box",
+          "size": [
+            2,
+            1,
+            2
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length"
+            },
+            {
+              "axis": 1,
+              "param": "height"
+            },
+            {
+              "axis": 2,
+              "param": "width"
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.5,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "height",
+            "scale": 0.5
+          }
+        ],
+        "color": [
+          0.6939,
+          0.0953,
+          0.0953
+        ],
+        "opacity": 0.25,
+        "outline": [
+          1,
+          0.2542,
+          0.2159
+        ],
+        "collision": "none",
+        "zone": {
+          "size": [
+            2,
+            1,
+            2
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length"
+            },
+            {
+              "axis": 1,
+              "param": "height"
+            },
+            {
+              "axis": 2,
+              "param": "width"
+            }
+          ]
+        }
+      },
+      {
+        "name": "readout",
+        "showParam": "showReadout",
+        "shape": {
+          "kind": "label",
+          "textFrom": "readout",
+          "size": [
+            1.6,
+            0.36
+          ]
+        },
+        "offset": [
+          0,
+          1.01,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "height",
+            "add": 0.01
+          }
+        ],
+        "rotation": [
+          -1.5707963267948966,
+          0,
+          0
+        ]
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 2,
+      "width": 2,
+      "top": 1,
+      "params": [
+        {
+          "field": "length",
+          "param": "length"
+        },
+        {
+          "field": "width",
+          "param": "width"
+        },
+        {
+          "field": "top",
+          "param": "height"
+        }
+      ]
+    }
+  },
+  "category": "Products",
+  "materials": [],
+  "sdk": {
+    "level": 55,
+    "of": "v2:3697:ujl94md1js"
+  }
+}

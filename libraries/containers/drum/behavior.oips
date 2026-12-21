@@ -1,0 +1,20 @@
+oip Drum {
+  param diameter: number = 0.58 {
+    min: 0.2, max: 1.2, step: 0.01, label: "Diameter (m)",
+    desc: "Across the shell. 0.58 m is a 200 litre drum."
+  };
+  param height: number = 0.88 {
+    min: 0.2, max: 1.5, step: 0.01, label: "Height (m)",
+    desc: "End to end. 0.88 m is a 200 litre drum."
+  };
+  param mass: number = 20 {
+    min: 1, max: 400, step: 1, label: "Mass (kg)",
+    desc: "Physical mass. An empty 200 litre steel drum is about 20 kg, a full one about 200 kg."
+  };
+  param color: color = "#2a5d8f" {
+    label: "Color",
+    desc: "The paint on the shell, hoops and lid. The chimes and bung caps stay bare steel."
+  };
+
+  passive;
+}

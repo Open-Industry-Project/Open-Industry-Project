@@ -1,0 +1,256 @@
+oip FlexConveyor {
+  param points: numberList = [[3, 0], [6, 0], [8, 0]] {
+    columns: ["x m", "z m"],
+    arity: 2,
+    label: "Path points",
+    group: "Shape",
+    handle: {
+      kind: "flexPath",
+      lengthParam: "length",
+      sections: 16,
+      maxHingeDeg: 40,
+      infeedBrakeParam: "infeedBrakes",
+      dischargeBrakeParam: "dischargeBrakes",
+      scissor: { widthParam: "width", rollers: 8 }
+    },
+    desc: "The bed runs from its infeed (the part origin, heading +X) along a smooth curve through these points, part-local metres, the last one being the discharge end. Drag the dots in the viewport to pull it into shape: S-curves, a turn through a door, a loop. The length follows."
+  };
+  param length: number = 8 {
+    min: 7.43,
+    max: 24,
+    step: 0.01,
+    hidden: true,
+    label: "Length (m)",
+    group: "Shape",
+    desc: "The bed length along its sections, written by the path drag: it sets how far each section is stretched."
+  };
+  param infeedBrakes: bool = false {
+    label: "Infeed brakes",
+    group: "Shape",
+    desc: "The caster brakes under the infeed end are on. Walking, a braked end cannot be pulled, and pulling the other end further than the bed reaches stops there instead of rolling the unit after you. The editor places it wherever you drag it."
+  };
+  param dischargeBrakes: bool = false {
+    label: "Discharge brakes",
+    group: "Shape",
+    desc: "The caster brakes under the discharge end are on. Walking, a braked end cannot be pulled, and pulling the other end further than the bed reaches stops there instead of rolling the unit after you. The editor places it wherever you drag it."
+  };
+  param width: number = 0.6 {
+    min: 0.3,
+    max: 1.2,
+    step: 0.05,
+    label: "Width (m)",
+    group: "Size",
+    desc: "Roller width between the scissor sides."
+  };
+  param sideGuides: bool = false {
+    label: "Side guides",
+    group: "Size",
+    desc: "Low rails along both edges that keep product on the bed through a tight bend. Off, as a flex usually ships: a gentle bed carries without them, and a hard bend or a U-turn wants them on."
+  };
+  param standHeight: number = 0.8 {
+    min: 0.4,
+    max: 1.6,
+    step: 0.01,
+    label: "Stand height (m)",
+    desc: "Height of the roller tops above the floor. The legs under every hinge reach down to their casters."
+  };
+  param fpmUnits: bool = true {
+    whenAbsent: false,
+    imperialUnits: true,
+    label: "PLC speed in FPM",
+    desc: "The unit the PLC commands this conveyor in. On: feet per minute. Off: metres per second. The speed tag is a REAL either way, so switching changes what its value means and never how the program declares it. Set by the scene Units (Scene Properties), which switch every conveyor together, so the Inspector does not show it. A conveyor saved before this switch existed is in metres per second."
+  };
+  param speedFpm: number = 197 {
+    min: -600,
+    max: 600,
+    step: 1,
+    unit: "FPM",
+    label: "Speed",
+    visibleWhen: { param: "fpmUnits", is: true },
+    desc: "Surface speed in feet per minute. Negative runs it backwards. A program can command this through the FPM speed tag below."
+  };
+  param speed: number = 1 {
+    unit: "m/s",
+    visibleWhen: { param: "fpmUnits", is: false },
+    min: -3,
+    max: 3,
+    step: 0.1,
+    label: "Speed",
+    desc: "Surface speed along the bed. Negative runs it back toward the infeed."
+  };
+  input speedTag: real = "" {
+    visibleWhen: { param: "fpmUnits", is: false },
+    setpointFor: "speed",
+    label: "Speed tag",
+    group: "Comms",
+    desc: "The program commands the bed speed here, replacing the Speed field above. Once bound it takes over even if no program drives it, and an undriven tag reads 0."
+  };
+  input speedFpmTag: real = "" {
+    setpointFor: "speedFpm",
+    label: "Speed tag",
+    group: "Comms",
+    visibleWhen: { param: "fpmUnits", is: true },
+    desc: "The program commands surface speed here in feet per minute, replacing the Speed field above, which then shows the live value read-only. Once BOUND this takes over even if no program writes it, so an unwritten tag holds the conveyor at 0."
+  };
+  input runTag: bool = "" {
+    onlyWhenDriven: true,
+    label: "Run tag (rollers run while true)",
+    group: "Comms",
+    desc: "Start/stop gate: while a program drives this tag false the bed stands still, and true it runs at its speed. Until a program actually drives it the bed runs, so a merely-typed tag does not stop it."
+  };
+  param accumulate: bool = false {
+    label: "Zone accumulation",
+    group: "Accumulation",
+    desc: "Zero-pressure accumulation: each section is a zone with its own photo-eye, and a zone holding a case stops while the zone ahead is full, so product queues with gaps and never pushes. Off, the whole bed runs as one. Sections must be longer than the product."
+  };
+  input releaseTag: bool = "" {
+    onlyWhenDriven: true,
+    label: "Release tag (discharge zone runs while true)",
+    group: "Accumulation",
+    desc: "With accumulation on: the discharge zone lets its case go only while a program drives this true, so the line takes product when it wants it. Unbound, or not driven by a program, the discharge zone always releases."
+  };
+  param meterGap: number = 0 {
+    min: 0,
+    max: 10,
+    step: 0.1,
+    label: "Release spacing (s)",
+    group: "Accumulation",
+    desc: "With accumulation on: the least time between two cases leaving the discharge end. A queue released all at once goes out a zone apart; this meters it wider, to the spacing the line downstream is set up for."
+  };
+  output fullTag: bool = "" {
+    label: "Full tag (first zone eye covered)",
+    group: "Accumulation",
+    desc: "True while the first zone eye is covered: the last case has not cleared it, or the queue has backed up to it. Put the next case down (a case length and a gap behind that eye) only while this is false, and cases can never land on each other."
+  };
+  param showBeam: bool = false {
+    label: "Show beams",
+    group: "Accumulation",
+    desc: "Draw each zone photo-eye beam across the bed: green where the zone is clear, red from the eye to the case it sees."
+  };
+
+  draw {
+    // The origin is the infeed end on the centreline, with the roller tops at y = 0. The bed is 16 rigid sections
+    // hinged end to end, each with eight rollers on the pivots of its scissors.
+    mesh steel[16] { link: "s{i}", material: "steel" };
+    mesh dark[16] { link: "s{i}", material: "dark", omitEmpty: true };
+    mesh eyes[16] { link: "s{i}", material: "eye", omitEmpty: true };
+
+    let radius = 0.024;
+    let axle = -radius;
+    let half = width / 2;
+    let pitch = length / 16;
+    let spacing = pitch / 8;
+    let leg = half + 0.06;
+    let turns = hingeTurns(points);
+    // The length of every link of the scissors. It leaves the truss 70 mm deep on the longest bed, 24 m.
+    let link = 0.2001;
+
+    fn block(m: mesh, low: vec3, high: vec3) {
+      let size = vec3(abs(high.x - low.x), abs(high.y - low.y), abs(high.z - low.z));
+      bevelBox m(size, scale(add(low, high), 0.5), 0.003);
+    }
+
+    // An H-stand: two legs outside the scissors, each on a caster. The legs reach up to the bottom pivots on their
+    // side. The upper cross member is level with the lower side. A low stand has no room for the other one.
+    fn stand(i: number, x: number, left: number, right: number) {
+      let floorY = -standHeight;
+      for side in [-1, 1] {
+        let z = side * leg;
+        let top = side < 0 ? left : right;
+        block(dark[i], vec3(x - 0.022, floorY + 0.16, z - 0.022), vec3(x + 0.022, top + 0.01, z + 0.022));
+        block(steel[i], vec3(x - 0.05, floorY + 0.145, z - 0.05), vec3(x + 0.05, floorY + 0.16, z + 0.05));
+        block(steel[i], vec3(x - 0.012, floorY + 0.08, z - 0.03), vec3(x + 0.012, floorY + 0.145, z + 0.03));
+        lathe dark[i]("z", 16, 0, true, [[0, -0.022], [0.075, -0.022], [0.075, 0.022], [0, 0.022]],
+          vec3(x, floorY + 0.075, z));
+      }
+      let low = min(left, right);
+      if floorY + 0.33 < low {
+        block(dark[i], vec3(x - 0.015, floorY + 0.3, -leg), vec3(x + 0.015, floorY + 0.33, leg));
+      }
+      block(dark[i], vec3(x - 0.02, low - 0.01, -leg), vec3(x + 0.02, low + 0.02, leg));
+    }
+
+    // A bend is spread over the rollers. They turn from half the hinge behind their section to half the hinge ahead
+    // of it, so every gap takes an even share.
+    fn fan(i: number, k: number) -> number {
+      return (turns[i] + turns[i + 1]) / 2 * (k + 0.5) / 8 - turns[i] / 2;
+    }
+    fn tip(i: number, k: number, z: number) -> number { return (k + 0.5) * spacing + z * sin(fan(i, k)); }
+    // Where roller k ends at z, along section i. A roller past the section belongs to its neighbour, across the hinge.
+    // Past the ends of the bed the spacing carries on.
+    fn along(i: number, k: number, z: number) -> number {
+      let x = 0;
+      if k >= 0 && k < 8 { x = tip(i, k, z); }
+      else if k < 0 && i == 0 { x = 2 * tip(0, 0, z) - tip(0, 1, z); }
+      else if k >= 8 && i == 15 {
+        let last = tip(15, 7, z);
+        x = last + (k - 7) * (last - tip(15, 6, z));
+      } else if k < 0 {
+        x = (tip(i - 1, k + 8, z) - pitch) * cos(turns[i]) - z * cos(fan(i - 1, k + 8)) * sin(turns[i]);
+      } else {
+        x = pitch + tip(i + 1, k - 8, z) * cos(turns[i + 1]) + z * cos(fan(i + 1, k - 8)) * sin(turns[i + 1]);
+      }
+      return x;
+    }
+
+    // One flat link of the scissors, from pivot to pivot.
+    fn bar(m: mesh, x0: number, y0: number, x1: number, y1: number, z: number) {
+      place (vec3((x0 + x1) / 2, (y0 + y1) / 2, z), axisAngle(vec3(0, 0, 1), atan2(y1 - y0, x1 - x0))) {
+        box m(vec3(hypot(x1 - x0, y1 - y0) + 0.03, 0.03, 0.005), vec3(0, 0, 0));
+      }
+    }
+
+    for i in 0..16 {
+      for k in 0..8 {
+        place (vec3((k + 0.5) * spacing, 0, 0), axisAngle(vec3(0, 1, 0), fan(i, k))) {
+          lathe steel[i]("z", 12, 0, true, [[0, -half], [radius, -half], [radius, half], [0, half]], vec3(0, axle, 0));
+        }
+      }
+
+      // The links have one fixed length. Where the rollers spread, the truss gets shallower, and on the inside of a
+      // bend it stands taller. Each bottom pivot hangs under a roller, midway between the rollers beside it. The links
+      // of a side lie in two layers, one for each direction. `hang` keeps the height of the bottom pivots at the two
+      // ends of the section, where the stands reach up to them.
+      let hang = [[0, 0], [0, 0]];
+      for side in 0..2 {
+        for layer in 0..2 {
+          let z = (2 * side - 1) * (half + 0.012 + 0.006 * layer);
+          let tops = [0; 11];
+          for k in 0..11 { tops[k] = along(i, k - 1, z); }
+          let bottoms = [[0, 0]; 9];
+          for k in 0..9 {
+            let reach = (tops[k + 2] - tops[k]) / 2;
+            bottoms[k] = [(tops[k + 2] + tops[k]) / 2, axle - sqrt(max(0, link * link - reach * reach))];
+          }
+          for k in 0..8 {
+            if layer == 0 { bar(steel[i], tops[k + 1], axle, bottoms[k + 1][0], bottoms[k + 1][1], z); }
+            else { bar(steel[i], bottoms[k][0], bottoms[k][1], tops[k + 2], axle, z); }
+          }
+          if layer == 0 { hang[side] = [bottoms[0][1], bottoms[8][1]]; }
+        }
+      }
+      if mod(i, 2) == 0 { stand(i, 0, hang[0][0], hang[1][0]); }
+      if i == 15 { stand(i, pitch, hang[0][1], hang[1][1]); }
+      // The drive hangs under the infeed section.
+      if i == 0 { block(dark[i], vec3(0.08, -0.26, -0.12), vec3(0.3, -0.1, 0.12)); }
+
+      // The photo-eye of the zone, low enough to see a tote, and its reflector on the other side.
+      if accumulate {
+        let x = 0.8 * pitch;
+        let y = 0.025;
+        let z = half + 0.018;
+        block(eyes[i], vec3(x - 0.016, y - 0.018, -z - 0.026), vec3(x + 0.016, y + 0.02, -z));
+        block(steel[i], vec3(x - 0.007, -0.05, -z - 0.02), vec3(x + 0.007, y - 0.018, -z - 0.012));
+        block(eyes[i], vec3(x - 0.018, y - 0.016, z), vec3(x + 0.018, y + 0.018, z + 0.008));
+        block(steel[i], vec3(x - 0.007, -0.05, z + 0.002), vec3(x + 0.007, y - 0.016, z + 0.008));
+      }
+      if sideGuides {
+        for side in [-1, 1] {
+          let z = side * (half + 0.025);
+          block(steel[i], vec3(0, -0.02, z - 0.02), vec3(pitch, 0.06, z + 0.02));
+        }
+      }
+    }
+  }
+  controller flex;
+}

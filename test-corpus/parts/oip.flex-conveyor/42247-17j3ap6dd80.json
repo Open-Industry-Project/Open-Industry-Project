@@ -1,0 +1,3172 @@
+{
+  "format": 7,
+  "id": "oip.flex-conveyor",
+  "name": "Flex Conveyor",
+  "params": {
+    "points": {
+      "arity": 2,
+      "columns": [
+        "x m",
+        "z m"
+      ],
+      "default": [
+        [
+          3,
+          0
+        ],
+        [
+          6,
+          0
+        ],
+        [
+          8,
+          0
+        ]
+      ],
+      "desc": "The bed runs from its infeed (the part origin, heading +X) along a smooth curve through these points, part-local metres, the last one being the discharge end. Drag the dots in the viewport to pull it into shape: S-curves, a turn through a door, a loop. The length follows.",
+      "group": "Shape",
+      "handle": {
+        "dischargeBrakeParam": "dischargeBrakes",
+        "infeedBrakeParam": "infeedBrakes",
+        "kind": "flexPath",
+        "lengthParam": "length",
+        "maxHingeDeg": 40,
+        "scissor": {
+          "rollers": 8,
+          "widthParam": "width"
+        },
+        "sections": 16
+      },
+      "label": "Path points",
+      "type": "numberList"
+    },
+    "length": {
+      "default": 8,
+      "desc": "The bed length along its sections, written by the path drag: it sets how far each section is stretched.",
+      "group": "Shape",
+      "hidden": true,
+      "label": "Length (m)",
+      "max": 24,
+      "min": 7.43,
+      "step": 0.01,
+      "type": "number"
+    },
+    "infeedBrakes": {
+      "default": false,
+      "desc": "The caster brakes under the infeed end are on. Walking, a braked end cannot be pulled, and pulling the other end further than the bed reaches stops there instead of rolling the unit after you. The editor places it wherever you drag it.",
+      "group": "Shape",
+      "label": "Infeed brakes",
+      "type": "boolean"
+    },
+    "dischargeBrakes": {
+      "default": false,
+      "desc": "The caster brakes under the discharge end are on. Walking, a braked end cannot be pulled, and pulling the other end further than the bed reaches stops there instead of rolling the unit after you. The editor places it wherever you drag it.",
+      "group": "Shape",
+      "label": "Discharge brakes",
+      "type": "boolean"
+    },
+    "width": {
+      "default": 0.6,
+      "desc": "Roller width between the scissor sides.",
+      "group": "Size",
+      "label": "Width (m)",
+      "max": 1.2,
+      "min": 0.3,
+      "step": 0.05,
+      "type": "number"
+    },
+    "sideGuides": {
+      "default": false,
+      "desc": "Low rails along both edges that keep product on the bed through a tight bend. Off, as a flex usually ships: a gentle bed carries without them, and a hard bend or a U-turn wants them on.",
+      "group": "Size",
+      "label": "Side guides",
+      "type": "boolean"
+    },
+    "standHeight": {
+      "default": 0.8,
+      "desc": "Height of the roller tops above the floor. The legs under every hinge reach down to their casters.",
+      "label": "Stand height (m)",
+      "max": 1.6,
+      "min": 0.4,
+      "step": 0.01,
+      "type": "number"
+    },
+    "fpmUnits": {
+      "default": true,
+      "desc": "The unit the PLC commands this conveyor in. On: feet per minute. Off: metres per second. The speed tag is a REAL either way, so switching changes what its value means and never how the program declares it. Set by the scene Units (Scene Properties), which switch every conveyor together, so the Inspector does not show it. A conveyor saved before this switch existed is in metres per second.",
+      "imperialUnits": true,
+      "label": "PLC speed in FPM",
+      "type": "boolean",
+      "whenAbsent": false
+    },
+    "speedFpm": {
+      "default": 197,
+      "desc": "Surface speed in feet per minute. Negative runs it backwards. A program can command this through the FPM speed tag below.",
+      "label": "Speed",
+      "max": 600,
+      "min": -600,
+      "step": 1,
+      "type": "number",
+      "unit": "FPM",
+      "visibleWhen": {
+        "is": true,
+        "param": "fpmUnits"
+      }
+    },
+    "speed": {
+      "default": 1,
+      "desc": "Surface speed along the bed. Negative runs it back toward the infeed.",
+      "label": "Speed",
+      "max": 3,
+      "min": -3,
+      "step": 0.1,
+      "type": "number",
+      "unit": "m/s",
+      "visibleWhen": {
+        "is": false,
+        "param": "fpmUnits"
+      }
+    },
+    "speedTag": {
+      "default": "",
+      "desc": "The program commands the bed speed here, replacing the Speed field above. Once bound it takes over even if no program drives it, and an undriven tag reads 0.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Speed tag",
+      "setpointFor": "speed",
+      "stType": "REAL",
+      "type": "tag",
+      "visibleWhen": {
+        "is": false,
+        "param": "fpmUnits"
+      }
+    },
+    "speedFpmTag": {
+      "default": "",
+      "desc": "The program commands surface speed here in feet per minute, replacing the Speed field above, which then shows the live value read-only. Once BOUND this takes over even if no program writes it, so an unwritten tag holds the conveyor at 0.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Speed tag",
+      "setpointFor": "speedFpm",
+      "stType": "REAL",
+      "type": "tag",
+      "visibleWhen": {
+        "is": true,
+        "param": "fpmUnits"
+      }
+    },
+    "runTag": {
+      "default": "",
+      "desc": "Start/stop gate: while a program drives this tag false the bed stands still, and true it runs at its speed. Until a program actually drives it the bed runs, so a merely-typed tag does not stop it.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Run tag (rollers run while true)",
+      "onlyWhenDriven": true,
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "accumulate": {
+      "default": false,
+      "desc": "Zero-pressure accumulation: each section is a zone with its own photo-eye, and a zone holding a case stops while the zone ahead is full, so product queues with gaps and never pushes. Off, the whole bed runs as one. Sections must be longer than the product.",
+      "group": "Accumulation",
+      "label": "Zone accumulation",
+      "type": "boolean"
+    },
+    "releaseTag": {
+      "default": "",
+      "desc": "With accumulation on: the discharge zone lets its case go only while a program drives this true, so the line takes product when it wants it. Unbound, or not driven by a program, the discharge zone always releases.",
+      "dir": "in",
+      "group": "Accumulation",
+      "label": "Release tag (discharge zone runs while true)",
+      "onlyWhenDriven": true,
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "meterGap": {
+      "default": 0,
+      "desc": "With accumulation on: the least time between two cases leaving the discharge end. A queue released all at once goes out a zone apart; this meters it wider, to the spacing the line downstream is set up for.",
+      "group": "Accumulation",
+      "label": "Release spacing (s)",
+      "max": 10,
+      "min": 0,
+      "step": 0.1,
+      "type": "number"
+    },
+    "fullTag": {
+      "default": "",
+      "desc": "True while the first zone eye is covered: the last case has not cleared it, or the queue has backed up to it. Put the next case down (a case length and a gap behind that eye) only while this is false, and cases can never land on each other.",
+      "dir": "out",
+      "group": "Accumulation",
+      "label": "Full tag (first zone eye covered)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "showBeam": {
+      "default": false,
+      "desc": "Draw each zone photo-eye beam across the bed: green where the zone is clear, red from the eye to the case it sees.",
+      "group": "Accumulation",
+      "label": "Show beams",
+      "type": "boolean"
+    }
+  },
+  "behavior": "oip FlexConveyor {\n  param points: numberList = [[3, 0], [6, 0], [8, 0]] {\n    columns: [\"x m\", \"z m\"],\n    arity: 2,\n    label: \"Path points\",\n    group: \"Shape\",\n    handle: {\n      kind: \"flexPath\",\n      lengthParam: \"length\",\n      sections: 16,\n      maxHingeDeg: 40,\n      infeedBrakeParam: \"infeedBrakes\",\n      dischargeBrakeParam: \"dischargeBrakes\",\n      scissor: { widthParam: \"width\", rollers: 8 }\n    },\n    desc: \"The bed runs from its infeed (the part origin, heading +X) along a smooth curve through these points, part-local metres, the last one being the discharge end. Drag the dots in the viewport to pull it into shape: S-curves, a turn through a door, a loop. The length follows.\"\n  };\n  param length: number = 8 {\n    min: 7.43,\n    max: 24,\n    step: 0.01,\n    hidden: true,\n    label: \"Length (m)\",\n    group: \"Shape\",\n    desc: \"The bed length along its sections, written by the path drag: it sets how far each section is stretched.\"\n  };\n  param infeedBrakes: bool = false {\n    label: \"Infeed brakes\",\n    group: \"Shape\",\n    desc: \"The caster brakes under the infeed end are on. Walking, a braked end cannot be pulled, and pulling the other end further than the bed reaches stops there instead of rolling the unit after you. The editor places it wherever you drag it.\"\n  };\n  param dischargeBrakes: bool = false {\n    label: \"Discharge brakes\",\n    group: \"Shape\",\n    desc: \"The caster brakes under the discharge end are on. Walking, a braked end cannot be pulled, and pulling the other end further than the bed reaches stops there instead of rolling the unit after you. The editor places it wherever you drag it.\"\n  };\n  param width: number = 0.6 {\n    min: 0.3,\n    max: 1.2,\n    step: 0.05,\n    label: \"Width (m)\",\n    group: \"Size\",\n    desc: \"Roller width between the scissor sides.\"\n  };\n  param sideGuides: bool = false {\n    label: \"Side guides\",\n    group: \"Size\",\n    desc: \"Low rails along both edges that keep product on the bed through a tight bend. Off, as a flex usually ships: a gentle bed carries without them, and a hard bend or a U-turn wants them on.\"\n  };\n  param standHeight: number = 0.8 {\n    min: 0.4,\n    max: 1.6,\n    step: 0.01,\n    label: \"Stand height (m)\",\n    desc: \"Height of the roller tops above the floor. The legs under every hinge reach down to their casters.\"\n  };\n  param fpmUnits: bool = true {\n    whenAbsent: false,\n    imperialUnits: true,\n    label: \"PLC speed in FPM\",\n    desc: \"The unit the PLC commands this conveyor in. On: feet per minute. Off: metres per second. The speed tag is a REAL either way, so switching changes what its value means and never how the program declares it. Set by the scene Units (Scene Properties), which switch every conveyor together, so the Inspector does not show it. A conveyor saved before this switch existed is in metres per second.\"\n  };\n  param speedFpm: number = 197 {\n    min: -600,\n    max: 600,\n    step: 1,\n    unit: \"FPM\",\n    label: \"Speed\",\n    visibleWhen: { param: \"fpmUnits\", is: true },\n    desc: \"Surface speed in feet per minute. Negative runs it backwards. A program can command this through the FPM speed tag below.\"\n  };\n  param speed: number = 1 {\n    unit: \"m/s\",\n    visibleWhen: { param: \"fpmUnits\", is: false },\n    min: -3,\n    max: 3,\n    step: 0.1,\n    label: \"Speed\",\n    desc: \"Surface speed along the bed. Negative runs it back toward the infeed.\"\n  };\n  input speedTag: real = \"\" {\n    visibleWhen: { param: \"fpmUnits\", is: false },\n    setpointFor: \"speed\",\n    label: \"Speed tag\",\n    group: \"Comms\",\n    desc: \"The program commands the bed speed here, replacing the Speed field above. Once bound it takes over even if no program drives it, and an undriven tag reads 0.\"\n  };\n  input speedFpmTag: real = \"\" {\n    setpointFor: \"speedFpm\",\n    label: \"Speed tag\",\n    group: \"Comms\",\n    visibleWhen: { param: \"fpmUnits\", is: true },\n    desc: \"The program commands surface speed here in feet per minute, replacing the Speed field above, which then shows the live value read-only. Once BOUND this takes over even if no program writes it, so an unwritten tag holds the conveyor at 0.\"\n  };\n  input runTag: bool = \"\" {\n    onlyWhenDriven: true,\n    label: \"Run tag (rollers run while true)\",\n    group: \"Comms\",\n    desc: \"Start/stop gate: while a program drives this tag false the bed stands still, and true it runs at its speed. Until a program actually drives it the bed runs, so a merely-typed tag does not stop it.\"\n  };\n  param accumulate: bool = false {\n    label: \"Zone accumulation\",\n    group: \"Accumulation\",\n    desc: \"Zero-pressure accumulation: each section is a zone with its own photo-eye, and a zone holding a case stops while the zone ahead is full, so product queues with gaps and never pushes. Off, the whole bed runs as one. Sections must be longer than the product.\"\n  };\n  input releaseTag: bool = \"\" {\n    onlyWhenDriven: true,\n    label: \"Release tag (discharge zone runs while true)\",\n    group: \"Accumulation\",\n    desc: \"With accumulation on: the discharge zone lets its case go only while a program drives this true, so the line takes product when it wants it. Unbound, or not driven by a program, the discharge zone always releases.\"\n  };\n  param meterGap: number = 0 {\n    min: 0,\n    max: 10,\n    step: 0.1,\n    label: \"Release spacing (s)\",\n    group: \"Accumulation\",\n    desc: \"With accumulation on: the least time between two cases leaving the discharge end. A queue released all at once goes out a zone apart; this meters it wider, to the spacing the line downstream is set up for.\"\n  };\n  output fullTag: bool = \"\" {\n    label: \"Full tag (first zone eye covered)\",\n    group: \"Accumulation\",\n    desc: \"True while the first zone eye is covered: the last case has not cleared it, or the queue has backed up to it. Put the next case down (a case length and a gap behind that eye) only while this is false, and cases can never land on each other.\"\n  };\n  param showBeam: bool = false {\n    label: \"Show beams\",\n    group: \"Accumulation\",\n    desc: \"Draw each zone photo-eye beam across the bed: green where the zone is clear, red from the eye to the case it sees.\"\n  };\n\n  draw {\n    // The origin is the infeed end on the centreline, with the roller tops at y = 0. The bed is 16 rigid sections\n    // hinged end to end, each with eight rollers on the pivots of its scissors.\n    mesh steel[16] { link: \"s{i}\", material: \"steel\" };\n    mesh dark[16] { link: \"s{i}\", material: \"dark\", omitEmpty: true };\n    mesh eyes[16] { link: \"s{i}\", material: \"eye\", omitEmpty: true };\n\n    let radius = 0.024;\n    let axle = -radius;\n    let half = width / 2;\n    let pitch = length / 16;\n    let spacing = pitch / 8;\n    let leg = half + 0.06;\n    let turns = hingeTurns(points);\n    // The length of every link of the scissors. It leaves the truss 70 mm deep on the longest bed, 24 m.\n    let link = 0.2001;\n\n    fn block(m: mesh, low: vec3, high: vec3) {\n      let size = vec3(abs(high.x - low.x), abs(high.y - low.y), abs(high.z - low.z));\n      bevelBox m(size, scale(add(low, high), 0.5), 0.003);\n    }\n\n    // An H-stand: two legs outside the scissors, each on a caster. The legs reach up to the bottom pivots on their\n    // side. The upper cross member is level with the lower side. A low stand has no room for the other one.\n    fn stand(i: number, x: number, left: number, right: number) {\n      let floorY = -standHeight;\n      for side in [-1, 1] {\n        let z = side * leg;\n        let top = side < 0 ? left : right;\n        block(dark[i], vec3(x - 0.022, floorY + 0.16, z - 0.022), vec3(x + 0.022, top + 0.01, z + 0.022));\n        block(steel[i], vec3(x - 0.05, floorY + 0.145, z - 0.05), vec3(x + 0.05, floorY + 0.16, z + 0.05));\n        block(steel[i], vec3(x - 0.012, floorY + 0.08, z - 0.03), vec3(x + 0.012, floorY + 0.145, z + 0.03));\n        lathe dark[i](\"z\", 16, 0, true, [[0, -0.022], [0.075, -0.022], [0.075, 0.022], [0, 0.022]],\n          vec3(x, floorY + 0.075, z));\n      }\n      let low = min(left, right);\n      if floorY + 0.33 < low {\n        block(dark[i], vec3(x - 0.015, floorY + 0.3, -leg), vec3(x + 0.015, floorY + 0.33, leg));\n      }\n      block(dark[i], vec3(x - 0.02, low - 0.01, -leg), vec3(x + 0.02, low + 0.02, leg));\n    }\n\n    // A bend is spread over the rollers. They turn from half the hinge behind their section to half the hinge ahead\n    // of it, so every gap takes an even share.\n    fn fan(i: number, k: number) -> number {\n      return (turns[i] + turns[i + 1]) / 2 * (k + 0.5) / 8 - turns[i] / 2;\n    }\n    fn tip(i: number, k: number, z: number) -> number { return (k + 0.5) * spacing + z * sin(fan(i, k)); }\n    // Where roller k ends at z, along section i. A roller past the section belongs to its neighbour, across the hinge.\n    // Past the ends of the bed the spacing carries on.\n    fn along(i: number, k: number, z: number) -> number {\n      let x = 0;\n      if k >= 0 && k < 8 { x = tip(i, k, z); }\n      else if k < 0 && i == 0 { x = 2 * tip(0, 0, z) - tip(0, 1, z); }\n      else if k >= 8 && i == 15 {\n        let last = tip(15, 7, z);\n        x = last + (k - 7) * (last - tip(15, 6, z));\n      } else if k < 0 {\n        x = (tip(i - 1, k + 8, z) - pitch) * cos(turns[i]) - z * cos(fan(i - 1, k + 8)) * sin(turns[i]);\n      } else {\n        x = pitch + tip(i + 1, k - 8, z) * cos(turns[i + 1]) + z * cos(fan(i + 1, k - 8)) * sin(turns[i + 1]);\n      }\n      return x;\n    }\n\n    // One flat link of the scissors, from pivot to pivot.\n    fn bar(m: mesh, x0: number, y0: number, x1: number, y1: number, z: number) {\n      place (vec3((x0 + x1) / 2, (y0 + y1) / 2, z), axisAngle(vec3(0, 0, 1), atan2(y1 - y0, x1 - x0))) {\n        box m(vec3(hypot(x1 - x0, y1 - y0) + 0.03, 0.03, 0.005), vec3(0, 0, 0));\n      }\n    }\n\n    for i in 0..16 {\n      for k in 0..8 {\n        place (vec3((k + 0.5) * spacing, 0, 0), axisAngle(vec3(0, 1, 0), fan(i, k))) {\n          lathe steel[i](\"z\", 12, 0, true, [[0, -half], [radius, -half], [radius, half], [0, half]], vec3(0, axle, 0));\n        }\n      }\n\n      // The links have one fixed length. Where the rollers spread, the truss gets shallower, and on the inside of a\n      // bend it stands taller. Each bottom pivot hangs under a roller, midway between the rollers beside it. The links\n      // of a side lie in two layers, one for each direction. `hang` keeps the height of the bottom pivots at the two\n      // ends of the section, where the stands reach up to them.\n      let hang = [[0, 0], [0, 0]];\n      for side in 0..2 {\n        for layer in 0..2 {\n          let z = (2 * side - 1) * (half + 0.012 + 0.006 * layer);\n          let tops = [0; 11];\n          for k in 0..11 { tops[k] = along(i, k - 1, z); }\n          let bottoms = [[0, 0]; 9];\n          for k in 0..9 {\n            let reach = (tops[k + 2] - tops[k]) / 2;\n            bottoms[k] = [(tops[k + 2] + tops[k]) / 2, axle - sqrt(max(0, link * link - reach * reach))];\n          }\n          for k in 0..8 {\n            if layer == 0 { bar(steel[i], tops[k + 1], axle, bottoms[k + 1][0], bottoms[k + 1][1], z); }\n            else { bar(steel[i], bottoms[k][0], bottoms[k][1], tops[k + 2], axle, z); }\n          }\n          if layer == 0 { hang[side] = [bottoms[0][1], bottoms[8][1]]; }\n        }\n      }\n      if mod(i, 2) == 0 { stand(i, 0, hang[0][0], hang[1][0]); }\n      if i == 15 { stand(i, pitch, hang[0][1], hang[1][1]); }\n      // The drive hangs under the infeed section.\n      if i == 0 { block(dark[i], vec3(0.08, -0.26, -0.12), vec3(0.3, -0.1, 0.12)); }\n\n      // The photo-eye of the zone, low enough to see a tote, and its reflector on the other side.\n      if accumulate {\n        let x = 0.8 * pitch;\n        let y = 0.025;\n        let z = half + 0.018;\n        block(eyes[i], vec3(x - 0.016, y - 0.018, -z - 0.026), vec3(x + 0.016, y + 0.02, -z));\n        block(steel[i], vec3(x - 0.007, -0.05, -z - 0.02), vec3(x + 0.007, y - 0.018, -z - 0.012));\n        block(eyes[i], vec3(x - 0.018, y - 0.016, z), vec3(x + 0.018, y + 0.018, z + 0.008));\n        block(steel[i], vec3(x - 0.007, -0.05, z + 0.002), vec3(x + 0.007, y - 0.016, z + 0.008));\n      }\n      if sideGuides {\n        for side in [-1, 1] {\n          let z = side * (half + 0.025);\n          block(steel[i], vec3(0, -0.02, z - 0.02), vec3(pitch, 0.06, z + 0.02));\n        }\n      }\n    }\n  }\n  controller flex;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "s0",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "d0",
+        "parent": "s0",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g0L",
+        "parent": "s0",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g0R",
+        "parent": "s0",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e0",
+        "parent": "s0",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s1",
+        "parent": "s0",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d1",
+        "parent": "s1",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g1L",
+        "parent": "s1",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g1R",
+        "parent": "s1",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e1",
+        "parent": "s1",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s2",
+        "parent": "s1",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d2",
+        "parent": "s2",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g2L",
+        "parent": "s2",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g2R",
+        "parent": "s2",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e2",
+        "parent": "s2",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s3",
+        "parent": "s2",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d3",
+        "parent": "s3",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g3L",
+        "parent": "s3",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g3R",
+        "parent": "s3",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e3",
+        "parent": "s3",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s4",
+        "parent": "s3",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d4",
+        "parent": "s4",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g4L",
+        "parent": "s4",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g4R",
+        "parent": "s4",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e4",
+        "parent": "s4",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s5",
+        "parent": "s4",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d5",
+        "parent": "s5",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g5L",
+        "parent": "s5",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g5R",
+        "parent": "s5",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e5",
+        "parent": "s5",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s6",
+        "parent": "s5",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d6",
+        "parent": "s6",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g6L",
+        "parent": "s6",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g6R",
+        "parent": "s6",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e6",
+        "parent": "s6",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s7",
+        "parent": "s6",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d7",
+        "parent": "s7",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g7L",
+        "parent": "s7",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g7R",
+        "parent": "s7",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e7",
+        "parent": "s7",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s8",
+        "parent": "s7",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d8",
+        "parent": "s8",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g8L",
+        "parent": "s8",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g8R",
+        "parent": "s8",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e8",
+        "parent": "s8",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s9",
+        "parent": "s8",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d9",
+        "parent": "s9",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g9L",
+        "parent": "s9",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g9R",
+        "parent": "s9",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e9",
+        "parent": "s9",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s10",
+        "parent": "s9",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d10",
+        "parent": "s10",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g10L",
+        "parent": "s10",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g10R",
+        "parent": "s10",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e10",
+        "parent": "s10",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s11",
+        "parent": "s10",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d11",
+        "parent": "s11",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g11L",
+        "parent": "s11",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g11R",
+        "parent": "s11",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e11",
+        "parent": "s11",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s12",
+        "parent": "s11",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d12",
+        "parent": "s12",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g12L",
+        "parent": "s12",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g12R",
+        "parent": "s12",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e12",
+        "parent": "s12",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s13",
+        "parent": "s12",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d13",
+        "parent": "s13",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g13L",
+        "parent": "s13",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g13R",
+        "parent": "s13",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e13",
+        "parent": "s13",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s14",
+        "parent": "s13",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d14",
+        "parent": "s14",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g14L",
+        "parent": "s14",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g14R",
+        "parent": "s14",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e14",
+        "parent": "s14",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      },
+      {
+        "name": "s15",
+        "parent": "s14",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.5,
+          0,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.0625
+          }
+        ]
+      },
+      {
+        "name": "d15",
+        "parent": "s15",
+        "hidden": true,
+        "conveys": true,
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.05,
+            0.6
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          -0.025,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          }
+        ]
+      },
+      {
+        "name": "g15L",
+        "parent": "s15",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          -0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ]
+      },
+      {
+        "name": "g15R",
+        "parent": "s15",
+        "hidden": true,
+        "showParam": "sideGuides",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.62,
+            0.06,
+            0.04
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 0.0625,
+              "add": 0.12
+            }
+          ]
+        },
+        "offset": [
+          0.25,
+          0.03,
+          0.325
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.03125
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ]
+      },
+      {
+        "name": "e15",
+        "parent": "s15",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0.4,
+          0.025,
+          -0.318
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "length",
+            "scale": 0.05
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.018
+          }
+        ],
+        "beam": {
+          "range": 0.6,
+          "rangeParam": "width",
+          "showParam": "showBeam"
+        }
+      }
+    ],
+    "joints": [
+      {
+        "name": "h0",
+        "link": "s0",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h1",
+        "link": "s1",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h2",
+        "link": "s2",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h3",
+        "link": "s3",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h4",
+        "link": "s4",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h5",
+        "link": "s5",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h6",
+        "link": "s6",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h7",
+        "link": "s7",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h8",
+        "link": "s8",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h9",
+        "link": "s9",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h10",
+        "link": "s10",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h11",
+        "link": "s11",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h12",
+        "link": "s12",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h13",
+        "link": "s13",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h14",
+        "link": "s14",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      },
+      {
+        "name": "h15",
+        "link": "s15",
+        "type": "revolute",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "min": -1.2,
+        "max": 1.2,
+        "cosmetic": true
+      }
+    ],
+    "bounds": {
+      "length": 8.15,
+      "width": 0.82,
+      "top": 0.12,
+      "bottom": -0.8,
+      "params": [
+        {
+          "field": "length",
+          "param": "length",
+          "add": 0.15
+        },
+        {
+          "field": "width",
+          "param": "width",
+          "add": 0.22
+        },
+        {
+          "field": "bottom",
+          "param": "standHeight",
+          "scale": -1
+        }
+      ]
+    }
+  },
+  "category": "Equipment",
+  "materials": [
+    {
+      "id": "steel",
+      "color": [
+        0.552,
+        0.5841,
+        0.624
+      ],
+      "metalness": 0.7,
+      "roughness": 0.32
+    },
+    {
+      "id": "dark",
+      "color": [
+        0.011,
+        0.0123,
+        0.0144
+      ],
+      "metalness": 0.1,
+      "roughness": 0.7
+    },
+    {
+      "id": "eye",
+      "color": [
+        0.8879,
+        0.4735,
+        0.0015
+      ],
+      "metalness": 0.1,
+      "roughness": 0.5
+    }
+  ],
+  "conveyor": {
+    "surface": "roller",
+    "speedParam": "speed"
+  },
+  "sdk": {
+    "level": 59,
+    "of": "v2:36246:113d193zjg3"
+  }
+}

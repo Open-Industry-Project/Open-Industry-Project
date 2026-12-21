@@ -136,8 +136,8 @@
     {
       "id": "chain",
       "albedo": "links",
-      "metalness": 0,
-      "roughness": 1
+      "metalness": 0.76,
+      "roughness": 0.43
     },
     {
       "id": "support",
@@ -146,8 +146,8 @@
         0.4629,
         0.4629
       ],
-      "metalness": 1,
-      "roughness": 0.6264
+      "metalness": 0.88,
+      "roughness": 0.38
     },
     {
       "id": "frame",
@@ -156,8 +156,18 @@
         0.0822,
         0.4813
       ],
-      "metalness": 0.7692,
-      "roughness": 0.7088
+      "metalness": 0.04,
+      "roughness": 0.41
+    },
+    {
+      "id": "base",
+      "color": [
+        0.08,
+        0.108,
+        0.138
+      ],
+      "metalness": 0.48,
+      "roughness": 0.43
     }
   ],
   "assets": [

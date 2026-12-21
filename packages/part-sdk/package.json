@@ -1,7 +1,7 @@
 {
   "name": "@oip/part-sdk",
-  "version": "0.41.0",
-  "description": "Type definitions for authoring Open Industry Project custom parts. Types only; the simulator provides the definePart() global at runtime.",
+  "version": "0.63.0",
+  "description": "Manifest schema and frozen legacy JavaScript behavior type definitions for Open Industry Project custom parts. Types only; the simulator provides the definePart() global at runtime.",
   "license": "MIT",
   "author": "Automation Standard LLC and Contributors",
   "homepage": "https://www.openindustryproject.org/",

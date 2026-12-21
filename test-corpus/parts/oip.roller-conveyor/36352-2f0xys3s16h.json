@@ -1,0 +1,738 @@
+{
+  "format": 7,
+  "id": "oip.roller-conveyor",
+  "name": "Roller Conveyor",
+  "params": {
+    "length": {
+      "default": 4,
+      "desc": "Bed length along travel. Drag the dot on either end face to resize in the viewport; there is no upper limit, so one bed can stand in for a long run.",
+      "group": "Size",
+      "handle": {
+        "axis": "x",
+        "kind": "face"
+      },
+      "label": "Length (m)",
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "width": {
+      "default": 1.524,
+      "desc": "Bed width across travel. Drag the dot on either side face to resize in the viewport.",
+      "group": "Size",
+      "handle": {
+        "axis": "z",
+        "kind": "face"
+      },
+      "label": "Width (m)",
+      "min": 0.2,
+      "step": 0.05,
+      "type": "number"
+    },
+    "frameHeight": {
+      "default": 0.17,
+      "desc": "Depth of the side frame channel below the rollers. Set it to the Frame height of the conveyor this bed butts against so the two frames line up at the joint. The legs shorten or lengthen to meet the frame bottom; the deck height does not move.",
+      "group": "Size",
+      "label": "Frame height (m)",
+      "max": 0.6,
+      "min": 0.1,
+      "step": 0.01,
+      "type": "number"
+    },
+    "fpmUnits": {
+      "default": true,
+      "desc": "The unit the PLC commands this conveyor in. On: feet per minute. Off: metres per second. The speed tag is a REAL either way, so switching changes what its value means and never how the program declares it. Set by the scene Units (Scene Properties), which switch every conveyor together, so the Inspector does not show it. A conveyor saved before this switch existed is in metres per second.",
+      "imperialUnits": true,
+      "label": "PLC speed in FPM",
+      "type": "boolean",
+      "whenAbsent": false
+    },
+    "speedFpm": {
+      "default": 197,
+      "desc": "Surface speed in feet per minute. Negative runs it backwards. A program can command this through the FPM speed tag below.",
+      "label": "Speed",
+      "max": 600,
+      "min": -600,
+      "step": 1,
+      "type": "number",
+      "unit": "FPM",
+      "visibleWhen": {
+        "is": true,
+        "param": "fpmUnits"
+      }
+    },
+    "speed": {
+      "default": 1,
+      "desc": "Surface speed carried along the bed. Negative runs the rollers backwards, which is the ONLY way to reverse flow - rotating the part 180 degrees moves its ends instead. A program can command this through the speed tag below.",
+      "label": "Speed",
+      "max": 3,
+      "min": -3,
+      "step": 0.1,
+      "type": "number",
+      "unit": "m/s",
+      "visibleWhen": {
+        "is": false,
+        "param": "fpmUnits"
+      }
+    },
+    "accelTime": {
+      "default": 0.2,
+      "desc": "How long the drive takes to bring the conveyor from stopped up to its rated speed (the speed that reads 30, under Comms > Feedback), like the acceleration time set on a VFD. A smaller change takes proportionally less. 0 starts instantly.",
+      "label": "Accel time",
+      "max": 30,
+      "min": 0,
+      "step": 0.1,
+      "type": "number",
+      "unit": "s"
+    },
+    "decelTime": {
+      "default": 0.2,
+      "desc": "How long the drive takes to bring the conveyor from rated speed down to a stop. Cargo keeps travelling while it does, so a box stopped at a photo-eye ends up past it. 0 stops instantly.",
+      "label": "Decel time",
+      "max": 30,
+      "min": 0,
+      "step": 0.1,
+      "type": "number",
+      "unit": "s"
+    },
+    "friction": {
+      "default": 0.42,
+      "desc": "Grip between the running surface and a standard carton, the figure a belt datasheet quotes. A smooth PVC belt is about 0.4, a rough-top incline belt about 0.9 and a low-friction plastic modular belt about 0.2, made for product to slide while it accumulates. Bare steel rollers are about 0.4. Other cargo grips by its own friction against the same surface.",
+      "label": "Friction",
+      "min": 0,
+      "step": 0.01,
+      "type": "number"
+    },
+    "skew": {
+      "default": 0,
+      "desc": "Angle the rollers so cargo drifts sideways as it travels and squares itself against a side guard - the standard way to align product before a merge or a labeller. The surface velocity follows the angle, and the guard does the squaring, so leave the guard on that side up. Real beds use a few degrees. Shorter rollers fill the corner the angle leaves at each end.",
+      "label": "Roller skew",
+      "max": 20,
+      "min": -20,
+      "step": 1,
+      "type": "number",
+      "unit": "°"
+    },
+    "tiltDeg": {
+      "default": 0,
+      "desc": "Tilt the bed about its centre, positive lifting the head. Incline a roller bed this way, not by rotating the part, which tips its snap ends too; the legs regrow to the floor. Capped at 30 degrees: rollers shed product on a steeper grade, where a belt holds it.",
+      "label": "Incline",
+      "max": 30,
+      "min": -30,
+      "step": 1,
+      "type": "number",
+      "unit": "°"
+    },
+    "leftGuard": {
+      "default": true,
+      "desc": "Guard wall down the left side, looking along travel. This is a real barrier, so turning it off lets cargo leave the bed sideways.",
+      "group": "Guards",
+      "label": "Left guard",
+      "type": "boolean"
+    },
+    "rightGuard": {
+      "default": true,
+      "desc": "Guard wall down the right side, looking along travel. This is a real barrier, so turning it off lets cargo leave the bed sideways.",
+      "group": "Guards",
+      "label": "Right guard",
+      "type": "boolean"
+    },
+    "guardHeight": {
+      "default": 0.15,
+      "desc": "How far the side guards stand above the conveying surface. Lower them to see and reach a small product, raise them for tall cartons on a fast line. Each conveyor keeps its own height, so two that meet with different heights show a step at the joint. A photo eye mounted on a guard looks across 0.08 m above the surface: over a guard lower than that, through a hole in a taller one.",
+      "group": "Guards",
+      "label": "Guard height (m)",
+      "max": 0.5,
+      "min": 0.06,
+      "step": 0.01,
+      "type": "number"
+    },
+    "guardOpenings": {
+      "arity": 3,
+      "columns": [
+        "start m",
+        "end m",
+        "side ±1/0"
+      ],
+      "default": [],
+      "desc": "Gaps cut in the guard wall, measured as distance ALONG the bed from the tail. Side -1 is left, +1 is right, 0 cuts both. Each gap opens the collision as well as the mesh, which is how a transfer or a diverter gets product off the lane. Press G with the bed selected to drag them in the viewport.",
+      "group": "Guards",
+      "label": "Guard openings",
+      "type": "numberList"
+    },
+    "standHeight": {
+      "default": 2,
+      "desc": "Height of the deck above whatever is beneath it, which sets the leg length. The host fills this in when you drop or snap the conveyor, so the legs reach the floor - or a platform crossing underneath - without you measuring. Pin it by hand when you want a deliberate height.",
+      "label": "Stand height (m)",
+      "max": 3,
+      "min": 0.1,
+      "rest": "surfaceBelow",
+      "step": 0.01,
+      "type": "number"
+    },
+    "speedTag": {
+      "default": "",
+      "desc": "The program commands surface speed here, replacing the Speed field above, which then shows the live value read-only. Careful: once BOUND this takes over even if no program drives it, and an undriven tag reads 0 - so a half-wired conveyor sits still rather than running at its authored speed.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Speed tag",
+      "setpointFor": "speed",
+      "stType": "REAL",
+      "type": "tag",
+      "visibleWhen": {
+        "is": false,
+        "param": "fpmUnits"
+      }
+    },
+    "speedFpmTag": {
+      "default": "",
+      "desc": "The program commands surface speed here in feet per minute, replacing the Speed field above, which then shows the live value read-only. Once BOUND this takes over even if no program writes it, so an unwritten tag holds the conveyor at 0.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Speed tag",
+      "setpointFor": "speedFpm",
+      "stType": "REAL",
+      "type": "tag",
+      "visibleWhen": {
+        "is": true,
+        "param": "fpmUnits"
+      }
+    },
+    "runTag": {
+      "default": "",
+      "desc": "Start/stop gate: false forces the speed to 0 whatever the setpoint says. Unlike the speed tag, this only takes effect once a program actually DRIVES it, so binding it alone will not stop the bed.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Run tag (rollers run while true)",
+      "onlyWhenDriven": true,
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "runningTag": {
+      "default": "",
+      "desc": "Feedback the conveyor publishes for the program to read: true whenever it is actually moving. This is the EFFECTIVE speed, gates included, so a run tag holding it at zero reads false here.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Running tag (true while moving)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "speedAt30": {
+      "default": 1,
+      "desc": "The surface speed this conveyor reaches when its drive turns at 30. It scales the velocity tag: running at exactly this speed reads 30.",
+      "group": "Comms/Feedback",
+      "label": "Speed that reads 30 (m/s)",
+      "max": 10,
+      "min": 0.01,
+      "step": 0.01,
+      "type": "number",
+      "visibleWhen": {
+        "is": false,
+        "param": "fpmUnits"
+      }
+    },
+    "speedAt30Fpm": {
+      "default": 197,
+      "desc": "The surface speed, in feet per minute, this conveyor reaches when its drive turns at 30. It scales the velocity tag: running at exactly this speed reads 30.",
+      "group": "Comms/Feedback",
+      "label": "Speed that reads 30 (FPM)",
+      "max": 2000,
+      "min": 1,
+      "step": 1,
+      "type": "number",
+      "visibleWhen": {
+        "is": true,
+        "param": "fpmUnits"
+      }
+    },
+    "velocityTag": {
+      "default": "",
+      "desc": "Drive feedback the program reads: the effective speed as a share of the speed at 30 revolutions, times 30. Stopped reads 0, and a run tag holding the conveyor still counts as stopped.",
+      "dir": "out",
+      "group": "Comms/Feedback",
+      "label": "Velocity tag (30 at the speed above)",
+      "stType": "REAL",
+      "type": "tag"
+    },
+    "inchesPerPulse": {
+      "default": 1,
+      "desc": "How far the surface travels between pulses on the pulse tag. A pulse cannot be finer than one simulation step, so a fast conveyor at a fine pitch needs a higher project simHz.",
+      "group": "Comms/Feedback",
+      "label": "Travel per pulse (in)",
+      "max": 100,
+      "min": 0.05,
+      "step": 0.05,
+      "type": "number"
+    },
+    "pulseTag": {
+      "default": "",
+      "desc": "An encoder for the program to count: TRUE for one simulation step each time the surface has travelled the inches above, in either direction, and FALSE otherwise.",
+      "dir": "out",
+      "group": "Comms/Feedback",
+      "label": "Pulse tag (one per pitch)",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "encoderTag": {
+      "default": "",
+      "desc": "Odometer of surface travel in metres, integrated on sim time: it climbs while the conveyor runs forward and counts back while it reverses. Latch it when a photo-eye sees a box, then act once it has advanced a known distance - the standard way to track product without a sensor at every station.",
+      "dir": "out",
+      "group": "Comms/Feedback",
+      "label": "Encoder tag (travel)",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "m"
+    }
+  },
+  "behavior": "oip RollerConveyor {\n  param length: number = 4 {\n    min: 0.5,\n    step: 0.1,\n    label: \"Length (m)\",\n    handle: { kind: \"face\", axis: \"x\" },\n    group: \"Size\",\n    desc: \"Bed length along travel. Drag the dot on either end face to resize in the viewport; there is no upper limit, so one bed can stand in for a long run.\"\n  };\n  param width: number = 1.524 {\n    min: 0.2,\n    step: 0.05,\n    label: \"Width (m)\",\n    handle: { kind: \"face\", axis: \"z\" },\n    group: \"Size\",\n    desc: \"Bed width across travel. Drag the dot on either side face to resize in the viewport.\"\n  };\n  param frameHeight: number = 0.17 {\n    min: 0.1,\n    max: 0.6,\n    step: 0.01,\n    label: \"Frame height (m)\",\n    group: \"Size\",\n    desc: \"Depth of the side frame channel below the rollers. Set it to the Frame height of the conveyor this bed butts against so the two frames line up at the joint. The legs shorten or lengthen to meet the frame bottom; the deck height does not move.\"\n  };\n  param fpmUnits: bool = true {\n    whenAbsent: false,\n    imperialUnits: true,\n    label: \"PLC speed in FPM\",\n    desc: \"The unit the PLC commands this conveyor in. On: feet per minute. Off: metres per second. The speed tag is a REAL either way, so switching changes what its value means and never how the program declares it. Set by the scene Units (Scene Properties), which switch every conveyor together, so the Inspector does not show it. A conveyor saved before this switch existed is in metres per second.\"\n  };\n  param speedFpm: number = 197 {\n    min: -600,\n    max: 600,\n    step: 1,\n    unit: \"FPM\",\n    label: \"Speed\",\n    visibleWhen: { param: \"fpmUnits\", is: true },\n    desc: \"Surface speed in feet per minute. Negative runs it backwards. A program can command this through the FPM speed tag below.\"\n  };\n  param speed: number = 1 {\n    unit: \"m/s\",\n    visibleWhen: { param: \"fpmUnits\", is: false },\n    min: -3,\n    max: 3,\n    step: 0.1,\n    label: \"Speed\",\n    desc: \"Surface speed carried along the bed. Negative runs the rollers backwards, which is the ONLY way to reverse flow - rotating the part 180 degrees moves its ends instead. A program can command this through the speed tag below.\"\n  };\n  param accelTime: number = 0.2 {\n    unit: \"s\",\n    min: 0,\n    max: 30,\n    step: 0.1,\n    label: \"Accel time\",\n    desc: \"How long the drive takes to bring the conveyor from stopped up to its rated speed (the speed that reads 30, under Comms > Feedback), like the acceleration time set on a VFD. A smaller change takes proportionally less. 0 starts instantly.\"\n  };\n  param decelTime: number = 0.2 {\n    unit: \"s\",\n    min: 0,\n    max: 30,\n    step: 0.1,\n    label: \"Decel time\",\n    desc: \"How long the drive takes to bring the conveyor from rated speed down to a stop. Cargo keeps travelling while it does, so a box stopped at a photo-eye ends up past it. 0 stops instantly.\"\n  };\n  param friction: number = 0.42 {\n    min: 0,\n    step: 0.01,\n    label: \"Friction\",\n    desc: \"Grip between the running surface and a standard carton, the figure a belt datasheet quotes. A smooth PVC belt is about 0.4, a rough-top incline belt about 0.9 and a low-friction plastic modular belt about 0.2, made for product to slide while it accumulates. Bare steel rollers are about 0.4. Other cargo grips by its own friction against the same surface.\"\n  };\n  param skew: number = 0 {\n    unit: \"°\",\n    min: -20,\n    max: 20,\n    step: 1,\n    label: \"Roller skew\",\n    desc: \"Angle the rollers so cargo drifts sideways as it travels and squares itself against a side guard - the standard way to align product before a merge or a labeller. The surface velocity follows the angle, and the guard does the squaring, so leave the guard on that side up. Real beds use a few degrees. Shorter rollers fill the corner the angle leaves at each end.\"\n  };\n  param tiltDeg: number = 0 {\n    unit: \"°\",\n    min: -30,\n    max: 30,\n    step: 1,\n    label: \"Incline\",\n    desc: \"Tilt the bed about its centre, positive lifting the head. Incline a roller bed this way, not by rotating the part, which tips its snap ends too; the legs regrow to the floor. Capped at 30 degrees: rollers shed product on a steeper grade, where a belt holds it.\"\n  };\n  param leftGuard: bool = true {\n    label: \"Left guard\",\n    group: \"Guards\",\n    desc: \"Guard wall down the left side, looking along travel. This is a real barrier, so turning it off lets cargo leave the bed sideways.\"\n  };\n  param rightGuard: bool = true {\n    label: \"Right guard\",\n    group: \"Guards\",\n    desc: \"Guard wall down the right side, looking along travel. This is a real barrier, so turning it off lets cargo leave the bed sideways.\"\n  };\n  param guardHeight: number = 0.15 {\n    min: 0.06,\n    max: 0.5,\n    step: 0.01,\n    label: \"Guard height (m)\",\n    group: \"Guards\",\n    desc: \"How far the side guards stand above the conveying surface. Lower them to see and reach a small product, raise them for tall cartons on a fast line. Each conveyor keeps its own height, so two that meet with different heights show a step at the joint. A photo eye mounted on a guard looks across 0.08 m above the surface: over a guard lower than that, through a hole in a taller one.\"\n  };\n  param guardOpenings: numberList = [] {\n    columns: [\"start m\", \"end m\", \"side ±1/0\"],\n    arity: 3,\n    label: \"Guard openings\",\n    group: \"Guards\",\n    desc: \"Gaps cut in the guard wall, measured as distance ALONG the bed from the tail. Side -1 is left, +1 is right, 0 cuts both. Each gap opens the collision as well as the mesh, which is how a transfer or a diverter gets product off the lane. Press G with the bed selected to drag them in the viewport.\"\n  };\n  param standHeight: number = 2 {\n    min: 0.1,\n    max: 3,\n    step: 0.01,\n    rest: \"surfaceBelow\",\n    label: \"Stand height (m)\",\n    desc: \"Height of the deck above whatever is beneath it, which sets the leg length. The host fills this in when you drop or snap the conveyor, so the legs reach the floor - or a platform crossing underneath - without you measuring. Pin it by hand when you want a deliberate height.\"\n  };\n  input speedTag: real = \"\" {\n    visibleWhen: { param: \"fpmUnits\", is: false },\n    setpointFor: \"speed\",\n    label: \"Speed tag\",\n    group: \"Comms\",\n    desc: \"The program commands surface speed here, replacing the Speed field above, which then shows the live value read-only. Careful: once BOUND this takes over even if no program drives it, and an undriven tag reads 0 - so a half-wired conveyor sits still rather than running at its authored speed.\"\n  };\n  input speedFpmTag: real = \"\" {\n    setpointFor: \"speedFpm\",\n    label: \"Speed tag\",\n    group: \"Comms\",\n    visibleWhen: { param: \"fpmUnits\", is: true },\n    desc: \"The program commands surface speed here in feet per minute, replacing the Speed field above, which then shows the live value read-only. Once BOUND this takes over even if no program writes it, so an unwritten tag holds the conveyor at 0.\"\n  };\n  input runTag: bool = \"\" {\n    onlyWhenDriven: true,\n    label: \"Run tag (rollers run while true)\",\n    group: \"Comms\",\n    desc: \"Start/stop gate: false forces the speed to 0 whatever the setpoint says. Unlike the speed tag, this only takes effect once a program actually DRIVES it, so binding it alone will not stop the bed.\"\n  };\n  output runningTag: bool = \"\" {\n    label: \"Running tag (true while moving)\",\n    group: \"Comms\",\n    desc: \"Feedback the conveyor publishes for the program to read: true whenever it is actually moving. This is the EFFECTIVE speed, gates included, so a run tag holding it at zero reads false here.\"\n  };\n  param speedAt30: number = 1 {\n    min: 0.01,\n    max: 10,\n    step: 0.01,\n    label: \"Speed that reads 30 (m/s)\",\n    group: \"Comms/Feedback\",\n    visibleWhen: { param: \"fpmUnits\", is: false },\n    desc: \"The surface speed this conveyor reaches when its drive turns at 30. It scales the velocity tag: running at exactly this speed reads 30.\"\n  };\n  param speedAt30Fpm: number = 197 {\n    min: 1,\n    max: 2000,\n    step: 1,\n    label: \"Speed that reads 30 (FPM)\",\n    group: \"Comms/Feedback\",\n    visibleWhen: { param: \"fpmUnits\", is: true },\n    desc: \"The surface speed, in feet per minute, this conveyor reaches when its drive turns at 30. It scales the velocity tag: running at exactly this speed reads 30.\"\n  };\n  output velocityTag: real = \"\" {\n    label: \"Velocity tag (30 at the speed above)\",\n    group: \"Comms/Feedback\",\n    desc: \"Drive feedback the program reads: the effective speed as a share of the speed at 30 revolutions, times 30. Stopped reads 0, and a run tag holding the conveyor still counts as stopped.\"\n  };\n  param inchesPerPulse: number = 1 {\n    min: 0.05,\n    max: 100,\n    step: 0.05,\n    label: \"Travel per pulse (in)\",\n    group: \"Comms/Feedback\",\n    desc: \"How far the surface travels between pulses on the pulse tag. A pulse cannot be finer than one simulation step, so a fast conveyor at a fine pitch needs a higher project simHz.\"\n  };\n  output pulseTag: bool = \"\" {\n    label: \"Pulse tag (one per pitch)\",\n    group: \"Comms/Feedback\",\n    desc: \"An encoder for the program to count: TRUE for one simulation step each time the surface has travelled the inches above, in either direction, and FALSE otherwise.\"\n  };\n  output encoderTag: real = \"\" {\n    label: \"Encoder tag (travel)\",\n    unit: \"m\",\n    group: \"Comms/Feedback\",\n    desc: \"Odometer of surface travel in metres, integrated on sim time: it climbs while the conveyor runs forward and counts back while it reverses. Latch it when a photo-eye sees a box, then act once it has advanced a known distance - the standard way to track product without a sensor at every station.\"\n  };\n\n  // A clipped roller and the signed distance to its cut end along the axle.\n  record Roller { x: number, z: number, span: number, cut: number, end: number }\n  record Band { px: number, pz: number, qx: number, qz: number, span: number }\n  record Wedge { rotation: quat, size: vec3 }\n\n  fn axleRotation(angle: number) -> quat {\n    return quat(0, sin(angle / 2), 0, cos(angle / 2));\n  }\n\n  fn clipRoller(dx: number, axle: number, halfBed: number, s: number, c: number) -> Roller {\n    let halfShaft = axle / abs(c) / 2;\n    let slope = s == 0 ? 1 : s;\n    let head = (halfBed - dx) / slope;\n    let tail = (-halfBed - dx) / slope;\n    let high = s > 0 ? head : tail;\n    let low = s > 0 ? tail : head;\n    let a = min(halfShaft, high);\n    let b = max(-halfShaft, low);\n    let mid = (a + b) / 2;\n    let side = s > 0 ? 1 : -1;\n    let end = high < halfShaft ? side : (low > -halfShaft ? -side : 0);\n    let cut = high < halfShaft ? a - mid : b - mid;\n    return s == 0 ? Roller(dx, 0, axle, 0, 0) :\n      Roller(dx + mid * s, mid * c, a - b, cut, end);\n  }\n\n  // Project the first groove onto the next axle. Both ends must lie on the tubes.\n  fn driveBand(a: Roller, b: Roller, groove: number, cord: number, s: number, c: number) -> Band {\n    let offset = (groove - a.z) / c;\n    let px = a.x + offset * s;\n    let d = (b.x - px) * c - (b.z - groove) * s;\n    let qx = px + d * c;\n    let qz = groove - d * s;\n    let target = (qx - b.x) * s + (qz - b.z) * c;\n    let fits = abs(c) >= 0.001 && abs(offset) <= a.span / 2 - cord &&\n      abs(d) >= 0.0001 && abs(target) <= b.span / 2 - cord;\n    return Band(px, groove, qx, qz, fits ? abs(d) : 0);\n  }\n\n  // Choose which leg follows local X so the housing always faces up.\n  fn fitWedge(ux: number, uz: number, a: number, vx: number, vz: number, b: number, depth: number) -> Wedge {\n    let swap = abs(vx + uz) > 0.000001 || abs(vz - ux) > 0.000001;\n    let angle = atan2(-(swap ? vz : uz), swap ? vx : ux);\n    return Wedge(axleRotation(angle), vec3(swap ? b : a, depth, swap ? a : b));\n  }\n\n  draw {\n    let pi = 3.141592653589793;\n    let radius = 0.024;\n    let cord = radius * (1 / 5);\n    let loopRadius = radius - cord * 0.2;\n    let halfCord = cord / 2;\n\n    mesh tubes { link: \"roller\", finish: \"roller\", spin: 0.024, instanced: true };\n    lathe tubes(\"z\", 18, pi / 18, true, [\n      [0, -0.938], [0.063, -0.938], [0.074, -0.9199], [0.104, -0.9199],\n      [0.109, -0.9371], [0.117, -0.9371], [0.12, -0.9351],\n      [0.12, 0.9351], [0.117, 0.9371], [0.109, 0.9371], [0.104, 0.9199],\n      [0.074, 0.9199], [0.063, 0.938], [0, 0.938]\n    ]);\n\n    mesh stubs { link: \"roller\", finish: \"roller\", spin: 0.024, instanced: true, castShadow: false };\n    lathe stubs(\"z\", 10, 0, true, [\n      [0.82, -0.5], [0.82, -0.065], [1.62, -0.065], [1.62, 0.135], [1.46, 0.16], [0.88, 0.16]\n    ]);\n    lathe stubs(\"z\", 6, 0, false, [\n      [1.24, 0.15], [1.24, 0.46], [1.04, 0.5], [0.56, 0.5], [0.56, 0.32], [0, 0.32]\n    ]);\n\n    // One half-ring at each axle and two straight strands form a drive band.\n    mesh arcs { link: \"roller\", finish: \"mesh\", material: \"band\", instanced: true, castShadow: false };\n    for ring in 0..9 {\n      let u = pi * ring / 8;\n      for point in 0..6 {\n        let v = 2 * pi * point / 6;\n        let r = loopRadius + halfCord * cos(v);\n        vertex arcs(vec3(-r * sin(u), r * cos(u), halfCord * sin(v)));\n      }\n    }\n    for row in 0..8 {\n      for col in 0..6 {\n        let here = row * 6 + col;\n        let nextCol = row * 6 + mod(col + 1, 6);\n        quad arcs(here, here + 6, nextCol + 6, nextCol);\n      }\n    }\n    mesh strands { link: \"roller\", finish: \"mesh\", material: \"band\", instanced: true, castShadow: false };\n    lathe strands(\"x\", 6, 0, true, [[1, -0.5], [1, 0.5]]);\n\n    mesh bars { link: \"roller\", finish: \"frame\", instanced: true, omitEmpty: true };\n    box bars(vec3(1, 1, 1), vec3(0, 0, 0));\n    mesh housings { link: \"roller\", finish: \"frame\", instanced: true, doubleSided: true, omitEmpty: true };\n    triangle housings(vec3(0, 0, 0), vec3(0, 0, 1), vec3(1, 0, 0));\n    triangle housings(vec3(0, 0, 0), vec3(1, 0, 0), vec3(1, -1, 0));\n    triangle housings(vec3(0, 0, 0), vec3(1, -1, 0), vec3(0, -1, 0));\n    triangle housings(vec3(0, 0, 0), vec3(0, -1, 0), vec3(0, -1, 1));\n    triangle housings(vec3(0, 0, 0), vec3(0, -1, 1), vec3(0, 0, 1));\n    mesh seams { link: \"roller\", finish: \"gapfill\", castShadow: false, doubleSided: true, omitEmpty: true };\n\n    let angle = skew * pi / 180;\n    let turn = abs(sin(angle)) < 0.000001 ? 0 : angle;\n    let s = sin(turn);\n    let c = cos(turn);\n    let rotation = axleRotation(turn);\n    let reverse = quat(-rotation.z, rotation.w, rotation.x, -rotation.y);\n    let axle = width - 0.004;\n    let groove = axle / 2 - radius * (5 / 6);\n    let spacing = radius * (3 / 4);\n    let stubSize = vec3(radius * 0.34, radius * 0.34, 0.045);\n    let halfWidth = width / 2;\n    let endBar = 0.02;\n    let halfBed = length / 2 - endBar - radius * abs(c) - 0.002;\n    let framed = abs(angle) >= 0.0001 && width > 0 && length > 0;\n    let top = radius - 0.004;\n    let bottom = -radius - 0.006;\n    let depth = top - bottom;\n\n    // Neighbouring beds share the host's pitch grid. A standalone preview uses a centred grid.\n    let shared = gridCount() > 0 && gridPitch() > 0;\n    let stepX = shared ? gridPitch() : 0.075;\n    let count = shared ? gridCount() : max(1, floor((length - 2 * radius) / stepX) + 1);\n    let centre = (count - 1) / 2;\n    let first = shared ? gridPoint(0).x : (0 - centre) * stepX;\n    let last = shared ? gridPoint(count - 1).x : centre * stepX;\n    let extra = s == 0 ? 0 : ceil(axle / abs(c) * abs(s) / stepX) + 1;\n    let slots = count + 2 * extra;\n    let x0 = first - extra * stepX;\n    let shortest = 0;\n\n    // Measure valid pairs first. Skip bands across gaps wider than 1.5 times the tightest pair.\n    for pass in 0..2 {\n      let seen = 0;\n      let firstRoller = 0;\n      let lastRoller = 0;\n      let previousRoller = Roller(0, 0, 0, 0, 0);\n      // Two extra stations let the housings reach the side frame beyond the last cut roller.\n      for k in 0..slots + 2 {\n        let i = k - extra;\n        let dx = shared ? gridPoint(i).x : (i - centre) * stepX;\n        if i < 0 { dx = x0 + k * stepX; }\n        if i >= count { dx = last + (i - count + 1) * stepX; }\n        let roller = clipRoller(dx, axle, halfBed, s, c);\n        let tip = k >= slots;\n        let drawn = !tip && (s == 0 ? roller.span > 0.02 : roller.span >= 0.1);\n        if drawn {\n          if seen == 0 { firstRoller = dx; }\n          lastRoller = dx;\n          if pass == 1 {\n            let size = vec3(radius / 0.12, radius / 0.12, max(0.01, roller.span) / (2 * 0.9371));\n            instance tubes(vec3(roller.x, 0, roller.z), rotation, size);\n            let offset = roller.span / 2 + 0.0095;\n            instance stubs(vec3(roller.x + s * offset, 0, roller.z + c * offset), rotation, stubSize);\n            instance stubs(vec3(roller.x - s * offset, 0, roller.z - c * offset), reverse, stubSize);\n          }\n          if seen > 0 {\n            let z = mod(seen - 1, 2) == 0 ? groove : groove - spacing;\n            let band = driveBand(previousRoller, roller, z, cord, s, c);\n            if band.span > 0 {\n              if pass == 0 {\n                shortest = shortest == 0 ? band.span : min(shortest, band.span);\n              } else {\n                if band.span <= shortest * 1.5 {\n                  let yawRad = atan2(-(band.qz - band.pz), band.qx - band.px);\n                  let bandRotation = axleRotation(yawRad);\n                  instance arcs(vec3(band.qx, 0, band.qz), axleRotation(yawRad + pi));\n                  instance arcs(vec3(band.px, 0, band.pz), bandRotation);\n                  let mx = (band.px + band.qx) / 2;\n                  let mz = (band.pz + band.qz) / 2;\n                  let strandSize = vec3(band.span, halfCord, halfCord);\n                  instance strands(vec3(mx, loopRadius, mz), bandRotation, strandSize);\n                  instance strands(vec3(mx, -loopRadius, mz), bandRotation, strandSize);\n                }\n              }\n            }\n          }\n          previousRoller = roller;\n          seen = seen + 1;\n        }\n\n        if pass == 1 && framed && seen > 0 && (tip || (drawn && roller.end != 0)) {\n          // Start the housing at the far edge of the cut face, or at the bed corner for a tip.\n          let dir = tip ? (k == slots ? 1 : -1) : roller.end;\n          let bar = dir * (length / 2 - endBar);\n          let side = radius + 0.002;\n          let away = roller.cut > 0 ? 1 : -1;\n          let t = roller.cut + away * 0.0005;\n          let px = roller.x + t * s - dir * c * side;\n          let pz = roller.z + t * c + dir * s * side;\n          let tipWidth = 0;\n          let tipWall = 0;\n          if tip {\n            let next = dir > 0 ? lastRoller + stepX : firstRoller - stepX;\n            tipWall = (dir * tan(angle) > 0 ? -1 : 1) * halfWidth;\n            let farX = next - dir * side / abs(c) + tipWall * tan(angle);\n            tipWidth = (bar - farX) * dir * c;\n            px = bar - dir * c * tipWidth;\n            pz = tipWall + dir * s * tipWidth;\n            away = dir * s > 0 ? 1 : -1;\n          }\n\n          // One leg follows the axle and the other crosses its end face.\n          let cx = dir * c;\n          let cz = -dir * s;\n          let wx = away * s;\n          let wz = away * c;\n          if (!tip || tipWidth >= 0.003) && abs(pz) <= halfWidth && dir * (bar - px) >= 0.003 && wx * dir > 0 {\n            let a = (bar - px) / cx;\n            let alongAxle = (bar - px) / wx;\n            let wall = wz > 0 ? halfWidth : -halfWidth;\n            let reach = (wall - pz) / wz;\n            let b = min(alongAxle, reach);\n            if a >= 0.003 && b >= 0.003 {\n              let support = fitWedge(cx, cz, a, wx, wz, b, depth);\n              instance housings(vec3(px, top, pz), support.rotation, support.size);\n              // Where the axle meets a side frame first, fill the remaining corner.\n              if reach < alongAxle {\n                let alongBar = abs(wall - (pz + cz * a));\n                let alongWall = abs(bar - (px + wx * b));\n                if alongBar >= 0.0001 && alongWall >= 0.0001 {\n                  let fill = fitWedge(0, wall > 0 ? -1 : 1, alongBar, -dir, 0, alongWall, depth);\n                  instance housings(vec3(bar, top, wall), fill.rotation, fill.size);\n                }\n              }\n              if tip {\n                let back = abs(tipWall - pz) / abs(c);\n                if back > 0.0001 {\n                  let cap = fitWedge(cx, cz, tipWidth, -wx, -wz, back, depth);\n                  instance housings(vec3(px, top, pz), cap.rotation, cap.size);\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n\n    if framed {\n      for endIndex in 0..2 {\n        let side = endIndex == 0 ? -1 : 1;\n        let edge = side * (length / 2 - endBar / 2);\n        instance bars(vec3(edge, (top + bottom) / 2, 0), vec3(endBar, depth, width));\n      }\n\n      // At a butt, cover the gap up to the next roller face with a strip and an outside skirt.\n      for seam in 0..2 {\n        if shared && (seam == 0 ? buttHead() : buttTail()) {\n          let sign = seam == 0 ? 1 : -1;\n          let x1 = sign * length / 2;\n          let line = seam == 0 ? last + stepX : first - stepX;\n          let lap = clamp(abs(line - x1) - radius, 0, radius);\n          let x2 = x1 + sign * lap;\n          if abs(x2 - x1) >= 0.00001 {\n            let high = radius + 0.001;\n            let low = high - 2 * radius;\n            let a = vec3(x1, high, -halfWidth);\n            let b = vec3(x2, high, -halfWidth);\n            let d = vec3(x2, high, halfWidth);\n            let e = vec3(x2, low, halfWidth);\n            triangle seams(a, b, d);\n            triangle seams(a, d, vec3(x1, high, halfWidth));\n            triangle seams(b, vec3(x2, low, -halfWidth), e);\n            triangle seams(e, d, b);\n          }\n        }\n      }\n    }\n  }\n\n  component surfaceDrive {\n    surface: \"roller\",\n    skewParam: \"skew\",\n    speedParam: \"speed\",\n    ratedSpeedParam: \"speedAt30\",\n    setpointTagParam: \"speedTag\",\n    fpm: {\n      enabledParam: \"fpmUnits\",\n      speedParam: \"speedFpm\",\n      ratedSpeedParam: \"speedAt30Fpm\",\n      setpointTagParam: \"speedFpmTag\"\n    },\n    runTagParam: \"runTag\",\n    runningTagParam: \"runningTag\",\n    velocityTagParam: \"velocityTag\",\n    accelTimeParam: \"accelTime\",\n    decelTimeParam: \"decelTime\"\n  };\n  component encoder {\n    distanceTagParam: \"encoderTag\",\n    pulseTagParam: \"pulseTag\",\n    pitchParam: \"inchesPerPulse\",\n    pitchUnit: \"in\"\n  };\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "inclineParam": "tiltDeg",
+    "maxInclineDeg": 30,
+    "links": [
+      {
+        "name": "deck",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.04,
+            1.524
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            },
+            {
+              "axis": 2,
+              "param": "width",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.02,
+          0
+        ],
+        "conveys": true,
+        "hidden": true,
+        "color": [
+          0.1,
+          0.1,
+          0.11
+        ]
+      },
+      {
+        "name": "roller",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          -0.024,
+          0
+        ],
+        "array": {
+          "distribute": {
+            "axis": 0,
+            "spanParam": "length",
+            "maxSpacing": 0.075,
+            "worldPhase": true
+          }
+        }
+      },
+      {
+        "name": "wallL",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.17,
+            0.01
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            },
+            {
+              "axis": 1,
+              "param": "frameHeight",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.09,
+          -0.767
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": -0.5,
+            "add": -0.005
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.005
+          }
+        ],
+        "finish": "frame",
+        "sideRail": "left",
+        "bed": true
+      },
+      {
+        "name": "wallR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.17,
+            0.01
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            },
+            {
+              "axis": 1,
+              "param": "frameHeight",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.09,
+          0.767
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": -0.5,
+            "add": -0.005
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.005
+          }
+        ],
+        "finish": "frame",
+        "sideRail": "right",
+        "bed": true
+      },
+      {
+        "name": "flangeL",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.005,
+            0.03
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.0025,
+          -0.777
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.015
+          }
+        ],
+        "finish": "frame",
+        "sideRail": "left",
+        "bed": true,
+        "collision": "none"
+      },
+      {
+        "name": "flangeR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.005,
+            0.03
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.0025,
+          0.777
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.015
+          }
+        ],
+        "finish": "frame",
+        "sideRail": "right",
+        "bed": true,
+        "collision": "none"
+      },
+      {
+        "name": "guardL",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.155,
+            0.005
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            },
+            {
+              "axis": 1,
+              "param": "guardHeight",
+              "scale": 1,
+              "add": 0.005
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.0725,
+          -0.7745
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "guardHeight",
+            "scale": 0.5,
+            "add": -0.0025
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.0125
+          }
+        ],
+        "finish": "guard",
+        "sideGuard": "left",
+        "showParam": "leftGuard"
+      },
+      {
+        "name": "guardR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.155,
+            0.005
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            },
+            {
+              "axis": 1,
+              "param": "guardHeight",
+              "scale": 1,
+              "add": 0.005
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.0725,
+          0.7745
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "guardHeight",
+            "scale": 0.5,
+            "add": -0.0025
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.0125
+          }
+        ],
+        "finish": "guard",
+        "sideGuard": "right",
+        "showParam": "rightGuard"
+      },
+      {
+        "name": "lipL",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.005,
+            0.02
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.1475,
+          -0.787
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "guardHeight",
+            "scale": 1,
+            "add": -0.0025
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": -0.5,
+            "add": -0.025
+          }
+        ],
+        "finish": "guard",
+        "sideGuard": "left",
+        "showParam": "leftGuard",
+        "collision": "none"
+      },
+      {
+        "name": "lipR",
+        "shape": {
+          "kind": "box",
+          "size": [
+            4,
+            0.005,
+            0.02
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "length",
+              "scale": 1
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0.1475,
+          0.787
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "guardHeight",
+            "scale": 1,
+            "add": -0.0025
+          },
+          {
+            "axis": 2,
+            "param": "width",
+            "scale": 0.5,
+            "add": 0.025
+          }
+        ],
+        "finish": "guard",
+        "sideGuard": "right",
+        "showParam": "rightGuard",
+        "collision": "none"
+      },
+      {
+        "name": "legs",
+        "shape": {
+          "kind": "leg",
+          "spanParam": "length",
+          "widthParam": "width",
+          "standParam": "standHeight",
+          "frameDepth": 0.175,
+          "frameDepthParam": {
+            "param": "frameHeight",
+            "add": 0.005
+          }
+        },
+        "offset": [
+          0,
+          -2,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "standHeight",
+            "scale": -1
+          }
+        ]
+      }
+    ],
+    "joints": [],
+    "bounds": {
+      "length": 4,
+      "width": 1.6,
+      "top": 2.3
+    }
+  },
+  "category": "Equipment",
+  "materials": [
+    {
+      "id": "band",
+      "color": [
+        0.6939,
+        0.1844,
+        0.0242
+      ],
+      "metalness": 0,
+      "roughness": 0.55
+    }
+  ],
+  "conveyor": {
+    "bed": "straight",
+    "surface": "roller",
+    "speedParam": "speed",
+    "frictionParam": "friction"
+  },
+  "sdk": {
+    "level": 58,
+    "of": "v2:26893:2bgltklnfu6"
+  }
+}

@@ -1,0 +1,20 @@
+oip StackLight {
+  param segments: number = 3 {
+    min: 1, max: 8, step: 1, label: "Tiers",
+    desc: "How many lamp tiers are stacked. Colours are fixed and cycle bottom-up: green, amber, red, blue, white."
+  };
+  param value: number = 1 {
+    min: 0, max: 255, step: 1, bits: "segments", label: "Lit tiers", group: "Start state",
+    desc: "Which tiers are lit, one box per tier, the BOTTOM tier first (bit 0 of the bitmask the tag carries: 1 lights green, 2 amber, 3 both). Bits above the segment count are masked off. A program driving the tag below replaces this value."
+  };
+  input tag: int = "" {
+    autoWhenDriven: true, setpointFor: "value", label: "Lamp bitmask tag", group: "Comms",
+    desc: "The program writes the lit-tier bitmask here. While it drives the tag it OWNS the light, so the Value field above becomes a read-only readout and a hand Use is refused with \"In auto - PLC controlled\"."
+  };
+
+  // End the test within the stopped editor's 30-tick press preview.
+  component lampBank {
+    lamps: ["seg1", "seg2", "seg3", "seg4", "seg5", "seg6", "seg7", "seg8"],
+    countParam: "segments", maskParam: "value", tagParam: "tag", testSeconds: 0.4
+  };
+}

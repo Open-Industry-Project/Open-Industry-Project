@@ -1,0 +1,250 @@
+oip ChainTransfer {
+  param chains: number = 5 {
+    min: 1,
+    max: 10,
+    step: 1,
+    label: "Chains",
+    group: "Size",
+    desc: "How many chain strands lift between the rollers. More strands spread the load, so a small or floppy carton is less likely to sag between them."
+  };
+  param distance: number = 0.33 {
+    min: 0.03,
+    max: 5,
+    step: 0.01,
+    label: "Lane spacing (m)",
+    group: "Size",
+    desc: "Centre-to-centre gap between chain strands. Together with the strand count this sets how wide the transfer reaches across the host bed."
+  };
+  param laneLength: number = 2 {
+    min: 0.5,
+    max: 3,
+    step: 0.1,
+    label: "Lane length (m)",
+    group: "Size",
+    desc: "How far each strand runs in the transfer direction - the stroke available to push product off the main line."
+  };
+  param fpmUnits: bool = true {
+    whenAbsent: false,
+    imperialUnits: true,
+    label: "PLC speed in FPM",
+    desc: "The unit the PLC commands this conveyor in. On: feet per minute. Off: metres per second. The speed tag is a REAL either way, so switching changes what its value means and never how the program declares it. Set by the scene Units (Scene Properties), which switch every conveyor together, so the Inspector does not show it. A conveyor saved before this switch existed is in metres per second."
+  };
+  param speedFpm: number = 394 {
+    min: -600,
+    max: 600,
+    step: 1,
+    unit: "FPM",
+    label: "Speed",
+    visibleWhen: { param: "fpmUnits", is: true },
+    desc: "Surface speed in feet per minute. Negative runs it backwards. A program can command this through the FPM speed tag below."
+  };
+  param speed: number = 2 {
+    unit: "m/s",
+    visibleWhen: { param: "fpmUnits", is: false },
+    min: -3,
+    max: 3,
+    step: 0.1,
+    label: "Speed",
+    desc: "How fast the chains carry product sideways once raised. Negative sends it the other way."
+  };
+  param raised: bool = false {
+    label: "Raised (divert)",
+    group: "Start state",
+    desc: "Lift the chains above the roller line to take the load off the main lane and drive it sideways. This is the state it starts in; Use cycles it by hand. While a program drives the pop-up tag below, that program owns it instead."
+  };
+  param raiseTime: number = 0.15 {
+    min: 0.02,
+    max: 2,
+    step: 0.01,
+    label: "Pop-up time (s)",
+    desc: "How long the chains take to rise or drop. A program must wait this out before running the transfer, and a quicker pop-up throws the load harder: at the default a packed row moves about 20 mm, and below about 0.07 s it loses its packing."
+  };
+  input speedTag: real = "" {
+    visibleWhen: { param: "fpmUnits", is: false },
+    setpointFor: "speed",
+    label: "Speed tag",
+    group: "Comms",
+    desc: "The program commands chain speed here, replacing the Speed field above. Careful: once BOUND this takes over even if no program drives it, and an undriven tag reads 0."
+  };
+  input speedFpmTag: real = "" {
+    setpointFor: "speedFpm",
+    label: "Speed tag",
+    group: "Comms",
+    visibleWhen: { param: "fpmUnits", is: true },
+    desc: "The program commands surface speed here in feet per minute, replacing the Speed field above, which then shows the live value read-only. Once BOUND this takes over even if no program writes it, so an unwritten tag holds the conveyor at 0."
+  };
+  input popupTag: bool = "" {
+    autoWhenDriven: true,
+    label: "Pop-up tag (true = divert)",
+    group: "Comms",
+    desc: "Raise the chains from the program. While a program drives this tag it OWNS the transfer, so a hand Use in pilot mode is refused with \"In auto - PLC controlled\"."
+  };
+
+  draw {
+    // A lane runs along Z: a chain round two sprockets, held between two side plates on lift posts. The load rides on
+    // the chains at y = 0. The base hangs from the rails of the host bed and does not rise with the lanes.
+    mesh frame { link: "chainBank", material: "frame", doubleSided: true };
+    mesh support { link: "chainBank", material: "support", doubleSided: true };
+    mesh chain { link: "chainBank", material: "chain", doubleSided: true, scroll: { tilesPerMeter: 16 } };
+    mesh base { material: "base" };
+
+    let lanes = floor(chains + 0.5);
+    let outermost = (lanes - 1) * distance / 2;
+    // The widths below are for a lane of 87 mm. The scale makes a lane 40 mm wide, or less where the lanes are close.
+    let widthScale = min(0.04, distance - 0.002) / 0.087;
+    // Half the width of the base under a lane. It leaves a gap to the base of the next lane.
+    let halfBase = min(0.1248, distance / 2 / widthScale - 0.002);
+    // From the middle of a lane to both faces of a side plate.
+    let inside = 0.0168;
+    let outside = 0.0208;
+
+    let end = laneLength / 2;
+    // The straight run of the chain ends here. The bend after it ends 44 mm before the end of the lane, clear of the
+    // drive cords of a powered roller bed.
+    let straight = end - 0.1536;
+    let axle = vec3(0, -0.1, straight + 0.01045);
+
+    // One end of a side plate, as height and distance past the straight run. The other end mirrors it.
+    let plateEnd = [[-0.2138, 0.135], [-0.1708, 0.071], [-0.1, 0.096], [-0.0678, 0.089], [-0.0408, 0.071],
+      [-0.0218, 0.043], [-0.0148, 0.01]];
+    let plate = [[0, 0]; 14];
+    for i in 0..7 {
+      let z = straight + plateEnd[i][1];
+      plate[i] = [plateEnd[i][0], z];
+      plate[13 - i] = [plateEnd[i][0], -z];
+    }
+    // The window in a side plate shows the lower run of the chain and leaves a solid seat for each bearing. Braces
+    // divide a long window into bays of about 650 mm.
+    let windowEnd = straight - 0.036;
+    let window = [[-0.0808, -windowEnd], [-0.0548, 0.026 - windowEnd], [-0.0548, windowEnd - 0.026],
+      [-0.0808, windowEnd], [-0.1718, windowEnd], [-0.2038, windowEnd - 0.032], [-0.2038, 0.032 - windowEnd],
+      [-0.1718, -windowEnd]];
+    let bays = floor(2 * straight / 0.65 + 0.5);
+
+    // The sill joins the side plates. Everything above it has to fit the 27 mm between two rollers. The sill may be
+    // wider, because it stays under the rollers when the lanes are up. It ends 5 mm before the straps of the base.
+    fn laneFrame() {
+      extrude frame("z", 0.015 - end, end - 0.015, [[-0.043, -0.2138], [0.043, -0.2138], [0.043, -0.2218],
+        [0.033, -0.2278], [-0.033, -0.2278], [-0.043, -0.2218]]);
+      for side in [-1, 1] {
+        extrude frame("x", side * inside, side * outside, plate, [window]);
+        // A rail along the upper edge of the plate.
+        extrude frame("z", -straight, straight, [[side * outside, -0.0148], [side * 0.024, -0.0148],
+          [side * 0.027, -0.0188], [side * 0.027, -0.0348], [side * outside, -0.0388]]);
+        for bay in 1..bays {
+          let z = windowEnd * (1 - 2 * bay / bays);
+          let lean = mod(bay, 2) == 0 ? 0.034 : -0.034;
+          extrude frame("x", side * inside, side * outside, [[-0.0548, z + lean - 0.016], [-0.0548, z + lean + 0.016],
+            [-0.2038, z - lean + 0.016], [-0.2038, z - lean - 0.016]]);
+        }
+      }
+    }
+
+    // A collar and a socket screw hold the shaft of the sprocket on the outside of each side plate.
+    fn sprocket() {
+      let center = vec3(0, axle.y, 0);
+      lathe support("x", 12, 0, true, [[0, -0.0142], [0.07485, -0.0142], [0.07485, 0.0142], [0, 0.0142]], center);
+      lathe support("x", 6, pi / 2, true, [[0.018, -inside], [0.018, inside]], center);
+      for turn in [-pi / 2, pi / 2] {
+        place (center, axisAngle(vec3(0, 1, 0), turn)) {
+          lathe support("z", 10, 0, true, [[0.036, outside], [0.032, 0.023], [0.017, 0.023]]);
+          lathe support("z", 6, 0, false, [[0.02, 0.023], [0.018, 0.027], [0.009, 0.027], [0.009, outside]]);
+        }
+      }
+    }
+
+    fn rectangle(halfWidth: number, halfLength: number) -> [[number; 2]; 4] {
+      return [[-halfWidth, -halfLength], [-halfWidth, halfLength], [halfWidth, halfLength], [halfWidth, -halfLength]];
+    }
+    // The post slides in a sleeve of the base. It ends 2 mm above the crossmember when the lanes are down, and in the
+    // upper bearing of the sleeve when they are up.
+    fn liftPost() {
+      box support(vec3(0.044, 0.118, 0.036), vec3(0, -0.2868, 0));
+      let bore = rectangle(0.024, 0.019);
+      extrude base("y", -0.3478, -0.2558, rectangle(0.66 * halfBase, 0.042), [bore]);
+      extrude base("y", -0.2558, -0.2398, rectangle(0.86 * halfBase, 0.054), [bore]);
+    }
+
+    // The bend of the chain from straight below the axle to level with it: height from the axle and distance past the
+    // straight run, first for the outer face of the chain and then for the inner face.
+    let bend = [[0.1, 0, 0.0772, 0], [0.0925, 0.0488, 0.0714, 0.04], [0.0708, 0.0813, 0.0546, 0.0651],
+      [0.0383, 0.103, 0.0296, 0.0818], [0, 0.1096, 0, 0.0877]];
+    // The path of the chain: y and z of the outer face, then of the inner face. It starts and ends in the middle of the
+    // lower run, so that the seam of the texture is under the lane.
+    let path = [[-0.2, 0, -0.1772, 0]; 20];
+    for i in 1..10 {
+      let b = bend[min(i - 1, 9 - i)];
+      let up = i < 5 ? -1 : 1;
+      let p = [axle.y + up * b[0], straight + b[1], axle.y + up * b[2], straight + b[3]];
+      path[i] = p;
+      path[19 - i] = [p[0], -p[1], p[2], -p[3]];
+    }
+
+    // The outer face, one side, the inner face and the other side. Each has its own corners, which keeps the edges
+    // sharp. U counts links, 16 to a metre, the way the chain travels: toward -Z on the upper run. The lower half of
+    // the picture shows the chain from above, the upper half a link from the side.
+    let corners = 0;
+    fn strand() {
+      let u = 0;
+      let last = path[0];
+      for i in 0..20 {
+        let p = path[i];
+        u = u + 16 * hypot(p[0] - last[0], p[1] - last[1]);
+        last = p;
+        let ring = [vec3(-0.0148, p[0], p[1]), vec3(0.0148, p[0], p[1]), vec3(0.0148, p[2], p[3]),
+          vec3(-0.0148, p[2], p[3])];
+        for face in 0..4 {
+          let broad = mod(face, 2) == 0;
+          vertex chain(ring[face], u, broad ? 0.9842 : 0.4941);
+          vertex chain(ring[mod(face + 1, 4)], u, broad ? 0.5021 : 0.0043);
+          if i > 0 {
+            // The inner face is split along the same diagonal as the outer face, so that both shade alike.
+            if face == 2 { quad chain(corners - 7, corners + 1, corners, corners - 8); }
+            else { quad chain(corners - 8, corners - 7, corners + 1, corners); }
+          }
+          corners = corners + 2;
+        }
+      }
+    }
+
+    for lane in 0..lanes {
+      place (vec3(lane * distance - outermost, 0, 0), vec3(widthScale, 1, 1)) {
+        laneFrame();
+        strand();
+        for side in [-1, 1] {
+          place (vec3(0, 0, side * axle.z)) {
+            sprocket();
+            liftPost();
+          }
+        }
+        // A bar under the lane joins the two crossmembers.
+        box base(vec3(halfBase, 0.034, 2 * axle.z - 0.16), vec3(0, -0.3452, 0));
+      }
+    }
+
+    // A crossmember ties the lanes together at each end. It hangs from straps at the first and the last lane, and a
+    // single lane has one strap. The straps end 63 mm below the top of the rollers, clear of the drive cords.
+    let halfStrap = min(0.038, 0.94 * halfBase * widthScale);
+    for side in [-1, 1] {
+      box base(vec3(2 * (outermost + halfBase * widthScale), 0.0144, 0.16), vec3(0, -0.355, side * axle.z));
+      let toe = side * (axle.z + 0.08);
+      let rail = side * end;
+      let back = side * (end - 0.01);
+      for i in 0..min(lanes, 2) {
+        let x = (2 * i - 1) * outermost;
+        extrude base("x", x - halfStrap, x + halfStrap, [[-0.3622, toe], [-0.3622, rail], [-0.033, rail],
+          [-0.033, back], [-0.3478, back], [-0.3478, toe]]);
+      }
+    }
+  }
+  component transfer {
+    joint: "lift",
+    tagParam: "popupTag",
+    activeParam: "raised",
+    stroke: 0.095,
+    timeParam: "raiseTime",
+    speedParam: "speed",
+    setpointTagParam: "speedTag",
+    fpm: { enabledParam: "fpmUnits", speedParam: "speedFpm", setpointTagParam: "speedFpmTag" }
+  };
+}
