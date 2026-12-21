@@ -218,17 +218,26 @@ fn specular(normal: vec3f, eye: vec3f, light: vec3f, f0: vec3f, rough: f32) -> v
     return f * (.079577 * a2 / (d*d*(nv*(1.-k)+k)*(nl*(1.-k)+k)));
 }
 
-fn reflected(normal: vec3f, eye: vec3f, f0: vec3f, rough: f32) -> vec3f {
+// Analytic GGX split-sum DFG fit for indirect Fresnel and multi-scattering
+// energy compensation without a lookup texture.
+fn env_brdf(rough: f32, nv: f32) -> vec2f {
+    let r = rough * vec4f(-1., -.0275, -.572, .022) + vec4f(1., .0425, 1.04, -.04);
+    let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    return max(vec2f(0.), vec2f(-1.04, 1.04) * a004 + r.zw);
+}
+
+// Match dielectric dome reflections to the 1/PI diffuse sky while keeping
+// overhead fixtures crisp on curved paint and preserving calibrated steel.
+fn room_radiance(normal: vec3f, eye: vec3f, rough: f32, metal: f32) -> vec3f {
     let r = reflect(-eye,normal);
     let horizon = .07 + rough * .82;
-    var room = mix(vec3f(.323,.301,.257),vec3f(.524,.595,.681),smoothstep(-horizon,horizon,r.y));
+    let sky = mix(vec3f(.323,.301,.257),vec3f(.524,.595,.681),smoothstep(-horizon,horizon,r.y));
     // Eight ceiling fixtures in each of two rings. Fold the azimuth to the closest pair.
     let first = max(abs(r.x), abs(r.z)) * .924 + min(abs(r.x), abs(r.z)) * .383;
     let alignment = max(.743*first+.669*r.y,.375*first+.927*r.y);
     let blur = .005 + rough*rough*.23;
-    room += vec3f(.018 / blur * smoothstep(1.-blur,1.,alignment));
-    let rim = pow(1.-saturate(dot(eye,normal)),5.);
-    return room * (f0 + (max(vec3f(1.-rough), f0) - f0) * rim) * (1.-rough*.48);
+    let lamps = vec3f(.018 / blur * smoothstep(1.-blur,1.,alignment));
+    return sky * mix(.31831, .82, metal) + lamps * mix(.55, .82, metal);
 }
 
 fn projected_tile(point: vec3f, dx: vec3f, dy: vec3f, layer: u32) -> vec4f {
@@ -380,12 +389,13 @@ fn radiance(p: Surface, front: bool, film: bool, mask: bool, mirror: bool) -> ve
         var metal = f32((flags >> 10u) & 255u) / 255.;
         var rough = f32((flags >> 18u) & 255u) / 255.;
         if (film) { rough = select(.06,.18,p.light > 0.); }
+        var ao = 1.;
         let orm_id = (p.layers.x >> 16u) & 255u;
         if (orm_id != 0u) {
             let orm = from_linear(textureSampleGrad(maps,tiles,p.uv.xy,orm_id,du,dv).rgb);
             rough *= orm.g;
             metal *= orm.b;
-            lit *= orm.r;
+            ao = orm.r;
         }
         // A specular highlight smaller than a mirror texel flickers under motion.
         if (mirror) {
@@ -400,10 +410,21 @@ fn radiance(p: Surface, front: bool, film: bool, mask: bool, mirror: bool) -> ve
             rough = sqrt(sqrt(min(1., alpha * alpha + variance)));
         }
         let base = mix(vec3f(.04),albedo,metal);
-        lit *= 1.-metal;
-        lit += lights.key * specular(n,view,main_light,base,rough);
-        lit += lights.fill * specular(n,view,fill_light,base,rough);
-        lit += reflected(n,view,base,rough) * smoothstep(.5,1.,metal);
+        let nv = saturate(dot(n,view));
+        let dfg = env_brdf(rough,nv);
+        let ess = dfg.x + dfg.y;
+        let ems = max(0.,1. - ess);
+        let f_avg = base + (1. - base) * .047619;
+        let fss_ess = base * dfg.x + vec3f(dfg.y);
+        let spec_env = fss_ess + fss_ess * f_avg * ems / max(vec3f(1e-4), 1. - f_avg * ems);
+        let energy_comp = 1. + base * (1. / max(ess, .1) - 1.);
+        let diffuse_energy = select(1. - spec_env, vec3f(1.), film);
+        lit = albedo * (lights.sky * diffuse_energy + lights.key + lights.fill) * (ao * (1. - metal) * .31831);
+        lit += (lights.key * specular(n,view,main_light,base,rough)
+              + lights.fill * specular(n,view,fill_light,base,rough)) * energy_comp;
+        if (!film) {
+            lit += room_radiance(n,view,rough,metal) * spec_env;
+        }
     }
     if (p.layers.y > 0u && !floor_tile) {
         let baked = textureSampleGrad(maps,tiles,p.uv.zw,p.layers.y,light_du,light_dv);
