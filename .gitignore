@@ -1,17 +1,20 @@
 node_modules/
 dist/
 dist-embedded/
+dist-viewer/
 .vite/
 .types/
 *.tsbuildinfo
 
 # Emitted TS declarations leak into src/ from `tsc -b` (declaration emit goes to .types/).
-# Keep the source tree free of build artifacts; the only hand-authored decls are vite-env.d.ts and
-# occt-import-js.d.ts (types for a package that ships none).
+# Keep emitted declarations out of src. Include the declarations for JS and Wasm packages.
 src/**/*.d.ts
 src/**/*.d.ts.map
 !src/**/vite-env.d.ts
+!src/plc/st.d.ts
 !src/editor/occt-import-js.d.ts
+!src/sim/binary.d.ts
+!src/render/scene/dracoTypes.d.ts
 playwright-report/
 test-results/
 e2e/shots/

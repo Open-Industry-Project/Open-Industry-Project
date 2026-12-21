@@ -1,11 +1,12 @@
 /// <reference types="vitest/config" />
-import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { buildId, buildTime } from './scripts/lib/build-id.mjs'
+import { devWatch } from './scripts/lib/dev-watch.mjs'
 import { computeAssetVersions } from './scripts/lib/asset-versions.mjs'
 import { bundledLicenses } from './scripts/lib/bundled-licenses.mjs'
 import { sitemapXml } from './scripts/lib/sitemap.mjs'
@@ -39,14 +40,12 @@ const UNLOCKED_SPECS: string[] = readdirSync(entry('./src'), { recursive: true, 
   })
   .map((f) => `src/${f.split('\\').join('/')}`)
 
-// Threaded Jolt (sim/joltThreads.ts) needs SharedArrayBuffer, which browsers only
+// The PLC worker needs SharedArrayBuffer, which browsers only
 // expose in a cross-origin isolated context: these two headers on the document + every
 // same-origin subresource. Everything we serve is same-origin (models/textures/fonts local,
 // collab is a WebSocket, which COEP exempts), so isolation breaks nothing in dev.
-// CORP: Chromium admits same-origin responses under COEP implicitly, but WebKit refuses
-// worker-graph loads without an explicit Cross-Origin-Resource-Policy header ("Worker load
-// was blocked by Cross-Origin-Embedder-Policy"; see e2e/probes/webkit-mt-smoke.mjs), so the
-// Safari path needs it stated. Prod ships the same three headers via public/_headers
+// WebKit requires an explicit Cross-Origin-Resource-Policy header on the
+// worker module graph. Prod ships the same three headers via public/_headers
 // (/app + worker-bearing /assets). The shell is also no-store: a host that strips all headers
 // on 304s (the same class of bug as coiHeadersOn304 below) kills the Safari sim worker on
 // revisit. Cloudflare does not, so the no-store is a deliberate second safeguard (see
@@ -62,7 +61,7 @@ const coiHeaders = {
 // raw 304 on worker loads and kills the sim worker with "Worker load was blocked by
 // Cross-Origin-Embedder-Policy" on any revisit (whichever worker-graph module revalidates
 // first). Setting the headers in a middleware before the short-circuit puts them on every
-// response, 304s included. Probes: e2e/probes/webkit-mt-smoke.mjs, e2e/probes/webkit-worker-probe.mjs.
+// response, 304s included. See e2e/probes/webkit-worker-probe.mjs.
 const coiHeadersOn304 = {
   name: 'oip-coi-headers-on-304',
   configureServer(server: { middlewares: { use: (fn: (req: unknown, res: { setHeader: (k: string, v: string) => void }, next: () => void) => void) => void } }) {
@@ -126,12 +125,55 @@ const DEV_ASSET_MIME: Record<string, string> = {
   '.ktx2': 'image/ktx2',
 }
 
-// three.js owns a live WebGL/WebGPU context + GPU resources and a set of module-level
-// singletons (the WebGPU node-material factories, registered once at mount). A partial
-// react-refresh hot-update leaves the old context running with stale code, or resets those
-// singletons to null without re-registering them - both show up as black/corrupt artifacts.
-// Force a full page reload for any edit under src/render/ so the renderer is rebuilt cleanly;
-// the rest of the app keeps fast HMR. Dev-only (handleHotUpdate never runs in a build).
+// Verify src/ modules against disk mtime and size before Vite serves a cached transform.
+// On Windows, rapid back-to-back writes can coalesce in fs.watch and leave a stale
+// transformResult in memory even after a full page reload.
+function freshSrcOnReload(): Plugin {
+  const seen = new Map<string, string>()
+  let root = ''
+  let srcRoot = ''
+  const statStamp = (file: string): string | null => {
+    const st = statSync(file, { throwIfNoEntry: false })
+    return st?.isFile() ? `${st.mtimeMs}:${st.size}` : null
+  }
+  return {
+    name: 'oip-fresh-src-on-reload',
+    apply: 'serve',
+    configResolved(c) {
+      root = c.root.replace(/\\/g, '/')
+      srcRoot = `${root}/src/`
+    },
+    load(id) {
+      const file = id.split('?')[0]?.replace(/\\/g, '/') ?? ''
+      if (!file.startsWith(srcRoot)) return
+      const stamp = statStamp(file)
+      if (stamp) seen.set(file, stamp)
+    },
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const raw = (req.url ?? '').split('?')[0] ?? ''
+        if (!raw.startsWith('/src/')) return next()
+        let pathname: string
+        try { pathname = decodeURIComponent(raw) } catch { return next() }
+        const file = join(root, pathname.slice(1)).replace(/\\/g, '/')
+        if (!file.startsWith(srcRoot)) return next()
+        const stamp = statStamp(file)
+        if (!stamp) return next()
+        const prev = seen.get(file)
+        if (prev && prev !== stamp) {
+          const mods = server.moduleGraph.getModulesByFile(file)
+          if (mods) for (const mod of mods) server.moduleGraph.invalidateModule(mod)
+          delete req.headers['if-none-match']
+          seen.set(file, stamp)
+        }
+        next()
+      })
+    },
+  }
+}
+
+// A partial update can mix an old device and buffers with new layout code.
+// Recreate the renderer for changes under src/render while retaining editor HMR.
 const renderFullReload = {
   name: 'oip-render-full-reload',
   handleHotUpdate({ file, server }: { file: string; server: { ws: { send: (p: { type: 'full-reload'; path: string; triggeredBy: string }) => void } } }) {
@@ -165,40 +207,13 @@ const assetVersions = (() => {
   }
 })()
 
-/**
- * Identifies the build inside the device benchmark's result blob (src/editor/bench.ts). Two
- * pastes from different builds must not be compared by accident, and a phone has no other way to
- * say which code produced its numbers. `+dirty` marks an uncommitted tree, which is the normal
- * state while iterating on the very fields being measured.
- */
-function buildId(): string {
-  try {
-    const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
-    const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim().length > 0
-    return dirty ? sha + '+dirty' : sha
-  } catch {
-    return 'unknown' // no git (a tarball build) - better than a fake id
-  }
-}
-
-/**
- * When this build's source was committed, in unix seconds: the build stamp that orders builds, which the id
- * (a hash) cannot. A collab room records the newest one that has joined it as an editor, and an older build
- * goes view-only there rather than write back what it cannot read (collab/schema.ts ROOM_BUILD_META). The
- * commit's time, not the clock's, so two builds of one commit agree. 0 without git: no stamp, no check.
- */
-function buildTime(): number {
-  try {
-    return Number(execFileSync('git', ['show', '-s', '--format=%ct', 'HEAD'], { encoding: 'utf8' }).trim()) || 0
-  } catch {
-    return 0
-  }
-}
-
 export default defineConfig({
+  // Commit time orders builds for collab rooms (collab/schema.ts ROOM_BUILD_META) so an older tab goes view-only
+  // rather than overwrite fields it cannot read. 0 without git disables the check.
   define: { __BUILD_ID__: JSON.stringify(buildId()), __BUILD_TIME__: JSON.stringify(buildTime()) },
   plugins: [
     react(),
+    freshSrcOnReload(),
     renderFullReload,
     sitemapPlugin(),
     assetVersions,
@@ -240,14 +255,16 @@ export default defineConfig({
         // Reload toast's controllerchange fires in every tab. It does not skip waiting: a new build still waits
         // for Reload.
         clientsClaim: true,
-        // precache the app shell. The Jolt SIMD build ships a separate ~2 MB .wasm
-        // and the three.js chunk is large, so the default 2 MiB cap would silently
-        // drop them from the precache and break offline launch.
+        // The physics module exceeds Workbox's default 2 MiB limit.
+        // Precache the physics and WebGPU modules to keep Play available offline.
         globPatterns: ['**/*.{js,css,html,wasm}'],
         // ...except the model importers' readers: the STEP CAD kernel (editor/stepImport.ts, 7.6 MB) and the USD
         // reader (editor/usdImport.ts, 2.3 MB). Only an author importing such a file needs them, so they download
         // on that first import instead of for every visitor
-        globIgnores: ['**/occt-import-js-*.wasm', '**/usd_wasm_bg-*.wasm'],
+        // Only browsers without a usable WebGPU device need the WebGL translation module.
+        // Shipped UI locale packs load lazily on demand (editor/locales/index.ts), so only the active language caches.
+        // The general worker is available offline. Cache the linked engine when a scene first needs it.
+        globIgnores: ['**/occt-import-js-*.wasm', '**/usd_wasm_bg-*.wasm', '**/oip_webgl_bg-*.wasm', '**/locale-*.js', '**/oipWorld-*.wasm'],
         maximumFileSizeToCacheInBytes: 16 * 1024 * 1024,
         // The SPA lives under /app/; its deep links (e.g. /app/?scene=demo) must fall back
         // to the app shell, not the marketing landing. Falling back to /index.html would serve
@@ -262,6 +279,33 @@ export default defineConfig({
         navigateFallbackAllowlist: [/^\/app\//],
         // 3D assets are too large to precache; cache them on first use instead.
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) => /^\/assets\/(?:oipWorld-[\w-]+\.wasm|catalog-[\w-]+\.json)$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'oip-simulation-modules',
+              expiration: { maxEntries: 8, maxAgeSeconds: 60 * 60 * 24 * 60 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            urlPattern: ({ url }) => /^\/assets\/locale-[\w-]+\.js$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'oip-locales',
+              expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 60 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            urlPattern: ({ url }) => /^\/assets\/oip_webgl_bg-[\w-]+\.wasm$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'oip-graphics-modules',
+              expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 60 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
           {
             // A versioned asset URL (`?v=<content hash>`, src/core/assetVersions.ts) names one set of bytes for
             // good, so the cached copy is always right: CacheFirst, no revalidation. A changed file arrives
@@ -295,31 +339,16 @@ export default defineConfig({
       devOptions: { enabled: false },
     }),
   ],
-  // jolt: discovered late inside the worker graph otherwise, forcing a dev full-reload.
-  // Both worker variants are listed (sim/worker.ts imports one of them dynamically). iwer/devui: behind the dynamic ?xremu import;
+  // iwer: behind the dynamic ?xremu import;
   // pre-bundle so first use doesn't trigger a mid-boot "optimized dependencies changed"
   // reload that races the app mount. occt-import-js: the STEP importer's worker (editor/stepImport.worker.ts),
   // first reached when someone imports a CAD file - a reload then would throw away the import.
   // meshoptimizer: the USD importer's simplifier (editor/usdImport.ts), the same case as occt-import-js.
-  // @huggingface/usd-web-viewer (editor/usdImport.ts) is left out: it finds its worker and wasm next to its own
-  // module (new URL(..., import.meta.url)), which pre-bundling would move.
   optimizeDeps: {
-    include: ['jolt-physics', 'jolt-physics/wasm', 'jolt-physics/wasm-multithread', 'iwer', '@iwer/devui', 'occt-import-js', 'meshoptimizer'],
-    exclude: ['@huggingface/usd-web-viewer'],
+    include: ['iwer', 'occt-import-js', 'meshoptimizer'],
   },
-  // The watcher walks the whole root before the first response goes out, so local tool output the app never imports
-  // (oracle checkouts, tsc's declaration emit, census builds, e2e output) is ignored: tens of thousands of such files
-  // can hold a cold server's first /app/ response for ~40 s. dist/ is already ignored by vite as the outDir.
-  server: {
-    headers: coiHeaders,
-    watch: { ignored: ['**/.oracle*/**', '**/.types/**', '**/.eager-census/**', '**/.census-*/**', '**/e2e/out/**', '**/e2e/shots/**', '**/e2e/__shots/**'] },
-  },
+  server: { headers: coiHeaders, watch: devWatch },
   preview: { headers: coiHeaders },
-  // one three.js for everything: @iwer/devui (the ?xremu WebXR emulator) nests its own
-  // older three, and mixing two copies in one WebGL context throws at render time
-  // (r185 materials lack the onBuild hook its r165 renderer calls). Dedupe collapses
-  // every 'three' import onto the root copy; the app itself has only one anyway.
-  resolve: { dedupe: ['three'] },
   // the worker builds only collect for the licenses file: the page build, which they finish before, writes it
   worker: { format: 'es', plugins: () => [bundledLicenses()] },
   build: {
@@ -368,14 +397,14 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: 'unit', include: ['src/**/*.test.ts'], exclude: UNLOCKED_SPECS, setupFiles: ['src/core/lockdown.testSetup.ts'] },
+        test: { name: 'unit', include: ['src/**/*.test.ts', 'scripts/lib/*.test.mjs', 'e2e/*.test.mjs'], exclude: UNLOCKED_SPECS, setupFiles: ['src/core/lockdown.testSetup.ts', 'src/plc/reference.testSetup.ts'] },
       },
       {
         extends: true,
         test: {
           name: 'unit-unlocked',
           include: UNLOCKED_SPECS.length ? UNLOCKED_SPECS : ['src/__none__.test.ts'],
-          setupFiles: ['src/core/unlocked.testSetup.ts'],
+          setupFiles: ['src/core/unlocked.testSetup.ts', 'src/plc/reference.testSetup.ts'],
         },
       },
     ],

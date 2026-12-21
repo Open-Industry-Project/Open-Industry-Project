@@ -20,8 +20,8 @@ const ban = (patterns, message) => ({
 
 // render layer bans, shared by the layer block and the examplePart block below (flat-config rule
 // entries replace per rule key, so a later no-restricted-imports must restate these to keep them)
-const renderBans = ['react', 'react-dom', 'react-dom/*', 'jolt-physics', 'jolt-physics/*', '**/sim/**', '**/editor/**']
-const renderMessage = 'render may only depend on core and three'
+const renderBans = ['three', 'three/*', 'three-mesh-bvh', 'react', 'react-dom', 'react-dom/*', '**/sim/**', '**/editor/**']
+const renderMessage = 'render may depend on core, asset decoders and the Rust renderer'
 // Part hot-reload invariants: examples/parts/** data enters the app
 // through exactly two modules: editor/parts/bundledPackageData (whose only importer is the
 // hot-accepting bundledExamples.ts) and render/parts/examplePart (a parity-test fixture). Any other
@@ -49,12 +49,34 @@ const examplePartBan = {
 // and the test hooks can reach them. Editor code talks to the view through IRenderView, which App.tsx builds, and
 // to the sim through the worker; importing the class anywhere else would reach past that surface.
 const renderViewBan = {
-  group: ['**/render/viewport/view'],
-  message: 'RenderView is built only in App.tsx; elsewhere use the IRenderView interface it is handed as (render/api.ts)',
+  group: ['**/render/wgpu/view'],
+  message: 'Only App.tsx creates the viewport. Pass the IRenderView interface from render/api.ts elsewhere.',
 }
 const simWorldBan = {
   group: ['**/sim/world'],
   message: 'SimWorld runs in the sim worker; editor code reaches it through the worker (or, for project tests, projectTestRunner.ts)',
+}
+const jsSdkQuarantineBan = {
+  group: [
+    '**/sim/embeddedBehavior',
+    './embeddedBehavior',
+    '**/sim/legacyJsCompatImpl',
+    './legacyJsCompatImpl',
+    '**/sim/frameWire',
+    './frameWire',
+    '**/sim/cargoWire',
+    './cargoWire',
+    '**/sim/worker',
+    './worker',
+    '**/sim/nativePlan.worker',
+    './nativePlan.worker',
+  ],
+  message:
+    'JS SDK runtime modules are quarantined behind legacyJsCompat.ts; keep editor and OIP runtime paths off embeddedBehavior, worker, and legacy wire encoders (see docs/js-sdk-retirement.md).',
+}
+const simAdapterWorldBan = {
+  group: ['**/sim/world', './world'],
+  message: 'OIP and thin worker adapters may not import legacy SimWorld (see docs/js-sdk-retirement.md).',
 }
 
 const stProgramSeamBan = {
@@ -133,7 +155,7 @@ export default tseslint.config(
     files: ['src/**'],
     ignores: ['src/editor/parts/bundledExamples.ts', 'src/editor/parts/bundledPackageData.test.ts', 'src/editor/agentGuideConventions.test.ts'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [bundledDataBan, examplePartBan, gplOracleBan] }],
+      'no-restricted-imports': ['error', { patterns: [bundledDataBan, examplePartBan, gplOracleBan, jsSdkQuarantineBan] }],
     },
   },
   {
@@ -154,7 +176,7 @@ export default tseslint.config(
       'src/editor/agentGuideConventions.test.ts',
     ],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [bundledDataBan, examplePartBan, stProgramSeamBan, gplOracleBan] }],
+      'no-restricted-imports': ['error', { patterns: [bundledDataBan, examplePartBan, stProgramSeamBan, gplOracleBan, jsSdkQuarantineBan] }],
     },
   },
   {
@@ -170,38 +192,30 @@ export default tseslint.config(
       'src/editor/parts/bundledPackageData.test.ts',
       'src/editor/agentGuideConventions.test.ts',
       'src/editor/App.tsx',
-      'src/editor/project/projectTestRunner.ts',
     ],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [bundledDataBan, examplePartBan, stProgramSeamBan, gplOracleBan, renderViewBan, simWorldBan] }],
+      'no-restricted-imports': ['error', { patterns: [bundledDataBan, examplePartBan, stProgramSeamBan, gplOracleBan, renderViewBan, simWorldBan, jsSdkQuarantineBan] }],
     },
   },
   {
     // App.tsx is RenderView's composition site.
     files: ['src/editor/App.tsx'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [bundledDataBan, examplePartBan, stProgramSeamBan, gplOracleBan, simWorldBan] }],
-    },
-  },
-  {
-    // The project-test runner drives a SimWorld in-process, headless, by design.
-    files: ['src/editor/project/projectTestRunner.ts'],
-    rules: {
-      'no-restricted-imports': ['error', { patterns: [bundledDataBan, examplePartBan, stProgramSeamBan, gplOracleBan, renderViewBan] }],
+      'no-restricted-imports': ['error', { patterns: [bundledDataBan, examplePartBan, stProgramSeamBan, gplOracleBan, simWorldBan, jsSdkQuarantineBan] }],
     },
   },
   {
     files: ['src/core/**'],
     rules: ban(
-      ['three', 'three/*', 'react', 'react-dom', 'react-dom/*', 'jolt-physics', 'jolt-physics/*', '**/sim/**', '**/render/**', '**/editor/**'],
-      'core is headless: no DOM, Three, React, Jolt, or downstream package imports',
+      ['three', 'three/*', 'react', 'react-dom', 'react-dom/*', '**/sim/**', '**/render/**', '**/editor/**'],
+      'core is headless: no DOM, Three, React, or downstream package imports',
     ),
   },
   {
     files: ['src/sim/**'],
     rules: ban(
       ['three', 'three/*', 'react', 'react-dom', 'react-dom/*', '**/render/**', '**/editor/**'],
-      'sim may only depend on core, jolt-physics, and plc (the in-worker scan host)',
+      'sim may only depend on core and plc (the in-worker scan host)',
     ),
   },
   {
@@ -223,10 +237,10 @@ export default tseslint.config(
     files: ['src/plc/**'],
     rules: ban(
       [
-        'three', 'three/*', 'react', 'react-dom', 'react-dom/*', 'jolt-physics', 'jolt-physics/*',
+        'three', 'three/*', 'react', 'react-dom', 'react-dom/*',
         '**/sim/**', '**/render/**', '**/editor/**', '**/collab/**',
       ],
-      'plc is a portable ST engine: depend only on core (no DOM, Three, React, Jolt, or other layers)',
+      'plc is a portable ST engine: depend only on core (no DOM, Three, React, or other layers)',
     ),
   },
   {
@@ -240,8 +254,8 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ['three', 'three/*', 'react', 'react-dom', 'react-dom/*', 'jolt-physics', 'jolt-physics/*', '**/sim/**', '**/render/**', '**/editor/**', '**/collab/**'],
-              message: 'plc is a portable ST engine: depend only on core (no DOM, Three, React, Jolt, or other layers)',
+              group: ['three', 'three/*', 'react', 'react-dom', 'react-dom/*', '**/sim/**', '**/render/**', '**/editor/**', '**/collab/**'],
+              message: 'plc is a portable ST engine: depend only on core (no DOM, Three, React, or other layers)',
             },
             gplOracleBan,
           ],
@@ -258,8 +272,52 @@ export default tseslint.config(
         'error',
         {
           patterns: [
-            { group: ['three', 'three/*', 'react', 'react-dom', 'react-dom/*', '**/render/**', '**/editor/**'], message: 'sim may only depend on core, jolt-physics, and plc (the in-worker scan host)' },
+            { group: ['three', 'three/*', 'react', 'react-dom', 'react-dom/*', '**/render/**', '**/editor/**'], message: 'sim may only depend on core and plc (the in-worker scan host)' },
             gplOracleBan,
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Non-quarantined OIP paths and thin worker/protocol adapters stay off legacy JS-SDK runtime modules.
+    // Restates the sim layer bans and gplOracleBan.
+    files: [
+      'src/sim/behaviorTypes.ts',
+      'src/sim/cargoDecode.ts',
+      'src/sim/cargoPort.ts',
+      'src/sim/client.ts',
+      'src/sim/componentLogicReference.ts',
+      'src/sim/componentReference.ts',
+      'src/sim/componentReferenceMotion.ts',
+      'src/sim/deviceRuntime.ts',
+      'src/sim/frameDecode.ts',
+      'src/sim/idlePose.ts',
+      'src/sim/legacyJsCompat.ts',
+      'src/sim/native.worker.ts',
+      'src/sim/nativeCargoEdits.ts',
+      'src/sim/nativePlcPlan.ts',
+      'src/sim/nativeScene.ts',
+      'src/sim/nativeWorldFrame.ts',
+      'src/sim/nativeWorldSession.ts',
+      'src/sim/oipIdleRuntime.ts',
+      'src/sim/physicsSignature.ts',
+      'src/sim/projectData.ts',
+      'src/sim/protocol.ts',
+      'src/sim/validateOipPart.ts',
+      'src/sim/validatePart.ts',
+      'src/sim/validatePartCore.ts',
+      'src/sim/webWorld.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { group: ['three', 'three/*', 'react', 'react-dom', 'react-dom/*', '**/render/**', '**/editor/**'], message: 'sim may only depend on core and plc (the in-worker scan host)' },
+            gplOracleBan,
+            jsSdkQuarantineBan,
+            simAdapterWorldBan,
           ],
         },
       ],
@@ -286,7 +344,7 @@ export default tseslint.config(
   {
     // collab = Yjs live editing. It drives the editor store, so it sits above editor
     // (collab → editor → render/sim → core) and may use its yjs/codemirror stack. It
-    // is still banned from three/Jolt and the sim/render/interop/plc internals.
+    // is still banned from three and the sim/render/interop/plc internals.
     files: ['src/collab/**'],
     rules: {
       'no-restricted-imports': [
@@ -294,7 +352,7 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ['three', 'three/*', 'jolt-physics', 'jolt-physics/*', '**/sim/**', '**/render/**', '**/plc/**'],
+              group: ['three', 'three/*', '**/sim/**', '**/render/**', '**/plc/**'],
               message: 'collab may only depend on core, editor, and its yjs/codemirror stack',
             },
             gplOracleBan,
