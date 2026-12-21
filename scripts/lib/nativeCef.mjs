@@ -42,6 +42,20 @@ function platformSpec() {
 
 export const cefSdkPath = target => join(target, 'cef-' + version)
 
+const MAC_CEF_ID = '@rpath/Chromium Embedded Framework.framework/Chromium Embedded Framework'
+
+// CEF's macOS framework ships with an @executable_path install name, which ignores
+// linker rpaths in helper bundles and `cargo test` binaries.
+function ensureMacFrameworkRpath(dir) {
+  if (process.platform !== 'darwin') return
+  const binary = join(dir, 'Chromium Embedded Framework.framework', 'Chromium Embedded Framework')
+  if (!existsSync(binary)) return
+  const current = execFileSync('otool', ['-D', binary], { encoding: 'utf8' }).trim().split(/\r?\n/).pop()?.trim()
+  if (current === MAC_CEF_ID) return
+  execFileSync('install_name_tool', ['-id', MAC_CEF_ID, binary], { stdio: 'inherit' })
+  execFileSync('codesign', ['--force', '--sign', '-', binary], { stdio: 'inherit' })
+}
+
 // Windows runtime files. WebGPU and headless console starters are omitted because Rust draws the viewport.
 const winRuntime = ['chrome_100_percent.pak', 'chrome_200_percent.pak', 'chrome_elf.dll', 'd3dcompiler_47.dll',
   'icudtl.dat', 'libcef.dll', 'resources.pak', 'v8_context_snapshot.bin']
@@ -62,7 +76,10 @@ export async function cefSdk(target) {
   const sdk = cefSdkPath(target)
   // The notices move last, so they say that the rest is there.
   const ready = join(sdk, 'CREDITS.html')
-  if (existsSync(ready)) return sdk
+  if (existsSync(ready)) {
+    ensureMacFrameworkRpath(sdk)
+    return sdk
+  }
   const tar = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32/tar.exe') : 'tar'
   if (process.platform === 'win32' && !execFileSync(tar, ['--version'], { encoding: 'utf8' }).includes('bz2lib')) {
     throw Error('The tar of this Windows cannot unpack bzip2, which Chromium comes in. Build on Windows 11.')
@@ -112,6 +129,7 @@ export async function cefSdk(target) {
   } finally {
     rmSync(temp, { recursive: true, force: true })
   }
+  ensureMacFrameworkRpath(sdk)
   return sdk
 }
 
@@ -250,6 +268,8 @@ export async function stageCef(sdk, stage, release) {
     const fwDst = join(appDir, 'Frameworks', 'Chromium Embedded Framework.framework')
     if (!existsSync(fwDst)) {
       cpSync(join(sdk, 'Chromium Embedded Framework.framework'), fwDst, { recursive: true })
+    } else {
+      ensureMacFrameworkRpath(join(appDir, 'Frameworks'))
     }
     for (const [label, suffixId] of MAC_HELPERS) {
       const helperName = `Open Industry Project ${label}`
