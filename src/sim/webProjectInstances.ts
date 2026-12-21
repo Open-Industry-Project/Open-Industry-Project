@@ -29,7 +29,9 @@ export interface WebProjectInstance extends Pick<RuntimeInstance, 'step' | 'insp
   /** Cumulative clock totals and the most recent contact solve. */
   metrics(): { step: number; scans: number; products: number; physicsMs: number; plcMs: number
     solver?: number[]; transported?: number }
-  checkpoint(): { step: number; method: 'replay'; restore(): WebProjectInstance; dispose(): void }
+  /** A new run at an earlier step of this recorded one, before the inputs given at that step. A failed run has them too. */
+  restore(step: number): WebProjectInstance
+  checkpoint(): { step: number; method: 'copy' | 'replay'; restore(): WebProjectInstance; dispose(): void }
 }
 
 /** Independent fixed-step runs borrow one project's geometry and controller images. */
@@ -80,11 +82,12 @@ export function projectInstances(
         check()
         return motion(id)
       },
+      restore(step) { return instance(request('restoreStep', { step }).message.id) },
       checkpoint() {
-        const { id, step } = request('checkpoint').message
+        const { id, step, method } = request('checkpoint').message
         const saved = handle(id)
         return {
-          step, method: 'replay', dispose: saved.dispose,
+          step, method, dispose: saved.dispose,
           restore: () => instance(saved.request('restore').message.id),
         }
       },

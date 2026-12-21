@@ -109,6 +109,68 @@ it('runs an assertion before publishing, then restores and replays the proposed 
   expect(await ask({ op: 'stats', session })).toMatchObject({ runs: 3 })
 })
 
+it('tries a program fix from a checkpoint on both hosts, and says why an edit is declined', async () => {
+  const fix = source.replace('Count + 1', 'Count + 5')
+  for (const backend of ['general', 'linked'] as const) {
+    const { session } = await ask({ op: 'open', project })
+    const { plan } = await ask({ op: 'plan', session, backend })
+    const { run } = await ask({ op: 'start', session, plan })
+    const { Count: before } = (await ask({ op: 'step', session, run, steps: 40, tags: ['Count'] })).tags
+    const { checkpoint } = await ask({ op: 'checkpoint', session, run })
+    const count = async (id: string) => Number((await ask({ op: 'step', session, run: id, steps: 30, tags: ['Count'] })).tags.Count) - Number(before)
+    const plain = await count(run)
+    const branch = await ask({ op: 'restore', session, checkpoint })
+    await ask({ op: 'input', session, run: branch.run, input: { type: 'applyProgram', source: fix } })
+    expect(plain).toBeGreaterThan(5)
+    // The counter keeps its value. The scan that was due at the edit still adds one, and every later one adds five.
+    expect(await count(branch.run)).toBe(5 * plain - 4)
+    for (const [text, message] of [
+      [source.replace('Count + 1', 'Missing + 1'), /^program:1:\d+: /],
+      [source.replace('Count : DINT;', 'Count : DINT; Other : BOOL;'), /I\/O, variables or tasks/],
+    ] as const) {
+      const refused = await api.request({ op: 'input', session, run: branch.run, input: { type: 'applyProgram', source: text } })
+      expect(refused).toMatchObject({ ok: false, error: { code: 'invalid_edit', message: expect.stringMatching(message) } })
+    }
+    expect(await count(branch.run)).toBe(10 * plain - 4)
+    // The edit is part of the branch's recording. A replay needs no project to bind it.
+    const log = await ask({ op: 'recording', session, run: branch.run })
+    await ask({ op: 'replay', session, log })
+  }
+})
+
+it('goes back to an earlier step of a linked run, also after the run has failed', async () => {
+  const failing = 'PROGRAM Main VAR_OUTPUT Count : DINT; END_VAR VAR Last : DINT := 100; Q : DINT; END_VAR ' +
+    'Count := Count + 1; Q := 10 / (Last - Count); END_PROGRAM'
+  const { session } = await ask({ op: 'open', project: { ...emptyProject(), stProgram: failing } })
+  const { plan } = await ask({ op: 'plan', session, backend: 'linked' })
+  const { run } = await ask({ op: 'start', session, plan })
+  const early = await ask({ op: 'step', session, run, steps: 30, tags: ['Count'] })
+  await ask({ op: 'input', session, run, input: { type: 'writePlcVars', values: { Last: 400 } } })
+  const failed = await api.request({ op: 'step', session, run, steps: 1000 })
+  expect(failed).toMatchObject({ ok: false, error: { message: expect.stringMatching(/^step \d+: .*division by zero/) } })
+
+  // The state precedes the write that was made at this step.
+  const before = await ask({ op: 'restore', session, run, step: 30 })
+  expect(await ask({ op: 'inspect', session, runs: [before.run], tags: ['Count'] })).toMatchObject([early])
+  const later = await ask({ op: 'restore', session, run, step: 150 })
+  await ask({ op: 'input', session, run: later.run, input: { type: 'applyProgram', source: failing.replace('10 / (Last - Count)', '0') } })
+  const { step } = await ask({ op: 'step', session, run: later.run, steps: 1000 })
+  expect(step).toBe(1150)
+  const log = await ask({ op: 'recording', session, run: later.run })
+  await ask({ op: 'replay', session, log })
+
+  const general = await ask({ op: 'start', session, plan: (await ask({ op: 'plan', session, backend: 'general' })).plan })
+  const { checkpoint } = await ask({ op: 'checkpoint', session, run: later.run })
+  for (const [args, message] of [
+    [{ run, step: 5000 }, /the last one this run completed/],
+    [{ run: general.run, step: 0 }, /requires a linked plan/],
+    [{ run }, /\$\.step/], [{}, /\$\.run/], [{ checkpoint, step: 2 }, /\$\.checkpoint/],
+  ] as const) {
+    const refused = await api.request({ op: 'restore', session, ...args })
+    expect(refused).toMatchObject({ ok: false, error: { message: expect.stringMatching(message) } })
+  }
+})
+
 it('reuses a layout for test changes, and invalidates it for equipment edits', async () => {
   const { packages, ...scene } = accumulationScene('oip', 1)
   const { session } = await ask({ op: 'open', project: { ...emptyProject(), scene, packages } })

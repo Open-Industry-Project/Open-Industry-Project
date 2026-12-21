@@ -124,8 +124,8 @@ are omitted. The first PLC scan follows the parts' first step.
 
 `input` takes one typed command under `input` and applies it at the current
 boundary. Both backends accept `usePart`, `dispense`, `setDrivenTags`, `setTags`, `forceTag`, `setForces`,
-`writePlcVars`, `controlMachinePlc`, `setScanPeriod`, `rebindProgram`, `freezeBody`
-and `moveBody` on supported layouts. A failed simulation step requires a new
+`writePlcVars`, `controlMachinePlc`, `setScanPeriod`, `rebindProgram`, `applyProgram`,
+`freezeBody` and `moveBody` on supported layouts. A failed simulation step requires a new
 run or a restore.
 
 For an external controller, `setDrivenTags` supplies the complete list of
@@ -136,6 +136,16 @@ image as an object mapping names to values. A bound false bit and an unbound
 bit have distinct `driven` results. An empty external image clears all
 overrides, while an empty name list disconnects the command inputs.
 Both commands participate in checkpoint restore and replay.
+
+`applyProgram` edits the running program in place. Pass the complete Structured Text
+as `source`. The run keeps its variables, timers, forces and physics, and the next
+scan uses the new code. With `warm: true` only `RETAIN` variables keep their values.
+The edit has to keep the declared I/O, variables and tasks. An edit the controller
+cannot take returns `invalid_edit` and leaves the run as it was. A syntax error names
+its line and column. To try a fix on a failure, step to just before it, take one
+checkpoint, and for each attempt restore it, apply the source and step on. A linked run
+needs no checkpoint: `restore` takes the step itself.
+The project keeps its own program until a draft changes it.
 
 For an attached PLC, `rebindProgram` replaces the controller's selection of
 part signals. Pass the exact declared spelling under `wired.inputs` and
@@ -169,8 +179,18 @@ typed array as `{type,base64}`. In-process clients receive typed arrays directly
 
 `checkpoint` returns a handle, step, method and optional fallback reason.
 `restore` creates a new run from that checkpoint. Call it repeatedly to branch.
-A copy uses local solver state. A replay checkpoint retains the input prefix and
-verifies the reconstructed state. Its cost grows with the prefix length.
+Method `copy` stores the state itself, so a restore costs the same at any step.
+Method `replay` stores the inputs up to the step, runs them again from the start and
+verifies the result. Its cost grows with the step number. Runs that cannot be copied
+use it.
+
+On a linked run, `restore` also takes `run` and `step` in place of `checkpoint`. It
+creates a new run at that earlier step and leaves the first one as it is. No checkpoint
+has to be saved beforehand, and the run may have failed since. The result is the state before
+any inputs given at that step, so repeat or change them on the new run. Linked runs keep up to
+16 MiB of copies as they step, and the restore continues from the nearest one, checking
+the recorded digests on the way. To debug a failure, read the step number in its error, restore a
+step shortly before it, apply the fix and step on. General runs refuse a step.
 `recording` exports the run from either backend. Pass the complete object as
 `log` to `replay` for a new verified instance. Linked recordings include the
 pinned project, step rate, ordered commands, one checkpoint per simulated

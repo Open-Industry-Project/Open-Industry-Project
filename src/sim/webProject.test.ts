@@ -265,7 +265,7 @@ it('shares a linked plan across tests, independent fixed steps and restored inpu
   a.step(30)
   a.input({ type: 'fieldInput', name: 'Start', value: true })
   const saved = a.checkpoint()
-  expect(saved).toMatchObject({ method: 'replay', step: 30 })
+  expect(saved).toMatchObject({ method: 'copy', step: 30 })
   a.step(6)
   a.input({ type: 'fieldInput', name: 'Start', value: false })
   a.step(684)

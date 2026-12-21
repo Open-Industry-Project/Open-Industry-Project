@@ -14,6 +14,7 @@ import { replayRuntime, RuntimePlan, type RuntimeInstance } from './apiRuntime'
 import { assertRequest, capabilities, InvalidRequest, type CoreArguments, type CoreRequest, type LinkedRecording, type Operation } from './apiSchema'
 import { runTests } from './apiTests'
 import { authorServices } from './author'
+import { declinedEdit, projectEdit } from './projectRuntime'
 import { runExperiments, type ParallelExperiments } from './experiments'
 import { canLinkScene } from './physicsSignature'
 import { readProjectData } from './projectData'
@@ -25,9 +26,10 @@ export type { RuntimeInput, RuntimeState } from './apiRuntime'
 export type { ProjectEdit } from '../core/api/author'
 export type { ParallelExperiments, ExperimentResult, Variant } from './experiments'
 
-interface LinkedRun extends Omit<WebProjectInstance, 'recording' | 'checkpoint'> {
+interface LinkedRun extends Omit<WebProjectInstance, 'recording' | 'checkpoint' | 'restore'> {
   recording(): LinkedRecording
-  checkpoint(): { step: number; method: 'replay'; restore(): LinkedRun; dispose(): void }
+  restore(step: number): LinkedRun
+  checkpoint(): { step: number; method: 'copy' | 'replay'; restore(): LinkedRun; dispose(): void }
 }
 
 type Instance = RuntimeInstance | LinkedRun
@@ -75,6 +77,15 @@ function linkedRun(project: ProjectJSON, run: WebProjectInstance): LinkedRun {
   return {
     ...run,
     input(input) {
+      if (input.type === 'applyProgram') {
+        const source = projectEdit(project, input.source)
+        try { return run.input({ ...input, source }) }
+        catch (error) {
+          // A scan that failed while the edit settled it ends the run. That error is the one to report.
+          try { run.inspect() } catch { throw error }
+          throw declinedEdit(source)
+        }
+      }
       if (input.type !== 'reloadPackage') return run.input(input)
       try { run.input(input) }
       catch (cause) {
@@ -93,6 +104,7 @@ function linkedRun(project: ProjectJSON, run: WebProjectInstance): LinkedRun {
       }
     },
     recording: () => ({ backend: 'linked', project: structuredClone(project), ...run.recording() }),
+    restore: step => linkedRun(project, run.restore(step)),
     checkpoint() {
       const point = run.checkpoint()
       return { ...point, restore: () => linkedRun(project, point.restore()) }
@@ -272,7 +284,18 @@ function handlers(parallel?: ParallelExperiments) {
     checkpoint: args => session(args.session).checkpoint(args.run),
     restore(args) {
       const s = session(args.session)
-      return s.add(find(s.checkpoints, args.checkpoint).restore())
+      const { checkpoint, run, step } = args
+      if (checkpoint !== undefined) {
+        if (run !== undefined || step !== undefined)
+          throw new InvalidRequest('$.checkpoint', 'Pass a checkpoint, or a run and a step')
+        return s.add(find(s.checkpoints, checkpoint).restore())
+      }
+      if (run === undefined) throw new InvalidRequest('$.run', 'Pass a checkpoint, or a run and a step')
+      if (step === undefined) throw new InvalidRequest('$.step', 'Expected the step to go back to')
+      const from = find(s.runs, run)
+      if (!('restore' in from))
+        throw new InvalidRequest('$.step', 'Going back to a step requires a linked plan. Save a checkpoint on this run instead')
+      return s.add(from.restore(step))
     },
     recording: args => instance(args).recording(),
     replay: args => session(args.session).replay(args.log),

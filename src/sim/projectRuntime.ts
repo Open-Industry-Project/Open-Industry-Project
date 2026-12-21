@@ -1,3 +1,4 @@
+import { AuthorError } from '../core/api/author'
 import type { Controller } from '../core/controller'
 import { dialectRefusal, isKnownDialect } from '../core/dialect'
 import { controllerTag, partsForController } from '../core/io/controllerTag'
@@ -10,6 +11,7 @@ import { controllerRuns, runnableSource } from '../plc/controller'
 import { LocalPlcLink, NO_WIRED_BINDINGS } from '../plc/link/plcLink'
 import { moduleProgram, type PlcModule } from '../plc/moduleProgram'
 import { DEFAULT_SCAN_MS } from '../plc/scanEngine'
+import { StError } from '../plc/types'
 import { wiredBindings } from '../plc/wiring'
 import { assertMachineAssembly } from '../plc/machineInterfaces'
 import { bindMachines, distributed } from '../plc/machineControllers'
@@ -33,12 +35,44 @@ export function prepareScene(project: ProjectJSON) {
   }
 }
 
+function simulatedControllers(scene: SceneJSON) {
+  const plcs = scene.plcs ?? []
+  return { defaultName: plcs[0]?.name, simulated: plcs.slice(1).filter((c) => c.runsOn === 'app' && c.connect).map((c) => c.name) }
+}
+
+function editError(error: unknown): unknown {
+  if (!(error instanceof StError)) return error
+  const { message, pos: { line, col } } = error
+  return new AuthorError('invalid_edit', `program:${line}:${col}: ${message}`, undefined,
+    [{ kind: 'program', message, line, column: col }])
+}
+
+/** The text an online edit sends to a run of this project. A run is bound
+ * under the project's task table, and an edit has to keep that table. */
+export function projectEdit(project: Pick<ProjectJSON, 'scene' | 'controller' | 'stScanMs'>, source: string): string {
+  const { scene, controller, stScanMs = DEFAULT_SCAN_MS } = project
+  try {
+    const runs = controllerRuns(source, controller, stScanMs, simulatedControllers(scene))
+    if (runs.length !== 1 || (controller && distributed(controller)))
+      throw Error('An online edit needs a project with one controller')
+    return runnableSource(runs[0]!.source, runs[0]!.table)
+  } catch (error) { throw editError(error) }
+}
+
+/** Why a running controller declined an edit. A source that compiles
+ * alone was declined for its layout, which only the engine can compare. */
+export function declinedEdit(source: string): unknown {
+  try { new LocalPlcLink(source) }
+  catch (error) { return editError(error) }
+  return new AuthorError('invalid_edit', 'The edit changes the running controller\'s I/O, variables or tasks, or it uses motion axes. ' +
+    'Start a new run to change those.')
+}
+
 /** Bind the default program and each connected simulated controller to
  * its own parts. A headless run always executes the default program. */
 export function projectControllers(scene: SceneJSON, stProgram: string, controller: Controller | undefined, defaultMs: number,
   opts?: { module?: PlcModule; kept?: Map<string, LocalPlcLink> }) {
-  const plcs = scene.plcs ?? []
-  const runs = (stProgram.trim() !== '' || controller?.devices?.length) && !opts?.module ? controllerRuns(stProgram, controller, defaultMs, { defaultName: plcs[0]?.name, simulated: plcs.slice(1).filter((c) => c.runsOn === 'app' && c.connect).map((c) => c.name) }) : []
+  const runs = (stProgram.trim() !== '' || controller?.devices?.length) && !opts?.module ? controllerRuns(stProgram, controller, defaultMs, simulatedControllers(scene)) : []
   const mainRun = runs.find((r) => r.controller === null)
   const programs: PlcRun[] = []
   const links: LocalPlcLink[] = []

@@ -12,7 +12,7 @@ import { PlcGroup } from './plcGroup'
 import type { MachinePlcStatus } from './plcHost'
 import { saveProjectRun, type ProjectCheckpoint } from './projectCheckpoint'
 import { projectPhysics, type ProjectFactory, type ProjectWorld } from './projectPhysics'
-import { startProject } from './projectRuntime'
+import { declinedEdit, projectEdit, startProject } from './projectRuntime'
 import { validatePlcActions, validateUse } from './projectTestActions'
 import { replayInto } from './replayRun'
 import type { RunInput } from './runInputs'
@@ -22,6 +22,7 @@ import { prepareReplayScripts } from './scriptCompiler'
 export type RuntimeInput = Extract<RunInput, { type: 'usePart' | 'dispense' | 'moveBody' | 'freezeBody' |
   'setTags' | 'setDrivenTags' | 'forceTag' | 'setForces' | 'writePlcVars' | 'controlMachinePlc' | 'setScanPeriod' }>
   | { type: 'rebindProgram'; controller?: string; wired: { inputs: string[]; outputs: string[] } }
+  | { type: 'applyProgram'; source: string; warm?: boolean }
 
 export interface RuntimeState {
   step: number
@@ -51,7 +52,10 @@ export interface RuntimeInstance {
 }
 
 type Run = FixedRun<ProjectWorld>
-type Layout = Pick<ProjectJSON, 'scene' | 'packages'>
+type Layout = Pick<ProjectJSON, 'scene' | 'packages'> & {
+  /** Binds an online edit as the run was bound. A replayed recording has no task table to bind it with. */
+  edit?: (source: string) => string
+}
 
 /** The session owns the immutable revision and its compiled physics factory.
  * Only idle programs may be restarted. Each active world has its own PLC memory. */
@@ -62,7 +66,8 @@ export class RuntimePlan {
     private readonly kept = new Map<string, LocalPlcLink>()) {
     // A legacy scene can still carry definitions when the host has no catalog.
     const { scene, packages } = project
-    this.layout = { scene, packages: scene.packages?.length ? [...scene.packages, ...(packages ?? [])] : packages ?? [] }
+    this.layout = { scene, packages: scene.packages?.length ? [...scene.packages, ...(packages ?? [])] : packages ?? [],
+      edit: source => projectEdit(project, source) }
     if (this.layout.packages !== packages) Object.freeze(this.layout.packages)
   }
 
@@ -135,6 +140,12 @@ function instance(run: Run, layout: Layout, create: ProjectFactory, release?: ()
       use(() => {
         const command = structuredClone(input)
         checkInput(command, layout.scene, run)
+        if (command.type === 'applyProgram') {
+          if (!layout.edit) throw Error('Start the project to edit its program. A replayed recording cannot bind an edit.')
+          command.source = layout.edit(command.source)
+          if (!run.applyProgram(command.source, command.warm)) throw declinedEdit(command.source)
+          return
+        }
         failed = true
         run.input(command)
         failed = false
@@ -237,6 +248,10 @@ function checkInput(input: RunInput, scene: SceneJSON, run: Run) {
       if (Object.keys(input).some(k => k !== 'type' && k !== 'periodSec') ||
           !Number.isFinite(input.periodSec) || input.periodSec <= 0 ||
           !(run.controller instanceof PlcGroup && run.controller.hasProjectProgram)) throw invalid()
+      return
+    case 'applyProgram':
+      if (Object.keys(input).some(k => k !== 'type' && k !== 'source' && k !== 'warm') || typeof input.source !== 'string' ||
+          (input.warm !== undefined && typeof input.warm !== 'boolean') || !run.controller) throw invalid()
       return
     case 'rebindProgram':
       if (Object.keys(input).some(k => k !== 'type' && k !== 'wired' && k !== 'controller') ||

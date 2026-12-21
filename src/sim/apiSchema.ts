@@ -42,7 +42,7 @@ export interface CoreArguments {
   frame: Run
   motion: Run
   checkpoint: Run
-  restore: Session & { checkpoint: string }
+  restore: Session & { checkpoint?: string; run?: string; step?: number }
   recording: Run
   replay: Session & { log: LinkedRecording | (RunLog & { finalPlc?: number | null }) }
   release: Session & { handle: string }
@@ -153,6 +153,7 @@ const input = choices('type', {
   setTags: shape({ tags: values }),
   setDrivenTags: shape({ tags: list(id) }),
   rebindProgram: shape({ wired: shape({ inputs: list(id), outputs: list(id) }) }, { controller: id }),
+  applyProgram: shape({ source: id }, { warm: flag }),
   fieldInput: shape({ name: id, value }),
   setScanPeriod: shape({ periodSec: { type: 'number', minimum: Number.MIN_VALUE } }),
   reloadPackage: shape({ pkg: shape({ id, behavior: oipSource }) }),
@@ -194,7 +195,7 @@ const operations = {
   frame: shape(run),
   motion: shape(run),
   checkpoint: shape(run),
-  restore: shape({ ...session, checkpoint: id }),
+  restore: shape(session, { checkpoint: id, run: id, step: count(0) }),
   recording: shape(run),
   replay: shape({ ...session, log: {
     ...domain('RunLog or LinkedRecording'), if: { required: ['backend'] }, then: linkedRecording,
