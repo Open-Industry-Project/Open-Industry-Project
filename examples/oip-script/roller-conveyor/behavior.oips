@@ -1,0 +1,336 @@
+oip TrackedRollerConveyor {
+  // The tracker reports the centre in bed coordinates, relative to the middle of the deck.
+  input tracked: bool = "Tracked";
+  input centerX: real = "CaseX" { unit: "m" };
+  input centerZ: real = "CaseZ" { unit: "m" };
+  input yawDeg: real = "CaseYaw" { unit: "deg" };
+  input enable: bool = "Enable" { onlyWhenDriven: true };
+  input release: bool = "Release";
+  output permit: bool = "DrivePermit";
+  output running: bool = "Running";
+  output travel: real = "Travel";
+  output pulse: bool = "Pulse";
+
+  param caseLength: number = 0.4 { min: 0.01, unit: "m" };
+  param caseWidth: number = 0.2 { min: 0.01, unit: "m" };
+  param stopAt: number = 1 {
+    unit: "m", label: "Stop line along travel",
+    desc: "Distance from the middle of the deck along the skewed travel direction. Allow for one step and the drive ramp after the leading corner reaches the line."
+  };
+  param speed: number = 0.5 { min: 0, max: 3, unit: "m/s" };
+  param skew: number = 10 { min: -20, max: 20, unit: "deg" };
+  param ramp: number = 0.1 { min: 0, unit: "s" };
+  param pitch: number = 0.1 { min: 0.001, unit: "m" };
+  param length: number = 4 { min: 0.5, unit: "m", handle: { kind: "face", axis: "x" } };
+  param width: number = 1.524 { min: 0.2, unit: "m", handle: { kind: "face", axis: "z" } };
+  param frameHeight: number = 0.17 { min: 0.1, max: 0.6, unit: "m" };
+  param friction: number = 0.42 { min: 0 };
+  param tiltDeg: number = 0 { min: -30, max: 30, unit: "deg" };
+  param leftGuard: bool = true;
+  param rightGuard: bool = true;
+  param guardHeight: number = 0.15 { min: 0.06, max: 0.5, unit: "m" };
+  param standHeight: number = 2 { min: 0.1, max: 3, unit: "m", rest: "surfaceBelow" };
+
+  record Corner { x: number, z: number }
+
+  fn yaw(degrees: number) -> quat {
+    return axisAngle(vec3(0, 1, 0), degrees * 3.141592653589793 / 180);
+  }
+
+  // Turning the case can change which corner reaches the line first.
+  fn frontReach(corners: [Corner; 4], orientation: mat3, axis: vec3) -> number {
+    let reach = 0;
+    for i in 0..len(corners) {
+      let offset = transform(orientation, vec3(corners[i].x, 0, corners[i].z));
+      reach = max(reach, dot(offset, axis));
+    }
+    return reach;
+  }
+
+  fn leadingEdge(center: vec3, heading: quat, axis: vec3, halfX: number, halfZ: number) -> number {
+    let corners = [
+      Corner(-halfX, -halfZ), Corner(-halfX, halfZ),
+      Corner(halfX, halfZ), Corner(halfX, -halfZ)
+    ];
+    return dot(center, axis) + frontReach(corners, rotationMatrix(heading), axis);
+  }
+
+  write permit = (!driven(enable) || enable) && (release || !tracked ||
+    leadingEdge(vec3(centerX, 0, centerZ), yaw(yawDeg), rotate(yaw(skew), vec3(1, 0, 0)),
+      caseLength / 2, caseWidth / 2) < stopAt);
+
+  // A clipped roller and the signed distance to its cut end along the axle.
+  record Roller { x: number, z: number, span: number, cut: number, end: number }
+  record Band { px: number, pz: number, qx: number, qz: number, span: number }
+  record Wedge { rotation: quat, size: vec3 }
+
+  fn axleRotation(angle: number) -> quat {
+    return quat(0, sin(angle / 2), 0, cos(angle / 2));
+  }
+
+  fn clipRoller(dx: number, axle: number, halfBed: number, s: number, c: number) -> Roller {
+    let halfShaft = axle / abs(c) / 2;
+    let slope = s == 0 ? 1 : s;
+    let head = (halfBed - dx) / slope;
+    let tail = (-halfBed - dx) / slope;
+    let high = s > 0 ? head : tail;
+    let low = s > 0 ? tail : head;
+    let a = min(halfShaft, high);
+    let b = max(-halfShaft, low);
+    let mid = (a + b) / 2;
+    let side = s > 0 ? 1 : -1;
+    let end = high < halfShaft ? side : (low > -halfShaft ? -side : 0);
+    let cut = high < halfShaft ? a - mid : b - mid;
+    return s == 0 ? Roller(dx, 0, axle, 0, 0) :
+      Roller(dx + mid * s, mid * c, a - b, cut, end);
+  }
+
+  // Project the first groove onto the next axle. Both ends must lie on the tubes.
+  fn driveBand(a: Roller, b: Roller, groove: number, cord: number, s: number, c: number) -> Band {
+    let offset = (groove - a.z) / c;
+    let px = a.x + offset * s;
+    let d = (b.x - px) * c - (b.z - groove) * s;
+    let qx = px + d * c;
+    let qz = groove - d * s;
+    let target = (qx - b.x) * s + (qz - b.z) * c;
+    let fits = abs(c) >= 0.001 && abs(offset) <= a.span / 2 - cord &&
+      abs(d) >= 0.0001 && abs(target) <= b.span / 2 - cord;
+    return Band(px, groove, qx, qz, fits ? abs(d) : 0);
+  }
+
+  // Choose which leg follows local X so the housing always faces up.
+  fn fitWedge(ux: number, uz: number, a: number, vx: number, vz: number, b: number, depth: number) -> Wedge {
+    let swap = abs(vx + uz) > 0.000001 || abs(vz - ux) > 0.000001;
+    let angle = atan2(-(swap ? vz : uz), swap ? vx : ux);
+    return Wedge(axleRotation(angle), vec3(swap ? b : a, depth, swap ? a : b));
+  }
+
+  draw {
+    let pi = 3.141592653589793;
+    let radius = 0.024;
+    let cord = radius * (1 / 5);
+    let loopRadius = radius - cord * 0.2;
+    let halfCord = cord / 2;
+
+    mesh tubes { link: "roller", finish: "roller", spin: 0.024, instanced: true };
+    lathe tubes("z", 18, pi / 18, true, [
+      [0, -0.938], [0.063, -0.938], [0.074, -0.9199], [0.104, -0.9199],
+      [0.109, -0.9371], [0.117, -0.9371], [0.12, -0.9351],
+      [0.12, 0.9351], [0.117, 0.9371], [0.109, 0.9371], [0.104, 0.9199],
+      [0.074, 0.9199], [0.063, 0.938], [0, 0.938]
+    ]);
+
+    mesh stubs { link: "roller", finish: "roller", spin: 0.024, instanced: true, castShadow: false };
+    lathe stubs("z", 10, 0, true, [
+      [0.82, -0.5], [0.82, -0.065], [1.62, -0.065], [1.62, 0.135], [1.46, 0.16], [0.88, 0.16]
+    ]);
+    lathe stubs("z", 6, 0, false, [
+      [1.24, 0.15], [1.24, 0.46], [1.04, 0.5], [0.56, 0.5], [0.56, 0.32], [0, 0.32]
+    ]);
+
+    // One half-ring at each axle and two straight strands form a drive band.
+    mesh arcs { link: "roller", finish: "mesh", material: "band", instanced: true, castShadow: false };
+    for ring in 0..9 {
+      let u = pi * ring / 8;
+      for point in 0..6 {
+        let v = 2 * pi * point / 6;
+        let r = loopRadius + halfCord * cos(v);
+        vertex arcs(vec3(-r * sin(u), r * cos(u), halfCord * sin(v)));
+      }
+    }
+    for row in 0..8 {
+      for col in 0..6 {
+        let here = row * 6 + col;
+        let nextCol = row * 6 + mod(col + 1, 6);
+        quad arcs(here, here + 6, nextCol + 6, nextCol);
+      }
+    }
+    mesh strands { link: "roller", finish: "mesh", material: "band", instanced: true, castShadow: false };
+    lathe strands("x", 6, 0, true, [[1, -0.5], [1, 0.5]]);
+
+    mesh bars { link: "roller", finish: "frame", instanced: true, omitEmpty: true };
+    box bars(vec3(1, 1, 1), vec3(0, 0, 0));
+    mesh housings { link: "roller", finish: "frame", instanced: true, doubleSided: true, omitEmpty: true };
+    triangle housings(vec3(0, 0, 0), vec3(0, 0, 1), vec3(1, 0, 0));
+    triangle housings(vec3(0, 0, 0), vec3(1, 0, 0), vec3(1, -1, 0));
+    triangle housings(vec3(0, 0, 0), vec3(1, -1, 0), vec3(0, -1, 0));
+    triangle housings(vec3(0, 0, 0), vec3(0, -1, 0), vec3(0, -1, 1));
+    triangle housings(vec3(0, 0, 0), vec3(0, -1, 1), vec3(0, 0, 1));
+    mesh seams { link: "roller", finish: "gapfill", castShadow: false, doubleSided: true, omitEmpty: true };
+
+    let angle = skew * pi / 180;
+    let turn = abs(sin(angle)) < 0.000001 ? 0 : angle;
+    let s = sin(turn);
+    let c = cos(turn);
+    let rotation = axleRotation(turn);
+    let reverse = quat(-rotation.z, rotation.w, rotation.x, -rotation.y);
+    let axle = width - 0.004;
+    let groove = axle / 2 - radius * (5 / 6);
+    let spacing = radius * (3 / 4);
+    let stubSize = vec3(radius * 0.34, radius * 0.34, 0.045);
+    let halfWidth = width / 2;
+    let endBar = 0.02;
+    let halfBed = length / 2 - endBar - radius * abs(c) - 0.002;
+    let framed = abs(angle) >= 0.0001 && width > 0 && length > 0;
+    let top = radius - 0.004;
+    let bottom = -radius - 0.006;
+    let depth = top - bottom;
+
+    // Neighbouring beds share the host's pitch grid. A standalone preview uses a centred grid.
+    let shared = gridCount() > 0 && gridPitch() > 0;
+    let stepX = shared ? gridPitch() : 0.075;
+    let count = shared ? gridCount() : max(1, floor((length - 2 * radius) / stepX) + 1);
+    let centre = (count - 1) / 2;
+    let first = shared ? gridPoint(0).x : (0 - centre) * stepX;
+    let last = shared ? gridPoint(count - 1).x : centre * stepX;
+    let extra = s == 0 ? 0 : ceil(axle / abs(c) * abs(s) / stepX) + 1;
+    let slots = count + 2 * extra;
+    let x0 = first - extra * stepX;
+    let shortest = 0;
+
+    // Measure valid pairs first. Skip bands across gaps wider than 1.5 times the tightest pair.
+    for pass in 0..2 {
+      let seen = 0;
+      let firstRoller = 0;
+      let lastRoller = 0;
+      let previousRoller = Roller(0, 0, 0, 0, 0);
+      // Two extra stations let the housings reach the side frame beyond the last cut roller.
+      for k in 0..slots + 2 {
+        let i = k - extra;
+        let dx = shared ? gridPoint(i).x : (i - centre) * stepX;
+        if i < 0 { dx = x0 + k * stepX; }
+        if i >= count { dx = last + (i - count + 1) * stepX; }
+        let roller = clipRoller(dx, axle, halfBed, s, c);
+        let tip = k >= slots;
+        let drawn = !tip && (s == 0 ? roller.span > 0.02 : roller.span >= 0.1);
+        if drawn {
+          if seen == 0 { firstRoller = dx; }
+          lastRoller = dx;
+          if pass == 1 {
+            let size = vec3(radius / 0.12, radius / 0.12, max(0.01, roller.span) / (2 * 0.9371));
+            instance tubes(vec3(roller.x, 0, roller.z), rotation, size);
+            let offset = roller.span / 2 + 0.0095;
+            instance stubs(vec3(roller.x + s * offset, 0, roller.z + c * offset), rotation, stubSize);
+            instance stubs(vec3(roller.x - s * offset, 0, roller.z - c * offset), reverse, stubSize);
+          }
+          if seen > 0 {
+            let z = mod(seen - 1, 2) == 0 ? groove : groove - spacing;
+            let band = driveBand(previousRoller, roller, z, cord, s, c);
+            if band.span > 0 {
+              if pass == 0 {
+                shortest = shortest == 0 ? band.span : min(shortest, band.span);
+              } else {
+                if band.span <= shortest * 1.5 {
+                  let yawRad = atan2(-(band.qz - band.pz), band.qx - band.px);
+                  let bandRotation = axleRotation(yawRad);
+                  instance arcs(vec3(band.qx, 0, band.qz), axleRotation(yawRad + pi));
+                  instance arcs(vec3(band.px, 0, band.pz), bandRotation);
+                  let mx = (band.px + band.qx) / 2;
+                  let mz = (band.pz + band.qz) / 2;
+                  let strandSize = vec3(band.span, halfCord, halfCord);
+                  instance strands(vec3(mx, loopRadius, mz), bandRotation, strandSize);
+                  instance strands(vec3(mx, -loopRadius, mz), bandRotation, strandSize);
+                }
+              }
+            }
+          }
+          previousRoller = roller;
+          seen = seen + 1;
+        }
+
+        if pass == 1 && framed && seen > 0 && (tip || (drawn && roller.end != 0)) {
+          // Start the housing at the far edge of the cut face, or at the bed corner for a tip.
+          let dir = tip ? (k == slots ? 1 : -1) : roller.end;
+          let bar = dir * (length / 2 - endBar);
+          let side = radius + 0.002;
+          let away = roller.cut > 0 ? 1 : -1;
+          let t = roller.cut + away * 0.0005;
+          let px = roller.x + t * s - dir * c * side;
+          let pz = roller.z + t * c + dir * s * side;
+          let tipWidth = 0;
+          let tipWall = 0;
+          if tip {
+            let next = dir > 0 ? lastRoller + stepX : firstRoller - stepX;
+            tipWall = (dir * tan(angle) > 0 ? -1 : 1) * halfWidth;
+            let farX = next - dir * side / abs(c) + tipWall * tan(angle);
+            tipWidth = (bar - farX) * dir * c;
+            px = bar - dir * c * tipWidth;
+            pz = tipWall + dir * s * tipWidth;
+            away = dir * s > 0 ? 1 : -1;
+          }
+
+          // One leg follows the axle and the other crosses its end face.
+          let cx = dir * c;
+          let cz = -dir * s;
+          let wx = away * s;
+          let wz = away * c;
+          if (!tip || tipWidth >= 0.003) && abs(pz) <= halfWidth && dir * (bar - px) >= 0.003 && wx * dir > 0 {
+            let a = (bar - px) / cx;
+            let alongAxle = (bar - px) / wx;
+            let wall = wz > 0 ? halfWidth : -halfWidth;
+            let reach = (wall - pz) / wz;
+            let b = min(alongAxle, reach);
+            if a >= 0.003 && b >= 0.003 {
+              let support = fitWedge(cx, cz, a, wx, wz, b, depth);
+              instance housings(vec3(px, top, pz), support.rotation, support.size);
+              // Where the axle meets a side frame first, fill the remaining corner.
+              if reach < alongAxle {
+                let alongBar = abs(wall - (pz + cz * a));
+                let alongWall = abs(bar - (px + wx * b));
+                if alongBar >= 0.0001 && alongWall >= 0.0001 {
+                  let fill = fitWedge(0, wall > 0 ? -1 : 1, alongBar, -dir, 0, alongWall, depth);
+                  instance housings(vec3(bar, top, wall), fill.rotation, fill.size);
+                }
+              }
+              if tip {
+                let back = abs(tipWall - pz) / abs(c);
+                if back > 0.0001 {
+                  let cap = fitWedge(cx, cz, tipWidth, -wx, -wz, back, depth);
+                  instance housings(vec3(px, top, pz), cap.rotation, cap.size);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if framed {
+      for endIndex in 0..2 {
+        let side = endIndex == 0 ? -1 : 1;
+        let edge = side * (length / 2 - endBar / 2);
+        instance bars(vec3(edge, (top + bottom) / 2, 0), vec3(endBar, depth, width));
+      }
+
+      // At a butt, cover the gap up to the next roller face with a strip and an outside skirt.
+      for seam in 0..2 {
+        if shared && (seam == 0 ? buttHead() : buttTail()) {
+          let sign = seam == 0 ? 1 : -1;
+          let x1 = sign * length / 2;
+          let line = seam == 0 ? last + stepX : first - stepX;
+          let lap = clamp(abs(line - x1) - radius, 0, radius);
+          let x2 = x1 + sign * lap;
+          if abs(x2 - x1) >= 0.00001 {
+            let high = radius + 0.001;
+            let low = high - 2 * radius;
+            let a = vec3(x1, high, -halfWidth);
+            let b = vec3(x2, high, -halfWidth);
+            let d = vec3(x2, high, halfWidth);
+            let e = vec3(x2, low, halfWidth);
+            triangle seams(a, b, d);
+            triangle seams(a, d, vec3(x1, high, halfWidth));
+            triangle seams(b, vec3(x2, low, -halfWidth), e);
+            triangle seams(e, d, b);
+          }
+        }
+      }
+    }
+  }
+
+  component surfaceDrive {
+    surface: "roller", skewParam: "skew", speedParam: "speed",
+    accelTimeParam: "ramp", decelTimeParam: "ramp",
+    runFrom: "permit", runningTagParam: "running"
+  };
+  component encoder { distanceTagParam: "travel", pulseTagParam: "pulse", pitchParam: "pitch" };
+}

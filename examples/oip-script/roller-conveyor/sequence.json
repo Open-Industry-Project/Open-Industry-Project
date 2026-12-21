@@ -1,0 +1,15 @@
+[
+  { "inputs": { "Enable": false }, "expect": { "tags.DrivePermit": false, "tags.Running": false, "tags.Travel": 0 } },
+  { "inputs": { "Tracked": true, "CaseX": 0.79, "CaseZ": 0.2, "CaseYaw": 0 },
+    "steps": 10, "expect": { "tags.DrivePermit": true, "tags.Running": true, "values.speed": 0.5 } },
+  { "inputs": { "Tracked": true, "CaseX": 0.79, "CaseZ": -0.2, "CaseYaw": 0 },
+    "expect": { "tags.DrivePermit": false, "tags.Running": true } },
+  { "inputs": { "Tracked": true, "CaseX": 0.79, "CaseZ": -0.2, "CaseYaw": 0 },
+    "steps": 10, "expect": { "tags.DrivePermit": false, "tags.Running": false, "values.speed": 0 } },
+  { "inputs": { "Tracked": true, "CaseX": 0.79, "CaseZ": -0.2, "CaseYaw": 90 },
+    "expect": { "tags.DrivePermit": true } },
+  { "inputs": { "Tracked": true, "CaseX": 1.1, "Release": true },
+    "steps": 10, "expect": { "tags.DrivePermit": true, "tags.Running": true } },
+  { "inputs": { "Enable": false, "Release": true },
+    "steps": 10, "expect": { "tags.DrivePermit": false, "tags.Running": false } }
+]

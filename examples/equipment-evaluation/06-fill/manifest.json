@@ -1,0 +1,25 @@
+{
+  "id": "lab.fill",
+  "name": "Liquid filling station",
+  "category": "Equipment",
+  "description": "Meter a dose into the container at the nozzle. Flow depends on line pressure, valve travel and obstruction.",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      { "name": "scale", "loadCell": true, "offset": [0, -0.05, 0],
+        "shape": { "kind": "box", "size": [1.2, 0.1, 0.76] }, "color": [0.04, 0.32, 0.42] },
+      {
+        "name": "neck",
+        "offset": [0, 0.1, -0.36],
+        "shape": {
+          "kind": "frame"
+        },
+        "beam": {
+          "range": 1,
+          "rangeParam": "range"
+        }
+      }
+    ],
+    "joints": []
+  }
+}

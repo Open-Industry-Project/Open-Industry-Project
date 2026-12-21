@@ -1,0 +1,22 @@
+(* The timer reads BeltRun before this scan updates the motor command. *)
+VAR_INPUT
+  Start, Stop, Reset, Eye : BOOL;
+END_VAR
+VAR_OUTPUT
+  BeltRun, Infeed, JamAlarm : BOOL;
+END_VAR
+VAR
+  Obstructed, Held, Requested : BOOL;
+  Blocked : TON;
+END_VAR
+
+FBD
+  Obstructed := Eye AND BeltRun;
+  Blocked(IN := Obstructed, PT := T#2s);
+  (* A jam still present takes priority over Reset. *)
+  Held := JamAlarm AND NOT Reset;
+  JamAlarm := Held OR Blocked.Q;
+  Requested := BeltRun OR Start;
+  BeltRun := Requested AND NOT (Stop OR JamAlarm);
+  Infeed := BeltRun;
+END_FBD

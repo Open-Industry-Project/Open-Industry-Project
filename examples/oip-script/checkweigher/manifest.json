@@ -1,0 +1,43 @@
+{
+  "id": "example.checkweigher",
+  "name": "Inline Checkweigher",
+  "category": "Conveyors",
+  "description": "Weighs one case at a time in motion. Space cases so the belt clears between them. Read MeasuredKg and the grade while Valid is true. Count advances once per decision.",
+  "conveyor": { "bed": "straight", "surface": "belt", "speedParam": "speed" },
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 1.2, "width": 1.1, "top": 0.11, "bottom": -1,
+      "params": [{ "field": "length", "param": "length" }, { "field": "width", "param": "width", "add": 0.1 }] },
+    "links": [
+      {
+        "name": "deck", "offset": [0, -0.005, 0],
+        "shape": { "kind": "box", "size": [1.2, 0.01, 1],
+          "sizeParams": [{ "axis": 0, "param": "length" }, { "axis": 2, "param": "width" }] },
+        "conveys": true, "loadCell": true, "finish": "belt"
+      },
+      {
+        "name": "middle", "offset": [0, 0.06, -0.5], "shape": { "kind": "frame" },
+        "offsetParams": [{ "axis": 2, "param": "width", "scale": -0.5 }],
+        "beam": { "range": 1, "rangeParam": "width", "showParam": "showBeams" }
+      },
+      {
+        "name": "ends", "offset": [0, 0.06, -0.5], "shape": { "kind": "frame" },
+        "offsetParams": [{ "axis": 2, "param": "width", "scale": -0.5 }],
+        "array": { "copies": 2, "step": [1.12, 0, 0], "centered": true,
+          "stepParams": [{ "axis": 0, "param": "length", "add": -0.08 }] },
+        "beam": { "range": 1, "rangeParam": "width", "showParam": "showBeams" }
+      },
+      {
+        "name": "led", "offset": [0, 0.098, 0.529], "shape": { "kind": "box", "size": [0.031, 0.01, 0.022] },
+        "offsetParams": [{ "axis": 2, "param": "width", "scale": 0.5, "add": 0.029 }],
+        "collision": "none", "lamps": [{ "emissive": [0.24, 1, 0.08] }]
+      }
+    ],
+    "joints": []
+  },
+  "materials": [
+    { "id": "graphite", "color": [0.022, 0.033, 0.044], "roughness": 0.52 },
+    { "id": "amber", "color": [0.98, 0.32, 0.021], "roughness": 0.34 },
+    { "id": "blue", "color": [0.018, 0.19, 0.28], "roughness": 0.37, "metalness": 0.24 }
+  ]
+}

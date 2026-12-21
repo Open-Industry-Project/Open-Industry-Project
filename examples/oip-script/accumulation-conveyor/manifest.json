@@ -1,0 +1,20 @@
+{
+  "id": "example.accumulation-conveyor",
+  "name": "Accumulation Conveyor",
+  "category": "Conveyors",
+  "description": "Stops a case at a photoeye. Drive Release to clear it. Reports the beam, drive command, running state and signed belt travel.",
+  "conveyor": { "bed": "straight", "surface": "belt", "speedParam": "speed" },
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 2.4, "width": 0.6, "top": 0.16, "bottom": -0.15,
+      "params": [{ "field": "length", "param": "length" }, { "field": "width", "param": "width" }] },
+    "links": [
+      { "name": "eye", "parent": "bracket", "offset": [0, 0.065, 0.025], "shape": { "kind": "frame" },
+        "beam": { "range": 0.7, "rangeParam": "range", "showParam": "showBeam" } },
+      { "name": "led", "parent": "bracket", "offset": [0, 0.108, 0],
+        "shape": { "kind": "box", "size": [0.025, 0.012, 0.025] }, "collision": "none",
+        "lamps": [{ "emissive": [1, 0.35, 0] }] }
+    ],
+    "joints": []
+  }
+}

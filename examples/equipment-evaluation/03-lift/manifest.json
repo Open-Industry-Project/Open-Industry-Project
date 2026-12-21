@@ -1,0 +1,49 @@
+{
+  "id": "lab.lift",
+  "name": "Scissor lift",
+  "category": "Equipment",
+  "description": "Counter-rotating arms keep the weighed platform level. A failed top switch trips a travel watchdog.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": {"length": 1.42, "width": 0.84, "bottom": 0, "top": 0.477},
+    "links": [
+      {
+        "name": "platform",
+        "parent": "table",
+        "offset": [0.55, 0.04, 0],
+        "shape": {
+          "kind": "box",
+          "size": [1.38, 0.08, 0.82]
+        },
+        "loadCell": true,
+        "color": [0.96, 0.42, 0.025]
+      }
+    ],
+    "joints": [
+      {
+        "name": "raise",
+        "link": "bottom",
+        "type": "revolute",
+        "axis": [0, 0, 1],
+        "min": 0,
+        "max": 0.7
+      },
+      {
+        "name": "cross",
+        "link": "pin",
+        "type": "revolute",
+        "axis": [0, 0, 1],
+        "min": -1.4,
+        "max": 0
+      },
+      {
+        "name": "level",
+        "link": "table",
+        "type": "revolute",
+        "axis": [0, 0, 1],
+        "min": 0,
+        "max": 0.7
+      }
+    ]
+  }
+}

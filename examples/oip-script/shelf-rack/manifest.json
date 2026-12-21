@@ -1,0 +1,19 @@
+{
+  "id": "example.shelf-rack",
+  "name": "Shelf Rack",
+  "category": "Equipment",
+  "description": "Stack steel shelves at an adjustable pitch. The deck and the four posts on each level are solid.",
+  "geometry": {
+    "kind": "rig",
+    "links": [],
+    "joints": [],
+    "bounds": {
+      "length": 1.28, "width": 0.6, "top": 1.5,
+      "params": [
+        { "field": "length", "param": "span", "add": 0.08 },
+        { "field": "width", "param": "depth" },
+        { "field": "top", "param": "levels", "mulParam": "pitch" }
+      ]
+    }
+  }
+}

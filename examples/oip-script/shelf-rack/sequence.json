@@ -1,0 +1,10 @@
+[
+  { "expect": { "links.shelf.copies": 3, "links.shelf.size.x": 1.2, "links.shelf.step.y": 0.5 } },
+  {
+    "params": { "levels": 5, "pitch": 0.4, "span": 2, "depth": 0.8 },
+    "expect": {
+      "links.shelf.copies": 5, "links.shelf.step.y": 0.4, "links.shelf.size.x": 2,
+      "links.shelf.size.z": 0.8, "links.frontLeft.offset.x": -1.02, "links.backRight.size.y": 0.4
+    }
+  }
+]

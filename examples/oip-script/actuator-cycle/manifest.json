@@ -1,0 +1,38 @@
+{
+  "id": "example.actuator-cycle",
+  "name": "Actuator Cycle",
+  "category": "Devices",
+  "description": "Issues Extend and Retract commands for one stroke. The PLC supplies both limit switch signals and a rising Cycle request at home.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 0.12, "width": 0.08, "top": 0.08 },
+    "links": [
+      {
+        "name": "housing",
+        "shape": { "kind": "box", "size": [0.12, 0.08, 0.076] },
+        "offset": [0, 0.04, -0.002],
+        "color": [0.09, 0.13, 0.16]
+      },
+      {
+        "name": "extendPort",
+        "shape": { "kind": "box", "size": [0.04, 0.016, 0.004] },
+        "offset": [-0.028, 0.018, 0.038],
+        "color": [0.05, 0.42, 0.84],
+        "collision": "none"
+      },
+      {
+        "name": "retractPort",
+        "shape": { "kind": "box", "size": [0.04, 0.016, 0.004] },
+        "offset": [0.028, 0.018, 0.038],
+        "color": [0.98, 0.48, 0.04],
+        "collision": "none"
+      },
+      {
+        "name": "caption",
+        "shape": { "kind": "label", "text": "ACTUATOR", "size": [0.1, 0.02], "color": [1, 1, 1] },
+        "offset": [0, 0.054, 0.0365]
+      }
+    ],
+    "joints": []
+  }
+}

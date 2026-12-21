@@ -1,0 +1,72 @@
+{
+  "id": "lab.line",
+  "name": "Pallet packaging line",
+  "category": "Equipment",
+  "description": "Meter, weigh and wrap two pallet loads. Confirm the wrapped product at discharge before shipping it.",
+  "conveyor": {
+    "bed": "straight",
+    "surface": "belt",
+    "speedParam": "speed"
+  },
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "scale",
+        "offset": [0, -0.03, 0],
+        "shape": {
+          "kind": "box",
+          "size": [2.4, 0.06, 1.4]
+        },
+        "conveys": true,
+        "loadCell": true,
+        "finish": "belt"
+      },
+      {
+        "name": "front",
+        "offset": [0.53, 0.125, -0.74],
+        "shape": {
+          "kind": "frame"
+        },
+        "beam": {
+          "range": 1,
+          "rangeParam": "range"
+        }
+      },
+      {
+        "name": "carton",
+        "offset": [0, 0.33, -0.74],
+        "shape": {
+          "kind": "frame"
+        },
+        "beam": {
+          "range": 1,
+          "rangeParam": "range"
+        }
+      },
+      {
+        "name": "seal",
+        "offset": [1.6, 0.3, -0.74],
+        "shape": {
+          "kind": "frame"
+        },
+        "beam": {
+          "range": 1,
+          "rangeParam": "range"
+        }
+      },
+      {
+        "name": "exit",
+        "offset": [1.6, 0.3, -0.74],
+        "shape": {
+          "kind": "frame"
+        },
+        "beam": {
+          "range": 1,
+          "rangeParam": "range"
+        }
+      }
+    ],
+    "joints": []
+  }
+}

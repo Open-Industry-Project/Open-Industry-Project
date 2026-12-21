@@ -1,0 +1,16 @@
+oip ConveyorInterlock {
+  input enable: bool = "Enable";
+  input ready: bool = "DownstreamReady";
+  input request: real = "RequestedSpeed";
+  output run: bool = "RunCommand";
+  output speed: real = "SpeedCommand";
+  param maxSpeed: number = 1.5;
+
+  // Both commands use the same forward speed in metres per second.
+  state command: number = 0;
+  next command = enable && ready && request > 0 && maxSpeed > 0
+    ? (request < maxSpeed ? request : maxSpeed)
+    : 0;
+  write run = command > 0;
+  write speed = command;
+}

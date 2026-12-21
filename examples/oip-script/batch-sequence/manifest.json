@@ -1,0 +1,31 @@
+{
+  "id": "example.batch-sequence",
+  "name": "Batch Sequence",
+  "category": "Devices",
+  "description": "Commands Fill, Mix and Drain from PLC level signals. Counts completed batches and cancels the current batch on Abort.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 0.18, "width": 0.08, "top": 0.12 },
+    "links": [
+      {
+        "name": "housing",
+        "shape": { "kind": "box", "size": [0.18, 0.12, 0.076] },
+        "offset": [0, 0.06, -0.002],
+        "color": [0.52, 0.57, 0.61]
+      },
+      {
+        "name": "faceplate",
+        "shape": { "kind": "box", "size": [0.154, 0.094, 0.004] },
+        "offset": [0, 0.06, 0.038],
+        "color": [0.03, 0.09, 0.12],
+        "collision": "none"
+      },
+      {
+        "name": "caption",
+        "shape": { "kind": "label", "text": "BATCH", "size": [0.12, 0.028], "color": [1, 1, 1] },
+        "offset": [0, 0.06, 0.0405]
+      }
+    ],
+    "joints": []
+  }
+}

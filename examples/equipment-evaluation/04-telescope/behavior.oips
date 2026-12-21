@@ -1,0 +1,31 @@
+oip Telescope {
+  param reach: number = 0.9 { min: 0.86, max: 0.9, unit: "m" };
+  param range: number = 0.74 { min: 0.65, max: 0.8, unit: "m" };
+  param speed: number = 1.1 { min: 0.6, max: 1.6, unit: "m/s" };
+  input drive: bool = "BoomRun";
+  output distance: real = "BoomBeltM";
+  component surfaceDrive { runTagParam: "drive", speedParam: "speed" };
+  component encoder { distanceTagParam: "distance" };
+  input extend: bool = "ExtendBoom";
+  input broken: bool = "BrokenLimit";
+  output travel: real = "BoomM";
+  output ready: bool = "Docked";
+  output tail: bool = "AtTip";
+  output received: bool = "Received";
+  output slow: bool = "SlowZone";
+  geometry {
+    frame "slider";
+    box "guides" (1.2,0.08,0.02) at (0,0.04,0) parent "chute" repeat 2 by (0,0,0.6) centered visual color (0.96,0.46,0.02);
+    box "sleeve" (1.08,0.16,0.67) at (-0.51,-0.35,0) color (0.05,0.15,0.21);
+    box "tray" (1.6,0.08,0.8) at (1.92,-0.34,0) color (0.13,0.22,0.33);
+    box "stop" (0.06,0.3,0.8) at (2.69,-0.15,0) color (0.95,0.4,0.02);
+    box "trestles" (0.08,0.62,0.71) at (1.24,-0.69,0) repeat 2 by (1.36,0,0) color (0.05,0.15,0.21);
+  }
+  joint "boom" = move(extend, reach, 1.8);
+  write travel = position("boom");
+  write tail = beam("photo", range);
+  write received = beam("arrived", range);
+  timer seat = after(0.12, previous(travel) >= reach - 0.001);
+  write ready = seat && !broken;
+  write slow = previous(travel) > 0.6;
+}

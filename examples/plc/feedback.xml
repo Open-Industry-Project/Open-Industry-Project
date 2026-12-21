@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0201">
+  <fileHeader companyName="Open Industry Project" productName="FBD feedback" productVersion="1" creationDateTime="2026-12-16T00:00:00Z"/>
+  <contentHeader name="Two-box feedback">
+    <coordinateInfo>
+      <fbd><scaling x="16" y="16"/></fbd>
+      <ld><scaling x="16" y="16"/></ld>
+      <sfc><scaling x="16" y="16"/></sfc>
+    </coordinateInfo>
+  </contentHeader>
+  <types>
+    <dataTypes/>
+    <pous>
+      <pou name="Toggle" pouType="program">
+        <interface>
+          <localVars>
+            <variable name="Level"><type><BOOL/></type></variable>
+          </localVars>
+        </interface>
+        <body>
+          <FBD>
+            <block localId="1" typeName="NOT">
+              <position x="40" y="40"/>
+              <inputVariables>
+                <variable formalParameter="IN">
+                  <connectionPointIn><connection refLocalId="2" formalParameter="OUT"/></connectionPointIn>
+                </variable>
+              </inputVariables>
+              <inOutVariables/>
+              <outputVariables>
+                <variable formalParameter="OUT"><connectionPointOut/></variable>
+              </outputVariables>
+            </block>
+            <block localId="2" typeName="MOVE">
+              <position x="240" y="40"/>
+              <inputVariables>
+                <variable formalParameter="IN">
+                  <connectionPointIn><connection refLocalId="1" formalParameter="OUT"/></connectionPointIn>
+                </variable>
+              </inputVariables>
+              <inOutVariables/>
+              <outputVariables>
+                <variable formalParameter="OUT"><connectionPointOut/></variable>
+              </outputVariables>
+            </block>
+            <outVariable localId="3">
+              <position x="440" y="40"/>
+              <connectionPointIn><connection refLocalId="2" formalParameter="OUT"/></connectionPointIn>
+              <expression>Level</expression>
+            </outVariable>
+          </FBD>
+        </body>
+      </pou>
+    </pous>
+  </types>
+  <instances><configurations/></instances>
+</project>

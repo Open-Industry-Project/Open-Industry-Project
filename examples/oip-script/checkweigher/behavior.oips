@@ -1,0 +1,106 @@
+oip Checkweigher {
+  input run: bool = "Run" { onlyWhenDriven: true };
+  output running: bool = "Running";
+  output centered: bool = "Centered";
+  output atSeam: bool = "AtSeam";
+  output raw: real = "RawKg" { unit: "kg" };
+  output measured: real = "MeasuredKg" { unit: "kg" };
+  output valid: bool = "Valid";
+  output underweight: bool = "Underweight";
+  output inRange: bool = "InRange";
+  output overweight: bool = "Overweight";
+  output count: dint = "Count";
+
+  param length: number = 1.2 { min: 0.6, unit: "m", handle: { kind: "face", axis: "x" } };
+  param width: number = 1 { min: 0.3, unit: "m", handle: { kind: "face", axis: "z" } };
+  param speed: number = 0.4 { min: 0, max: 1.5, unit: "m/s" };
+  param settle: number = 0.15 { min: 0.01, unit: "s", label: "Stable weighing time" };
+  param showBeams: bool = false;
+
+  component surfaceDrive { speedParam: "speed", runTagParam: "run", runningTagParam: "running" };
+  component loadCell { link: "deck", tagParam: "raw" };
+  write centered = beam("middle", width);
+  write atSeam = beam("ends", width);
+  lamp "led" = centered;
+
+  // A case stopped across a seam can give a steady partial reading.
+  record Window { first: number, mean: number, seconds: number }
+  fn sample(w: Window, kg: number, inside: bool, step: number) -> Window {
+    let mean = w.mean + (kg - w.mean) * step / (w.seconds + step);
+    return !inside || kg < 0.1 ? Window(0, 0, 0) :
+      (w.seconds == 0 || abs(kg - w.first) > 0.05 ? Window(kg, kg, step) :
+        Window(w.first, mean, w.seconds + step));
+  }
+
+  // Keep the grade with the mass so a live limit edit only affects new decisions.
+  record Decision { kg: number, low: bool, high: bool }
+  fn weigh(kg: number) -> Decision {
+    return Decision(kg, kg < 8, kg > 10.5);
+  }
+
+  state window: Window = Window(0, 0, 0);
+  state result: Decision = Decision(0, false, false);
+  state total: number = 0;
+  timer clear = after(0.08, !previous(centered) && !previous(atSeam) && previous(raw) < 0.1);
+  next window = sample(window, previous(raw), result.kg == 0 && previous(centered) && !previous(atSeam), dt());
+  next result = clear ? Decision(0, false, false) :
+    (result.kg == 0 && window.seconds >= settle ? weigh(window.mean) : result);
+  next total = result.kg == 0 && window.seconds >= settle ? total + 1 : total;
+
+  write measured = result.kg;
+  write valid = result.kg > 0;
+  write underweight = result.low;
+  write inRange = result.kg > 0 && !result.low && !result.high;
+  write overweight = result.high;
+  write count = total;
+
+  draw {
+    mesh steel { finish: "frame" };
+    mesh bolts { finish: "bolt" };
+    mesh dark { material: "graphite" };
+    mesh cells { material: "blue" };
+    mesh eyes { material: "amber" };
+
+    // Only the belt top carries cargo. The drums and return strand sit below it.
+    let drum = length / 2 - 0.055;
+    let support = length / 2 - 0.21;
+    let edgeZ = width / 2;
+    box dark(vec3(2 * drum, 0.01, width), vec3(0, -0.105, 0));
+    for end in [-1, 1] {
+      lathe dark("z", 24, 0, true, [[0, -edgeZ], [0.055, -edgeZ], [0.055, edgeZ], [0, edgeZ]],
+        vec3(end * drum, -0.055, 0));
+      bevelBox steel(vec3(0.065, 0.065, width - 0.02), vec3(end * support, -0.245, 0), 0.004);
+      bevelBox steel(vec3(0.04, 0.04, width - 0.2), vec3(end * support, -0.8, 0), 0.003);
+    }
+
+    for side in [-1, 1] {
+      let z = side * (edgeZ + 0.021);
+      let rail = side * (edgeZ - 0.07);
+      bevelBox steel(vec3(length - 0.01, 0.124, 0.038), vec3(0, -0.072, z), 0.005);
+      bevelBox cells(vec3(length - 0.27, 0.022, 0.003), vec3(0, -0.095, side * (edgeZ + 0.041)), 0.001);
+      bevelBox steel(vec3(2 * support, 0.05, 0.05), vec3(0, -0.245, rail), 0.003);
+      for end in [-1, 1] {
+        let x = end * support;
+        // One compression cell above each levelling foot.
+        bevelBox steel(vec3(0.108, 0.014, 0.16), vec3(x, -0.141, side * (edgeZ - 0.04)), 0.003);
+        lathe bolts("y", 16, 0, true,
+          [[0, -0.213], [0.042, -0.213], [0.042, -0.204], [0.025, -0.204],
+           [0.025, -0.16], [0.035, -0.16], [0.035, -0.148], [0, -0.148]], vec3(x, 0, rail));
+        lathe cells("y", 16, 0, true, [[0.025, -0.2], [0.036, -0.2], [0.036, -0.164], [0.025, -0.164]],
+          vec3(x, 0, rail));
+        bevelBox steel(vec3(0.06, 0.655, 0.06), vec3(x, -0.605, rail), 0.003);
+        lathe bolts("y", 12, 0, true, [[0.012, -0.98], [0.012, -0.932]], vec3(x, 0, rail));
+        lathe dark("y", 20, 0, true,
+          [[0, -1], [0.046, -1], [0.046, -0.986], [0.032, -0.976], [0, -0.976]], vec3(x, 0, rail));
+        lathe bolts("z", 6, 0, false, [[0, -0.011], [0.013, -0.011], [0.013, 0.011], [0, 0.011]],
+          vec3(end * drum, -0.055, side * (edgeZ + 0.038)));
+      }
+      for x in [0.04 - length / 2, 0, length / 2 - 0.04] {
+        bevelBox steel(vec3(0.03, 0.069, 0.012), vec3(x, 0.022, z), 0.002);
+        bevelBox eyes(vec3(0.051, 0.07, 0.042), vec3(x, 0.059, side * (edgeZ + 0.029)), 0.004);
+        lathe dark("z", 16, 0, true, [[0, -0.004], [0.015, -0.004], [0.015, 0.004], [0, 0.004]],
+          vec3(x, 0.06, side * (edgeZ + 0.007)));
+      }
+    }
+  }
+}

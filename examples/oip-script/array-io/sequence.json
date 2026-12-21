@@ -1,0 +1,5 @@
+[
+  { "inputs": { "Eye[0]": true, "Eye[9999]": true }, "expect": { "tags.Lamp[0]": true, "tags.Lamp[1]": false, "tags.Lamp[9999]": true } },
+  { "inputs": { "Eye[0]": false, "Eye[9999]": false, "Eye[64]": true }, "expect": { "tags.Lamp[0]": true, "tags.Lamp[64]": true, "tags.Lamp[9999]": true } },
+  { "inputs": { "Reset": true }, "expect": { "tags.Lamp[0]": false, "tags.Lamp[64]": false, "tags.Lamp[9999]": false } }
+]

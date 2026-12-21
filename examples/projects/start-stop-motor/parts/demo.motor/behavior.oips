@@ -1,0 +1,7 @@
+// The program seals in Run. Running echoes the command unless the motor
+// or its feedback wire fails in a project test.
+oip Motor {
+  input runTag: bool = "Run" { label: "Run tag" };
+  output runningTag: bool = "Running" { label: "Running tag" };
+  write runningTag = runTag;
+}

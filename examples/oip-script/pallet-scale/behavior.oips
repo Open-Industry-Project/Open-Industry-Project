@@ -1,0 +1,64 @@
+oip PalletScale {
+  output rawLeft: real = "RawLeftKg" { unit: "kg" };
+  output rawRight: real = "RawRightKg" { unit: "kg" };
+  output left: real = "LeftKg" { unit: "kg" };
+  output right: real = "RightKg" { unit: "kg" };
+  output total: real = "TotalKg" { unit: "kg" };
+  output imbalance: real = "ImbalanceKg" { unit: "kg" };
+  output stable: bool = "Stable";
+  output permit: bool = "ReleasePermit";
+  param settle: number = 0.25 { min: 0.01, unit: "s", label: "Stable weighing time" };
+
+  component loadCell { link: "leftDeck", tagParam: "rawLeft" };
+  component loadCell { link: "rightDeck", tagParam: "rawRight" };
+
+  // Compare each deck with its first sample. A shifting load can keep the same total.
+  record Window { firstLeft: number, firstRight: number, seconds: number }
+  fn sample(w: Window, l: number, r: number, step: number, duration: number) -> Window {
+    let moved = abs(l - w.firstLeft) > 0.05 || abs(r - w.firstRight) > 0.05;
+    return l < 0.1 || r < 0.1 ? Window(0, 0, 0) :
+      (moved ? Window(l, r, 0) : Window(w.firstLeft, w.firstRight, min(duration, w.seconds + step)));
+  }
+
+  state window: Window = Window(0, 0, 0);
+  next window = sample(window, previous(rawLeft), previous(rawRight), dt(), settle);
+
+  fn withinLimit(kg: number) -> bool {
+    return kg <= 3;
+  }
+
+  // Keep the PLC measurements and the decision on the same pair of samples.
+  write left = previous(rawLeft);
+  write right = previous(rawRight);
+  write total = previous(rawLeft) + previous(rawRight);
+  write imbalance = abs(previous(rawLeft) - previous(rawRight));
+  write stable = window.seconds >= settle;
+  write permit = window.seconds >= settle && withinLimit(abs(previous(rawLeft) - previous(rawRight)));
+
+  draw {
+    mesh frame { material: "base" };
+    mesh markings { material: "trim" };
+    mesh supports { finish: "bolt" };
+    for side in [-1, 1] {
+      let x = side * 0.355;
+      bevelBox frame(vec3(0.675, 0.04, 1.18), vec3(x, 0.04, 0), 0.005);
+      for end in [-1, 1] {
+        let z = end * 0.51;
+        // Corner marks frame a centered 48 by 40 inch pallet.
+        box markings(vec3(0.14, 0.001, 0.02), vec3(side * 0.57, 0.15, end * 0.53));
+        box markings(vec3(0.02, 0.001, 0.12), vec3(side * 0.63, 0.15, end * 0.46));
+        bevelBox markings(vec3(0.61, 0.016, 0.007), vec3(x, 0.04, end * 0.59), 0.002);
+        for dx in [-0.25, 0.25] {
+          lathe frame("y", 6, 0, false, [[0, 0.15], [0.014, 0.15], [0.014, 0.152], [0, 0.152]],
+            vec3(x + dx, 0, end * 0.565));
+          lathe supports("y", 16, 0, true,
+            [[0, 0], [0.055, 0], [0.055, 0.012], [0.035, 0.012], [0.035, 0.02], [0, 0.02]],
+            vec3(x + dx, 0, z));
+          lathe supports("y", 16, 0, true,
+            [[0, 0.06], [0.05, 0.06], [0.05, 0.07], [0.03, 0.07],
+             [0.03, 0.09], [0.05, 0.09], [0.05, 0.1], [0, 0.1]], vec3(x + dx, 0, z));
+        }
+      }
+    }
+  }
+}

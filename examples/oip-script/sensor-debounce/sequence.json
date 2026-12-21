@@ -1,0 +1,12 @@
+[
+  { "inputs": { "Raw": true }, "steps": 2, "expect": { "tags.Detected": false } },
+  { "inputs": { "Raw": false }, "expect": { "tags.Detected": false } },
+  { "inputs": { "Raw": true }, "steps": 2, "expect": { "tags.Detected": false } },
+  { "inputs": { "Raw": true }, "expect": { "tags.Detected": true } },
+  { "inputs": { "Raw": false }, "steps": 2, "expect": { "tags.Detected": true } },
+  { "inputs": { "Raw": true }, "expect": { "tags.Detected": true } },
+  { "inputs": { "Raw": false }, "steps": 2, "expect": { "tags.Detected": true } },
+  { "inputs": { "Raw": false }, "expect": { "tags.Detected": false } },
+  { "inputs": { "Raw": true }, "steps": 3, "expect": { "tags.Detected": true } },
+  { "inputs": {}, "expect": { "tags.Detected": false } }
+]

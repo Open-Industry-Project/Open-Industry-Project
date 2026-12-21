@@ -1,0 +1,11 @@
+{
+  "id": "lab.tank",
+  "name": "PID heated tank",
+  "category": "Equipment",
+  "description": "A mixed water bath with heat loss, a lagging probe and an independent high-temperature cutout.",
+  "geometry": {
+    "kind": "rig",
+    "links": [],
+    "joints": []
+  }
+}

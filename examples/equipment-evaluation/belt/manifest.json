@@ -1,0 +1,17 @@
+{
+  "id": "lab.belt",
+  "name": "Metering belt",
+  "category": "Conveyors",
+  "conveyor": { "bed": "straight", "surface": "belt", "speedParam": "speed" },
+  "geometry": {
+    "kind": "rig",
+    "links": [{
+      "name": "belt", "offset": [0,-0.03,0],
+      "shape": { "kind": "box", "size": [2,0.06,0.76], "sizeParams": [
+        { "axis": 0, "param": "span" }, { "axis": 2, "param": "width" }
+      ] },
+      "conveys": true, "finish": "belt"
+    }],
+    "joints": []
+  }
+}

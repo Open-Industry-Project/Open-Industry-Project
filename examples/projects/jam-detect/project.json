@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 9,
   "name": "Jam Detection",
   "scene": "scene.json",
   "program": [
@@ -8,5 +8,11 @@
   "tests": [
     "tests/flow.test.json",
     "tests/jam.test.json"
+  ],
+  "packages": [
+    "parts/oip.belt-conveyor",
+    "parts/oip.box-spawner",
+    "parts/oip.box",
+    "parts/oip.diffuse-sensor"
   ]
 }

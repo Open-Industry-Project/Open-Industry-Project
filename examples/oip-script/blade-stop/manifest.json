@@ -1,0 +1,13 @@
+{
+  "id": "example.blade-stop",
+  "name": "Blade Stop",
+  "category": "Equipment",
+  "description": "Raises a physical blade across a conveyor in 0.15 seconds. The Raise tag controls the stop when driven. Otherwise Use toggles the blade by hand.",
+  "snap": { "track": { "fitWidthParam": "width" } },
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 0.2, "width": 1.524, "top": 0.5, "bottom": -0.5295, "params": [{ "field": "width", "param": "width" }] },
+    "links": [],
+    "joints": [{ "name": "raise", "link": "bladeRoot", "type": "prismatic", "axis": [0, 1, 0], "min": 0, "max": 0.62 }]
+  }
+}

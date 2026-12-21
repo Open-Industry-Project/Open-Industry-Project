@@ -1,0 +1,35 @@
+{
+  "id": "lab.reject",
+  "name": "Pneumatic reject station",
+  "category": "Equipment",
+  "description": "Push a stopped carton into the reject lane. Air pressure permits extension and a watchdog detects a missing end switch.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": {"length": 0.72, "width": 2.16, "bottom": -0.8, "top": 0.22, "centerX": 0, "centerZ": -0.04},
+    "links": [
+      { "name": "shoe", "offset": [0, 0, 0], "parent": "piston", "loadCell": true,
+        "shape": { "kind": "box", "size": [0.4, 0.2, 0.04] }, "color": [0.96, 0.41, 0.02] },
+      {
+        "name": "eye",
+        "offset": [0, 0.1, -0.35],
+        "shape": {
+          "kind": "frame"
+        },
+        "beam": {
+          "range": 1,
+          "rangeParam": "range"
+        }
+      }
+    ],
+    "joints": [
+      {
+        "name": "push",
+        "link": "piston",
+        "type": "prismatic",
+        "axis": [0, 0, 1],
+        "min": 0,
+        "max": 0.8
+      }
+    ]
+  }
+}

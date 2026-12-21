@@ -1,0 +1,25 @@
+[
+  {
+    "inputs": { "Run": false },
+    "expect": {
+      "tags.Running": false, "values.speed": 0, "tags.RawKg": 0, "tags.MeasuredKg": 0,
+      "tags.Centered": false, "tags.AtSeam": false, "lamps.led": false
+    }
+  },
+  {
+    "inputs": { "Run": true }, "steps": 60,
+    "expect": {
+      "tags.Running": true, "values.speed": 0.4, "tags.RawKg": 0, "tags.Valid": false,
+      "tags.Underweight": false, "tags.InRange": false, "tags.Overweight": false, "tags.Count": 0
+    }
+  },
+  {
+    "params": { "run": "Enable", "raw": "DeckKg", "speed": 0.6 },
+    "inputs": { "Enable": true }, "steps": 30,
+    "expect": { "tags.Running": true, "values.speed": 0.6, "tags.DeckKg": 0, "tags.Valid": false, "tags.Count": 0 }
+  },
+  {
+    "inputs": { "Enable": false },
+    "expect": { "tags.Running": false, "values.speed": 0, "tags.DeckKg": 0, "tags.MeasuredKg": 0, "tags.Count": 0 }
+  }
+]

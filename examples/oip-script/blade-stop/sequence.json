@@ -1,0 +1,8 @@
+[
+  { "inputs": { "Raise": false }, "expect": { "joints.raise": 0, "values.active": false } },
+  { "steps": 3, "inputs": { "Raise": true }, "expect": { "joints.raise": 0.03 } },
+  { "steps": 6, "inputs": { "Raise": true }, "expect": { "joints.raise": 0.09, "values.active": true } },
+  { "steps": 5, "inputs": { "Raise": false }, "expect": { "joints.raise": 0.04 } },
+  { "steps": 4, "inputs": { "Raise": false }, "expect": { "joints.raise": 0, "values.active": false } },
+  { "params": { "tag": "Next" }, "inputs": { "Next": true }, "expect": { "joints.raise": 0.01 } }
+]

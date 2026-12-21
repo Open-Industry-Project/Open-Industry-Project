@@ -1,0 +1,62 @@
+oip Arm {
+  param reach: number = 0.06 { min: 0.02, max: 0.1, unit: "m" };
+  param swing: number = 1.570796326795 { min: 0.5, max: 1.6, unit: "rad" };
+  input turn: bool = "TurnBase";
+  input up: bool = "Shoulder";
+  input counter: bool = "Elbow";
+  input tilt: bool = "RollTool";
+  input pitch: bool = "PitchTool";
+  input spin: bool = "SpinTool";
+  input close: bool = "Suction";
+  output a: real = "Q1";
+  output b: real = "Q2";
+  output c: real = "Q3";
+  output d: real = "Q4";
+  output e: real = "Q5";
+  output f: real = "Q6";
+  output held: bool = "Holding";
+  output near: bool = "ToolEye";
+  output loss: bool = "PickLost";
+  output safe: bool = "LiftClear";
+  output rotated: bool = "AtPlace";
+  geometry {
+    cylinder "base" (0.22,0.42) at (0,0.21,0) color (0.05,0.13,0.18);
+    frame "waist" at (0,0.42,0);
+    cylinder "turret" (0.15,0.26) parent "waist" at (0,0.13,0) color (0.95,0.34,0.02);
+    frame "shoulder" parent "waist" at (0,0.26,0);
+    cylinder "axis2" (0.12,0.25) parent "shoulder" rotate (1.570796,0,0) color (0.13,0.19,0.24);
+    box "upper" (0.45,0.14,0.16) parent "shoulder" at (0.225,0,0) color (0.97,0.4,0.025);
+    frame "elbow" parent "shoulder" at (0.45,0,0);
+    cylinder "axis3" (0.095,0.20) parent "elbow" rotate (1.570796,0,0) color (0.12,0.19,0.25);
+    frame "roll" parent "elbow" at (0.12,0,0);
+    cylinder "forearm" (0.069,0.4) parent "roll" at (0.08,0,0) rotate (0,0,1.570796) color (0.99,0.36,0.02);
+    frame "pitch" parent "roll" at (0.28,0,0);
+    cylinder "axis5" (0.069,0.15) parent "pitch" rotate (1.570796,0,0) color (0.07,0.12,0.16);
+    frame "flange" parent "pitch" at (0.1,0,0);
+    cylinder "tool" (0.042,0.14) parent "flange" at (0,-0.066,0) metalness 0.8;
+    box "plate" (0.18,0.022,0.14) parent "flange" at (0,-0.145,0) color (0.08,0.26,0.36);
+    cylinder "cups" (0.032,0.044) parent "flange" at (0,-0.178,0)
+      repeat 2 by (0.1,0,0) centered visual color (0.03,0.05,0.07);
+    box "pick" (0.56,0.23,0.56) at (0.95,0.115,0) color (0.05,0.29,0.39);
+    box "place" (0.56,0.23,0.56) at (0,0.115,-0.95) color (0.05,0.29,0.39);
+  }
+
+  joint "j1" = move(turn, swing, 1.8);
+  joint "j2" = move(up, 0.6, 0.9);
+  joint "j3" = move(counter, -0.6, 0.9);
+  joint "j4" = move(tilt, 0.45, 0.5);
+  joint "j5" = move(pitch, 0.36, 0.5);
+  joint "j6" = move(spin, 1.2, 0.5);
+  write a = position("j1");
+  write b = position("j2");
+  write c = position("j3");
+  write d = position("j4");
+  write e = position("j5");
+  write f = position("j6");
+  component gripper { gripper: "suction", tagParam: "close", holdingTagParam: "held" };
+  write near = beam("vacuum", reach);
+  timer missing = after(0.08, close && !previous(held));
+  write loss = missing;
+  write rotated = previous(a) >= swing - 0.0001;
+  write safe = previous(b) > 0.48 && abs(previous(b) + previous(c)) < 0.01;
+}

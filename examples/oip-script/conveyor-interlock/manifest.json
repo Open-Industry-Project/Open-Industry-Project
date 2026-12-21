@@ -1,0 +1,31 @@
+{
+  "id": "example.conveyor-interlock",
+  "name": "Conveyor Interlock",
+  "category": "Devices",
+  "description": "Sends run and speed commands to the PLC for a forward conveyor. DownstreamReady permits travel up to the speed limit in metres per second.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 0.14, "width": 0.12, "top": 0.2 },
+    "links": [
+      {
+        "name": "housing",
+        "shape": { "kind": "box", "size": [0.14, 0.2, 0.114] },
+        "offset": [0, 0.1, -0.003],
+        "color": [0.17, 0.21, 0.24]
+      },
+      {
+        "name": "faceplate",
+        "shape": { "kind": "box", "size": [0.12, 0.06, 0.006] },
+        "offset": [0, 0.155, 0.057],
+        "color": [0.04, 0.11, 0.2],
+        "collision": "none"
+      },
+      {
+        "name": "caption",
+        "shape": { "kind": "label", "text": "CONVEYOR", "size": [0.1, 0.02], "color": [1, 1, 1] },
+        "offset": [0, 0.155, 0.0605]
+      }
+    ],
+    "joints": []
+  }
+}

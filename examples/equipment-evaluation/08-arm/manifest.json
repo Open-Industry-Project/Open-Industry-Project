@@ -1,0 +1,89 @@
+{
+  "id": "lab.arm",
+  "name": "Six-axis vacuum robot",
+  "category": "Equipment",
+  "description": "Transfer a carton between two pedestals. Prove pickup with a short-range sensor and check the wrist after release.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": {"length": 1.51, "width": 1.51, "bottom": 0, "top": 0.8, "centerX": 0.475, "centerZ": -0.475},
+    "links": [
+      {
+        "name": "suction",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [0, -0.2, 0],
+        "parent": "flange",
+        "grip": {
+          "zone": {
+            "size": [0.2, 0.18, 0.2],
+            "offset": [0, -0.13, 0]
+          }
+        }
+      },
+      {
+        "name": "vacuum",
+        "offset": [0, 0, 0],
+        "shape": {
+          "kind": "frame"
+        },
+        "beam": {
+          "axis": [0, -1, 0],
+          "range": 0.06,
+          "rangeParam": "reach"
+        },
+        "parent": "suction"
+      }
+    ],
+    "joints": [
+      {
+        "name": "j1",
+        "link": "waist",
+        "type": "revolute",
+        "axis": [0, 1, 0],
+        "min": 0,
+        "max": 1.6
+      },
+      {
+        "name": "j2",
+        "link": "shoulder",
+        "type": "revolute",
+        "axis": [0, 0, 1],
+        "min": 0,
+        "max": 1.6
+      },
+      {
+        "name": "j3",
+        "link": "elbow",
+        "type": "revolute",
+        "axis": [0, 0, 1],
+        "min": -0.8,
+        "max": 0
+      },
+      {
+        "name": "j4",
+        "link": "roll",
+        "type": "revolute",
+        "axis": [1, 0, 0],
+        "min": 0,
+        "max": 1.6
+      },
+      {
+        "name": "j5",
+        "link": "pitch",
+        "type": "revolute",
+        "axis": [0, 0, 1],
+        "min": 0,
+        "max": 1.6
+      },
+      {
+        "name": "j6",
+        "link": "flange",
+        "type": "revolute",
+        "axis": [0, 1, 0],
+        "min": 0,
+        "max": 1.6
+      }
+    ]
+  }
+}

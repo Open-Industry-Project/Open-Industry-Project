@@ -1,0 +1,14 @@
+{
+  "id": "example.belt-transfer",
+  "name": "Belt Transfer",
+  "category": "Conveyors",
+  "description": "A short belt with formed rails, tapered end covers and slotted mounting plates. Enable starts the belt.",
+  "conveyor": { "bed": "straight", "surface": "belt", "speedParam": "speed" },
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 2, "width": 0.6, "top": 0.01, "bottom": -0.21,
+      "params": [{ "field": "length", "param": "length" }, { "field": "width", "param": "width" }] },
+    "links": [],
+    "joints": []
+  }
+}

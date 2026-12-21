@@ -1,0 +1,21 @@
+[
+  {
+    "expect": {
+      "links.rails.copies": 2,
+      "links.uprights.size.y": 1.015,
+      "links.toeBoard.size.x": 2,
+      "links.brace.triangles": 8,
+      "links.end.offset.z": -1.1
+    }
+  },
+  {
+    "params": { "height": 1.35, "span": 3, "radius": 0.8 },
+    "expect": {
+      "links.uprights.size.y": 1.265,
+      "links.toeBoard.size.x": 3,
+      "links.rails.step.y": 0.655,
+      "links.end.offset.z": -1.45,
+      "links.brace.step.x": 1.5
+    }
+  }
+]

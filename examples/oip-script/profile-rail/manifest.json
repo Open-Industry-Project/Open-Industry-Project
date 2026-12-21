@@ -1,0 +1,7 @@
+{
+  "id": "example.profile-rail",
+  "name": "Profile Rail",
+  "category": "Equipment",
+  "description": "A tubular rail with a quarter turn, adjustable span and height. The mounting plates are solid. The profiles and braces are visual.",
+  "geometry": { "kind": "rig", "links": [], "joints": [] }
+}

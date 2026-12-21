@@ -1,0 +1,36 @@
+oip Lift {
+  param capacity: number = 40 { min: 1, max: 300, unit: "kg" };
+  param arm: number = 1.2 { min: 1, max: 1.2, unit: "m" };
+  input derated: bool = "Derated";
+  input motor: bool = "RaiseLift";
+  input broken: bool = "TopBroken";
+  output q: real = "LiftRad";
+  output weight: real = "LiftKg";
+  output overload: bool = "Overload";
+  output elevation: real = "DeckM";
+  output top: bool = "UpperLimit";
+  output down: bool = "LowerLimit";
+  output high: bool = "AboveGuard";
+  geometry {
+    box "base" (1.42,0.1,0.84) at (0,0.05,0) color (0.07,0.13,0.2);
+    frame "bottom" at (-0.55,0.1,0) rotate (0,0,0.25);
+    box "armsA" (arm,0.055,0.04) at (arm / 2,0,0) parent "bottom"
+      repeat 2 by (0,0,0.68) centered visual color (0.02,0.28,0.5);
+    frame "pin" parent "bottom" at (arm / 2,0,0) rotate (0,0,2.64159265359);
+    box "armsB" (arm,0.055,0.04) parent "pin"
+      repeat 2 by (0,0,0.56) centered visual color (0.04,0.42,0.7);
+    cylinder "shaft" (0.042,0.76) parent "pin" rotate (1.570796,0,0) visual metalness 0.8;
+    frame "table" parent "pin" at (arm / 2,0,0) rotate (0,0,-2.89159265359);
+  }
+  joint "raise" = move(motor, 0.7, 2);
+  joint "cross" = move(motor, -1.4, 2);
+  joint "level" = move(motor, 0.7, 2);
+  write q = position("raise");
+  component loadCell { link: "platform", tagParam: "weight" };
+  timer heavy = after(0.2, previous(weight) > capacity * (derated ? 0.4 : 1));
+  write overload = heavy;
+  write elevation = 0.18 + arm * sin(0.25 + previous(q));
+  write top = !broken && previous(q) >= 0.6999;
+  write down = previous(q) <= 0.0001;
+  write high = previous(q) > 0.2;
+}

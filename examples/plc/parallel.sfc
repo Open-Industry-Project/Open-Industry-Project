@@ -1,0 +1,38 @@
+(* Two stations prepare a carton and a label concurrently. No scene inputs needed. *)
+VAR
+  FeedDelay : TIME := T#2s;
+  PrintDelay : TIME := T#3s;
+END_VAR
+VAR_OUTPUT
+  Feeding, Printing, Ready : BOOL;
+  Cartons, Labels, Packed : DINT;
+  FeedTime, PrintTime : TIME;
+END_VAR
+
+INITIAL_STEP Feed : Convey(P1); RecordCarton(D, FeedDelay); END_STEP
+INITIAL_STEP PrintLabel : Print(P1); RecordLabel(D, PrintDelay); END_STEP
+STEP CartonReady : END_STEP
+STEP LabelReady : END_STEP
+STEP Pack : CountPack(P1); END_STEP
+
+TRANSITION FROM Feed TO CartonReady := NOT Feeding; END_TRANSITION
+TRANSITION FROM PrintLabel TO LabelReady := NOT Printing; END_TRANSITION
+TRANSITION FROM (CartonReady, LabelReady) TO Pack := TRUE; END_TRANSITION
+TRANSITION FROM Pack TO (Feed, PrintLabel) := Pack.T >= T#1s; END_TRANSITION
+
+ACTION Convey : Ready := FALSE; Feeding := Feed.X; END_ACTION
+ACTION Print : Printing := PrintLabel.X; END_ACTION
+ACTION RecordCarton :
+  Feeding := FALSE;
+  Cartons := Cartons + 1;
+  FeedTime := Feed.T;
+END_ACTION
+ACTION RecordLabel :
+  Printing := FALSE;
+  Labels := Labels + 1;
+  PrintTime := PrintLabel.T;
+END_ACTION
+ACTION CountPack :
+  Ready := TRUE;
+  Packed := Packed + 1;
+END_ACTION

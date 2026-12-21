@@ -1,0 +1,12 @@
+[
+  { "inputs": { "Request": false }, "expect": { "tags.Busy": false, "tags.Count": 0 } },
+  { "inputs": { "Request": true }, "expect": { "tags.Busy": true, "tags.Count": 1 } },
+  { "inputs": { "Request": false }, "expect": { "tags.Busy": true, "tags.Count": 1 } },
+  { "inputs": { "Request": true }, "steps": 28, "expect": { "tags.Busy": true, "tags.Count": 1 } },
+  { "inputs": { "Request": true }, "expect": { "tags.Busy": false, "tags.Count": 1 } },
+  { "inputs": { "Request": true }, "steps": 30, "expect": { "tags.Busy": false, "tags.Count": 1 } },
+  { "inputs": { "Request": false }, "expect": { "tags.Busy": false, "tags.Count": 1 } },
+  { "inputs": { "Request": true }, "expect": { "tags.Busy": true, "tags.Count": 2 } },
+  { "inputs": { "Request": true, "Reset": true }, "expect": { "tags.Busy": false, "tags.Count": 0 } },
+  { "inputs": { "Request": true }, "expect": { "tags.Busy": false, "tags.Count": 0 } }
+]

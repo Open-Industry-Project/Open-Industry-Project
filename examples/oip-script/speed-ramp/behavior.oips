@@ -1,0 +1,14 @@
+oip SpeedRamp {
+  input enable: bool = "Enable";
+  input request: real = "RequestedSpeed";
+  output command: real = "SpeedCommand";
+  output running: bool = "Running";
+  param limit: number = 1 { label: "Speed limit", min: 0, unit: "m/s" };
+  param acceleration: number = 3 { label: "Acceleration", min: 0, unit: "m/s²" };
+
+  state speed: number = 0;
+  next speed = approach(speed, enable ? clamp(request, -limit, limit) : 0,
+    max(0, acceleration) * dt());
+  write command = speed;
+  write running = abs(speed) > 0.000001;
+}

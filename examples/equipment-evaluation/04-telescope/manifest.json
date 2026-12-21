@@ -1,0 +1,56 @@
+{
+  "id": "lab.telescope",
+  "name": "Telescopic conveyor",
+  "category": "Equipment",
+  "description": "A telescoping powered belt bridges the gap between the infeed and receiving stop.",
+  "conveyor": { "surface": "belt", "speedParam": "speed" },
+  "geometry": {
+    "kind": "rig",
+    "bounds": {"length": 3.77, "width": 0.8, "bottom": -1, "top": 0.01, "centerX": 0.835},
+    "links": [
+      {
+        "name": "chute", "parent": "slider",
+        "shape": {
+          "kind": "box",
+          "size": [1.2, 0.04, 0.62]
+        },
+        "offset": [-0.3, -0.183, 0],
+        "rotation": [0, 0, -0.14],
+        "conveys": true,
+        "color": [0.22, 0.43, 0.55]
+      },
+      {
+        "name": "photo",
+        "offset": [1.04, -0.135, -0.36],
+        "shape": {
+          "kind": "frame"
+        },
+        "beam": {
+          "range": 1,
+          "rangeParam": "range"
+        }
+      },
+      {
+        "name": "arrived",
+        "offset": [1.57, -0.16, -0.36],
+        "shape": {
+          "kind": "frame"
+        },
+        "beam": {
+          "range": 1,
+          "rangeParam": "range"
+        }
+      }
+    ],
+    "joints": [
+      {
+        "name": "boom",
+        "link": "slider",
+        "type": "prismatic",
+        "axis": [1, 0, 0],
+        "min": 0,
+        "max": 0.9
+      }
+    ]
+  }
+}

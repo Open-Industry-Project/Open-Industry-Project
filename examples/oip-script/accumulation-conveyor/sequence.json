@@ -1,0 +1,6 @@
+[
+  { "inputs": { "Enable": false }, "expect": { "tags.Running": false, "tags.DrivePermit": false, "tags.Travel": 0, "tags.Occupied": false } },
+  { "inputs": { "Enable": true }, "expect": { "tags.DrivePermit": true, "tags.Running": false } },
+  { "inputs": { "Enable": true }, "steps": 8, "expect": { "tags.Running": true, "values.speed": 0.5 } },
+  { "inputs": { "Enable": false }, "steps": 8, "expect": { "tags.Running": false, "values.speed": 0 } }
+]

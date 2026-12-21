@@ -1,0 +1,31 @@
+{
+  "id": "example.sensor-debounce",
+  "name": "Sensor Debounce",
+  "category": "Devices",
+  "description": "Filters the Raw signal from a PLC. Detected follows a stable high or low after the settling time in seconds.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 0.05, "width": 0.08, "top": 0.1 },
+    "links": [
+      {
+        "name": "housing",
+        "shape": { "kind": "box", "size": [0.05, 0.1, 0.078] },
+        "offset": [0, 0.05, -0.001],
+        "color": [0.1, 0.15, 0.18]
+      },
+      {
+        "name": "terminals",
+        "shape": { "kind": "box", "size": [0.04, 0.014, 0.002] },
+        "offset": [0, 0.085, 0.039],
+        "color": [0.05, 0.65, 0.45],
+        "collision": "none"
+      },
+      {
+        "name": "caption",
+        "shape": { "kind": "label", "text": "FILTER", "size": [0.042, 0.012], "color": [1, 1, 1] },
+        "offset": [0, 0.05, 0.0385]
+      }
+    ],
+    "joints": []
+  }
+}

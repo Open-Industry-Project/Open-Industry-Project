@@ -1,0 +1,50 @@
+oip Packing {
+  param length: number = 2.4 { min: 2.4, max: 2.4, hidden: true, handle: { kind: "face", axis: "x" } };
+  param width: number = 1.4 { min: 1.4, max: 1.4, hidden: true, handle: { kind: "face", axis: "z" } };
+  param speed: number = 0.5 { min: 0.2, max: 0.7, unit: "m/s" };
+  param ramp: number = 0.3 { min: 0.1, max: 0.4, unit: "s" };
+  param range: number = 1.5 { min: 1.4, max: 1.6, unit: "m" };
+  param stable: number = 0.35 { min: 0.1, max: 1, unit: "s" };
+  param minimum: number = 39 { min: 20, max: 60, unit: "kg" };
+  param film: string = "wrapped";
+  param invert: bool = false;
+  input run: bool = "BeltRun";
+  input blind: bool = "Blind";
+  output kg: real = "GrossKg";
+  output moving: bool = "ScaleRunning";
+  output centered: bool = "Centered";
+  output loaded: bool = "CasesPresent";
+  output covered: bool = "HasFilm";
+  output leaving: bool = "AtExit";
+  output valid: bool = "Settled";
+  output permit: bool = "WeightOK";
+  output checked: bool = "Inspected";
+  output tally: dint = "Verified";
+  geometry {
+    box "stringers" (2.4,0.09,0.035) at (0,-0.06,0) repeat 2 by (0,0,1.42) centered color (0.05,0.15,0.23);
+    box "feet" (0.1,0.89,1.34) at (0,-0.555,0) repeat 2 by (2.1,0,0) centered color (0.16,0.25,0.32);
+    box "tower" (0.11,2.1,0.08) at (1.6,0.05,-0.77) repeat 2 by (0,0,1.54) color (0.02,0.23,0.35);
+    box "arch" (0.12,0.08,1.62) at (1.6,1.13,0) color (0.9,0.36,0.015);
+    box "reader" (0.13,0.12,0.05) at (1.6,0.3,-0.73) color (0.04,0.05,0.07);
+    box "lens" (0.045,0.05,0.05) at (0.53,0.125,-0.74) visual color (0.95,0.3,0.02);
+  }
+
+  component surfaceDrive { runTagParam: "run", speedParam: "speed", accelTimeParam: "ramp", decelTimeParam: "ramp",
+    runningTagParam: "moving" };
+  component loadCell { link: "scale", tagParam: "kg" };
+  write centered = beam("front", range);
+  write loaded = beam("carton", range);
+  write covered = beam("seal", range, invert, film);
+  write leaving = beam("exit", range);
+  state prior: number = 0;
+  next prior = previous(kg);
+  timer quiet = after(stable, !run && !previous(moving) && previous(centered) && previous(loaded)
+    && abs(previous(kg) - prior) < 0.02);
+  write valid = quiet;
+  write permit = quiet && previous(kg) >= minimum && previous(kg) <= 46;
+  state total: number = 0;
+  edge seen = rising(previous(covered) && !blind);
+  next total = seen ? total + 1 : total;
+  write checked = previous(covered) && !blind;
+  write tally = total;
+}

@@ -1,0 +1,46 @@
+oip Identity {
+  param range: number = 0.8 { min: 0.5, max: 1.5, unit: "m" };
+  param dwell: number = 0.12 { min: 0.02, max: 0.4, unit: "s" };
+  param identity: string = "uid";
+  param result: string = "accepted";
+  param invert: bool = false;
+  input code: dint = "Optical";
+  input fresh: bool = "NewCode";
+  input interference: bool = "NoCarrier";
+  output here: bool = "InField";
+  output signal: bool = "RF";
+  output raw: dint = "RawID";
+  output marked: bool = "Accepted";
+  output downstream: bool = "Verified";
+  output uid: dint = "RadioID";
+  output pass: bool = "Match";
+  output bad: bool = "Mismatch";
+  output missed: bool = "NoRead";
+  output count: dint = "Decisions";
+
+  geometry {
+    box "pedestal" (0.18,1.38,0.07) at (0,-0.31,-0.48) repeat 2 by (0,0,0.96) color (0.06,0.14,0.21);
+    box "antenna" (0.17,0.32,0.045) at (0,0.18,-0.42) repeat 2 by (0,0,0.84) color (0.02,0.38,0.48);
+    box "reader" (0.18,0.045,0.12) at (0,0.37,-0.46) color (0.98,0.35,0.025);
+  }
+  write here = beam("eye", range);
+  component cargoMark { beam: "eye", markParam: "identity", tagParam: "raw", validTagParam: "signal" };
+  component cargoMark { beam: "eye", markParam: "result", tagParam: "marked", enableFrom: "pass", valueFrom: "pass" };
+  write downstream = beam("exit", range, invert, result);
+
+  state radio: number = 0;
+  state label: number = 0;
+  state n: number = 0;
+  timer acquired = after(dwell, previous(here));
+  edge readNow = rising(acquired);
+  next radio = !previous(here) ? 0 : readNow ?
+    (previous(signal) && !interference ? previous(raw) : 0) : radio;
+  // Capture the optical pulse even when the antenna dwell is longer.
+  next label = !previous(here) ? 0 : fresh && (!acquired || readNow) ? code : label;
+  next n = readNow ? n + 1 : n;
+  write uid = radio;
+  write pass = acquired && radio > 0 && label == radio;
+  write bad = acquired && radio > 0 && label > 0 && label != radio;
+  write missed = acquired && (radio == 0 || label <= 0);
+  write count = n;
+}

@@ -1,0 +1,48 @@
+oip BeltTransfer {
+  input enable: bool = "Enable";
+  output drive: bool = "Drive";
+  output running: bool = "Running";
+
+  param length: number = 2 { min: 0.8, unit: "m", handle: { kind: "face", axis: "x" } };
+  param width: number = 0.6 { min: 0.2, unit: "m", handle: { kind: "face", axis: "z" } };
+  param speed: number = 0.5 { unit: "m/s" };
+
+  geometry {
+    box "bed" (length, 0.05, width) at (0, -0.025, 0) conveys color (0.035, 0.13, 0.15);
+  }
+
+  draw {
+    let endX = length / 2;
+    let edge = width / 2;
+    mesh rails { finish: "frame" };
+    mesh covers { finish: "guard" };
+    mesh plates { finish: "frame", instanced: true };
+
+    for i in 0..2 {
+      let z = (2 * i - 1) * (edge + 0.015);
+      sweep rails([[-0.04,-0.015],[0.04,-0.015],[0.04,0.015],[-0.04,0.015]],
+        fillet([vec3(-endX,-0.12,z), vec3(-endX+0.12,-0.05,z),
+                vec3(endX-0.12,-0.05,z), vec3(endX,-0.12,z)], 0.1, 6), true);
+
+      loft covers([
+        [[-0.02,-0.02],[0.02,-0.02],[0.02,0.02],[-0.02,0.02]],
+        [[-0.01,-0.016],[0.01,-0.016],[0.01,0.016],[-0.01,0.016]]
+      ], [vec3(endX-0.16,-0.018,z), vec3(endX,-0.04,z)], true, "level");
+    }
+
+    extrude plates("z", -0.004, 0.004,
+      [[-0.06,0],[0.06,0],[0.06,0.15],[-0.06,0.15]],
+      [[[-0.03,0.02],[-0.03,0.04],[0.03,0.04],[0.03,0.02]]]);
+    transform plates(vec3(0,-0.21,0));
+    for i in 0..2 {
+      let x = (2 * i - 1) * (endX - 0.25);
+      instance plates(vec3(x,0,-edge-0.034));
+      instance plates(vec3(x,0,edge+0.034));
+    }
+  }
+
+  write drive = enable;
+  component surfaceDrive {
+    speedParam: "speed", runFrom: "drive", runningTagParam: "running"
+  };
+}

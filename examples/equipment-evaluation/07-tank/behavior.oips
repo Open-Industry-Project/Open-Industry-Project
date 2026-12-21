@@ -1,0 +1,39 @@
+oip Bath {
+  param kg: number = 5 { min: 1, max: 20, unit: "kg" };
+  param rating: number = 6 { min: 1, max: 10, unit: "kW" };
+  param loss: number = 0.04 { min: 0, max: 0.15, unit: "kW/K" };
+  param ambient: number = 20 { min: 5, max: 30, unit: "C" };
+  param lag: number = 0.6 { min: 0.1, max: 2, unit: "s" };
+  param tripC: number = 52 { min: 48, max: 70, unit: "C" };
+  input duty: real = "Heater";
+  input failed: bool = "ElementOpen";
+  input frozen: bool = "ProbeFrozen";
+  output pv: real = "ProbeC";
+  output actual: real = "BathC";
+  output power: real = "PowerKW";
+  output cutout: bool = "HighLimit";
+  output ready: bool = "Warm";
+
+  geometry {
+    box "plinth" (0.52,0.6,0.52) at (0,0.3,0) color (0.04,0.13,0.2);
+    cylinder "pot" (0.155,0.36) at (0,0.78,0) color (0.48,0.54,0.59) metalness 0.65;
+    cylinder "lid" (0.17,0.025) at (0,0.97,0) color (0.13,0.21,0.26) metalness 0.55;
+    cylinder "well" (0.018,0.14) at (0.1,1.05,0) color (0.83,0.39,0.015);
+    box "head" (0.09,0.065,0.07) at (0.1,1.13,0) color (0.08,0.24,0.42);
+    cylinder "motor" (0.053,0.18) at (0,1.065,0) color (0.02,0.34,0.45);
+    box "heater" (0.13,0.085,0.08) at (0,0.66,0.165) color (0.9,0.32,0.02);
+  }
+
+  // Temperature rises above ambient. Water stores 4.18 kJ per kg per kelvin.
+  state rise: number = 0;
+  state sensed: number = 0;
+  state tripped: bool = false;
+  next rise = rise + dt() * (previous(power) - loss * rise) / (4.18 * kg);
+  next sensed = frozen ? sensed : sensed + (rise - sensed) * dt() / lag;
+  next tripped = tripped || ambient + rise >= tripC;
+  write power = failed || tripped ? 0 : rating * clamp(duty, 0, 1);
+  write actual = ambient + rise;
+  write pv = ambient + sensed;
+  write cutout = tripped;
+  write ready = sensed + ambient >= 42;
+}

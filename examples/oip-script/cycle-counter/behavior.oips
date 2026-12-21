@@ -1,0 +1,21 @@
+oip CycleCounter {
+  input request: bool = "Request";
+  input reset: bool = "Reset";
+  output busy: bool = "Busy";
+  output count: dint = "Count";
+  param duration: number = 0.5;
+
+  state accepted: number = 0;
+  edge start = rising(request);
+  timer dwell = after(duration, in(working));
+
+  machine ready {
+    ready -> working when start && !reset;
+    working -> ready when dwell || reset;
+  }
+
+  // Only a fresh request while ready starts a cycle.
+  next accepted = reset ? 0 : (in(ready) && start ? accepted + 1 : accepted);
+  write busy = in(working);
+  write count = accepted;
+}

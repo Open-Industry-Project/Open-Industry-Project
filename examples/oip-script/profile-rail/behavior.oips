@@ -1,0 +1,44 @@
+oip ProfileRail {
+  param span: number = 2;
+  param height: number = 1.1;
+  param radius: number = 0.45;
+
+  geometry {
+    frame "corner" at (span / 2, 0, 0);
+    frame "end" parent "corner" at (radius, 0, -radius - 0.65);
+
+    box "leftPlate" (0.2, 0.025, 0.2) at (-span / 2, 0.0125, 0)
+      color (0.11, 0.14, 0.18) metalness 0.65;
+    box "rightPlate" (0.2, 0.025, 0.2) parent "corner" at (0, 0.0125, 0)
+      color (0.11, 0.14, 0.18) metalness 0.65;
+    box "endPlate" (0.2, 0.025, 0.2) parent "end" at (0, 0.0125, 0)
+      color (0.11, 0.14, 0.18) metalness 0.65;
+
+    // Channel uprights, open on one side.
+    extrude "uprights" ((-0.04,-0.04),(0.04,-0.04),(0.04,0.04),(0.031,0.04),
+      (0.031,-0.031),(-0.031,-0.031),(-0.031,0.04),(-0.04,0.04))
+      from 0.025 to height - 0.06 axis y repeat 3 by (span / 2, 0, 0) centered
+      color (0.91, 0.37, 0.03) roughness 0.42;
+    box "middlePlate" (0.2, 0.025, 0.2) at (0, 0.0125, 0)
+      color (0.11, 0.14, 0.18) metalness 0.65;
+    extrude "endPost" ((-0.04,-0.04),(0.04,-0.04),(0.04,0.04),(0.031,0.04),
+      (0.031,-0.031),(-0.031,-0.031),(-0.031,0.04),(-0.04,0.04))
+      from 0.025 to height - 0.06 axis y parent "end" rotate (0, 1.5707963, 0)
+      color (0.91, 0.37, 0.03) roughness 0.42;
+
+    // The section follows the straight run, a 90 degree turn, then the return.
+    sweep "rails" ((0.04,0),(0.028,0.028),(0,0.04),(-0.028,0.028),(-0.04,0),
+      (-0.028,-0.028),(0,-0.04),(0.028,-0.028))
+      rows ((span + 0.08,0,0),(90,radius,0),(0.73,0,0))
+      at (-span / 2 - 0.08, height / 2 - 0.02, 0)
+      repeat 2 by (0, height / 2 - 0.02, 0) color (1, 0.52, 0.02) roughness 0.35;
+    sweep "toeBoard" ((0,-0.009),(0.13,-0.009),(0.13,0.009),(0,0.009))
+      along ((-span / 2,0.05,0.05),(span / 2,0.05,0.05))
+      color (0.18, 0.23, 0.28) metalness 0.45;
+
+    mesh "brace" ((0.04,0,0),(0.09,0,0),(0.04,0.12,0),
+      (0.04,0,0.012),(0.09,0,0.012),(0.04,0.12,0.012))
+      triangles ((0,2,1),(3,4,5),(0,1,4),(4,3,0),(1,2,5),(5,4,1),(2,0,3),(3,5,2))
+      at (0,0.025,0) repeat 3 by (span / 2,0,0) centered color (0.12,0.14,0.17) metalness 0.55;
+  }
+}

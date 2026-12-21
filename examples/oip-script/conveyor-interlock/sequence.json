@@ -1,0 +1,11 @@
+[
+  { "inputs": { "Enable": false, "DownstreamReady": true, "RequestedSpeed": 0.6 }, "expect": { "tags.RunCommand": false, "tags.SpeedCommand": 0 } },
+  { "inputs": { "Enable": true, "DownstreamReady": true, "RequestedSpeed": 0.6 }, "expect": { "tags.RunCommand": true, "tags.SpeedCommand": 0.6 } },
+  { "inputs": { "Enable": true, "DownstreamReady": false, "RequestedSpeed": 0.6 }, "expect": { "tags.RunCommand": false, "tags.SpeedCommand": 0 } },
+  { "inputs": { "Enable": true, "DownstreamReady": true, "RequestedSpeed": 2 }, "expect": { "tags.RunCommand": true, "tags.SpeedCommand": 1.5 } },
+  { "params": { "maxSpeed": 0.8 }, "inputs": { "Enable": true, "DownstreamReady": true, "RequestedSpeed": 2 }, "expect": { "tags.RunCommand": true, "tags.SpeedCommand": 0.8 } },
+  { "inputs": { "Enable": true, "DownstreamReady": true, "RequestedSpeed": 0 }, "expect": { "tags.RunCommand": false, "tags.SpeedCommand": 0 } },
+  { "inputs": { "Enable": true, "DownstreamReady": true, "RequestedSpeed": -0.2 }, "expect": { "tags.RunCommand": false, "tags.SpeedCommand": 0 } },
+  { "inputs": { "Enable": true, "DownstreamReady": true, "RequestedSpeed": 1 }, "expect": { "tags.RunCommand": true, "tags.SpeedCommand": 0.8 } },
+  { "inputs": { "Enable": true, "RequestedSpeed": 1 }, "expect": { "tags.RunCommand": false, "tags.SpeedCommand": 0 } }
+]

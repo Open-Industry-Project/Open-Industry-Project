@@ -1,0 +1,61 @@
+oip Warehouse {
+  param range: number = 0.4 { min: 0.28, max: 0.45, unit: "m" };
+  param depth: number = 0.68 { min: 0.64, max: 0.68, unit: "m" };
+  input x1: bool = "Travel";
+  input x2: bool = "TravelFar";
+  input up: bool = "HighShelf";
+  input raised: bool = "LiftOff";
+  input insert: bool = "InsertFork";
+  input take: bool = "Latch";
+  input broken: bool = "ZLimitBroken";
+  output pa: real = "X1";
+  output pb: real = "X2";
+  output py: real = "Y";
+  output ph: real = "TrimM";
+  output pz: real = "Z";
+  output held: bool = "Holding";
+  output item: bool = "OnFork";
+  output home: bool = "AtDock";
+  output a: bool = "LowA";
+  output b: bool = "LowB";
+  output c: bool = "HighA";
+  output d: bool = "HighB";
+  output extended: bool = "InRack";
+  output clear: bool = "ClearRack";
+  output near: bool = "NearRack";
+  geometry {
+    box "rack" (2,0.08,0.5) at (1.5,0.26,0.68) repeat 2 by (0,0.8,0) color (0.97,0.34,0.02);
+    box "posts" (0.055,1.65,0.55) at (0.5,0.825,0.68) repeat 3 by (1,0,0) color (0.04,0.21,0.34);
+    box "infeed" (0.5,0.3,0.46) at (0,0.15,0) color (0.1,0.25,0.34);
+    box "track" (2.6,0.1,0.16) at (1,0.05,-0.35) color (0.22,0.29,0.34);
+    frame "stage";
+    frame "car" parent "stage";
+    box "mast" (0.14,1.55,0.1) at (0,0.875,-0.35) parent "car" color (0.04,0.33,0.44);
+    frame "lift" parent "car" at (0,0.3,0);
+    frame "shoe" parent "lift";
+    box "runner" (0.26,0.16,0.09) at (0,0,-0.28) parent "shoe" color (0.96,0.5,0.02);
+    frame "slide" parent "shoe";
+    box "tines" (0.038,0.02,0.83) parent "slide" at (0,0,-0.27)
+      repeat 2 by (0.2,0,0) centered visual metalness 0.7;
+  }
+  joint "x1" = move(x1, 1, 1.5);
+  joint "x2" = move(x2, 1, 1.5);
+  joint "y" = move(up, 0.8, 1.5);
+  joint "trim" = move(raised, 0.06, 0.3);
+  joint "z" = move(insert, depth, 1);
+  write pa = position("x1");
+  write pb = position("x2");
+  write py = position("y");
+  write ph = position("trim");
+  write pz = position("z");
+  component gripper { gripper: "fork", tagParam: "take", holdingTagParam: "held" };
+  write item = beam("load", range);
+  write home = beam("dock", range);
+  write a = beam("a", range);
+  write b = beam("b", range);
+  write c = beam("c", range);
+  write d = beam("d", range);
+  write extended = !broken && previous(pz) >= depth - 0.001;
+  write clear = previous(pz) <= 0.001;
+  write near = previous(pz) > 0.2;
+}

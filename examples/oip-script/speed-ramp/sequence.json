@@ -1,0 +1,10 @@
+[
+  { "steps": 6, "inputs": { "Enable": true, "RequestedSpeed": 4 }, "expect": { "tags.SpeedCommand": 0.3, "tags.Running": true } },
+  { "steps": 20, "inputs": { "Enable": true, "RequestedSpeed": 4 }, "expect": { "tags.SpeedCommand": 1 } },
+  { "steps": 5, "inputs": { "Enable": true, "RequestedSpeed": -2 }, "expect": { "tags.SpeedCommand": 0.75 } },
+  { "steps": 40, "inputs": { "Enable": true, "RequestedSpeed": -2 }, "expect": { "tags.SpeedCommand": -1 } },
+  { "steps": 6, "inputs": { "Enable": false }, "expect": { "tags.SpeedCommand": -0.7, "tags.Running": true } },
+  { "steps": 20, "inputs": { "Enable": false }, "expect": { "tags.SpeedCommand": 0, "tags.Running": false } },
+  { "steps": 6, "params": { "acceleration": 1.5 }, "inputs": { "Enable": true, "RequestedSpeed": 0.2 }, "expect": { "tags.SpeedCommand": 0.15 } },
+  { "steps": 4, "inputs": { "Enable": true, "RequestedSpeed": 0.18 }, "expect": { "tags.SpeedCommand": 0.18 } }
+]

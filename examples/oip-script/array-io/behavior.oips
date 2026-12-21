@@ -1,0 +1,11 @@
+oip AlarmMemory {
+  input eyes: [bool; 10000] = "Eye";
+  input reset: bool = "Reset";
+  output lamps: [bool; 10000] = "Lamp";
+  state latch: [bool; 10000] = [false; 10000];
+
+  for i in 0..len(latch) {
+    next latch[i] = !reset && (eyes[i] || previous(lamps)[i]);
+    write lamps[i] = latch[i];
+  }
+}

@@ -1,0 +1,17 @@
+[
+  {
+    "steps": 60,
+    "expect": {
+      "tags.RawLeftKg": 0, "tags.RawRightKg": 0, "tags.LeftKg": 0, "tags.RightKg": 0,
+      "tags.TotalKg": 0, "tags.ImbalanceKg": 0, "tags.Stable": false, "tags.ReleasePermit": false
+    }
+  },
+  {
+    "params": { "rawLeft": "CellA", "rawRight": "CellB", "permit": "Ready", "settle": 0.1 },
+    "steps": 60,
+    "expect": {
+      "tags.CellA": 0, "tags.CellB": 0, "tags.TotalKg": 0, "tags.ImbalanceKg": 0,
+      "tags.Stable": false, "tags.Ready": false
+    }
+  }
+]

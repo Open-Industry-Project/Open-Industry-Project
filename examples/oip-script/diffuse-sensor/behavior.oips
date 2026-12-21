@@ -1,0 +1,11 @@
+oip DiffuseSensor {
+  output tag: bool = "Detected";
+  param maxRange: number = 2;
+  param bracketDrop: number = 0.02;
+  param showBeam: bool = true;
+  param normallyClosed: bool = false;
+  param mark: string = "";
+
+  write tag = beam("lens", maxRange, normallyClosed, mark);
+  lamp "led" = tag;
+}

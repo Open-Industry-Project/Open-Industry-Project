@@ -1,0 +1,98 @@
+(* Pick at A, deliver to B, then return with the box. *)
+VAR_INPUT
+  ActualX : REAL;
+  ActualY : REAL;
+  ActualZ : REAL;
+  Done : BOOL;
+  Fault : BOOL;
+END_VAR
+VAR_OUTPUT
+  Enable : BOOL;
+  Execute : BOOL;
+  TargetX : REAL;
+  TargetY : REAL;
+  TargetZ : REAL;
+  Vacuum : BOOL;
+END_VAR
+VAR
+  AxX : AXIS_REF;
+  AxY : AXIS_REF;
+  AxZ : AXIS_REF;
+  PowerX : MC_Power;
+  PowerY : MC_Power;
+  PowerZ : MC_Power;
+  MoveX : MC_MoveAbsolute;
+  MoveY : MC_MoveAbsolute;
+  MoveZ : MC_MoveAbsolute;
+  Arrived : BOOL;
+  GoalX : LREAL;
+  GoalY : LREAL;
+  GoalZ : LREAL;
+  Go : BOOL;
+  Cycles : INT;
+END_VAR
+VAR CONSTANT
+  PickX : LREAL := -1.2;  (* spot A *)
+  PickY : LREAL := 0.5;
+  PlaceX : LREAL := 1.2;   (* spot B *)
+  PlaceY : LREAL := -0.5;
+  Raised : LREAL := 0.0;   (* Z is measured downward: 0 is fully raised *)
+  Lowered : LREAL := 0.46; (* the suction face just above the top of a 0.3 m box *)
+END_VAR
+
+INITIAL_STEP Home : AboveA(N); Drive(N); END_STEP
+STEP PickA : AtA(N); Drive(N); Grip(N); END_STEP
+STEP LiftA : AboveA(N); Drive(N); END_STEP
+STEP CarryToB : AboveB(N); Drive(N); END_STEP
+STEP PlaceB : AtB(N); Drive(N); ReleaseBox(N); END_STEP
+STEP ClearB : AboveB(N); Drive(N); END_STEP
+STEP PickB : AtB(N); Drive(N); Grip(N); END_STEP
+STEP LiftB : AboveB(N); Drive(N); END_STEP
+STEP CarryToA : AboveA(N); Drive(N); END_STEP
+STEP PlaceA : AtA(N); Drive(N); ReleaseBox(N); END_STEP
+STEP ClearA : AboveA(N); Drive(N); CountCycle(N); END_STEP
+
+TRANSITION FROM Home TO PickA := Arrived; END_TRANSITION
+TRANSITION FROM PickA TO LiftA := Arrived; END_TRANSITION
+TRANSITION FROM LiftA TO CarryToB := Arrived; END_TRANSITION
+TRANSITION FROM CarryToB TO PlaceB := Arrived; END_TRANSITION
+TRANSITION FROM PlaceB TO ClearB := Arrived; END_TRANSITION
+TRANSITION FROM ClearB TO PickB := Arrived; END_TRANSITION
+TRANSITION FROM PickB TO LiftB := Arrived; END_TRANSITION
+TRANSITION FROM LiftB TO CarryToA := Arrived; END_TRANSITION
+TRANSITION FROM CarryToA TO PlaceA := Arrived; END_TRANSITION
+TRANSITION FROM PlaceA TO ClearA := Arrived; END_TRANSITION
+TRANSITION FROM ClearA TO PickA := Arrived; END_TRANSITION
+
+ACTION AboveA : GoalX := PickX; GoalY := PickY; GoalZ := Raised; END_ACTION
+ACTION AtA : GoalX := PickX; GoalY := PickY; GoalZ := Lowered; END_ACTION
+ACTION AboveB : GoalX := PlaceX; GoalY := PlaceY; GoalZ := Raised; END_ACTION
+ACTION AtB : GoalX := PlaceX; GoalY := PlaceY; GoalZ := Lowered; END_ACTION
+
+(* The target is set before Drive. Give each axis a low Execute between moves. *)
+ACTION Drive :
+  PowerX(Axis := AxX, Enable := TRUE);
+  PowerY(Axis := AxY, Enable := TRUE);
+  PowerZ(Axis := AxZ, Enable := TRUE);
+  MoveX(Axis := AxX, Execute := Go, Position := GoalX, Velocity := 0.8, Acceleration := 2, Deceleration := 2);
+  MoveY(Axis := AxY, Execute := Go, Position := GoalY, Velocity := 0.5, Acceleration := 2, Deceleration := 2);
+  MoveZ(Axis := AxZ, Execute := Go, Position := GoalZ, Velocity := 0.4, Acceleration := 2, Deceleration := 2);
+
+  Arrived := Go AND MoveX.Done AND MoveY.Done AND MoveZ.Done;
+  IF Arrived THEN
+    Go := FALSE;
+  ELSIF PowerX.Status AND PowerY.Status AND PowerZ.Status THEN
+    Go := TRUE;
+  END_IF;
+
+  Enable := TRUE;
+  Execute := TRUE;
+  TargetX := LREAL_TO_REAL(AxX.SetPosition);
+  TargetY := LREAL_TO_REAL(AxY.SetPosition);
+  TargetZ := LREAL_TO_REAL(AxZ.SetPosition);
+END_ACTION
+
+(* Change the vacuum on the scan that completes the move. *)
+ACTION Grip : IF Arrived THEN Vacuum := TRUE; END_IF; END_ACTION
+ACTION ReleaseBox : IF Arrived THEN Vacuum := FALSE; END_IF; END_ACTION
+ACTION CountCycle : IF Arrived THEN Cycles := Cycles + 1; END_IF; END_ACTION

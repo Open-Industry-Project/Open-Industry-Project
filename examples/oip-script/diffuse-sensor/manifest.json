@@ -1,0 +1,60 @@
+{
+  "id": "example.diffuse-sensor",
+  "name": "Diffuse Sensor",
+  "category": "Devices",
+  "description": "Casts a beam along local +Z, lights the lens indicator and writes a presence signal. Optionally filter by cargo mark or invert the PLC signal.",
+  "snap": {
+    "mounts": [
+      { "at": [0, 0, 0.037], "accepts": "conveyorGuard", "face": "in", "outwardOffset": 0.02, "yOffset": 0.02, "yOffsetParam": "bracketDrop", "fitRangeParam": "maxRange" }
+    ]
+  },
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 0.045, "width": 0.073, "top": 0.16 },
+    "links": [
+      {
+        "name": "lens", "shape": { "kind": "frame" }, "offset": [0, 0.1, 0.037],
+        "beam": { "range": 10, "rangeParam": "maxRange", "showParam": "showBeam" }
+      },
+      {
+        "name": "led", "shape": { "kind": "box", "size": [0.014, 0.008, 0.012] }, "offset": [0, 0.124, 0.034],
+        "lamps": [{ "emissive": [1, 0.35, 0] }]
+      },
+      {
+        "name": "housing", "shape": { "kind": "box", "size": [0.04, 0.09, 0.055] },
+        "offset": [0, 0.08, -0.001], "color": [0.64, 0.21, 0.032], "collision": "none"
+      },
+      {
+        "name": "face", "shape": { "kind": "box", "size": [0.038, 0.082, 0.006] },
+        "offset": [0, 0.08, 0.0295], "color": [0.012, 0.014, 0.019], "collision": "none"
+      },
+      {
+        "name": "window", "shape": { "kind": "cylinder", "height": 0.0045, "radius": 0.014 },
+        "offset": [0, 0.1, 0.03475], "rotation": [1.57079633, 0, 0],
+        "color": [0.14, 0.004, 0.006], "roughness": 0.18, "collision": "none"
+      },
+      {
+        "name": "receiver", "shape": { "kind": "cylinder", "height": 0.0045, "radius": 0.012 },
+        "offset": [0, 0.064, 0.03475], "rotation": [1.57079633, 0, 0],
+        "color": [0.016, 0.023, 0.035], "roughness": 0.18, "collision": "none"
+      },
+      {
+        "name": "cap", "shape": { "kind": "box", "size": [0.04, 0.008, 0.057] },
+        "offset": [0, 0.129, -0.001], "color": [0.019, 0.022, 0.024], "collision": "none"
+      },
+      {
+        "name": "bracket", "shape": { "kind": "box", "size": [0.044, 0.09, 0.006] },
+        "offset": [0, 0.045, -0.0315], "color": [0.43, 0.45, 0.49], "metalness": 0.7, "collision": "none"
+      },
+      {
+        "name": "foot", "shape": { "kind": "box", "size": [0.044, 0.006, 0.069] },
+        "offset": [0, 0.003, 0], "color": [0.43, 0.45, 0.49], "metalness": 0.7, "collision": "none"
+      },
+      {
+        "name": "connector", "shape": { "kind": "cylinder", "radius": 0.009, "height": 0.024 },
+        "offset": [0, 0.023, 0.004], "color": [0.042, 0.045, 0.051], "collision": "none"
+      }
+    ],
+    "joints": []
+  }
+}

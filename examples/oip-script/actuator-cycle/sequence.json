@@ -1,0 +1,14 @@
+[
+  { "inputs": { "Cycle": true, "AtHome": false, "AtEnd": false }, "expect": { "tags.Extend": false, "tags.Retract": false } },
+  { "inputs": { "Cycle": true, "AtHome": true, "AtEnd": false }, "expect": { "tags.Extend": false, "tags.Retract": false } },
+  { "inputs": { "Cycle": false, "AtHome": true, "AtEnd": false }, "expect": { "tags.Extend": false, "tags.Retract": false } },
+  { "inputs": { "Cycle": true, "AtHome": true, "AtEnd": false }, "expect": { "tags.Extend": true, "tags.Retract": false } },
+  { "inputs": { "Cycle": false, "AtHome": false, "AtEnd": false }, "steps": 6, "expect": { "tags.Extend": true, "tags.Retract": false } },
+  { "inputs": { "Cycle": false, "AtHome": false, "AtEnd": true }, "expect": { "tags.Extend": false, "tags.Retract": true } },
+  { "inputs": { "Cycle": false, "AtHome": false, "AtEnd": false }, "steps": 6, "expect": { "tags.Extend": false, "tags.Retract": true } },
+  { "inputs": { "Cycle": false, "AtHome": true, "AtEnd": false }, "expect": { "tags.Extend": false, "tags.Retract": false } },
+  { "inputs": { "Cycle": true, "AtHome": true, "AtEnd": false }, "expect": { "tags.Extend": true, "tags.Retract": false } },
+  { "inputs": { "Cycle": false, "AtHome": true, "AtEnd": true }, "expect": { "tags.Extend": false, "tags.Retract": false } },
+  { "inputs": { "Cycle": true, "AtHome": true, "AtEnd": false }, "expect": { "tags.Extend": true, "tags.Retract": false } },
+  { "inputs": { "Cycle": false, "AtHome": false }, "expect": { "tags.Extend": false, "tags.Retract": false } }
+]

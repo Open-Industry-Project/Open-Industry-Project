@@ -1,0 +1,16 @@
+[
+  { "inputs": { "Start": true, "Full": false, "Empty": false, "Abort": false }, "expect": { "tags.Fill": false, "tags.Mix": false, "tags.Drain": false, "tags.Batches": 0 } },
+  { "inputs": { "Start": false, "Full": false, "Empty": true, "Abort": false }, "expect": { "tags.Fill": false } },
+  { "inputs": { "Start": true, "Full": false, "Empty": true, "Abort": false }, "expect": { "tags.Fill": true, "tags.Mix": false, "tags.Drain": false } },
+  { "inputs": { "Start": false, "Full": false, "Empty": false, "Abort": false }, "steps": 30, "expect": { "tags.Fill": true, "tags.Mix": false } },
+  { "inputs": { "Start": false, "Full": true, "Empty": false, "Abort": false }, "expect": { "tags.Fill": false, "tags.Mix": true, "tags.Drain": false } },
+  { "inputs": { "Start": false, "Full": true, "Empty": false, "Abort": false }, "steps": 119, "expect": { "tags.Mix": true, "tags.Drain": false } },
+  { "inputs": { "Start": false, "Full": true, "Empty": false, "Abort": false }, "expect": { "tags.Mix": false, "tags.Drain": true, "tags.Batches": 0 } },
+  { "inputs": { "Start": false, "Full": false, "Empty": false, "Abort": false }, "steps": 30, "expect": { "tags.Drain": true, "tags.Batches": 0 } },
+  { "inputs": { "Start": false, "Full": false, "Empty": true, "Abort": false }, "expect": { "tags.Fill": false, "tags.Mix": false, "tags.Drain": false, "tags.Batches": 1 } },
+  { "inputs": { "Start": true, "Full": false, "Empty": true, "Abort": false }, "expect": { "tags.Fill": true, "tags.Batches": 1 } },
+  { "inputs": { "Start": false, "Full": true, "Empty": false, "Abort": true }, "expect": { "tags.Fill": false, "tags.Mix": false, "tags.Drain": false, "tags.Batches": 1 } },
+  { "inputs": { "Start": true, "Full": false, "Empty": true, "Abort": false }, "expect": { "tags.Fill": true } },
+  { "inputs": { "Start": false, "Full": true, "Empty": false, "Abort": false }, "steps": 121, "expect": { "tags.Mix": false, "tags.Drain": true, "tags.Batches": 1 } },
+  { "inputs": { "Start": false, "Full": false, "Empty": true, "Abort": true }, "expect": { "tags.Fill": false, "tags.Mix": false, "tags.Drain": false, "tags.Batches": 1 } }
+]

@@ -1,0 +1,18 @@
+oip ActuatorCycle {
+  input cycle: bool = "Cycle";
+  input home: bool = "AtHome";
+  input endLimit: bool = "AtEnd";
+  output extend: bool = "Extend";
+  output retract: bool = "Retract";
+
+  edge request = rising(cycle);
+  machine idle {
+    idle -> extending when request && home && driven(endLimit) && !endLimit;
+    // Cancel before reversing if either limit input is missing or both are active.
+    extending -> idle when !driven(home) || !driven(endLimit) || (home && endLimit);
+    extending -> retracting when endLimit;
+    retracting -> idle when !driven(home) || !driven(endLimit) || home;
+  }
+  write extend = in(extending);
+  write retract = in(retracting);
+}

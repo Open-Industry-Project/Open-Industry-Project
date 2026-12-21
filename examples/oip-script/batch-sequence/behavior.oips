@@ -1,0 +1,30 @@
+oip BatchSequence {
+  input start: bool = "Start";
+  input full: bool = "Full";
+  input empty: bool = "Empty";
+  input abort: bool = "Abort";
+  output fill: bool = "Fill";
+  output mix: bool = "Mix";
+  output drain: bool = "Drain";
+  output batches: dint = "Batches";
+  param mixTime: number = 2;
+
+  state completed: number = 0;
+  edge request = rising(start);
+  timer mixed = after(mixTime, in(mixing));
+  machine idle {
+    idle -> filling when request && empty && !full && !abort;
+    filling -> idle when abort;
+    filling -> mixing when full;
+    mixing -> idle when abort;
+    mixing -> draining when mixed;
+    draining -> idle when abort || empty;
+  }
+
+  // Abort takes priority even on the step that empties the tank.
+  next completed = in(draining) && empty && !abort ? completed + 1 : completed;
+  write fill = in(filling);
+  write mix = in(mixing);
+  write drain = in(draining);
+  write batches = completed;
+}

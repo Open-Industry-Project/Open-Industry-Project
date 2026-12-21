@@ -1,0 +1,20 @@
+oip ShelfRack {
+  param levels: number = 3;
+  param pitch: number = 0.5;
+  param span: number = 1.2;
+  param depth: number = 0.6;
+
+  geometry {
+    box "shelf" (span, 0.04, depth) at (0, pitch - 0.02, 0)
+      repeat levels by (0, pitch, 0) color (0.88, 0.26, 0.04) metalness 0.45;
+
+    box "frontLeft" (0.04, pitch, 0.04) at (-span / 2 - 0.02, pitch / 2, depth / 2 - 0.02)
+      repeat levels by (0, pitch, 0) color (0.07, 0.18, 0.34) metalness 0.6;
+    box "frontRight" (0.04, pitch, 0.04) at (span / 2 + 0.02, pitch / 2, depth / 2 - 0.02)
+      repeat levels by (0, pitch, 0) color (0.07, 0.18, 0.34) metalness 0.6;
+    box "backLeft" (0.04, pitch, 0.04) at (-span / 2 - 0.02, pitch / 2, -depth / 2 + 0.02)
+      repeat levels by (0, pitch, 0) color (0.07, 0.18, 0.34) metalness 0.6;
+    box "backRight" (0.04, pitch, 0.04) at (span / 2 + 0.02, pitch / 2, -depth / 2 + 0.02)
+      repeat levels by (0, pitch, 0) color (0.07, 0.18, 0.34) metalness 0.6;
+  }
+}

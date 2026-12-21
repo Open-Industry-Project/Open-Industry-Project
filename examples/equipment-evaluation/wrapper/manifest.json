@@ -1,0 +1,29 @@
+{
+  "id": "lab.wrapper",
+  "name": "Rotating film arm",
+  "category": "Equipment",
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 3.65, "width": 2.9, "bottom": -1, "top": 2.1 },
+    "links": [
+      { "name": "arm", "shape": { "kind": "frame" }, "offset": [0,1.66,0] },
+      { "name": "carriage", "parent": "arm", "shape": { "kind": "frame" }, "offset": [1.22,-1.63,0] },
+      { "name": "eye", "parent": "carriage", "shape": { "kind": "frame" }, "offset": [-0.14,0.47,0],
+        "beam": { "range": 1.3, "showParam": "showBeam", "axis": [-1,0,0] } },
+      { "name": "inPos", "shape": { "kind": "frame" }, "offset": [1.42,0.6,-0.53],
+        "beam": { "range": 2.2, "showParam": "showBeam", "axis": [-1,0,0] } },
+      { "name": "station", "shape": { "kind": "frame" }, "offset": [0,0.8,0], "zone": { "size": [0.8,1.6,0.6] } },
+      { "name": "column", "shape": { "kind": "box", "size": [0.16,2.95,0.16] }, "offset": [1.7,0.475,0], "colorParam": "frameColor" },
+      { "name": "gantry", "shape": { "kind": "box", "size": [1.82,0.16,0.15] }, "offset": [0.85,1.86,0], "colorParam": "frameColor" },
+      { "name": "boom", "shape": { "kind": "box", "size": [1.5,0.1,0.12] }, "parent": "arm", "offset": [0.52,0,0], "colorParam": "armColor" },
+      { "name": "guide", "shape": { "kind": "box", "size": [0.07,1.6,0.08] }, "parent": "arm", "offset": [1.26,-0.8,0], "colorParam": "armColor" },
+      { "name": "beacon", "shape": { "kind": "cylinder", "radius": 0.045, "height": 0.09 }, "offset": [1.7,2,0],
+        "lamps": [{ "emissive": [1,0.4,0.01] }], "collision": "none" }
+    ],
+    "joints": [
+      { "name": "arm", "link": "arm", "type": "revolute", "min": -0.01, "max": 6.3, "axis": [0,1,0] },
+      { "name": "lift", "link": "carriage", "type": "prismatic", "min": 0, "max": 1.5, "axis": [0,1,0] }
+    ]
+  },
+  "materials": [{ "id": "film", "color": [0.68,0.82,0.96], "roughness": 0.25 }]
+}

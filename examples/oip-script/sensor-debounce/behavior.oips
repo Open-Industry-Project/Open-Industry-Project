@@ -1,0 +1,13 @@
+oip SensorDebounce {
+  input raw: bool = "Raw";
+  output detected: bool = "Detected";
+  param settle: number = 0.05;
+
+  state stable: bool = false;
+  timer high = after(settle, raw);
+  timer low = after(settle, !raw);
+
+  // Losing the input clears the reading immediately.
+  next stable = driven(raw) && (high || (stable && !low));
+  write detected = stable;
+}

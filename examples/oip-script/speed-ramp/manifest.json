@@ -1,0 +1,24 @@
+{
+  "id": "example.speed-ramp",
+  "name": "Speed Ramp",
+  "category": "Devices",
+  "description": "Limits the speed request in both directions and changes the PLC speed command at a fixed acceleration. Removing enable ramps to a stop.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 0.16, "width": 0.1, "top": 0.18 },
+    "links": [
+      {
+        "name": "housing",
+        "shape": { "kind": "box", "size": [0.16, 0.18, 0.1] },
+        "offset": [0, 0.09, 0],
+        "color": [0.12, 0.17, 0.21]
+      },
+      {
+        "name": "label",
+        "shape": { "kind": "label", "text": "DRIVE", "size": [0.1, 0.025], "color": [0.2, 0.95, 0.8] },
+        "offset": [0, 0.14, 0.0505]
+      }
+    ],
+    "joints": []
+  }
+}

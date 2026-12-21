@@ -1,0 +1,50 @@
+oip Reject {
+  param travel: number = 0.64 { min: 0.55, max: 0.8, unit: "m" };
+  param range: number = 0.55 { min: 0.4, max: 0.7, unit: "m" };
+  param speed: number = 0.8 { min: 0.2, max: 1, unit: "m/s" };
+  param thrust: number = 20 { min: 5, max: 100, unit: "N/bar" };
+  param friction: number = 0.4 { min: 0.1, max: 1 };
+  param minimumAir: number = 4 { min: 1, max: 6, unit: "bar" };
+  input air: real = "AirBar";
+  input valve: bool = "Solenoid";
+  input broken: bool = "ReedBroken";
+  output present: bool = "AtReject";
+  output pressure: bool = "AirOK";
+  output extension: real = "StrokeM";
+  output home: bool = "Retracted";
+  output away: bool = "Extended";
+  output alarm: bool = "RejectFault";
+
+  geometry {
+    box "bed" (0.72,0.08,1.44) at (0,-0.04,0.32) color (0.22,0.28,0.34);
+    box "rail" (0.72,0.16,0.04) at (0,0.08,1.02) color (0.94,0.38,0.02);
+    box "legs" (0.55,0.72,0.06) at (0,-0.44,-0.28) repeat 2 by (0,0,1.18) color (0.06,0.11,0.16);
+    cylinder "barrel" (0.063,travel + 0.1) at (0,0.12,-0.5 * travel - 0.43)
+      rotate (1.570796,0,0) color (0.04,0.34,0.54) metalness 0.45;
+    box "bracket" (0.2,0.18,0.08) at (0,0.03,-0.42) visual;
+    frame "piston" at (0,0.12,-0.26);
+    cylinder "rod" (0.025,travel + 0.14) at (0,0,-0.5 * travel - 0.07)
+      rotate (1.570796,0,0) parent "piston" visual metalness 0.8;
+    box "lens" (0.04,0.05,0.04) at (0,0.1,-0.35) visual color (0.02,0.1,0.2);
+  }
+  output touch: bool = "OnShoe";
+  output load: real = "CaseKg";
+  output demand: real = "TargetM";
+  output blocked: bool = "Blocked";
+  component contact { link: "shoe", tagParam: "touch" };
+  component cargoMass { beam: "eye", tagParam: "load" };
+  write present = beam("eye", range);
+  component positionDrive { joint: "push", targetFrom: "demand", speedParam: "speed",
+    positionTagParam: "extension", min: 0, max: 0.8 };
+  // Latch the contact position until pressure is vented.
+  state stalledAt: number = 0;
+  next stalledAt = !valve ? 0 : stalledAt > 0 ? stalledAt :
+    previous(touch) && previous(load) * 9.81 * friction > (air - minimumAir) * thrust ? previous(extension) : 0;
+  write demand = !valve ? 0 : stalledAt > 0 ? stalledAt : travel;
+  write blocked = stalledAt > 0;
+  timer overdue = after(1, valve && !previous(away));
+  write home = previous(extension) < 0.001;
+  write away = !broken && previous(extension) >= travel - 0.001;
+  write pressure = air >= minimumAir;
+  write alarm = overdue || air < minimumAir;
+}

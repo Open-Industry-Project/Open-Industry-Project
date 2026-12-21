@@ -1,0 +1,15 @@
+oip MeteringBelt {
+  param span: number = 2 { min: 1, max: 12, unit: "m", handle: { kind: "face", axis: "x" } };
+  param width: number = 0.76 { min: 0.4, max: 1.4, unit: "m", handle: { kind: "face", axis: "z" } };
+  param speed: number = 0.55 { min: 0.05, max: 2, unit: "m/s" };
+  param ramp: number = 0.1 { min: 0.01, max: 1, unit: "s" };
+  input run: bool = "BeltRun";
+  output meters: real = "TravelM";
+  component surfaceDrive { runTagParam: "run", speedParam: "speed", accelTimeParam: "ramp", decelTimeParam: "ramp" };
+  component encoder { distanceTagParam: "meters" };
+  geometry {
+    box "rails" (span,0.09,0.025) at (0,-0.05,0) repeat 2 by (0,0,width) centered color (0.04,0.14,0.22);
+    box "posts" (0.06,0.9,0.06) at (0,-0.55,-0.5 * width) repeat 2 by (span - 0.2,0,0) centered color (0.12,0.22,0.3);
+    box "front" (0.06,0.9,0.06) at (0,-0.55,0.5 * width) repeat 2 by (span - 0.2,0,0) centered color (0.12,0.22,0.3);
+  }
+}

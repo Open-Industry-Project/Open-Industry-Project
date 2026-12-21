@@ -1,0 +1,5 @@
+[
+  { "inputs": { "Enable": false }, "expect": { "tags.Drive": false, "tags.Running": false } },
+  { "inputs": { "Enable": true }, "steps": 5, "expect": { "tags.Drive": true, "tags.Running": true } },
+  { "inputs": { "Enable": false }, "steps": 5, "expect": { "tags.Drive": false, "tags.Running": false } }
+]

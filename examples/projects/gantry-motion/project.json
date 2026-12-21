@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 9,
   "name": "Gantry Motion",
   "scene": "scene.json",
   "program": [
@@ -7,5 +7,9 @@
   ],
   "tests": [
     "tests/path.test.json"
+  ],
+  "packages": [
+    "parts/oip.gantry",
+    "parts/oip.box"
   ]
 }

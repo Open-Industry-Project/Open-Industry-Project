@@ -1,0 +1,130 @@
+oip Gantry {
+  param frameLength: number = 4 {
+    min: 0.5,
+    max: 20,
+    step: 0.1,
+    label: "Frame length (m)",
+    desc: "Span of the frame along its X axis, which is also the travel available to the carriage. The legs, rails and bridge all stretch with it."
+  };
+  param frameWidth: number = 2 {
+    min: 0.3,
+    max: 10,
+    step: 0.1,
+    label: "Frame width (m)",
+    desc: "Span across the frame in Y, the second axis of travel."
+  };
+  param frameHeight: number = 1 {
+    min: 0.5,
+    max: 10,
+    step: 0.1,
+    label: "Frame height (m)",
+    desc: "Height of the frame, which sets how far the tool can be lowered on the lift axis."
+  };
+  param speed: number = 1 {
+    min: 0.1,
+    max: 10,
+    step: 0.1,
+    label: "Motion speed (m/s)",
+    group: "Motion",
+    desc: "Top speed of a move, reached by the axis with the farthest to go. The other two are slowed in proportion so all three arrive together and the tool runs a straight line."
+  };
+  param accel: number = 5 {
+    min: 0.1,
+    max: 50,
+    step: 0.1,
+    label: "Acceleration (m/s²)",
+    group: "Motion",
+    desc: "How hard the axes ramp up to speed and brake to a stop, for the axis with the farthest to go. Lower it for a heavier or more delicate load; a short move may never reach top speed at all."
+  };
+  param vacuumOn: bool = false {
+    label: "Vacuum on (idle grip + LED)",
+    group: "Start state",
+    desc: "Authored resting state of the vacuum: it seeds the grip and lights the status LED while the gantry sits idle. Once a vacuum tag is named, that tag takes over."
+  };
+  param mode: enum = "waypoints" {
+    label: "Mode",
+    group: "Comms",
+    desc: "How the program drives the gantry. Waypoints: set the command tag to a row of the taught table and pulse Execute, like drives with stored positions. Position: write the X, Y and Z targets and pulse Execute; the gantry plans one coordinated straight-line move, like a gantry with its own controller. Follow setpoints: hold Execute and stream each axis set position every scan, for a program that runs its own motion control (an MC_MoveAbsolute per axis); the program does the coordinating.",
+    options: [
+      { value: "waypoints", label: "Taught waypoints (gantry plans the move)" },
+      { value: "position", label: "Move to X/Y/Z (gantry plans the move)" },
+      { value: "follow", label: "Follow PLC setpoints (PLC plans the motion)" }
+    ]
+  };
+  input enableTag: bool = "" {
+    onlyWhenDriven: true,
+    label: "Enable tag",
+    group: "Comms",
+    desc: "Powers the drives. Drop it and the gantry stops where it is and abandons its move; raise it and it waits for the next Execute. Wire it to the cell being safe to work in. Until a program drives it, or with it empty, the drives are always on, so a merely-typed tag does not hold them."
+  };
+  input commandTag: int = "" {
+    label: "Command tag (0 = home, 1+ = waypoint)",
+    group: "Comms",
+    visibleWhen: { param: "mode", is: "waypoints" },
+    desc: "Which row of the waypoint table to move to, as an index: 0 is home, 1 the second row and so on. Set it BEFORE pulsing execute. An index past the end of the table is ignored, and the arm stays put rather than guessing."
+  };
+  input targetXTag: real = "" {
+    label: "Target X tag",
+    unit: "m",
+    group: "Comms",
+    visibleWhen: { param: "mode", is: ["position", "follow"] },
+    desc: "Where to move along the length, in metres from the frame centre. Position mode: set all three targets BEFORE pulsing execute; outside the frame, the gantry drives toward the end of the frame, stops short of it and raises Fault. Follow mode: read every scan; outside the frame, that axis parks at the end of the frame."
+  };
+  input targetYTag: real = "" {
+    label: "Target Y tag",
+    unit: "m",
+    group: "Comms",
+    visibleWhen: { param: "mode", is: ["position", "follow"] },
+    desc: "Where to move across the width, in metres from the frame centre."
+  };
+  input targetZTag: real = "" {
+    label: "Target Z tag (down)",
+    unit: "m",
+    group: "Comms",
+    visibleWhen: { param: "mode", is: ["position", "follow"] },
+    desc: "How far to lower the tool, in metres below its raised position: 0 is fully up."
+  };
+  input executeTag: bool = "" {
+    label: "Execute tag",
+    group: "Comms",
+    desc: "Pulse this false-to-true to start a move. It is edge-triggered, so holding it true does NOT repeat - drop it and raise it again for each move. In follow mode, hold it true for as long as the gantry should track the targets."
+  };
+  output doneTag: bool = "" {
+    label: "Done tag",
+    group: "Comms",
+    desc: "Handshake back to the program: true whenever the gantry is parked and ready for the next command. Wait for it before pulsing execute again, or the edge lands mid-move and is dropped. In follow mode: true while all three axes sit on their setpoints."
+  };
+  output faultTag: bool = "" {
+    label: "Fault tag",
+    group: "Comms",
+    desc: "True when the last move was refused (the drives not enabled) or ended in a fault (a target past the frame: the gantry stops short of the frame end). The next Execute clears it, once the axes are still."
+  };
+  output actualXTag: real = "" {
+    label: "Actual X tag",
+    unit: "m",
+    group: "Comms",
+    desc: "Where the X axis is now, every scan, in the same metres as the target."
+  };
+  output actualYTag: real = "" { label: "Actual Y tag", unit: "m", group: "Comms", desc: "Where the Y axis is now." };
+  output actualZTag: real = "" {
+    label: "Actual Z tag (down)",
+    unit: "m",
+    group: "Comms",
+    desc: "How far the tool is lowered now."
+  };
+  input gripperTag: bool = "" {
+    label: "Vacuum tag",
+    group: "Comms",
+    desc: "Grip or release the load. Read continuously rather than on an edge, so hold it true for the whole carry and drop it only once the load is where it belongs."
+  };
+  param waypoints: numberList = [[0, 0, 0], [-1.4, 0.6, 0.7], [1.4, -0.6, 0.7]] {
+    columns: ["x m", "y m", "z m"],
+    arity: 3,
+    visibleWhen: { param: "mode", is: "waypoints" },
+    label: "Waypoints (row 0 = home)",
+    group: "Motion",
+    desc: "Positions in frame-local metres, one row each: x along the length, y across, and z the lift measured DOWNWARD (larger is lower). Row 0 is home and the command tag picks a row. A value outside the frame parks at its limit."
+  };
+
+  controller gantry;
+}

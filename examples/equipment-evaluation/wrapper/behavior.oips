@@ -1,0 +1,23 @@
+oip FilmArm {
+  param rpm: number = 30 { min: 4, max: 30, unit: "rpm" };
+  param overlap: number = 40 { min: 0, max: 90 };
+  param liftSpeed: number = 0.6 { min: 0.03, max: 0.6, unit: "m/s" };
+  param baseTurns: number = 0.5 { min: 0, max: 6 };
+  param topTurns: number = 0.5 { min: 0, max: 6 };
+  param standHeight: number = 1 { min: 1, max: 1, hidden: true };
+  param autoWrap: bool = false;
+  param showBeam: bool = false;
+  param frameColor: color = "#214768";
+  param armColor: color = "#f2961a";
+  input startTag: bool = "WrapStart";
+  input enableTag: bool = "WrapEnable";
+  output busyTag: bool = "Wrapping";
+  output doneTag: bool = "Wrapped";
+  output inPositionTag: bool = "";
+  geometry {
+    cylinder "spindle" (0.07,0.52) parent "carriage" at (-0.065,0.28,0) visual color (0.73,0.87,0.96);
+    box "cradle" (0.21,0.02,0.17) parent "carriage" at (-0.04,0.015,0) visual color (0.13,0.2,0.3);
+    cylinder "head" (0.1,0.14) at (0,1.75,0) color (0.15,0.21,0.28);
+  }
+  controller wrapper;
+}

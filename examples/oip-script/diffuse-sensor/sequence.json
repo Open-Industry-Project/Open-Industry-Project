@@ -1,0 +1,6 @@
+[
+  { "expect": { "tags.Detected": false, "lamps.led": false } },
+  { "params": { "normallyClosed": true }, "expect": { "tags.Detected": true, "lamps.led": false } },
+  { "params": { "tag": "Clear" }, "expect": { "tags.Clear": true } },
+  { "params": { "normallyClosed": false }, "expect": { "tags.Clear": false } }
+]

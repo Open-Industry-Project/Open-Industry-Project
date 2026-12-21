@@ -1,0 +1,27 @@
+{
+  "id": "example.pallet-scale",
+  "name": "Two-Platform Pallet Scale",
+  "category": "Devices",
+  "description": "Place a pallet across the center gap. Reports the load on each deck, total weight and absolute difference in kg. ReleasePermit requires steady support on both decks and a difference within the limit.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 1.4, "width": 1.2, "top": 0.15, "bottom": 0 },
+    "links": [
+      {
+        "name": "leftDeck", "offset": [-0.355, 0.125, 0],
+        "shape": { "kind": "box", "size": [0.69, 0.05, 1.2] },
+        "loadCell": true, "finish": "tread"
+      },
+      {
+        "name": "rightDeck", "offset": [0.355, 0.125, 0],
+        "shape": { "kind": "box", "size": [0.69, 0.05, 1.2] },
+        "loadCell": true, "finish": "tread"
+      }
+    ],
+    "joints": []
+  },
+  "materials": [
+    { "id": "base", "color": [0.024, 0.055, 0.075], "roughness": 0.48, "metalness": 0.25 },
+    { "id": "trim", "color": [1, 0.47, 0.025], "roughness": 0.4 }
+  ]
+}

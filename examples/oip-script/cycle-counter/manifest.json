@@ -1,0 +1,24 @@
+{
+  "id": "example.cycle-counter",
+  "name": "Cycle Counter",
+  "category": "Devices",
+  "description": "Counts requests accepted while idle. Busy stays high for the cycle duration. Reset cancels the cycle and clears the count.",
+  "geometry": {
+    "kind": "rig",
+    "bounds": { "length": 0.18, "width": 0.08, "top": 0.1 },
+    "links": [
+      {
+        "name": "housing",
+        "shape": { "kind": "box", "size": [0.18, 0.1, 0.08] },
+        "offset": [0, 0.05, 0],
+        "color": [0.04, 0.09, 0.13]
+      },
+      {
+        "name": "caption",
+        "shape": { "kind": "label", "text": "CYCLE COUNTER", "size": [0.15, 0.025], "color": [1, 1, 1] },
+        "offset": [0, 0.05, 0.0405]
+      }
+    ],
+    "joints": []
+  }
+}

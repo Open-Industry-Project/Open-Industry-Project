@@ -1,0 +1,32 @@
+oip Indexer {
+  input demand: real = "TargetRad";
+  param speed: number = 1.308996939 { min: 0.5, max: 2, unit: "rad/s" };
+  input broken: bool = "DetentBroken";
+  output actual: real = "AngleRad";
+  output reached: bool = "InPosition";
+  output locked: bool = "Locked";
+  output pocket: int = "Pocket";
+  output encoder: real = "AngleDeg";
+  output clear: bool = "ClearOfHome";
+  param settle: number = 0.15 { min: 0.02, max: 1, unit: "s" };
+  param radius: number = 0.65 { min: 0.6, max: 0.9, unit: "m" };
+  geometry {
+    cylinder "pedestal" (0.3,0.70) at (0,-0.45,0) color (0.04,0.15,0.23);
+    frame "dial";
+    cylinder "plate" (radius,0.10) parent "dial" at (0,-0.05,0) color (0.34,0.4,0.47) metalness 0.55;
+    cylinder "cap" (0.12,0.04) at (0,0.02,0) parent "dial" color (0.02,0.12,0.2);
+    box "guide" (0.28,0.08,0.02) at (0.4,0.04,-0.12) parent "dial" color (0.9,0.32,0.02) repeat 2 by (0,0,0.24);
+    box "fence" (0.02,0.08,0.22) at (0.28,0.04,0) parent "dial" color (0.9,0.32,0.02) repeat 2 by (0.24,0,0);
+    box "indexX" (0.04,0.02,0.04) at (0,0.01,0) repeat 2 by (2 * radius - 0.05,0,0) centered visual color (0.95,0.65,0.03);
+    box "indexZ" (0.04,0.02,0.04) at (0,0.01,0) repeat 2 by (0,0,2 * radius - 0.05) centered visual color (0.95,0.65,0.03);
+  }
+  component positionDrive { joint: "index", speedParam: "speed", min: 0, max: 4.712389,
+    targetTagParam: "demand", positionTagParam: "actual", inPositionTagParam: "reached" };
+  state angle: number = 0;
+  next angle = previous(actual) * 57.295779513;
+  timer stopped = after(settle, previous(reached) && abs(previous(actual) - demand) < 0.0001);
+  write locked = stopped && !broken;
+  write encoder = angle;
+  write pocket = angle < 45 ? 0 : angle < 135 ? 1 : angle < 225 ? 2 : 3;
+  write clear = angle > 30;
+}
