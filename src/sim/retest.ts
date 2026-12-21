@@ -86,7 +86,7 @@ export function retestInputs(log: RunLog, program: RetestProgram) {
 }
 
 export function verificationResult(log: RunLog, verification: { step: number; checked: number; mismatch: string | null }, baseline: ReplayReport) {
-  return { hz: log.hz, endStep: log.end, endTime: log.end / log.hz, cutoff: log.cutoff,
+  return { hz: log.hz, endStep: log.end, endTime: log.end / log.hz, cutoff: log.cutoff, cutoffMessage: log.cutoffMessage,
     verified: !verification.mismatch, ...verification, baseline }
 }
 

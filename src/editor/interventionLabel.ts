@@ -16,7 +16,7 @@ const M = defineMessages('interventions', {
   until: 'Exact replay until {time} s',
   budget: 'The input log reached its storage limit, so later inputs were not captured.',
   controller: 'A compiled controller module was attached, which a replay cannot run.',
-  fault: 'The run faulted.', disabled: 'Recording was turned off.',
+  fault: 'The run faulted.', faulted: 'The run faulted: {message}', disabled: 'Recording was turned off.',
 })
 
 /** what the intervention did, to what: `nameOf` gives a scene part's label */
@@ -47,6 +47,6 @@ export function afterLabel(n: Intervention, nameOf: (partId: string) => string):
 }
 
 /** the replay strip's limit, and why capture stopped */
-export function replayCutLabel(cut: { reason: NonNullable<RunLog['cutoff']>; t: number }): { label: string; reason: string } {
-  return { label: t(M.until, { time: cut.t.toFixed(2) }), reason: t(M[cut.reason]) }
+export function replayCutLabel(cut: { reason: NonNullable<RunLog['cutoff']>; t: number; message?: string }): { label: string; reason: string } {
+  return { label: t(M.until, { time: cut.t.toFixed(2) }), reason: cut.message ? t(M.faulted, { message: cut.message }) : t(M[cut.reason]) }
 }

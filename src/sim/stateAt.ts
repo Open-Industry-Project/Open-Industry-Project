@@ -9,7 +9,7 @@ import { watchKeysOf, type WatchValue } from '../core/watchTable'
 import type { PlcGroup } from './plcGroup'
 import { reproduce, type ReplayReport, type ReplayVisit } from './reproduce'
 import type { RunInput } from './runInputs'
-import type { RunLog } from './runLog'
+import { cutoffText, type RunLog } from './runLog'
 import type { ProjectFactory, ProjectWorld } from './projectPhysics'
 
 /** What to read at each time. Absent parts of `include` are left out of the answer. */
@@ -190,6 +190,7 @@ export interface StateAtResult {
   hz: number
   endTime: number
   cutoff?: RunLog['cutoff']
+  cutoffMessage?: string
   /** the simulation time of the checkpoint where the replay first differed from the recorded run */
   divergedBy?: number
   states: StateAtTime[]
@@ -209,7 +210,7 @@ export function probeSteps(log: RunLog, probe: StateProbe) {
   const steps = [...new Set(probe.times.map((t) => Math.round(t * log.hz)))].sort((a, b) => a - b)
   const endTime = log.end / log.hz
   if (steps.some(step => !Number.isSafeInteger(step) || step < 0 || step > log.end)) {
-    throw new Error(`Exact replay covers 0 to ${endTime} s${log.cutoff ? ` (recording stopped: ${log.cutoff})` : ''}`)
+    throw new Error(`Exact replay covers 0 to ${endTime} s${log.cutoff ? ` (recording stopped: ${cutoffText(log)})` : ''}`)
   }
   return steps
 }
@@ -265,7 +266,7 @@ export function verifiedSamples(log: RunLog, probe: StateProbe, states: StateAtT
   return {
     hz: log.hz,
     endTime,
-    ...(log.cutoff ? { cutoff: log.cutoff } : {}),
+    ...(log.cutoff ? { cutoff: log.cutoff, cutoffMessage: log.cutoffMessage } : {}),
     ...(differs !== Infinity ? { divergedBy: differs / log.hz } : {}),
     states,
     ...(last <= sound && sample),

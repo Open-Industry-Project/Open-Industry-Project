@@ -51,5 +51,5 @@ export function runStimuli(log: RunLog, duration = log.end / log.hz) {
     }
   })
   return { uses, actions, unsupportedCount, unsupported, excluded, duration, hz: log.hz,
-    recordedUntil: log.end / log.hz, cutoff: log.cutoff }
+    recordedUntil: log.end / log.hz, cutoff: log.cutoff, cutoffMessage: log.cutoffMessage }
 }

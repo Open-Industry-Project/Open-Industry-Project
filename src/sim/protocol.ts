@@ -311,7 +311,7 @@ export type WorkerToMain =
       // What was done to the run by hand since the last posted frame, at its step (core/flow/interventions.ts)
       interventions?: Intervention[]
       // Input capture stopped at `t` (s), so a replay of this run is exact only up to there. Sent once.
-      replayCut?: { reason: NonNullable<RunLog['cutoff']>; t: number }
+      replayCut?: { reason: NonNullable<RunLog['cutoff']>; t: number; message?: string }
       stepStats: StepStats
     })
   // a paused loop's sign of life, about once a second, sent only where memory cannot be shared (no 'beacon' progress

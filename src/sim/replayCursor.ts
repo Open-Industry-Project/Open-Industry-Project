@@ -100,7 +100,7 @@ export class ReplayCursor {
     const target = this.verified
     if (!target || step !== target.step) throw Error('Branch requires the currently verified replay step')
     const prefix: RunLog = {
-      ...this.log, end: step, cutoff: undefined, finalWorld: target.world,
+      ...this.log, end: step, cutoff: undefined, cutoffMessage: undefined, finalWorld: target.world,
       inputs: this.log.inputs.filter(row => row.step < step),
       checks: this.log.checks.filter(check => check.step <= step),
     }

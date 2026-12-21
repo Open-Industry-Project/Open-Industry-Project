@@ -24,6 +24,8 @@ export class ReplayReview {
   hz = 0
   checking = false
   unavailable = false
+  /** why the replay of the step failed */
+  reason?: string
   divergedBy?: number
   fallback?: CheckpointIssue
   branch?: BranchResult
@@ -67,10 +69,11 @@ export class ReplayReview {
           this.names = names.length ? names : Object.keys(this.variables ?? {}).slice(0, 64)
           this.display.show(result.frame, state.time)
         } else this.unavailable = true
-      } catch {
+      } catch (error) {
         if (revision !== this.revision) return
         this.checking = false
         this.unavailable = true
+        this.reason = error instanceof Error ? error.message : String(error)
         session.dispose()
         this.session = undefined
       }
@@ -81,7 +84,7 @@ export class ReplayReview {
   private cancel() {
     clearTimeout(this.timer)
     this.revision++
-    this.original = this.state = this.branch = this.source = this.divergedBy = this.fallback = undefined
+    this.original = this.state = this.branch = this.source = this.divergedBy = this.fallback = this.reason = undefined
     this.failed = this.rejected = this.checking = this.busy = this.unavailable = false
     this.fraction = 0
   }

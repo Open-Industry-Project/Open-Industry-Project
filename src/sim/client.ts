@@ -94,7 +94,7 @@ export class SimClient {
   /** What was done to the current run by hand (core/flow/interventions.ts), kept and cleared as the flow facts are. */
   readonly interventions = new InterventionLog()
   /** when input capture stopped in this run, so its replay is exact only to `t`; null while capture goes on */
-  replayCut: { reason: NonNullable<RunLog['cutoff']>; t: number } | null = null
+  replayCut: { reason: NonNullable<RunLog['cutoff']>; t: number; message?: string } | null = null
   onReplayCut: () => void = () => {}
   /** Step-timed changes between parts and controllers. Dense batches can precede the frame. */
   onTagChanges: (changes: readonly TagChange[]) => void = () => {}

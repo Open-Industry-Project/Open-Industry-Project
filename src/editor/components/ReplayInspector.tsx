@@ -4,6 +4,7 @@ import { partBoundTags } from '../../core/io/controllerTag'
 import type { CheckpointIssue } from '../../sim/checkpointIssue'
 import type { EditorController } from '../controller'
 import type { RunRecording } from '../controller/recording'
+import { replayCutLabel } from '../interventionLabel'
 import { onWatchListChange, readWatchList, tabWatchListKey } from '../program/plcWatchList'
 
 const M = defineMessages('replayInspector', {
@@ -147,6 +148,8 @@ export function ReplayInspector({ controller }: { controller: EditorController }
   const sampleWatch = open ? (branch ? r.history.sample(r.time)?.watch : r.preview?.watch) : undefined
   const sampleKeys = useMemo(() => (sampleWatch ? Object.keys(sampleWatch) : []), [sampleWatch])
   const heldValues = review.checking ? staleValues : undefined
+  const cut = controller.sim.replayCut
+  const why = review.reason ?? (cut && r.time > cut.t ? replayCutLabel(cut).reason : undefined)
   const sampleOnly = !exactValues && !heldValues && sampleKeys.length > 0
   const values = exactValues ?? heldValues ?? (sampleOnly ? sampleWatch : undefined)
   const names = useMemo(() => (open && values ? Object.keys(values) : []), [open, values])
@@ -308,6 +311,7 @@ export function ReplayInspector({ controller }: { controller: EditorController }
       {!review.checking && !state && !review.failed && <p className="rec-ins-note">
         {review.divergedBy !== undefined ? t(M.mismatch, { time: review.divergedBy.toFixed(3) })
           : sampleOnly ? t(M.unavailable) : t(M.unavailableEmpty)}
+        {why && <> {why}</>}
       </p>}
       {state && !branch && !review.failed && review.fallback && <p className="rec-ins-note">{t(fallbackMessages[review.fallback.reason], {
         part: review.fallback.partId ?? '', command: review.fallback.input ?? '',

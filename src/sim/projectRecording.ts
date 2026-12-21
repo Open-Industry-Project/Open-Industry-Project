@@ -13,7 +13,7 @@ import { NativeWorldSession } from './nativeWorldSession'
 import { projectPhysics } from './projectPhysics'
 import { prepareScene, projectControllers, startProject } from './projectRuntime'
 import { encodeWorldCommand as encode } from '../core/replayState'
-import type { RunLog } from './runLog'
+import { cutoffText, type RunLog } from './runLog'
 import { worldCatalog } from './webWorld'
 import { openWorld } from './worldModule'
 
@@ -78,7 +78,7 @@ async function linkedRecording(project: ProjectJSON, seconds: number, build: str
         case 'plcFault': throw scanFailure(message)
         case 'tagChanges': recording.tags.accept(message.changes); break
         case 'frame':
-          if (message.replayCut) throw Error('Input capture stopped: ' + message.replayCut.reason)
+          if (message.replayCut) throw Error('Input capture stopped: ' + cutoffText({ cutoff: message.replayCut.reason, cutoffMessage: message.replayCut.message }))
           if (message.tagChanges) recording.tags.accept(message.tagChanges)
           if (message.flowFacts) facts.accept(message.flowFacts, message.flowOverflow)
           state.frame = decoder.accept(message)
@@ -131,7 +131,7 @@ export async function recordProject(project: ProjectJSON, seconds: number, build
       for (let i = 0; i < count; i++) engine.step()
       recording.sample()
     }
-    if (engine.cutoff) throw Error('Input capture stopped: ' + engine.cutoff.reason)
+    if (engine.cutoff) throw Error('Input capture stopped: ' + cutoffText({ cutoff: engine.cutoff.reason, cutoffMessage: engine.cutoff.message }))
     return { backend: 'worker', hz, steps, history: recording.history, packets: recording.file(build, replay) }
   } catch (error) {
     if (error instanceof StError) throw scanFailure(error)

@@ -1,4 +1,5 @@
 import type { CheckpointDecline } from './checkpointIssue'
+import { faultText } from './faultText'
 import { PlcGroup } from './plcGroup'
 import type { PlcWorldPort } from './plcHost'
 import type { PlcThread } from './plcThread'
@@ -166,7 +167,7 @@ export class FixedRun<W extends RunWorld> {
   }
 
   private fault(error: unknown): void {
-    this.endCapture('fault')
+    this.endCapture('fault', faultText(error))
     this.detach()
     if (!this.clock.onPlcFault) throw error
     this.clock.onPlcFault(error)
@@ -193,7 +194,7 @@ export class FixedRun<W extends RunWorld> {
       return this.plc.stateHash()
     } catch (error) {
       if (replaying) throw error
-      this.endCapture('fault')
+      this.endCapture('fault', 'Cannot read the controller state: ' + faultText(error))
       return null
     }
   }
@@ -234,9 +235,9 @@ export class FixedRun<W extends RunWorld> {
     return this.recorder?.read(this.world) ?? null
   }
 
-  endCapture(reason: 'disabled' | 'fault' = 'disabled'): void {
+  endCapture(reason: 'disabled' | 'fault' = 'disabled', message?: string): void {
     this.assertOpen()
-    this.recorder?.cut(this.world, reason)
+    this.recorder?.cut(this.world, reason, message)
   }
 
   forgetRun(): void { this.recorder = undefined }

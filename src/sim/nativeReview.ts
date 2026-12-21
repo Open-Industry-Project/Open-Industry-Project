@@ -192,7 +192,7 @@ export class NativeReview {
         ...(missing.length ? { missing } : {}), inputs: listed(m.plc.inputs), outputs: listed(m.plc.outputs) }
     }
     this.last = request
-    self.postMessage({ value: { hz: log.hz, endTime: log.end / log.hz, ...(log.cutoff && { cutoff: log.cutoff }),
+    self.postMessage({ value: { hz: log.hz, endTime: log.end / log.hz, ...(log.cutoff && { cutoff: log.cutoff, cutoffMessage: log.cutoffMessage }),
       states: [{ step: m.step, time: m.simTime, verified: true, plc }], frame,
       worldHash: m.checkpoint.world, plcHash: m.checkpoint.plc } })
   }

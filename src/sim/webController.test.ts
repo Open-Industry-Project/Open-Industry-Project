@@ -32,7 +32,7 @@ it.each(['step', 'write', 'rebind', 'apply'])('preserves the last replayable tic
   expect(run.posted.some(m => m.type === 'error')).toBe(false)
   if (boundary === 'apply') expect(run.posted).toContainEqual({ type: 'programApplied', seq: 17, accepted: false })
   const log = await run.readRun(3)
-  expect(log).toMatchObject({ end: 1, cutoff: 'fault' })
+  expect(log).toMatchObject({ end: 1, cutoff: 'fault', cutoffMessage: 'division by zero (line 2, column 6)' })
   expect(log.inputs.map(r => r.input.type)).toEqual(['runProgram'])
   const review = await linkedReview()
   expect(await review({ log, seek: { time: 0.01, variables: [] } })).toMatchObject({ worldHash: log.finalWorld })

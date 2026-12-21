@@ -16,7 +16,7 @@ import { startProject } from './projectRuntime'
 import { validatePlcActions, validateUse } from './projectTestActions'
 import { replayInto } from './replayRun'
 import type { RunInput } from './runInputs'
-import type { RunLog } from './runLog'
+import { cutoffText, type RunLog } from './runLog'
 import { prepareReplayScripts } from './scriptCompiler'
 
 export type RuntimeInput = Extract<RunInput, { type: 'usePart' | 'dispense' | 'moveBody' | 'freezeBody' |
@@ -194,7 +194,7 @@ function instance(run: Run, layout: Layout, create: ProjectFactory, release?: ()
     recording() {
       return use(() => {
         const log = run.readRun()
-        if (!log || log.cutoff) throw Error('Incomplete recording: ' + (log?.cutoff ?? 'disabled'))
+        if (!log || log.cutoff) throw Error('Incomplete recording: ' + cutoffText(log ?? {}))
         return { ...structuredClone(log), finalPlc: run.controller?.stateHash() ?? null }
       })
     },

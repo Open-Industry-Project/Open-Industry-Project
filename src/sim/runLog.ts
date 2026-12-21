@@ -26,6 +26,13 @@ export interface RunLog {
   end: number
   finalWorld: number
   cutoff?: 'budget' | 'controller' | 'fault' | 'disabled'
+  /** The error behind a 'fault' cutoff. Older recordings have none. */
+  cutoffMessage?: string
+}
+
+/** Why a recording stopped, for an error message. */
+export function cutoffText({ cutoff, cutoffMessage }: Pick<RunLog, 'cutoff' | 'cutoffMessage'>): string {
+  return cutoffMessage ? `${cutoff}: ${cutoffMessage}` : cutoff ?? 'disabled'
 }
 
 interface InputIndex {
@@ -118,8 +125,10 @@ export class RunRecorder {
   }
 
   /** why capture stopped and at which step, once it has */
-  get cutoff(): { reason: NonNullable<RunLog['cutoff']>; step: number } | undefined {
-    return this.stopped?.cutoff ? { reason: this.stopped.cutoff, step: this.stopped.end } : undefined
+  get cutoff(): { reason: NonNullable<RunLog['cutoff']>; step: number; message?: string } | undefined {
+    if (!this.stopped?.cutoff) return
+    const { cutoff: reason, end: step, cutoffMessage: message } = this.stopped
+    return { reason, step, ...(message && { message }) }
   }
 
   due(step: number): boolean {
@@ -131,8 +140,8 @@ export class RunRecorder {
     if (!this.log.input_check(w.stepCount, plc ?? NaN, w.stateHash(), this.limit)) this.cut(w, 'budget')
   }
 
-  cut(w: RecordedWorld, cutoff: NonNullable<RunLog['cutoff']>): void {
-    this.stopped ??= { ...this.read(w), cutoff }
+  cut(w: RecordedWorld, cutoff: NonNullable<RunLog['cutoff']>, cutoffMessage?: string): void {
+    this.stopped ??= { ...this.read(w), cutoff, ...(cutoffMessage && { cutoffMessage }) }
   }
 
   read(w: RecordedWorld): RunLog {
@@ -185,6 +194,6 @@ export function inputPage(log: RunLog, offset: number) {
     size += Math.min(length, 4096)
   }
   const next = offset + rows.length
-  return { hz: log.hz, endStep: log.end, endTime: log.end / log.hz, cutoff: log.cutoff,
+  return { hz: log.hz, endStep: log.end, endTime: log.end / log.hz, cutoff: log.cutoff, cutoffMessage: log.cutoffMessage,
     total: log.inputs.length, inputs: rows, ...(next < log.inputs.length ? { nextOffset: next } : {}) }
 }

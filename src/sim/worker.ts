@@ -31,6 +31,7 @@ import { PoseCursor } from '../core/cargoChanges'
 import { directInput, hasMachinePlc, interventionNote } from './runInputs'
 import type { Intervention } from '../core/flow/interventions'
 import { runStimuli } from './runStimuli'
+import { faultText } from './faultText'
 import { inputPage, type RunLog } from './runLog'
 import type { SimWorld } from './world'
 import { ContactLoader } from './contactLoader'
@@ -446,7 +447,7 @@ async function handle(msg: MainToWorker, owner: number): Promise<void> {
           plcIoSentFor = null
         }
       } catch (err) {
-        engine?.endCapture('fault')
+        engine?.endCapture('fault', faultText(err))
         dropPlc()
         post(plcFaultMsg(err))
       }
@@ -733,7 +734,7 @@ function postFrame(w: SimWorld, held: boolean, fullWatch = false, breakpoint?: B
       ...(flowFacts.length > 0 ? { flowFacts } : {}),
       ...(tagChanges.length > 0 ? { tagChanges } : {}),
       ...(notes.length > 0 ? { interventions: notes } : {}),
-      ...(cut ? { replayCut: { reason: cut.reason, t: cut.step / w.hz } } : {}),
+      ...(cut ? { replayCut: { reason: cut.reason, t: cut.step / w.hz, ...(cut.message && { message: cut.message }) } } : {}),
       stepStats: { runtime, totalMs: stepMsTotal, steps: stepsDone, maxMs: stepMsMax, frameTotalMs: frameMsTotal, frames: framesDone, plcTotalMs: plcMsTotal, ...(plc ? { plcSplit: { ...plc.perf } } : {}), ...(plc instanceof PlcThread ? { plcThread: true as const } : {}), ...(plc && plcKept ? { plcKept: true as const } : {}), worstStep: { ...w.worstStep }, overBudgetSteps: w.overBudgetSteps, ...(w.physicsErrors.steps > 0 ? { physicsErrors: { ...w.physicsErrors } } : {}), ...(w.perfParts ? { worstScriptCall: { ...w.worstScriptCall } } : {}), phases: { ...w.phaseMs, ...w.scriptPerf() }, scriptMsByPart: Object.fromEntries(w.scriptMsByPart), rigMsByPart: Object.fromEntries(w.rigMsByPart), ...w.bodyStats() },
     },
     plcTransfer,
