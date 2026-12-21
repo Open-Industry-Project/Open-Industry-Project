@@ -108,7 +108,7 @@ jobs:
           npx --yes wrangler@4.132.0 r2 object put "oip-downloads/desktop/$($msix.Name)" --file $msix.FullName --content-type application/msix --remote
           npx --yes wrangler@4.132.0 r2 object put "oip-downloads/desktop/oip-native.appinstaller" --file apps/native/target/packages/oip-native.appinstaller --content-type application/appinstaller --remote
       - name: Upload MSIX artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oip-native-windows-msix
           path: apps/native/target/packages/*.msix
@@ -151,7 +151,7 @@ jobs:
           mkdir -p apps/native/target/packages
           tar -czf apps/native/target/packages/oip-native-linux-x64.tar.gz -C apps/native/target/desktop .
       - name: Upload Linux bundle artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oip-native-linux-x64
           path: apps/native/target/packages/oip-native-linux-x64.tar.gz
@@ -190,7 +190,7 @@ jobs:
           mkdir -p apps/native/target/packages
           ditto -c -k --sequesterRsrc --keepParent "apps/native/target/desktop/Open Industry Project.app" apps/native/target/packages/oip-native-macos-arm64.zip
       - name: Upload macOS bundle artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oip-native-macos-arm64
           path: apps/native/target/packages/oip-native-macos-arm64.zip
