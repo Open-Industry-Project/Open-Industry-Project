@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { FFMPEG_MISSING, ffmpegBinary } from './lib/ffmpeg.mjs'
 import { startServer } from '../e2e/_server.mjs'
 import { rendered } from '../e2e/_viewport.mjs'
@@ -320,9 +321,20 @@ async function main() {
   run(['-y', '-sseof', `-${WINDOW + TAIL}`, '-t', String(WINDOW), '-i', raw, '-vf', vf,
     '-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', '37', '-row-mt', '1', '-an',
     join(OUT, 'sim-loop.webm')], 'webm')
+  // Phones get a smaller H.264 loop (index.html picks it under 768 px wide).
+  run(['-y', '-sseof', `-${WINDOW + TAIL}`, '-t', String(WINDOW), '-i', raw, '-vf', 'scale=800:500:flags=lanczos,fps=24,setsar=1',
+    '-c:v', 'libx264', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-crf', '30', '-preset', 'slow', '-movflags', '+faststart', '-an',
+    join(OUT, 'sim-loop-800.mp4')], 'phone mp4')
   run(['-y', '-sseof', `-${WINDOW + TAIL - 3}`, '-i', raw, '-frames:v', '1',
     '-vf', `scale=${OUT_W}:${OUT_H}:flags=lanczos`, '-q:v', '4',
     join(OUT, 'sim-loop-poster.jpg')], 'poster')
+  // Extract frame 0 of the trimmed loop for the hero's initial WebP stills so the handoff to video has no jump.
+  const frame0 = join(vidDir, 'hero-frame0.png')
+  run(['-y', '-i', join(OUT, 'sim-loop.mp4'), '-frames:v', '1', '-update', '1', frame0], 'hero frame 0')
+  mkdirSync(join(OUT, 'landing'), { recursive: true })
+  for (const w of [800, 1280]) {
+    await sharp(frame0).resize(w).webp({ quality: 80 }).toFile(join(OUT, 'landing', `hero-${w}.webp`))
+  }
 
   rmSync(vidDir, { recursive: true, force: true })
 
@@ -332,7 +344,7 @@ async function main() {
   const fd = spawnSync(ffmpegPath, ['-hide_banner', '-i', join(OUT, 'sim-loop.mp4'), '-vf', 'freezedetect=n=0.003:d=0.12', '-f', 'null', '-'], { encoding: 'utf8' })
   const freezes = [...(fd.stderr || '').matchAll(/freeze_start: ([\d.]+)/g)].map((m) => Number(m[1]).toFixed(2))
   if (freezes.length) console.log(`WARNING: the clip holds a frame at ${freezes.join(', ')}s - a capture stall; re-run for a clean take`)
-  console.log('wrote public/sim-loop.av1.mp4, public/sim-loop.webm, public/sim-loop.mp4, public/sim-loop-poster.jpg')
+  console.log('wrote public/sim-loop.av1.mp4, public/sim-loop.webm, public/sim-loop.mp4, public/sim-loop-800.mp4, public/sim-loop-poster.jpg, public/landing/hero-{800,1280}.webp')
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
