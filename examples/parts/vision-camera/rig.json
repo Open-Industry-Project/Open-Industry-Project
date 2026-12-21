@@ -208,7 +208,9 @@
           "fovParam": "fovDeg",
           "widthParam": "resX",
           "heightParam": "resY",
-          "fpsParam": "fps"
+          "fpsParam": "fps",
+          "depthParam": "depth",
+          "noise": 0.001
         }
       }
     ],

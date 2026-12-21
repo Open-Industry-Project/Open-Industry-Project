@@ -52,6 +52,11 @@ oip VisionCamera {
     group: "Camera",
     desc: "The most pictures a second a client of the live link is sent. Nothing is rendered while no client asks."
   };
+  param depth: bool = false {
+    label: "Depth camera",
+    group: "Camera",
+    desc: "Output view-axis distance in whole millimetres as a 16-bit greyscale PNG, with 1 mm per metre of relative noise."
+  };
 
   controller camera;
 }

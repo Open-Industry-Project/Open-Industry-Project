@@ -147,8 +147,10 @@ the grid and flow arrows. A vision client with write permission can return a res
 ### `GET /v1/cameras`
 
 `{ "cameras": [{ "id": "<part id>/<link>", "partId": "...", "link": "eye", "fovDeg": 60, "width": 640, "height": 480,
-"fps": 15, "near": 0.05, "far": 50 }] }`: every camera of the parts in the scene, at their params now. The id stays the
-same across saves. It holds a `/`, so a URL carries it encoded (`p1%2Feye`).
+"fps": 15, "near": 0.05, "far": 50, "depth": false, "noise": 0, "fx": 415.7, "fy": 415.7, "cx": 319.5, "cy": 239.5 }] }`:
+every camera of the parts in the scene, at their params now. The id stays the same across saves. It holds a `/`, so a
+URL carries it encoded (`p1%2Feye`). `fx`, `fy`, `cx` and `cy` are the pinhole intrinsics in pixels with the centre of
+the top-left pixel at `(0, 0)` and no lens distortion.
 
 ### `GET /v1/cameras/<id>/frame`
 
@@ -163,6 +165,28 @@ each part with its own `Content-Type`, `Content-Length` and `X-OIP-Time`. They c
 with `?fps=`, and never faster than 60 a second. `format` and `quality` are as for `frame`. A client that does not keep
 up misses pictures. At most four feeds can be open at once. Before the first frame, a missing camera
 returns HTTP 404 and an unavailable editor returns HTTP 503.
+
+### Depth cameras
+
+A camera with `depth` enabled (such as the Vision Camera's "Depth camera" switch) outputs depth frames rather than
+colour images. Both `frame` and `feed` return a 16-bit big-endian greyscale PNG regardless of the `format` query
+parameter. Each pixel holds the distance along the camera view axis in whole millimetres (Z, not Euclidean ray length),
+and `0` where nothing lies within `far` or past `65.535 m`. Translucent schematic cues and editor overlays are excluded.
+When `noise` is above `0`, each measured distance is perturbed per frame by Gaussian noise with relative standard
+deviation `noise` (`0.001` is 1 mm at 1 m).
+
+With the intrinsics from `GET /v1/cameras`, a client can unproject each depth frame into 3D points in the camera frame:
+
+```python
+depth = cv2.imdecode(np.frombuffer(png_bytes, np.uint8), cv2.IMREAD_UNCHANGED)  # uint16, mm
+v, u = np.nonzero(depth)
+z = depth[v, u] / 1000.0
+points = np.column_stack(((u - cam["cx"]) * z / cam["fx"], (v - cam["cy"]) * z / cam["fy"], z))  # metres
+```
+
+In a feed, each multipart part carries `Content-Type: image/png` and `Content-Length`, so depth clients frame parts by
+multipart boundary and `Content-Length` rather than JPEG markers. Sensor-specific effects such as edge flying pixels,
+multipath interference and minimum-range dead zones are left to the client.
 
 The rate is wall-clock time. A picture shows the scene at its `X-OIP-Time`, so a program that needs a picture at known
 simulated times pauses the simulation (`POST /v1/control`) or asks for single frames.

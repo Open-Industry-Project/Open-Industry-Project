@@ -1,0 +1,343 @@
+{
+  "format": 7,
+  "id": "oip.vision-camera",
+  "name": "Vision Camera",
+  "params": {
+    "mountHeight": {
+      "default": 2,
+      "desc": "How high the lens is above the floor.",
+      "label": "Height (m)",
+      "max": 6,
+      "min": 0.5,
+      "step": 0.05,
+      "type": "number"
+    },
+    "reach": {
+      "default": 0.6,
+      "desc": "How far the arm holds the camera out from the mast. Rotate the part to aim the arm over the line.",
+      "label": "Reach (m)",
+      "max": 2,
+      "min": 0.2,
+      "step": 0.05,
+      "type": "number"
+    },
+    "tiltDeg": {
+      "default": 0,
+      "desc": "The camera looks straight down at 0. A positive tilt turns the view toward the mast.",
+      "label": "Tilt (°)",
+      "max": 60,
+      "min": -60,
+      "step": 1,
+      "type": "number"
+    },
+    "fovDeg": {
+      "default": 60,
+      "desc": "The vertical field of view.",
+      "group": "Camera",
+      "label": "Field of view (°)",
+      "max": 120,
+      "min": 5,
+      "step": 1,
+      "type": "number"
+    },
+    "resX": {
+      "default": 640,
+      "desc": "The width of each picture, in pixels.",
+      "group": "Camera",
+      "label": "Width (px)",
+      "max": 4096,
+      "min": 16,
+      "step": 1,
+      "type": "number"
+    },
+    "resY": {
+      "default": 480,
+      "desc": "The height of each picture, in pixels.",
+      "group": "Camera",
+      "label": "Height (px)",
+      "max": 4096,
+      "min": 16,
+      "step": 1,
+      "type": "number"
+    },
+    "fps": {
+      "default": 15,
+      "desc": "The most pictures a second a client of the live link is sent. Nothing is rendered while no client asks.",
+      "group": "Camera",
+      "label": "Frame rate (fps)",
+      "max": 60,
+      "min": 0.1,
+      "step": 0.1,
+      "type": "number"
+    },
+    "depth": {
+      "default": false,
+      "desc": "Output view-axis distance in whole millimetres as a 16-bit greyscale PNG, with 1 mm per metre of relative noise.",
+      "group": "Camera",
+      "label": "Depth camera",
+      "type": "boolean"
+    }
+  },
+  "behavior": "oip VisionCamera {\n  param mountHeight: number = 2 {\n    min: 0.5,\n    max: 6,\n    step: 0.05,\n    label: \"Height (m)\",\n    desc: \"How high the lens is above the floor.\"\n  };\n  param reach: number = 0.6 {\n    min: 0.2,\n    max: 2,\n    step: 0.05,\n    label: \"Reach (m)\",\n    desc: \"How far the arm holds the camera out from the mast. Rotate the part to aim the arm over the line.\"\n  };\n  param tiltDeg: number = 0 {\n    min: -60,\n    max: 60,\n    step: 1,\n    label: \"Tilt (°)\",\n    desc: \"The camera looks straight down at 0. A positive tilt turns the view toward the mast.\"\n  };\n  param fovDeg: number = 60 {\n    min: 5,\n    max: 120,\n    step: 1,\n    label: \"Field of view (°)\",\n    group: \"Camera\",\n    desc: \"The vertical field of view.\"\n  };\n  param resX: number = 640 {\n    min: 16,\n    max: 4096,\n    step: 1,\n    label: \"Width (px)\",\n    group: \"Camera\",\n    desc: \"The width of each picture, in pixels.\"\n  };\n  param resY: number = 480 {\n    min: 16,\n    max: 4096,\n    step: 1,\n    label: \"Height (px)\",\n    group: \"Camera\",\n    desc: \"The height of each picture, in pixels.\"\n  };\n  param fps: number = 15 {\n    min: 0.1,\n    max: 60,\n    step: 0.1,\n    label: \"Frame rate (fps)\",\n    group: \"Camera\",\n    desc: \"The most pictures a second a client of the live link is sent. Nothing is rendered while no client asks.\"\n  };\n  param depth: bool = false {\n    label: \"Depth camera\",\n    group: \"Camera\",\n    desc: \"Output view-axis distance in whole millimetres as a 16-bit greyscale PNG, with 1 mm per metre of relative noise.\"\n  };\n\n  controller camera;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "base",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.4,
+            0.02,
+            0.4
+          ]
+        },
+        "offset": [
+          0,
+          0.01,
+          0
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "mast",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.06,
+            2.125,
+            0.06
+          ],
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "mountHeight",
+              "scale": 1,
+              "add": 0.125
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1.0625,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 0.5,
+            "add": 0.0625
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "arm",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.05,
+            0.05,
+            0.63
+          ],
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "reach",
+              "add": 0.03
+            }
+          ]
+        },
+        "offset": [
+          0,
+          2.125,
+          0.315
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0.125
+          },
+          {
+            "axis": 2,
+            "param": "reach",
+            "scale": 0.5,
+            "add": 0.015
+          }
+        ],
+        "color": [
+          0.18,
+          0.18,
+          0.19
+        ]
+      },
+      {
+        "name": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          2,
+          0.6
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "mountHeight",
+            "scale": 1,
+            "add": 0
+          },
+          {
+            "axis": 2,
+            "param": "reach"
+          }
+        ]
+      },
+      {
+        "name": "gimbal",
+        "parent": "head",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.065,
+          0
+        ]
+      },
+      {
+        "name": "body",
+        "parent": "gimbal",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.07,
+            0.07,
+            0.11
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "color": [
+          0.02,
+          0.02,
+          0.02
+        ]
+      },
+      {
+        "name": "lens",
+        "parent": "gimbal",
+        "shape": {
+          "kind": "cylinder",
+          "radius": 0.022,
+          "height": 0.03
+        },
+        "offset": [
+          0,
+          -0.05,
+          0
+        ],
+        "color": [
+          0.02,
+          0.02,
+          0.02
+        ],
+        "collision": "none"
+      },
+      {
+        "name": "eye",
+        "parent": "gimbal",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          -0.065,
+          0
+        ],
+        "rotation": [
+          1.57079633,
+          0,
+          0
+        ],
+        "camera": {
+          "fovDeg": 60,
+          "width": 640,
+          "height": 480,
+          "fps": 15,
+          "near": 0.05,
+          "far": 50,
+          "fovParam": "fovDeg",
+          "widthParam": "resX",
+          "heightParam": "resY",
+          "fpsParam": "fps",
+          "depthParam": "depth",
+          "noise": 0.001
+        }
+      }
+    ],
+    "joints": [
+      {
+        "name": "tilt",
+        "link": "gimbal",
+        "type": "revolute",
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "min": -1.04719755,
+        "max": 1.04719755,
+        "rest": {
+          "param": "tiltDeg",
+          "scale": 0.01745329
+        }
+      }
+    ],
+    "bounds": {
+      "length": 0.4,
+      "width": 0.855,
+      "centerZ": 0.2275,
+      "top": 2.15,
+      "params": [
+        {
+          "field": "width",
+          "param": "reach",
+          "add": 0.255
+        },
+        {
+          "field": "centerZ",
+          "param": "reach",
+          "scale": 0.5,
+          "add": -0.0725
+        },
+        {
+          "field": "top",
+          "param": "mountHeight",
+          "add": 0.15
+        }
+      ]
+    }
+  },
+  "category": "Devices",
+  "materials": [],
+  "sdk": {
+    "level": 64,
+    "of": "v2:3659:irsdnkol40"
+  }
+}
