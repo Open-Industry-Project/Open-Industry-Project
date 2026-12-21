@@ -7,6 +7,7 @@ struct Room {
     basis: vec4f,  // local X axis and half extents
     lamp: vec2f,   // fixture height and roof coverage
     wall_filter: vec2f, // texel density for the X and Z elevations
+    sky: vec4f,    // linear backdrop for translucent wall glass
 }
 
 fn local_direction(v: vec3f) -> vec3f {

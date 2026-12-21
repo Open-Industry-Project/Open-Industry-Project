@@ -280,8 +280,13 @@ fn reflected_pixels_follow_the_visible_floor_and_live_geometry() {
             r.update(&[2], bytemuck::cast_slice(&[item])).unwrap();
             r.draw(&view, CAMERA, true);
             let moved = r.pixels(&target).await.unwrap();
-            assert_eq!(blue, pixel(&moved, 92, 138));
-            assert_eq!(red, pixel(&moved, 147, 138));
+            // Screen-space dithering depends on pixel coordinates, so mirrored
+            // samples at different columns can differ by at most 1 LSB.
+            let close = |a: [u8; 3], b: [u8; 3]| {
+                a.into_iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1)
+            };
+            assert!(close(blue, pixel(&moved, 92, 138)), "{blue:?} {:?}", pixel(&moved, 92, 138));
+            assert!(close(red, pixel(&moved, 147, 138)), "{red:?} {:?}", pixel(&moved, 147, 138));
 
             item.color[3] = 0.;
             r.update(&[2], bytemuck::cast_slice(&[item])).unwrap();
@@ -305,6 +310,61 @@ fn reflected_pixels_follow_the_visible_floor_and_live_geometry() {
             assert_eq!(pixel(&r.pixels(&target).await.unwrap(), 147, 138), [0; 3]);
             assert!(r.frame_draws <= still);
         }
+    })
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "needs a GPU adapter"]
+fn translucent_wall_glass_blends_sky_and_survives_cutaway() {
+    pollster::block_on(async {
+        let gpu = wgpu::Instance::default();
+        let (_, device, queue) = crate::open_device(&gpu, None).await.unwrap();
+        let data = crate::tests::packet();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let target = crate::texture(&device, format, 240, 160);
+        let view = target.create_view(&Default::default());
+        let mut upload = hall(&data, 1);
+        upload.scene.instances[1].color = [0.1, 0.1, 0.1, 0.4];
+        upload.scene.surfaces[1].flags = SHELL | (1 << 10) | 128 | 4;
+        upload.scene.instances[2].color[3] = 0.;
+        let mut r = crate::Renderer::configured(
+            device,
+            queue,
+            format,
+            upload,
+            240,
+            160,
+            crate::Settings {
+                shadow_size: 64,
+                reflections: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let at = (138 * 240 + 147) * 4;
+        r.set_environment(1., 0x2080ff);
+        r.draw(&view, CAMERA, true);
+        let blue = r.pixels(&target).await.unwrap();
+        assert!(blue[at + 2] > blue[at] + 10, "{:?}", &blue[at..at + 3]);
+
+        // Brightness alone does not recapture the static shell; sky color does.
+        r.set_environment(1.2, 0x2080ff);
+        assert!(!r.assets.floor.as_ref().unwrap().dirty);
+        r.set_environment(1., 0xff3020);
+        assert!(r.assets.floor.as_ref().unwrap().dirty);
+        r.draw(&view, CAMERA, true);
+        let red = r.pixels(&target).await.unwrap();
+        assert!(red[at] > red[at + 2] + 10, "{:?}", &red[at..at + 3]);
+
+        // Cutaway negates opacity; abs() keeps the glass blend intact.
+        let mut wall = r.scene.instances[1];
+        wall.color[3] = -0.4;
+        r.update(&[1], bytemuck::cast_slice(&[wall])).unwrap();
+        r.draw(&view, CAMERA, true);
+        let cutaway = r.pixels(&target).await.unwrap();
+        assert_eq!(&cutaway[at..at + 3], &red[at..at + 3]);
     })
 }
 

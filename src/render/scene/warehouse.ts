@@ -364,7 +364,8 @@ export class Warehouse {
       for (const p of [...door.filter(p => p.name === 'Door'), ...leveler]) {
         const paint = this.material(p, undefined, p.name === 'Door' ? 'DockDoor_Door' : 'AutoLeveler')
         if (p.name === 'Bollard') {
-          for (const dx of [-1.75, 1.75]) this.add(side, p.mesh, mul(mul(base, fromTRS([dx, 0, 0.25])), p.model), paint)
+          // Bollards stand 25 cm inside the wall; mirror them as equipment to avoid flat-wall parallax.
+          for (const dx of [-1.75, 1.75]) this.add(side, p.mesh, mul(mul(base, fromTRS([dx, 0, 0.25])), p.model), paint, this.target, false)
           continue
         }
         const leafTarget = p.name === 'Door' ? { ...this.target, node: key } : this.target

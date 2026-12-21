@@ -38,23 +38,30 @@ fn through_shell(world: vec3f) -> f32 {
     return 1.-wall(hit,far.x<far.z,0.).a;
 }
 
-fn enclosure(pos: vec3f, ray: vec3f, rough: f32) -> vec4f {
+struct Enclosure {
+    surface: vec4f,
+    fixtures: vec3f,
+    path: f32,
+}
+
+fn enclosure(pos: vec3f, ray: vec3f, rough: f32) -> Enclosure {
     let p = local_direction(pos - room.origin.xyz);
     let d = local_direction(ray);
     let half = half_size();
-    if (half.y <= 0. || any(abs(p.xz) > half.xz)) { return vec4f(0); }
+    if (half.y <= 0. || any(abs(p.xz) > half.xz)) { return Enclosure(vec4f(0), vec3f(0), 0.); }
     let far = exit_distances(p,d,half);
     let path = min(far.y,min(far.x,far.z));
     let hit = (p + path*d) / half;
-    let width = 0.88 + path*(.022 + .64*rough*rough);
-    let level = clamp(log2(width), 0., 5.);
-    let band = min(width,16.)/f32(textureDimensions(warehouse).y);
-    let radius = .08 + path*(.007 + rough*rough*.19);
+    let wall_width = 0.88 + path*(.022 + 2.8*rough*rough);
+    let roof_width = 0.88 + path*(.022 + .64*rough*rough);
+    let level = clamp(log2(roof_width), 0., 5.);
+    let band = min(roof_width,16.)/f32(textureDimensions(warehouse).y);
+    let radius = .08 + path*(.007 + rough*rough*.45);
     let weights = 1. - smoothstep(vec3f(0),vec3f(radius),far-path);
 
     var light = vec4f(0.);
-    if (weights.x > 0.) { light += weights.x * wall(hit,true,width); }
-    if (weights.z > 0.) { light += weights.z * wall(hit,false,width); }
+    if (weights.x > 0.) { light += weights.x * wall(hit,true,wall_width); }
+    if (weights.z > 0.) { light += weights.z * wall(hit,false,wall_width); }
     if (weights.y > 0.) {
         let uv = roof_uv((hit.xz+1.)*half.xz,2.*half.xz);
         let roof = echo(uv,plan_start,plan_height,level,band);
@@ -79,7 +86,7 @@ fn enclosure(pos: vec3f, ray: vec3f, rough: f32) -> vec4f {
         }
     }
     let fixtures = glow * vec3f(8.5,8.16,7.48);
-    return vec4f(light.rgb * (2.6*camera.environment.x) + fixtures,light.a);
+    return Enclosure(vec4f(light.rgb * (2.*camera.environment.x), light.a), fixtures, path);
 }
 
 // Compose before AgX and before resolving the MSAA surface. Thin occluders,
@@ -117,7 +124,11 @@ fn polished(p: Surface, @builtin(front_facing) front: bool) -> ViewPixel {
         equipment = textureSampleLevel(machinery,smooth_floor,at,level*(1.-.74*contact));
     }
     // Premultiplied coverage keeps dark silhouettes in the reflection.
-    let shell = shell_light.rgb - base * (.8*shell_light.a);
+    // Soften distant wall and roof bounce on satin concrete while keeping
+    // polished floors and ceiling fixtures crisp.
+    let rough_fade = smoothstep(.05, .38, roughness);
+    let wall_weight = mix(1., .58, rough_fade) * mix(1., .50, smoothstep(5., 26., shell_light.path) * rough_fade);
+    let shell = (shell_light.surface.rgb - base * (.8*shell_light.surface.a)) * wall_weight + shell_light.fixtures;
     // A dim reflection can still obscure a wall or lamp. Reserve the
     // top of alpha for contact filtering, then recover its coverage.
     let coverage = saturate(equipment.a * 1.25);

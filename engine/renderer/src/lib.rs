@@ -1152,16 +1152,27 @@ impl Renderer {
         if brightness != self.environment.brightness {
             self.invalidate_mirror();
         }
-        let channel = |shift: u32| {
+        let linear = |shift: u32| {
             let v = ((background >> shift) & 255) as f64 / 255.0;
-            if self.manual_srgb {
-                v
-            } else if v <= 0.04045 {
+            if v <= 0.04045 {
                 v / 12.92
             } else {
                 ((v + 0.055) / 1.055).powf(2.4)
             }
         };
+        let channel = |shift: u32| {
+            if self.manual_srgb {
+                ((background >> shift) & 255) as f64 / 255.0
+            } else {
+                linear(shift)
+            }
+        };
+        let sky = [linear(16) as f32, linear(8) as f32, linear(0) as f32];
+        if sky != self.environment.sky
+            && let Some(floor) = &mut self.assets.floor
+        {
+            floor.dirty = true;
+        }
         self.environment = Environment {
             brightness: if brightness.is_finite() {
                 brightness.clamp(0., 3.)
@@ -1174,6 +1185,7 @@ impl Renderer {
                 b: channel(0),
                 a: 1.,
             },
+            sky,
         };
     }
 
@@ -1471,6 +1483,7 @@ impl Renderer {
 struct Environment {
     brightness: f32,
     clear: wgpu::Color,
+    sky: [f32; 3],
 }
 
 impl Default for Environment {
@@ -1478,6 +1491,7 @@ impl Default for Environment {
         Self {
             brightness: 1.,
             clear: wgpu::Color::BLACK,
+            sky: [0.; 3],
         }
     }
 }

@@ -9,7 +9,7 @@ struct Piece {
     @location(0) uv: vec4f,
     @location(1) face_uv: vec2f,
     @location(2) normal: vec3f,
-    @location(3) color: vec3f,
+    @location(3) color: vec4f,
     @location(4) @interpolate(flat) mat: vec4u,
 }
 @vertex
@@ -42,7 +42,7 @@ fn project(@location(0) pos: vec3f, @location(1) normal: vec3f, @location(2) uv:
     let coord = vec2f(at.x,start + height*at.y);
     let clip = vec4f(coord*vec2f(2,-2)+vec2f(-1,1),.5 + depth*.035,1.);
     let n = mat3x3f(cross(y.xyz,z.xyz),cross(z.xyz,x.xyz),cross(x.xyz,y.xyz)) * normal;
-    return Piece(select(clip,vec4f(2,2,2,1),color.a == 0.),vec4f(uv,light_uv),at,n,color.rgb,mat);
+    return Piece(select(clip,vec4f(2,2,2,1),color.a == 0.),vec4f(uv,light_uv),at,n,color,mat);
 }
 
 @fragment
@@ -50,7 +50,7 @@ fn paint(p: Piece) -> @location(0) vec4f {
     let tile = textureSample(maps,tiles,p.uv.xy,p.mat.x);
     let baked = textureSample(maps,tiles,p.uv.zw,p.mat.y);
     if (any(p.face_uv < vec2f(0)) || any(p.face_uv > vec2f(1)) || tile.a < .49) { discard; }
-    let albedo = select(p.color,tile.rgb * p.color,p.mat.x != 0u);
+    let albedo = select(p.color.rgb,tile.rgb * p.color.rgb,p.mat.x != 0u);
     let flags = p.mat.z;
     let roof = ((flags >> 10u) & 7u) == 5u;
     if ((flags & 4u) != 0u && roof) {
@@ -60,6 +60,9 @@ fn paint(p: Piece) -> @location(0) vec4f {
     var lit = albedo * lighting(n,max(0.,dot(n,main_light))).diffuse * .31831;
     if (p.mat.y != 0u) { lit = albedo * baked.rgb * bitcast<f32>(p.mat.w) * .31831; }
     if ((flags & 4u) != 0u) { lit = albedo; }
+    // The static capture has no alpha blend or clear sky. Composite translucent
+    // window glass over the sky here; abs() preserves cutaway walls.
+    if ((flags & 128u) != 0u) { lit = mix(room.sky.rgb, lit, saturate(abs(p.color.a))); }
     // Wall alpha is coverage. Roof alpha stores the fixture map instead.
     return vec4f(lit*.5,select(1.,0.,roof));
 }

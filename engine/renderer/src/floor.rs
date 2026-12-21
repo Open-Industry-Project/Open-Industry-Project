@@ -26,6 +26,7 @@ struct Room {
     basis: [f32; 4],
     lamp: [f32; 2],
     wall_filter: [f32; 2],
+    sky: [f32; 4],
 }
 
 impl Room {
@@ -361,11 +362,13 @@ impl Renderer {
                 let height = self.scene.surfaces[j].light;
                 let density =
                     WIDTH as f32 * (HEIGHT / 8) as f32 / (12_f32.powi(2) * height.max(0.01));
+                let [sr, sg, sb] = self.environment.sky;
                 return Some(Room {
                     origin: [m[12], m[13], m[14], height],
                     wall_filter: [x, z].map(|half| (density / (2. * half)).sqrt().min(1.)),
                     basis: [m[0], m[2], x, z],
                     lamp: self.ceiling(m[13]),
+                    sky: [sr, sg, sb, 0.],
                 });
             }
         }
