@@ -251,7 +251,7 @@ page.on('request', (r) => {
 const pageErrors = []
 page.on('pageerror', (e) => pageErrors.push(e.message))
 try {
-  await page.goto(URL, { timeout: 120000 }) // a cold dev server transforms the whole graph on this first load
+  await page.goto(URL + (URL.includes('?') ? '&' : '?') + 'hook', { timeout: 120000 }) // a cold dev server transforms the whole graph on this first load
   await page.waitForSelector('.viewport canvas', { timeout: 25000 })
   await page.waitForFunction(() => !!window.__oip?.controller, null, { timeout: 60000 })
   await page.waitForFunction(() => window.__oip.assetsBusy?.() === false, null, { timeout: 120000 })
@@ -398,6 +398,7 @@ try {
   check('E  back in the scene, the new part is a card in the Parts dock', (await card.count()) === 1 && /grey slab/.test((await card.getAttribute('title')) ?? ''), (await card.getAttribute('title').catch(() => null)) ?? 'no card')
 
   await page.waitForFunction(() => window.__oip.assetsBusy?.() === false, null, { timeout: 60000 })
+  check('USD import does not initialize a separate renderer', await page.evaluate(() => !window.__THREE__ && !!window.__oip.view.session))
   check('no page errors', pageErrors.length === 0, pageErrors.join(' | '))
 } catch (e) {
   failures++

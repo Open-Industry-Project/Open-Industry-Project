@@ -16,6 +16,7 @@
 // Run: node e2e/verify-scene-program-roundtrip.mjs [--headed]
 /* global process, console, window, localStorage */
 import { startServer } from './_server.mjs'
+import { rendered } from './_viewport.mjs'
 import { chromium } from 'playwright'
 
 const { port: PORT, vite } = await startServer()
@@ -38,7 +39,7 @@ async function waitForApp(page) {
   )
 }
 
-// How far the furthest piece of cargo is carried, in metres, over MEASURE_MS. Both arms are judged
+// How far the furthest piece of cargo is carried, in metres, over MEASURE_S. Both arms are judged
 // against this one number, from opposite sides.
 //
 // It has to be measured after a settle. The demo ships 132 authored cargo bodies standing in stacks, and
@@ -49,8 +50,8 @@ async function waitForApp(page) {
 // vacuously. Settling decays and transport does not, so a window taken after the pile has stopped
 // tells them apart with plenty of margin: 2.84-3.23 m driven against 0.18 m dead
 // (measured by e2e/probes/dead-line-motion.mjs, which reports both arms split into an early and a late half).
-const SETTLE_MS = 6000
-const MEASURE_MS = 6000
+const SETTLE_S = 6
+const MEASURE_S = 6
 const TRAVEL_M = 1.0
 
 /**
@@ -79,34 +80,47 @@ function handFedBand(page) {
   })
 }
 
-/** max per-body horizontal travel during a window that starts once the authored pile has settled */
-async function maxCargoTravel(page) {
+/** Both runs sample seconds 6 to 12 of simulation, even if the browser falls behind. */
+async function startLine(page) {
+  await rendered(page)
   const band = await handFedBand(page)
-  await page.waitForTimeout(SETTLE_MS)
-  await page.evaluate((band) => {
+  await page.evaluate(({ band, start, end }) => {
     const sim = window.__oip.sim
     const prior = sim.onFrame
-    window.__seen = new Map()
-    window.__travel = 0
-    window.__handFed = 0
+    const seen = new Map()
+    let travel = 0, handFed = 0
+    window.__motion = null
     sim.onFrame = (f) => {
-      prior?.(f)
+      prior(f)
+      if (f.simTime < start) return
       for (let i = 0; i < f.count; i++) {
         const id = f.ids[i]
         const x = f.positions[i * 3]
         const z = f.positions[i * 3 + 2]
-        const first = window.__seen.get(id)
+        const first = seen.get(id)
         // a body created inside the window counts from its creation, which covers a freshly spawned case
         if (first === undefined) {
-          const handFed = !!band && x > band.x0 && x < band.x1 && z > band.z0 && z < band.z1
-          if (handFed) window.__handFed++
-          window.__seen.set(id, handFed ? null : [x, z])
-        } else if (first !== null) window.__travel = Math.max(window.__travel, Math.hypot(x - first[0], z - first[1]))
+          const onFlex = !!band && x > band.x0 && x < band.x1 && z > band.z0 && z < band.z1
+          if (onFlex) handFed++
+          seen.set(id, onFlex ? null : [x, z])
+        } else if (first !== null) travel = Math.max(travel, Math.hypot(x - first[0], z - first[1]))
+      }
+      if (f.simTime >= end) {
+        window.__motion = { travel, cargo: seen.size, handFed }
+        sim.onFrame = prior
       }
     }
-  }, band)
-  await page.waitForTimeout(MEASURE_MS)
-  return page.evaluate(() => ({ travel: window.__travel, cargo: window.__seen.size, handFed: window.__handFed }))
+    window.__oip.controller.run()
+  }, { band, start: SETTLE_S, end: SETTLE_S + MEASURE_S })
+  // Play sets running before the compiler is ready. The first step is held
+  // until attachment has published its diagnostics, even for an empty program.
+  await page.waitForFunction(() => window.__oip.store.getState().running && window.__oip.controller.lastFrame?.simTime > 0,
+    null, { timeout: 30000, polling: 100 })
+}
+
+async function maxCargoTravel(page) {
+  await page.waitForFunction(() => !!window.__motion, null, { timeout: 60000, polling: 100 })
+  return page.evaluate(() => window.__motion)
 }
 
 /**
@@ -183,9 +197,7 @@ async function main() {
     check('the re-opened scene has the same layout', opened.parts === source.parts, `${opened.parts} parts`)
 
     // ── 4. and it runs: the program attaches, drives outputs, and cargo moves ──
-    await page.waitForTimeout(1500) // let the scene's models load before Play
-    await page.evaluate(() => window.__oip.controller.run())
-    await page.waitForFunction(() => window.__oip.store.getState().running === true, undefined, { timeout: 10000, polling: 500 })
+    await startLine(page)
 
     const status = await page.evaluate(() => {
       const s = window.__oip.controller.programStatus
@@ -210,14 +222,14 @@ async function main() {
     await waitForApp(page)
     const strippedErr = await openSceneFile(page, stripped, 'stripped.json')
     check('[control] the stripped file opens too', strippedErr === null && (await page.evaluate(() => window.__oip.store.getState().projectName)) === 'stripped', String(strippedErr))
-    await page.waitForTimeout(1500)
-    await page.evaluate(() => window.__oip.controller.run())
-    await page.waitForFunction(() => window.__oip.store.getState().running === true, undefined, { timeout: 10000, polling: 500 })
+    await startLine(page)
     const dead = await page.evaluate(() => ({
       driven: window.__oip.controller.plcDrivenKeys.size,
       warnings: window.__oip.controller.programStatus.warnings,
     }))
     const deadMotion = await maxCargoTravel(page)
+    check('[control] cargo was observed on and off the trailer bed', deadMotion.handFed > 0 && deadMotion.cargo > deadMotion.handFed,
+      `${deadMotion.handFed} hand-fed of ${deadMotion.cargo} bodies`)
     check('[control] a layout with no program drives nothing', dead.driven === 0, `${dead.driven} driven tags`)
     check(
       '[control] and SAYS so instead of failing silently',

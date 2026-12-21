@@ -2,7 +2,7 @@
 // A swept conveying deck (core/conveyor/sweepPath.ts) carries cargo in the real engine.
 //
 // A swept deck is declared as rows of one curvature and one pitch, so a spiral is one row, and the host turns it
-// into arc facets that both turn and climb (vendor/jolt-physics-src patch 0009: an arc facet adds its stored
+// into arc facets that both turn and climb (an arc facet adds its stored
 // linear velocity to its turn). Unit tests pin the geometry and the drive; only cargo in the browser worker's
 // SIMD build can show that a box rides up a spiral. This authors a swept part the way a user would (a `sweep`
 // handle on its rows param, the deck lofted along `g.sweptPath` so the mesh and the collision come from one

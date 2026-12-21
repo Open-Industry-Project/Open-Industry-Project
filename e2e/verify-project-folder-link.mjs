@@ -340,7 +340,9 @@ async function main() {
     const guide = await page.evaluate(() => window.__savedFolder.written.get('AGENTS.md')?.contents ?? '')
     expect(/agent guide/i.test(guide), 'the guide names itself')
     expect(guide.includes('st-capabilities.json'), 'it points at the probed ST capability manifest')
-    expect(/checks geometry/.test(guide), 'it states how far the geometry check goes')
+    expect(guide.includes('npm run check-layout') && /floating|overlap/i.test(guide),
+      'the guide names the layout check and explains which placements still need inspection')
+    expect(guide.includes('behavior.oips') && guide.includes('manifest.json'), 'the guide identifies the OIP Script source and manifest')
     // and it does not interfere with loading: the folder it was just written into still round-trips
     expect(
       await page.evaluate(() => window.__oip.store.getState().linkedFolder === 'saved-factory'),

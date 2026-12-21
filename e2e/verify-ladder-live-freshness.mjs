@@ -7,8 +7,7 @@
 //
 // That list is written by hand beside the drawing, so it can fall behind it, and a text missing from it does not
 // throw, does not log, and does not look wrong: the rung keeps the numbers it last had, which is what a ladder does
-// most of the time anyway. No other gate would catch it: verify-ladder-view and verify-demo-ladder both read lit
-// state once, so a view frozen a second after it was drawn passes them both.
+// most of the time anyway. A check that reads lit state once would pass a view frozen a second after it was drawn.
 //
 // And it redraws only the rungs on screen (LadderView.tsx `liveSig` / `inView`; redrawing off-screen rungs cost a
 // large program 1.9 s in every 10): a rung out of view keeps the numbers it had and is drawn with the current values
@@ -35,7 +34,7 @@
 import { chromium } from 'playwright'
 import { startServer } from './_server.mjs'
 import { clickDemo } from './_demo.mjs'
-import { showPlcEditor } from './_plc.mjs'
+import { ladderWatchReady, showPlcEditor } from './_plc.mjs'
 
 let failures = 0
 function expect(ok, what) {
@@ -52,24 +51,15 @@ const MAX_SAMPLES = 75 // ...and up to 15 s waiting for a contact to move, befor
 const SETTLED = 4 // samples a contact's value must have held before its lit state is judged (the view lags by one poll)
 
 /** One sample: the running program's image, and what the rungs are drawing of it. */
-const takeSample = () => {
-  const watch = window.__oip.controller.plcWatch ?? {}
-  // the same name resolution the view uses (LadderView.tsx watchLookup): exact, else a unique `Instance.Name` tail
-  const exact = new Map()
-  const tails = new Map()
-  for (const k of Object.keys(watch)) {
-    const key = k.toUpperCase()
-    exact.set(key, k)
-    const dot = key.indexOf('.')
-    if (dot > 0) {
-      const tail = key.slice(dot + 1)
-      tails.set(tail, tails.has(tail) ? null : k)
-    }
-  }
+const takeSample = async () => {
+  const { resolveWatchKey } = await import('/src/core/watchKeys.ts')
+  const { watchAliasesOf } = await import('/src/plc/link/plcLink.ts')
+  const { plcWatch, plcAliases } = window.__oip.controller
+  const watch = plcWatch ?? {}
+  const names = watchAliasesOf(plcAliases)
   const valueOf = (text) => {
-    const key = text.replace(/\s+/g, '').toUpperCase()
-    const k = exact.get(key) ?? tails.get(key) ?? null
-    return k === null ? undefined : watch[k]
+    const key = resolveWatchKey(watch, text.replace(/\s+/g, ''), names)
+    return key === null ? undefined : watch[key]
   }
   const contacts = []
   const scroller = document.querySelector('.ld-scroll')?.getBoundingClientRect()
@@ -116,7 +106,7 @@ try {
 
   await page.evaluate(() => window.__oip.controller.run())
   await page.waitForFunction(() => window.__oip.store.getState().running, null, { timeout: 60000, polling: 250 })
-  await page.waitForFunction(() => Object.keys(window.__oip.controller.plcWatch ?? {}).some((k) => k.startsWith('Main.LD_')), null, { timeout: 60000, polling: 250 })
+  await page.waitForFunction(ladderWatchReady, null, { timeout: 60000, polling: 250 })
   await page.waitForTimeout(2000)
   const rungs = await page.locator('[data-testid="ladder-rung"]').count()
   expect(rungs > 50, `the ladder is drawn and attached (${rungs} rungs)`)

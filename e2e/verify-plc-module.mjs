@@ -5,7 +5,7 @@
 // With PLC_MODULE_DIR set to a folder holding line.wasm, line.json (its manifest), line.st and parts.json, it also holds that module against
 // the app's engine running the same text.
 // Run: node e2e/verify-plc-module.mjs [--headed]
-/* global process, console, window, localStorage, URL, performance */
+/* global process, console, window, localStorage, Buffer, atob, performance */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -40,6 +40,7 @@ const put = (page, name) =>
   }, name === null ? null : modules.get(name))
 
 async function open(module, parts = BELT, query = '') {
+  // Each fixture opens in a fresh browser context with empty storage.
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
@@ -49,8 +50,6 @@ async function open(module, parts = BELT, query = '') {
   })
   await page.addInitScript(() => { try { localStorage.setItem('oip-web/tutorial-done', '1') } catch { /* private mode */ } })
   await page.goto(`http://localhost:${PORT}/app/${query}`)
-  await page.evaluate(() => localStorage.clear()).catch(() => {})
-  await page.reload()
   await page.waitForFunction(() => !!window.__oip?.store && !!window.__oip?.controller, null, { timeout: 120000, polling: 200 })
   await page.evaluate((p) => {
     const st = window.__oip.store
@@ -87,10 +86,17 @@ try {
     check('...on a worker of its own', s.plcThread === true)
     // the belt answers Eye when it runs and Run follows Eye, so the two hold each other: a force starts them, and they stay
     check('a belt stands until told', (await value(page, 'L1.Run')) === false)
-    await page.evaluate(() => window.__oip.controller.forcePlcValue('L1.Run', 'TRUE'))
+    const refusal = await page.evaluate(() => window.__oip.controller.forcePlcValue('L1.Run', 'TRUE'))
+    check('the program accepts a force on Run', refusal === null, refusal)
     check('a force reaches the belt, and the program reads its answer', await until(page, () => window.__oip.controller.plcWatch?.['L1.Eye'] === true))
-    await page.evaluate(() => window.__oip.controller.releasePlcForces?.())
-    await page.waitForTimeout(300)
+    const released = await page.evaluate(() => {
+      window.__oip.controller.releasePlcForces()
+      return window.__oip.controller.plcWatch['L1.Count']
+    })
+    check('the belt and the program stay on after release', await until(page, (n) => {
+      const w = window.__oip.controller.plcWatch
+      return w?.['L1.Count'] > n + 10 && w['L1.Eye'] === true && w['L1.Run'] === true
+    }, released))
     const [count, at] = await page.evaluate(() => [window.__oip.controller.plcWatch['L1.Count'], window.__oip.controller.plcWatch['L1.At']])
     check('its clock is its scans times 10 ms, in milliseconds', at === count * 10, `${count} scans, ${at} ms`)
     await page.evaluate(() => window.__oip.controller.setPaused(true))
@@ -185,7 +191,10 @@ try {
     await page.evaluate(() => window.__oip.store.loadStProgram('PROGRAM M\nVAR Text : DINT; END_VAR\nText := Text + 1;\nEND_PROGRAM\n'))
     await put(page, 'good')
     await run(page)
-    check('with both, the module runs and the text does not', (await counting(page, 20)) && (await page.evaluate(() => !Object.keys({ ...window.__oip.controller.plcWatch }).some((k) => /Text/.test(k)))))
+    check('with both, the module runs and the text does not', (await counting(page, 20)) && (await page.evaluate(async () => {
+      const { watchKeysOf } = await import('/src/core/watchTable.ts')
+      return !watchKeysOf(window.__oip.controller.plcWatch).some((k) => /Text/.test(k))
+    })))
     await stop(page)
     await page.evaluate(() => window.__oip.store.undo())
     await run(page)
@@ -224,7 +233,11 @@ try {
     await until(page, () => !!window.__oip.controller.programStatus?.error, null, 20000)
     const st = await status(page)
     check(`${what} is refused`, says.test(st.error ?? '') && !st.attached, st.error ?? JSON.stringify(st))
-    check('...and the text is not run in its place', await page.evaluate(() => !Object.entries({ ...window.__oip.controller.plcWatch }).some(([k, v]) => /Text|Count/.test(k) && v !== 0)))
+    check('...and the text is not run in its place', await page.evaluate(async () => {
+      const { watchKeysOf } = await import('/src/core/watchTable.ts')
+      const w = window.__oip.controller.plcWatch
+      return !w || !watchKeysOf(w).some((k) => /Text|Count/.test(k) && w[k] !== 0)
+    }))
     await page.close()
   }
   if (process.env.PLC_MODULE_DIR) {

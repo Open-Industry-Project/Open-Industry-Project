@@ -7,7 +7,7 @@
 //
 // What it does not do: connect to a PLC. ADS needs the user's own TwinCAT router and TcAdsDll, and this project
 // runs no vendor software in testing (AGENTS.md, "Vendor boundary"). The app's side of the link (the dock, the
-// shell's ADS channel apps/desktop/adsIo.cjs, its refusals) is e2e/verify-external-plc-electron.mjs's ADS phase.
+// shell's ADS channel (`window.oipAds`), tested against fakes in adsLink.test.ts.
 //
 // Usage:
 //   node e2e/guide-ads.mjs             follow step 1; exit 0 = it works as written

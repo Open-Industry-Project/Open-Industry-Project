@@ -12,9 +12,11 @@
 // The sim runs in real time in the worker, so a full pallet is minutes; this samples cargo poses off the frame
 // stream (worker messages are not throttled headless, unlike timers/rAF) and reports the furthest stage the cell
 // reached, with the numbers behind each. Run: node e2e/verify-layer-palletizer.mjs [--headed] [--seconds=N]
-/* global process, console, window, setTimeout */
+/* global process, console, window, localStorage */
 import { startServer } from './_server.mjs'
 import { clickDemo } from './_demo.mjs'
+import { rendered } from './_viewport.mjs'
+import { cleanShot } from './_shot.mjs'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 
@@ -30,7 +32,7 @@ function check(name, ok, info = '') {
 }
 
 async function waitForApp(page) {
-  await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.controller && window.__oip.sim), { timeout: 20000 })
+  await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.controller && window.__oip.sim), null, { timeout: 20000 })
 }
 
 async function main() {
@@ -44,21 +46,26 @@ async function main() {
   try {
     await page.goto(URL)
     await waitForApp(page)
-    await page.waitForTimeout(1500)
     await page.evaluate(() => localStorage.clear())
     await page.reload()
     await waitForApp(page)
-    await page.waitForTimeout(1000)
 
     await clickDemo(page)
-    await page.waitForTimeout(500)
+    await rendered(page)
 
     // The cell's geometry, read off the scene so the thresholds below track the authored layout rather than
     // hard-coded copies of it.
     const cell = await page.evaluate(() => {
       const parts = window.__oip.store.getState().scene.parts
       const byName = (n) => parts.find((p) => p.name === n)
+      const bed = (name) => {
+        const p = byName(name)
+        if (!p) throw new Error(`Missing conveyor: ${name}`)
+        return { pos: p.position, yaw: p.rotationY, length: p.params.length, width: p.params.width }
+      }
       return {
+        infeed: bed('Infeed'),
+        stage: bed('Staging lane'),
         rowStop: byName('Row stop')?.position ?? null,
         // What squares a pushed row is the row former's own +z side guard, not a part of its own - so read the
         // bed and derive the face cargo actually touches (the rig seats a guard at width/2 + 0.0125, 0.005 thick).
@@ -89,9 +96,20 @@ async function main() {
     // Sampler: rides sim.onFrame and classifies every cargo body each frame by where it is, tracking the
     // stages the cell passes through. Yaw comes off the body quaternion - a "turned" case is one sitting ~90°
     // to the line, which is what the bump turner does.
-    await page.evaluate((PALLET) => {
+    await page.evaluate(({ pallet: PALLET, infeed, stage }) => {
       const sim = window.__oip.sim
       const prior = sim.onFrame
+      const aboveBed = ({ pos, yaw, length, width }) => {
+        const c = Math.cos(yaw), s = Math.sin(yaw)
+        return (x, y, z) => {
+          const dx = x - pos[0], dz = z - pos[2]
+          return y > pos[1] && y < pos[1] + 1.5 &&
+            Math.abs(dx * c - dz * s) <= length / 2 && Math.abs(dx * s + dz * c) <= width / 2
+        }
+      }
+      const onInfeed = aboveBed(infeed)
+      const onStage = aboveBed(stage)
+      const signals = ['running', 'Infeed', 'rowPhase', 'rowSent', 'rowsPushed', 'layerIdx', 'ArmStep', 'Turn', 'Shift', 'layerDone']
       const s = {
         frames: 0,
         spawned: 0,
@@ -103,10 +121,10 @@ async function main() {
         onPallet: 0, // most cases seen stacked over the pallet at once
         courseSeen: false, // 5 cases on the pallet together
         outfeedSeen: false, // the finished load conveyed out of the cell under its own power
-        laneASeen: false, // ...and reached the straight-through staging lane
-        laneBSeen: false, // ...or the one the turntable indexes across to
+        staged: 0, // most line cases on the staging lane together
         liftedTogether: 0, // most cases seen airborne between the two stations at once
-        watch: null,
+        layerSnapshots: {},
+        watch: {},
         ids: new Set(),
       }
       window.__cell = s
@@ -119,17 +137,17 @@ async function main() {
         let layer = 0 // the whole layer footprint
         let pallet = 0
         let air = 0
+        let staged = 0
         for (let i = 0; i < f.count; i++) {
+          if (f.kinds[i] !== 0) continue // boxes only
           const px = f.positions[i * 3]
           const py = f.positions[i * 3 + 1]
           const pz = f.positions[i * 3 + 2]
-          const hy = f.halfExtents ? f.halfExtents[i * 3 + 1] : 0.2
-          if (hy > 0.3) continue // skip pallets + the big staging unit loads; cases are 0.2 half-height
-          // Only the line's own cases. The warehouse dressing holds 45 more in the racks, and counting those
-          // swamps every number here - so a case is ours only if we first saw it up at the spawner end.
+          // The demo also ships a full pallet on the build deck. Only cases carried
+          // through this infeed prove the cell built and staged a new load.
           const id = f.ids[i]
           if (!s.ids.has(id)) {
-            if (px > 0.5 || px < -3) continue // first seen elsewhere → warehouse dressing, not something we released
+            if (!onInfeed(px, py, pz)) continue
             s.ids.add(id)
           }
           if (px > s.maxX) s.maxX = px
@@ -143,11 +161,9 @@ async function main() {
           // the whole layer footprint: the two bands together, -0.35 .. 0.75
           if (onBed && pz > -0.35 && pz < 0.78) layer++
           if (turnedish && py > 0.9 && py < 1.7 && pz > -0.9 && pz < 0.9) s.turnedSeen++
-          // The outfeed. The finished load leaves on the pallet line, so these say the deck actually moved
-          // it: past the cell's south fence at all, then onto one of the two staging lanes beyond the turntable.
+          // First cross the fence, then ride the turntable onto the staging lane.
           if (py > 0.3 && py < 2.1 && pz < -6.6) s.outfeedSeen = true
-          if (py > 0.3 && py < 2.1 && pz < -8.85 && px > 3.0 && px < 4.4) s.laneASeen = true
-          if (py > 0.3 && py < 2.1 && px > 4.6 && pz > -8.75 && pz < -7.25) s.laneBSeen = true
+          if (onStage(px, py, pz)) staged++
           // stacked over the pallet
           // The stacking window tracks the authored pallet, and the load is built on a deck, so it starts at
           // the line's height rather than the floor. A hard-coded window silently halves the count when the
@@ -166,6 +182,7 @@ async function main() {
         s.packedAtStop = Math.max(s.packedAtStop, packed)
         s.onTable = Math.max(s.onTable, table)
         s.onPallet = Math.max(s.onPallet, pallet)
+        s.staged = Math.max(s.staged, staged)
         s.liftedTogether = Math.max(s.liftedTogether, air)
         if (table >= 5) s.layerSeen = true
         if (pallet >= 5) s.courseSeen = true
@@ -174,73 +191,36 @@ async function main() {
         // still upstream, stuck on the plow, or pushed off the open side of the bed.
         // One snapshot per course, taken the moment the program calls that layer complete, because the course
         // that comes up short may be the second one, not the first.
-        const wNow = Object.fromEntries(Object.entries(window.__oip.controller.plcWatch ?? {}).map(([k, v]) => [k.replace(/^Main\./, ''), v]))
-        const course = wNow?.layerIdx ?? 0
-        s.layerSnapshots = s.layerSnapshots ?? {}
-        if (wNow?.layerDone === true && !s.layerSnapshots[course]) {
+        const { plcWatch, plcAliases } = window.__oip.controller
+        const w = s.watch
+        for (const name of signals) w[name] = plcWatch?.[plcAliases.get(name) ?? name]
+        const course = w.layerIdx ?? 0
+        if (w.layerDone === true && !s.layerSnapshots[course]) {
           const snap = []
           for (let i = 0; i < f.count; i++) {
-            const hy2 = f.halfExtents ? f.halfExtents[i * 3 + 1] : 0.2
-            if (hy2 > 0.3 || !s.ids.has(f.ids[i])) continue
+            if (!s.ids.has(f.ids[i])) continue
             const yaw2 = Math.abs(yawOf(f.quats[i * 4], f.quats[i * 4 + 1], f.quats[i * 4 + 2], f.quats[i * 4 + 3]) * 180 / Math.PI) % 180
             snap.push({ x: +f.positions[i * 3].toFixed(2), y: +f.positions[i * 3 + 1].toFixed(2), z: +f.positions[i * 3 + 2].toFixed(2), yaw: Math.round(yaw2) })
           }
           snap.sort((a, b) => a.z - b.z || a.x - b.x)
-          s.layerSnapshots[course] = { rowsPushed: wNow.rowsPushed, rowSent: wNow.rowSent, rowPhase: wNow.rowPhase, cases: snap }
+          s.layerSnapshots[course] = { rowsPushed: w.rowsPushed, rowSent: w.rowSent, rowPhase: w.rowPhase, cases: snap }
         }
-        if (false) {
-          s.layerSnapshot = []
-          for (let i = 0; i < f.count; i++) {
-            const hy2 = f.halfExtents ? f.halfExtents[i * 3 + 1] : 0.2
-            if (hy2 > 0.3 || !s.ids.has(f.ids[i])) continue
-            const yaw2 = Math.abs(yawOf(f.quats[i * 4], f.quats[i * 4 + 1], f.quats[i * 4 + 2], f.quats[i * 4 + 3]) * 180 / Math.PI) % 180
-            s.layerSnapshot.push({
-              x: +f.positions[i * 3].toFixed(2),
-              y: +f.positions[i * 3 + 1].toFixed(2),
-              z: +f.positions[i * 3 + 2].toFixed(2),
-              yaw: Math.round(yaw2),
-            })
-          }
-          s.layerSnapshot.sort((a, b) => a.z - b.z || a.x - b.x)
-        }
-        const w = Object.fromEntries(Object.entries(window.__oip.controller.plcWatch ?? {}).map(([k, v]) => [k.replace(/^Main\./, ''), v]))
-        if (w) {
-          s.watch = { running: w.running, rowPhase: w.rowPhase, rowSent: w.rowSent, layerIdx: w.layerIdx, ArmStep: w.ArmStep, Turn: w.Turn, Shift: w.Shift, layerDone: w.layerDone }
-          if (w.Turn === true) s.turnHeld = true
-          if (w.Shift === true) s.shiftFired = true
-          if ((w.rowPhase ?? 0) >= 1) s.rowPushed = true
-          if (w.layerDone === true) s.layerFormed = true
-          if ((w.layerIdx ?? 0) >= 1) s.coursePlaced = true
-          s.watch.rowsPushed = w.rowsPushed
-        }
+        if (w.Turn === true) s.turnHeld = true
+        if (w.Shift === true) s.shiftFired = true
+        if ((w.rowPhase ?? 0) >= 1) s.rowPushed = true
+        if (w.layerDone === true) s.layerFormed = true
       }
-    }, cell.pallet)
+    }, cell)
 
     await page.locator('button.run-button.play').click()
-    const running = await page.waitForFunction(() => window.__oip.store.getState().running === true, { timeout: 8000 }).then(() => true).catch(() => false)
+    const running = await page.waitForFunction(() => window.__oip.store.getState().running === true, null, { timeout: 8000 }).then(() => true).catch(() => false)
     check('sim is running after Play', running)
-    await page.waitForTimeout(3000)
-
-    // Give the auto-attach time, then fall back to attaching the program explicitly, from the store (not the editor
-    // DOM: CodeMirror virtualizes a long document, so `.cm-content` innerText comes back truncated).
     await page.waitForFunction(() => {
-      const wi = Object.fromEntries(Object.entries(window.__oip.controller.plcWatch ?? {}).map(([k, v]) => [k.replace(/^Main\./, ''), v]))
-      return !!wi && 'Infeed' in wi
-    }, { timeout: 15000 }).catch(() => {})
-    let w = await page.evaluate(() => Object.fromEntries(Object.entries(window.__oip.controller.plcWatch ?? {}).map(([k, v]) => [k.replace(/^Main\./, ''), v])))
-    if (!w || !('Infeed' in w)) {
-      // attach through the program's controller table: the demo's program is two PROGRAMs, and the table picks one
-      const ran = await page.evaluate(() => {
-        if (!window.__oip.store.getState().stProgram) return false
-        window.__oip.controller.attachProgram()
-        return true
-      })
-      console.log(`NOTE  Play did not auto-attach headless; ran the stored program explicitly (${ran ? 'ok' : 'no source found'})`)
-      await page.waitForTimeout(1500)
-      w = await page.evaluate(() => Object.fromEntries(Object.entries(window.__oip.controller.plcWatch ?? {}).map(([k, v]) => [k.replace(/^Main\./, ''), v])))
-    }
-    // the infeed is transport and runs faster than the row-forming bed it feeds - see InfeedSpeed/RunSpeed in the
-    // demo program. What this asserts is that a real speed setpoint is being commanded, not the exact number.
+      const { running, Infeed } = window.__cell.watch
+      return running === true && Infeed > 0
+    }, null, { timeout: 15000 }).catch(() => {})
+    const w = await page.evaluate(() => window.__cell.watch)
+    // A positive speed verifies that the PLC actually commands the infeed.
     check('program attached and the line auto-started', !!w && w.running === true && w.Infeed > 0,
       `running=${w?.running} Infeed=${w?.Infeed}`)
 
@@ -250,23 +230,15 @@ async function main() {
     while (Date.now() < deadline) {
       await page.waitForTimeout(10000)
       last = await page.evaluate(() => {
-        const s = window.__cell
-        return { frames: s.frames, spawned: s.spawned, maxX: s.maxX, turnedSeen: s.turnedSeen, packedAtStop: s.packedAtStop, pushedSeen: s.pushedSeen, onTable: s.onTable, onPallet: s.onPallet, layerSeen: s.layerSeen, courseSeen: s.courseSeen, outfeedSeen: s.outfeedSeen, laneASeen: s.laneASeen, laneBSeen: s.laneBSeen, liftedTogether: s.liftedTogether, turnHeld: !!s.turnHeld, shiftFired: !!s.shiftFired, rowPushed: !!s.rowPushed, layerFormed: !!s.layerFormed, coursePlaced: !!s.coursePlaced, watch: s.watch, layerSnapshots: s.layerSnapshots ?? null }
+        const { ids, ...progress } = window.__cell
+        return progress
       })
       console.log(`  t+${Math.round((SECONDS * 1000 - (deadline - Date.now())) / 1000)}s  spawned=${last.spawned} maxX=${last.maxX?.toFixed(2)} turned=${last.turnedSeen} packed=${last.packedAtStop} pushed=${last.pushedSeen} layer=${last.onTable} pallet=${last.onPallet} air=${last.liftedTogether} | ${JSON.stringify(last.watch)}`)
-      // run on past the first course: a cell that lays course 1 cleanly can still short-change course 2, which is
-      // where the reset of the row counters actually gets exercised
-      // Stop when the load has staged, not when the third course is placed. Breaking at layerIdx >= 3 ends the run
-      // the moment the pallet is finished, before it has gone anywhere, so the outfeed checks below could only
-      // read false. The pallet leaving is part of the cycle.
-      if ((last.laneASeen || last.laneBSeen) && (last.watch?.layerIdx ?? 0) >= 3) break
+      // The PLC resets layerIdx in the same scan that completes the third course.
+      if (last.staged >= 15 && Object.keys(last.layerSnapshots).length === 3) break
     }
 
     const s = last ?? {}
-    if (s.layerSnapshot) {
-      console.log('\ncases on the line when the program first called the layer complete:')
-      for (const c of s.layerSnapshot) console.log(`  x=${c.x} z=${c.z} y=${c.y} yaw=${c.yaw}`)
-    }
     // Where the five cases actually came to rest, per course. Reaching the layer stage is not the same as forming
     // a layer the arm can pick: a case a few cm out of place still satisfies every count above, and it is the
     // thing that eventually drops a course off the stack. The pattern is fixed (LAYER_PATTERN) - 2 straight cases
@@ -301,7 +273,7 @@ async function main() {
         `  row gap=${rowGap.toFixed(3)} (want 0.5)  x centres differ by ${xOffset.toFixed(3)}  worst z slop=${zSlop.toFixed(3)}`)
       for (const c of cases) console.log(`    x=${String(c.x).padEnd(6)} z=${String(c.z).padEnd(6)} yaw=${c.yaw}`)
     }
-    check('every completed layer matches the pattern the arm picks blind', courses.length > 0 && raggedCourses === 0,
+    check('all three layers match the pattern the arm picks blind', courses.length === 3 && raggedCourses === 0,
       `courses measured=${courses.length} ragged=${raggedCourses} tol=${TOL}m`)
 
     check('cases spawn onto the infeed and convey down it', s.spawned > 0 && s.maxX > 2.0, `spawned=${s.spawned} maxX=${s.maxX?.toFixed(2)}`)
@@ -313,10 +285,9 @@ async function main() {
     check('the palletizer lifts the WHOLE layer in one grip (C-multigrab)', s.liftedTogether >= 5, `most airborne at once=${s.liftedTogether}`)
     check('a course lands on the pallet', s.courseSeen === true, `most on pallet at once=${s.onPallet}`)
     check('the finished load conveys itself out of the cell', s.outfeedSeen === true)
-    check('...and stages on a lane past the turntable', s.laneASeen || s.laneBSeen,
-      `laneA=${s.laneASeen} laneB=${s.laneBSeen}`)
+    check('...and stages all 15 cases together past the turntable', s.staged >= 15, `most staged at once=${s.staged}`)
 
-    await page.screenshot({ path: join(import.meta.dirname, 'shots', 'layer-palletizer.png') })
+    await cleanShot(page, join(import.meta.dirname, 'shots', 'layer-palletizer.png'))
     if (errors.length) console.log(`NOTE  ${errors.length} console error(s): ${errors.slice(0, 3).join(' | ')}`)
   } finally {
     await browser.close()

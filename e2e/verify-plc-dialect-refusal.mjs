@@ -1,7 +1,7 @@
 // A program written for a PLC dialect this build does not have (core/dialect.ts `stDialect`), through the real editor.
 //
 // The field exists before a second dialect does, so that a build shipped now refuses a later build's program instead of
-// reading it as IEC. Unit tests (dialect.test.ts, dialectDocument.test.ts) check that the document keeps it byte for
+// reading it as IEC. Unit tests (projectDialect.test.ts, dialectDocument.test.ts) check that the document keeps it byte for
 // byte and that the attach refuses it. Only a browser run can check the panel: that the PLC panel says so over the code
 // and will not take a keystroke, that the IEC lint marks nothing in text it cannot read, that the organizer offers no
 // edit, that Problems lists one row rather than many IEC errors, that Play leaves the program unattached, and that

@@ -1,5 +1,5 @@
 // PROBE (not a gate): decompose the demo scene's `phys` HUD number into its three components -
-// Jolt step / world.frame() build / interleaved PLC scan - by window-diffing SimClient.stepStats
+// physics step / world.frame() build / interleaved PLC scan - by window-diffing SimClient.stepStats
 // while the PLC sortation demo (?scene=demo) runs. Samples two windows (early, then after cargo
 // accumulates) to show how each component scales with the box population.
 // Run: node e2e/probes/phys-breakdown.mjs [--headed]

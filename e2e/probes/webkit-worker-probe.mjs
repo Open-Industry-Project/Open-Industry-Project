@@ -1,9 +1,6 @@
-// Which worker construct does WebKit refuse under COEP? Companion probe to
-// e2e/probes/webkit-mt-smoke.mjs: that smoke showed WebKit (isolated, SAB available) blocking the
-// sim worker's module graph with "Worker load was blocked by Cross-Origin-Embedder-Policy"
-// while Chromium passes. This isolates the failing layer: blob workers, plain same-origin
-// module workers, or vite's dev-only ?worker_file module graph (which imports
-// /node_modules/vite/dist/client/env.mjs - a file that does not exist in prod bundles).
+// Compare the worker module graph under COEP on WebKit and Chromium.
+// Test blob workers and same-origin modules separately to isolate failures
+// in Vite's dev-only ?worker_file imports.
 // Run: node e2e/probes/webkit-worker-probe.mjs
 /* global process, console, window, Worker, Blob, URL */
 import { startServer } from '../_server.mjs'
@@ -37,10 +34,10 @@ async function probe(name, browserType) {
         new Worker(`http://localhost:${port}/node_modules/vite/dist/client/env.mjs`, { type: 'module' }))
       out.blobModuleImportingUrl = await tryWorker(() =>
         new Worker(blobUrl(`import 'http://localhost:${port}/node_modules/vite/dist/client/env.mjs'; postMessage(1)`), { type: 'module' }))
-      // the exact construct the app uses (name 'jolt' = single-thread build; ready arrives
+      // the exact construct the app uses (ready arrives
       // after the wasm compiles, hence the generous timeout above)
       out.appSimWorker = await tryWorker(
-        () => new Worker(`/src/sim/worker.ts?worker_file&type=module`, { type: 'module', name: 'jolt' }),
+        () => new Worker(`/src/sim/worker.ts?worker_file&type=module`, { type: 'module', name: 'oip' }),
         true,
       )
       return out

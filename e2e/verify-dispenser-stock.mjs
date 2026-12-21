@@ -29,7 +29,7 @@ async function main() {
   page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]))
   page.on('dialog', (d) => d.accept())
   try {
-    await page.goto(`http://localhost:${PORT}/app/`); await waitForApp(page)
+    await page.goto(`http://localhost:${PORT}/app/?hook`); await waitForApp(page)
     await page.evaluate(() => localStorage.clear())
     await page.reload(); await waitForApp(page)
     const tut = page.locator('.tut-close')

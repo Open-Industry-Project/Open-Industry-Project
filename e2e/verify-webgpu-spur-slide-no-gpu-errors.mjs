@@ -1,44 +1,20 @@
-// WebGPU resource-lifetime guard, gesture 2: sliding a snapped part along its host must not raise a
-// single uncaptured GPU error, and must not blacken the viewport.
-//
-// verify-webgpu-resize-no-gpu-errors.mjs covers a resize drag (one part re-emitting its own
-// geometry). This covers the other shape, which that gate does not reach: a merge drag. Butting a
-// spur onto a conveyor and sliding it along re-emits the host's geometry per pointer-move (guard
-// openings) while the mover is drag-ejected from the bundles, and it ends with the draw list going
-// quiet, so a resource freed under a live recording has nothing left to replace it. The result is a
-// permanent black viewport: the main + shadow command buffers are rejected every frame from the
-// end of the drag onward ("[Buffer (unlabeled)] used in submit while destroyed" on renderContext_0
-// and _2), while the unbundled wall/overlay passes keep drawing the outline and gizmo over black.
-//
-// Waiting for a completed re-record before freeing is not enough: three re-records per (group,
-// camera, renderContext) lazily, so the record it waits on can be one that still encodes the
-// resource. src/render/gpuRetire.ts therefore also notifies after any release. This asserts the outcome:
-// zero new uncaptured errors, and a viewport as bright at the end of the gesture as at the start.
-//
-// SKIPs (does not fail) where WebGPU isn't available: no device to validate, no bundles to break.
-// Run: node e2e/verify-webgpu-spur-slide-no-gpu-errors.mjs [--headed]
-/* global process, console, window, localStorage, document, Image */
+// Check the live GPU device during a real pointer drag in the editor.
+import { cleanShot } from './_shot.mjs'
 import { mkdtempSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
+import { auditRows, rendered } from './_viewport.mjs'
+import { appReady, coverLifted } from './_settle.mjs'
 import { startServer } from './_server.mjs'
 
-const HEADED = process.argv.includes('--headed')
 const STEPS = 20
 const METRES = 5 // slide distance along the host
 
 let failures = 0
 const check = (n, ok, info = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${info ? `  (${info})` : ''}`) }
 
-async function launchWebGPU() {
-  for (const opts of [
-    { channel: 'msedge', headless: !HEADED, args: ['--enable-unsafe-webgpu', '--disable-features=CalculateNativeWinOcclusion'] },
-    { headless: !HEADED, args: ['--enable-unsafe-webgpu'] },
-  ]) { try { return await chromium.launch(opts) } catch { /* next */ } }
-  return null
-}
 
 // `installed: false` matters as much as the count: a watch that never attached would make the
 // error assertions vacuous, and with nothing listening to the device this failure class is invisible
@@ -53,11 +29,7 @@ const gpuErrors = (page) => page.evaluate(() => {
 // rather than cleanShot(): deselecting would tear down the gizmo this gesture drags.
 async function meanLuminance(page, dir, name) {
   const file = join(dir, `${name}.png`)
-  const rect = await page.evaluate(() => {
-    const r = window.__oip.view.renderer.domElement.getBoundingClientRect()
-    return { x: r.x, y: r.y, width: r.width, height: r.height }
-  })
-  await page.screenshot({ path: file, clip: rect })
+  await cleanShot(page, file, { deselect: false })
   const b64 = (await readFile(file)).toString('base64')
   return page.evaluate(async (b64) => {
     const img = new Image()
@@ -78,7 +50,6 @@ async function meanLuminance(page, dir, name) {
 const handleAt = (page, axis) => page.evaluate((axis) => {
   const { view, store } = window.__oip
   const p = store.getState().scene.parts.find((q) => q.id === 'spur')
-  view.camera.updateMatrixWorld(true)
   const c0 = view.worldToScreen(p.position[0], p.position[1], p.position[2])
   const along = axis === 'x'
     ? view.worldToScreen(p.position[0] + 1, p.position[1], p.position[2])
@@ -100,19 +71,15 @@ const handleAt = (page, axis) => page.evaluate((axis) => {
 }, axis)
 
 async function main() {
-  const browser = await launchWebGPU()
-  if (!browser) { console.log('SKIP: no chromium/WebGPU browser available'); return }
   const { port, vite } = await startServer()
+  const browser = await launchWebGpu()
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
   const shotDir = mkdtempSync(join(tmpdir(), 'oip-spur-slide-'))
   try {
     await page.addInitScript(() => { try { localStorage.setItem('oip-web/tutorial-done', '1') } catch { /* private mode */ } })
-    await page.goto(`http://localhost:${port}/app/?webgpu`)
-    await page.waitForFunction(() => !!(window.__oip?.store && window.__oip.view && window.__oip.controller), { timeout: 40000 })
-    if (!(await page.evaluate(() => !!window.__oip.view.renderer.isWebGPURenderer))) {
-      console.log('SKIP: WebGPU renderer not active (fell back to WebGL)')
-      return
-    }
+    await page.goto(`http://localhost:${port}/app/?hook&webgpu`)
+    await appReady(page)
+    check('WebGPU is active', await page.evaluate(() => window.__oip.view.getStats().backend === 'WebGPU'))
 
     // host conveyor along X + a spur offset from its side, ready to be butted in
     const setup = await page.evaluate(() => {
@@ -139,35 +106,20 @@ async function main() {
       store.setTool('move')
       store.select('spur')
       const view = window.__oip.view
-      view.camera.position.set(-6, 7, 10)
-      view.controls.target.set(0, 0.75, 0.5)
-      view.controls.update()
-      view.camera.updateMatrixWorld(true)
+      view.setCameraPose({ px: -6, py: 7, pz: 10, tx: 0, ty: 0.75, tz: 0.5 }, { instant: true })
       return { ok: true }
     })
     check('host + spur scene loaded', setup.ok, setup.reason || '')
     if (!setup.ok) return
 
-    // Settle on the scene, not a stopwatch: the staged reveal + pipeline warm finish whenever this
-    // machine finishes them, and a baseline sampled mid-reveal is dim for reasons that have nothing
-    // to do with this bug (a timed baseline varies between 28 and 79).
-    await page.waitForFunction(() => window.__oip?.view?.incrementalWarmReady === true, { timeout: 90000 }).catch(() => {})
-    let lumBefore = 0
-    for (let i = 0; i < 20; i++) {
-      const lum = await meanLuminance(page, shotDir, 'before')
-      if (lum > 40 && Math.abs(lum - lumBefore) < 0.5) { lumBefore = lum; break }
-      lumBefore = lum
-      await page.waitForTimeout(500)
-    }
+    await coverLifted(page)
+    await rendered(page)
+    const lumBefore = await meanLuminance(page, shotDir, 'before')
     const before = await gpuErrors(page)
     check('the uncaptured-error watch is installed on the device', before.installed,
       'globalThis.__oipGpuErrors missing - gpuErrorWatch never attached, so every check below would be vacuous')
     check('the viewport is drawing before the gesture', lumBefore > 40, `mean luminance ${lumBefore}`)
-    if (before.count > 0) {
-      // same known-open load-time race the resize gate documents: three-internal bind-group lifetime,
-      // not one of our seams. The assertions below are on the gesture's delta, so it can't mask one.
-      console.log(`KNOWN-OPEN  ${before.count} load-time GPU error(s) before the gesture`)
-    }
+    check('no GPU errors before the slide', before.count === 0, before.distinct.join(' | '))
 
     // --- phase 1: butt the spur onto the host's side (-Z) until the structural snap captures
     const zHandle = await handleAt(page, 'z')
@@ -186,8 +138,22 @@ async function main() {
     // the merge is the precondition for this gesture: the host must have opened a guard for the spur
     const merged = await page.evaluate(() => {
       const view = window.__oip.view
-      const openings = view.lastResolved?.get?.('host')?.openings
-      const spans = (openings?.left?.length ?? 0) + (openings?.right?.length ?? 0)
+      const host = view.session.factory.machines.get('host')
+      const sides = ['guardR', 'guardL']
+      const spans = sides.reduce((n, side) => n + Math.max(0, host.slots.filter(a =>
+        a.piece.link === side && a.slot.visible && !a.piece.volume).length - 1), 0)
+      const { table, viewer } = view.session
+      const add = table.add.bind(table), deform = viewer.deform.bind(viewer)
+      const stats = window.reuse = { patched: 0, repeated: 0, minted: 0 }
+      table.add = (...args) => {
+        const row = add(...args)
+        if (['host', 'spur'].includes(row.owner.partId) && !row.owner.volume) {
+          if (row.index < row.batch.capacity) stats.repeated++
+          else stats.minted++
+        }
+        return row
+      }
+      viewer.deform = (...args) => { stats.patched++; return deform(...args) }
       return { spans, z: window.__oip.store.getState().scene.parts.find((q) => q.id === 'spur').position[2] }
     })
     check('the spur merged into the host (guard opened)', merged.spans > 0,
@@ -221,24 +187,17 @@ async function main() {
     check('the viewport did not go black', lumAfter >= lumBefore * 0.75,
       `mean luminance ${lumBefore} -> ${lumAfter}`)
 
-    const audit = await page.evaluate(() => window.__oip.view.auditMergeCoherence())
-    check('merges coherent after the gesture', audit.ok, audit.reason)
+    const audit = await page.evaluate(auditRows)
+    check('rows coherent after the gesture', audit.visible > 0, JSON.stringify(audit))
 
     // The structural half of the protection (src/render/geometryRecycle.ts): the re-emits this gesture
     // drives must recycle their buffers, not create replacements. gpuRetire makes a free safe; not
     // freeing at all keeps the hazard from arising in the first place, and nothing visible changes
     // when that stops holding. A re-emit that goes back to creating buffers per pointer-move still
     // renders correctly and is one missed invalidation away from the bug above.
-    const recycle = await page.evaluate(() => {
-      const r = globalThis.__oipGeoRecycle
-      return r ? { ...r } : null
-    })
-    check('the geometry-recycle tally is exposed', !!recycle, '__oipGeoRecycle missing')
-    if (recycle) {
-      check('the gesture recycled geometry in place', recycle.inPlace > 0,
-        `inPlace=${recycle.inPlace} minted=${recycle.minted} - every re-emit minted a replacement, so the drag is freeing GPU buffers per pointer-move again`)
-      console.log(`info  geometry re-emits: ${recycle.inPlace} recycled, ${recycle.minted} minted`)
-    }
+    const reuse = await page.evaluate(() => window.reuse)
+    check('the gesture reused resident instance slots', reuse.repeated > 0, JSON.stringify(reuse))
+    check('more existing geometry was reused than allocated', reuse.repeated > reuse.minted, JSON.stringify(reuse))
   } finally {
     await browser.close()
     vite.kill()

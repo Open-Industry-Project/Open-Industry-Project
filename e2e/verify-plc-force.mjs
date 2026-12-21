@@ -169,8 +169,11 @@ async function main() {
     check('none of it was an edit of the project', (await edits(page)) === editsBefore, `${editsBefore} -> ${await edits(page)}`)
     await page.evaluate(() => window.__oip.controller.run())
     const rerun = await page
-      .waitForFunction(() => (window.__oip.controller.sim.plcState?.watch?.Count ?? 0) > 20, null, { timeout: 90000 })
-      .then(() => page.evaluate(() => ({ ...window.__oip.controller.sim.plcState.watch })), () => null)
+      .waitForFunction(() => (window.__oip.controller.plcWatch?.Count ?? 0) > 20, null, { timeout: 90000 })
+      .then(() => page.evaluate(() => {
+        const { Go, Count, Seen } = window.__oip.controller.plcWatch
+        return { Go, Count, Seen }
+      }), () => null)
     check('the next run holds Go FALSE', rerun?.Go === false, JSON.stringify(rerun))
     check('...from its first scan: no scan started with Go TRUE', rerun?.Seen === false, JSON.stringify(rerun))
     check('...shown by the toolbar count, with no notice over the work', (await toolbarCount(page)) === '1 forced' && (await page.locator('[data-testid="save-notice"]').count()) === 0, await toolbarCount(page))
@@ -279,10 +282,18 @@ async function main() {
     }, kind)
     check('running, the contact is drawn unforced', (await element('contact'))?.forced === 'false', JSON.stringify(await element('contact')))
     const why = await page.evaluate(() => window.__oip.controller.forcePlcValue('Start', 'true'))
-    await page.waitForTimeout(600)
+    // The badge updates as soon as the force is issued. The coil follows a scan and a ladder poll.
+    const energized = await page.waitForFunction(() => {
+      const watch = window.__oip.controller.plcWatch
+      const contact = document.querySelector('[data-testid="ld-element"][data-kind="contact"]')
+      const coil = document.querySelector('[data-testid="ld-element"][data-kind="coil"]')
+      return watch?.Start === true && watch.Lamp === true && contact?.dataset.on === 'true' && coil?.dataset.on === 'true'
+    }, null, { timeout: 8000, polling: 100 }).then(() => true, () => false)
     check('a forced contact is marked on the rung', (await element('contact'))?.forced === 'true', `${why ?? ''} ${JSON.stringify(await element('contact'))}`)
     check('...with a badge beside its name', (await page.locator('[data-testid="ld-element"][data-kind="contact"] .ld-forced-badge').count()) === 1)
-    check('...and passes, so the coil it drives is on and not itself marked', (await element('coil'))?.on === 'true' && (await element('coil'))?.forced === 'false', JSON.stringify(await element('coil')))
+    const coil = await element('coil')
+    const lamp = await page.evaluate(() => window.__oip.controller.plcWatch?.Lamp)
+    check('...and passes, so the coil it drives is on and not itself marked', energized && coil?.on === 'true' && coil?.forced === 'false', JSON.stringify({ coil, lamp }))
     // the badge beside a long name sits against the rail: nothing may clip or cover it
     await page.evaluate(() => window.__oip.controller.forcePlcValue('InfeedPhotoEyeBlocked', 'true'))
     await page.waitForTimeout(600)

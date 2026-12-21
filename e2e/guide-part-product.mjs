@@ -22,6 +22,7 @@
 // Exit 0 = the guide works; 1 = a step did not; 2 = it could not run.
 /* global process, console, window, setTimeout */
 
+import { drawnBounds, rendered } from './_viewport.mjs'
 import { pathToFileURL } from 'node:url'
 import { guidePictures, guideTest, labelled, launchShell, shot as shotTo, sleep } from './_guide.mjs'
 import { backToScene, dragIn, field, openGroup, openPartEditor, partOf, pasteProgram, pkgOf, play, recordJoints, select, stop, treeRow, typeInto } from './_partGuide.mjs'
@@ -51,25 +52,10 @@ export function partProductPage(argv = process.argv.slice(2)) {
 }
 
 /** The blade's drawn pieces, measured in the part's frame: the low and high corners of their bounding box. */
-const bladeBox = (page, stopId) =>
-  page.evaluate((stopId) => {
-    const part = window.__oip.store.getState().scene.parts.find((p) => p.id === stopId)
-    const lo = [Infinity, Infinity, Infinity]
-    const hi = [-Infinity, -Infinity, -Infinity]
-    window.__oip.view.scene.traverse((o) => {
-      if (!o.isMesh || !/^Blade(Middle|Corner)/.test(o.name) && !/^Blade(Middle|Corner)/.test(o.parent?.name ?? '')) return
-      const pos = o.geometry.attributes.position
-      const v = o.position.clone()
-      for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld)
-        for (let k = 0; k < 3; k++) {
-          lo[k] = Math.min(lo[k], v.getComponent(k))
-          hi[k] = Math.max(hi[k], v.getComponent(k))
-        }
-      }
-    })
-    return { lo: lo.map((x, k) => x - part.position[k]), hi: hi.map((x, k) => x - part.position[k]) }
-  }, stopId)
+const bladeBox = async (page, stopId) => {
+  await rendered(page)
+  return page.evaluate(drawnBounds, { id: stopId, match: '^Blade(Middle|Corner)', relative: true })
+}
 
 /** Sample the run every 100 ms until `until(samples)` or `ms`: sim time, the box's X, BoxAtStop, the blade's joint. */
 async function sample(page, boxId, ms, until = () => false) {

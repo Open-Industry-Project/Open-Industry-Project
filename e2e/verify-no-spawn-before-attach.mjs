@@ -26,6 +26,7 @@
 /* global process, console, window */
 import { startServer } from './_server.mjs'
 import { clickDemo } from './_demo.mjs'
+import { rendered } from './_viewport.mjs'
 import { chromium } from 'playwright'
 
 const { port: PORT, vite } = await startServer()
@@ -39,7 +40,7 @@ const ATTRIBUTE_M = 1.5
  * How far either side of a birth a tag may be observed open for that birth to count as gated.
  *
  * A body created exactly on the rising edge is the normal case: the spawner clamps its countdown at zero
- * while held (examples/parts/box-spawner/behavior.ts), so the first eligible tick after the gate reopens
+ * while held (examples/parts/box-spawner/behavior.oips), so the first eligible tick after the gate reopens
  * emits immediately. The grace covers the delay between the body showing up and the tag's rise showing up.
  * Body positions are in every published frame (~17 ms), while the variable table is in one frame in ten
  * (sim/plcHost.ts WATCH_HZ = 10, and client.ts repeats the last one in between), so a rise can appear up to
@@ -57,7 +58,7 @@ const results = []
 const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`) }
 
 async function waitForApp(page) {
-  await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.sim), { timeout: 60000 })
+  await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.sim), null, { timeout: 60000 })
 }
 
 async function main() {
@@ -76,7 +77,7 @@ async function main() {
     const tut = page.locator('.tut-close')
     if (await tut.count()) await tut.first().click()
     await clickDemo(page)
-    await page.waitForTimeout(3000)
+    await rendered(page)
 
     // every comms-gated spawner in the scene, read off the scene rather than typed here
     const spawners = await page.evaluate(() => window.__oip.store.getState().scene.parts
@@ -105,10 +106,11 @@ async function main() {
       sim.onFrame = (f) => {
         prior(f)
         window.__simTime = f.simTime
-        const w = Object.fromEntries(Object.entries(window.__oip.controller.plcWatch ?? {}).map(([k, v]) => [k.replace(/^Main\./, ''), v]))
+        const { plcWatch, plcAliases } = window.__oip.controller
         for (const s of spawners) {
-          if (w[s.tag] === true) window.__openAt[s.tag].push(f.simTime)
-          else if (w[s.tag] === false) window.__shutFrames[s.tag]++
+          s.open = plcWatch?.[plcAliases.get(s.tag) ?? s.tag]
+          if (s.open === true) window.__openAt[s.tag].push(f.simTime)
+          else if (s.open === false) window.__shutFrames[s.tag]++
         }
         for (let i = 0; i < f.count; i++) {
           if (f.partIds[i] !== null && f.partIds[i] !== undefined) continue // authored or promoted, not spawned
@@ -127,7 +129,7 @@ async function main() {
             simTime: +f.simTime.toFixed(3), id, kind: f.kinds[i] === 1 ? 'pallet' : 'box',
             at: [+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)],
             spawner: attributed ? attributed.name : '(unattributed)', tag: attributed ? attributed.tag : null,
-            tagValue: attributed ? w[attributed.tag] ?? null : null, firstFrame: first,
+            tagValue: attributed?.open ?? null, firstFrame: first,
           })
         }
         first = false
@@ -135,11 +137,14 @@ async function main() {
     }, { spawners, ATTRIBUTE_M })
 
     await page.evaluate(() => window.__oip.controller.run())
-    await page.waitForTimeout(WATCH_MS)
+    // Observe the full simulation interval, including a final mirror update for births near its end.
+    await page.waitForFunction((until) => window.__simTime >= until, WATCH_MS / 1000 + EDGE_GRACE_S, {
+      timeout: WATCH_MS * 3, polling: 100,
+    })
 
     // the whole run is recorded, so a birth can be checked against its gate on both sides
     const { births: raw, openAt, shutFrames } = await page.evaluate(() => ({ births: window.__births, openAt: window.__openAt, shutFrames: window.__shutFrames }))
-    const births = raw.map((b) => ({
+    const births = raw.filter((b) => b.simTime <= WATCH_MS / 1000).map((b) => ({
       ...b,
       open: b.tag === null ? null : (openAt[b.tag] ?? []).some((t) => Math.abs(t - b.simTime) <= EDGE_GRACE_S),
     }))

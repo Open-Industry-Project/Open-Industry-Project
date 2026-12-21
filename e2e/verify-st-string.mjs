@@ -39,8 +39,8 @@ function check(name, ok, info = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info ? `  (${info})` : ''}`)
 }
 
-// same reason as st-editor-shot.mjs: once monitoring is on the value widgets remount every
-// poll, so .cm-content never stabilises for click(); focus() only needs it attached
+// once monitoring is on the value widgets remount every poll, so .cm-content never
+// stabilises for click(); focus() only needs it attached
 async function setDoc(page, text) {
   await page.locator('.cm-content').focus()
   await page.keyboard.press('Control+A')

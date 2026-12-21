@@ -121,10 +121,15 @@ try {
     return s.userPackages[s.userPackages.length - 1].id
   })
   await page.evaluate(() => window.__oip.controller.closePartScene?.())
-  await call('add_part', { package: 'oip.platform', position: [0, BASE, 0], name: 'Riser', params: { length: 0.5, width: 0.5, height: BASE, deckSurface: 'deck', showRailings: false } })
-  const robot = await call('add_part', { package: pkgId, position: [0, BASE, 0], name: 'Arm', params: { commandTag: 'Cmd', executeTag: 'Exec', readyTag: 'Done' } })
-  const idle = await call('get_robot_pose', { id: robot.id })
-  const homeRow = await call('get_robot_pose', { id: robot.id, waypoint: 0 })
+  const cellSetup = await call('apply_edits', {
+    edits: [
+      { op: 'add', package: 'oip.platform', position: [0, BASE, 0], name: 'Riser', params: { length: 0.5, width: 0.5, height: BASE, deckSurface: 'deck', showRailings: false } },
+      { op: 'add', ref: 'robot', package: pkgId, position: [0, BASE, 0], name: 'Arm', params: { commandTag: 'Cmd', executeTag: 'Exec', readyTag: 'Done' } },
+    ],
+  })
+  const robot = { id: cellSetup.refs.robot }
+  const idle = await call('robot_pose', { id: robot.id })
+  const homeRow = await call('robot_pose', { id: robot.id, waypoint: 0 })
   check('A  the import idles with the tool straight down', idle.tiltFromDownDeg < 0.5, `tilt ${idle.tiltFromDownDeg}°, row ${idle.row.join(' ')}`)
   check('A  ... in front of the base, above its deck', idle.grip[0] > 0.3 && Math.abs(idle.grip[2]) < 0.01 && idle.grip[1] > BASE, `grip at ${idle.grip.join(', ')}`)
   // elbow up: J2 lifts the upper arm (0 lies flat along +X, -90 stands it up), J3 folds the forearm back down
@@ -133,16 +138,18 @@ try {
 
   // B) the cell
   const belt = { shapePreset: 'custom', width: 0.5, fpmUnits: false, speed: 0.4, standHeight: DECK }
-  const infeed = await call('add_part', { package: 'oip.belt-conveyor', position: [-3.4, DECK, -0.56], name: 'Infeed', params: { ...belt, segments: [[3.2, 0]], runTag: 'InRun' } })
-  await call('add_part', { package: 'oip.belt-conveyor', position: [0.2, DECK, 0.56], name: 'Outfeed', params: { ...belt, segments: [[3.2, 0]] } })
-  await call('add_part', {
-    package: 'oip.box-spawner', position: [-3.1, DECK + 0.6, -0.56], name: 'Feed',
-    params: { boxesPerMinute: 5, length: 0.3, width: 0.3, height: 0.2, mass: 3, conveyorId: infeed.id },
+  const infeed = (await call('apply_edits', {
+    edits: [{ op: 'add', package: 'oip.belt-conveyor', position: [-3.4, DECK, -0.56], name: 'Infeed', params: { ...belt, segments: [[3.2, 0]], runTag: 'InRun' } }],
+  })).results[0]
+  await call('apply_edits', {
+    edits: [
+      { op: 'add', package: 'oip.belt-conveyor', position: [0.2, DECK, 0.56], name: 'Outfeed', params: { ...belt, segments: [[3.2, 0]] } },
+      { op: 'add', package: 'oip.box-spawner', position: [-3.1, DECK + 0.6, -0.56], name: 'Feed', params: { boxesPerMinute: 5, length: 0.3, width: 0.3, height: 0.2, mass: 3, conveyorId: infeed.id } },
+      { op: 'add', package: 'oip.despawner', position: [3.1, DECK, 0.56], name: 'Shipping', params: { length: 0.6, width: 0.8, height: 0.6, countTag: 'Shipped' } },
+      { op: 'add', package: 'oip.diffuse-sensor', position: [-0.25, DECK, -0.75], onto: infeed.id, params: { tag: 'Eye' } },
+      { op: 'set_program', source: PROGRAM.replace(' AND ARMED', ' AND FALSE') },
+    ],
   })
-  await call('add_part', { package: 'oip.despawner', position: [3.1, DECK, 0.56], name: 'Shipping', params: { length: 0.6, width: 0.8, height: 0.6, countTag: 'Shipped' } })
-  const eye = await call('add_part', { package: 'oip.diffuse-sensor', position: [-0.25, DECK + 0.5, -1], params: { tag: 'Eye' } })
-  await call('snap_part', { id: eye.id, onto: infeed.id, near: [-0.25, DECK, -0.75] })
-  await call('set_program', { source: PROGRAM.replace(' AND ARMED', ' AND FALSE') })
   const probe = await call('run_test', { spec: { duration: 20, checks: [{ eventually: true, within: 20, tag: 'Eye', equals: true }] }, cargo: [20] })
   const waiting = probe.ok ? probe.cargo[0].bodies.filter((b) => b.pos[2] < 0).reduce((a, b) => (b.pos[0] > a.pos[0] ? b : a)) : null
   check('B  with the robot idle, the first box stops at the eye', !!waiting, waiting ? `box at ${waiting.pos.map((v) => v.toFixed(3)).join(', ')}` : JSON.stringify(probe).slice(0, 300))
@@ -155,21 +162,26 @@ try {
   const above = (p) => [p[0], p[1] + 0.15, p[2]]
   const rows = []
   for (const [label, target] of [['above pick', above(pick)], ['pick', pick], ['above place', above(place)], ['place', place]]) {
-    const r = await call('solve_robot_pose', { id: robot.id, target, from: rows.length })
+    const r = await call('robot_pose', { id: robot.id, target, from: rows.length })
     check(`C  ${label} is reached, tool down, elbow up`, r.reached && r.tiltDeg < 1 && r.row[1] < -20 && r.row[1] > -160, `miss ${r.missMm} mm, tilt ${r.tiltDeg}°, row ${r.row.join(' ')}`)
     rows.push(r.row)
-    await call('update_part', { id: robot.id, params: { waypoints: [idle.row, ...rows] } })
+    await call('apply_edits', { edits: [{ op: 'update', id: robot.id, params: { waypoints: [idle.row, ...rows] } }] })
   }
   const S = (op, a, b = 0) => [1, op, a, b]
-  await call('update_part', {
-    id: robot.id,
-    params: {
-      waypointNames: 'Home\nAbove pick\nPick\nAbove place\nPlace',
-      jobs: [S(1, 1), S(1, 2), S(2, 1), S(3, 0.3), S(1, 1, 1), S(1, 3, 1), S(1, 4), S(2, 0), S(3, 0.3), S(1, 3, 1), S(1, 0)],
-      jobNames: 'Pick and place',
-    },
+  await call('apply_edits', {
+    edits: [
+      {
+        op: 'update',
+        id: robot.id,
+        params: {
+          waypointNames: 'Home\nAbove pick\nPick\nAbove place\nPlace',
+          jobs: [S(1, 1), S(1, 2), S(2, 1), S(3, 0.3), S(1, 1, 1), S(1, 3, 1), S(1, 4), S(2, 0), S(3, 0.3), S(1, 3, 1), S(1, 0)],
+          jobNames: 'Pick and place',
+        },
+      },
+      { op: 'set_program', source: PROGRAM.replace(' AND ARMED', '') },
+    ],
   })
-  await call('set_program', { source: PROGRAM.replace(' AND ARMED', '') })
 
   // D) the PLC runs it
   const proof = await call('run_test', { spec: { duration: 70, checks: [{ eventually: true, within: 70, tag: 'Shipped', equals: 3 }] } })

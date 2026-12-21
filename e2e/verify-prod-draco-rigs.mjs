@@ -1,358 +1,189 @@
-// Prod-build gate for the two prod-only asset paths that dev never exercises:
-//
-//   1. Draco geometry on the node-driven rigs. scripts/optimize-assets.mjs compresses the
-//      TEXTURE_ONLY class (AGV / SixAxisRobot / Gantry; the built-in Diverter and the robot's EOAT
-//      are drawn in code) with KHR_draco_mesh_compression, the one geometry compression that leaves
-//      their authored node transforms alone (meshopt quantization bakes a compensating
-//      scale+translation that these rigs then overwrite, distorting the models in prod only). The
-//      build verifies the file; this verifies the rendered result, by comparing what dist (Draco)
-//      renders against what the raw public/ GLBs render, per part:
-//        - mesh list: names + triangle counts (a failed Draco parse leaves the procedural
-//          fallback, which has neither the GLB's mesh names nor its triangle counts)
-//        - each mesh's local bounding box (catches a baked-in scale/offset)
-//        - each rig link's rendered world position, via view.rigLinkGizmo (catches misplaced
-//          arms or a pusher stuck extended)
-//      Vertex attributes may shrink only by the DEAD_ATTRS set the optimizer strips.
-//
-//   2. That the sim worker still initializes Jolt from the built wasm (sim.joltInfo arrives).
-//      `vite preview` reproduces none of the host config, so this serves dist through the shared
-//      emulator (e2e/_edge-server.mjs). Edge compression is not emulated; scripts/smoke-prod.mjs
-//      asserts that against real deployments.
-//
-// The dev half is recorded, not re-run. Booting the editor twice took ~4 min on a GPU-less CI
-// runner (software WebGL: ~46 s to first paint alone, per AGENTS.md), and half of that went to
-// re-deriving a baseline that only changes when a source GLB does. So the dev probe's output is
-// committed as prod-draco-rigs.baseline.json and CI runs the prod probe alone.
-//
-// The baseline is fingerprinted by the sha256 of every source GLB it was recorded from plus the
-// RIGS table below, so re-exporting a model fails clearly as "baseline stale, regen it" instead of
-// as a false parity failure. A stale baseline cannot cause a false pass: a rig-code change moves
-// the prod probe too, so the diff still fails, and it needs a regen to clear.
-//
-// Usage:
-//   npm run build && node e2e/verify-prod-draco-rigs.mjs     prod probe vs the committed baseline
-//   node e2e/verify-prod-draco-rigs.mjs --regen              re-record the baseline from dev (no dist needed)
-//   npm run build && node e2e/verify-prod-draco-rigs.mjs --live
-//                                                            run both probes, ignore the baseline
-//                                                            (when you don't trust the recording)
-/* global process, console, window, localStorage */
+// Production and dev both load baked part assets. Give a second copy of each rig its actual
+// source bytes under their own hash, then check both draws against the authored GLB in one boot.
+// Run npm run build && node e2e/verify-prod-draco-rigs.mjs
+import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { startServer } from './_server.mjs'
-import { distIsBuilt, serveDist } from './_edge-server.mjs'
+import { appReady } from './_settle.mjs'
+import { rendered } from './_viewport.mjs'
 
-const log = (...a) => console.log(...a)
+const read = path => readFileSync(new URL('../' + path, import.meta.url))
+const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+const assetPath = bytes => '/part-assets/' + hash(bytes) + '.glb'
+const rigs = ['agv', 'six-axis-robot', 'gantry'].map(dir => {
+  const { id, assets, geometry } = JSON.parse(read('examples/parts/' + dir + '/rig.json'))
+  const source = assets.find(a => a.id === 'glb')
+  const bytes = read('public' + source.url)
+  const links = geometry.links.filter(l => l.shape.kind === 'mesh').map(l => ({ link: l.name, node: l.shape.node }))
+  assert.ok(links.length, id + ' has no mesh links')
+  return { id, bytes, links, names: geometry.links.map(l => l.name), rawUrl: assetPath(bytes) }
+})
 
-// the rigs the optimizer Draco-compresses (TEXTURE_ONLY), spread out so nothing snaps to anything.
-// `glbs` are the source models each one renders - they fingerprint the baseline (see staleReason).
-const RIGS = [
-  { id: 'r_agv', packageId: 'oip.agv', position: [0, 0, 0], glbs: ['AGV.glb'] },
-  { id: 'r_robot', packageId: 'oip.six-axis-robot', position: [8, 0, 0], glbs: ['SixAxisRobot.glb'] },
-  { id: 'r_gantry', packageId: 'oip.gantry', position: [16, 0, 0], glbs: ['Gantry.glb'] },
-]
-// Attributes optimize-assets deliberately deletes (DEAD_ATTRS) - the only allowed shrink. Named as
-// three names them after parsing (TEXCOORD_1 -> uv1, COLOR_1 -> color_1), and compared with
-// underscores squashed so either spelling matches.
-const DEAD_ATTRS = new Set(['tangent', 'color', 'color0', 'color1', 'uv1', 'uv2', 'texcoord1'])
-const attrKey = (t) => t.toLowerCase().replace(/_/g, '')
-const BBOX_TOL = 0.002 // m - Draco position quantization on a part-sized mesh is well under 0.1 mm
-const LINK_TOL = 0.002 // m
-
-const BASELINE = fileURLToPath(new URL('./prod-draco-rigs.baseline.json', import.meta.url))
-const PUBLIC_MODELS = fileURLToPath(new URL('../public/models/', import.meta.url))
-const BASELINE_VERSION = 1
-const REGEN_CMD = 'npm run regen-rig-baseline'
-
-const digest = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 16)
-/** sha of every source GLB the baseline was recorded from, used to detect a stale baseline */
-const inputHashes = () =>
-  Object.fromEntries(RIGS.flatMap((r) => r.glbs).sort().map((g) => [g, digest(readFileSync(join(PUBLIC_MODELS, g)))]))
-const rigsSig = () => digest(JSON.stringify(RIGS))
-
-/** null when the committed baseline still describes today's inputs, else why it doesn't */
-function staleReason(base) {
-  if (base.version !== BASELINE_VERSION) return `baseline is format v${base.version}, this script writes v${BASELINE_VERSION}`
-  if (base.rigsSig !== rigsSig()) return "the RIGS table in this script changed since the baseline was recorded"
-  const now = inputHashes()
-  const names = [...new Set([...Object.keys(now), ...Object.keys(base.inputs ?? {})])].sort()
-  const moved = names.filter((n) => now[n] !== base.inputs?.[n])
-  return moved.length ? `source GLBs changed: ${moved.join(', ')}` : null
+// These rigs name mesh nodes directly. The renderer packs missing attributes with defaults,
+// so validate the sampled channels in the response before comparing the mounted geometry.
+function primitives(bytes, compressed) {
+  const glb = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)))
+  const meshes = new Map()
+  for (const n of glb.nodes) {
+    if (n.mesh == null) continue
+    assert.ok(n.name && !meshes.has(n.name), 'Expected a unique rig node name')
+    meshes.set(n.name, glb.meshes[n.mesh].primitives.map(p => {
+      const draco = p.extensions?.KHR_draco_mesh_compression
+      assert.equal(!!draco, compressed, n.name + ' Draco compression')
+      for (const key of ['POSITION', 'NORMAL', 'TEXCOORD_0']) {
+        assert.ok(key in p.attributes, n.name + ' missing ' + key)
+        if (draco) assert.ok(key in draco.attributes, n.name + ' missing compressed ' + key)
+      }
+      const pos = glb.accessors[p.attributes.POSITION]
+      return { tris: glb.accessors[p.indices].count / 3, bounds: [...pos.min, ...pos.max] }
+    }))
+  }
+  return meshes
 }
 
-/** load the rig scene and read back what actually rendered */
-async function probe(page, appUrl, label) {
+function close(actual, expected, label) {
+  assert.equal(actual.length, expected.length, label)
+  // Draco quantizes vertex positions. Allow up to 2 mm on part-sized meshes.
+  const delta = Math.max(...actual.map((v, i) => Math.abs(v - expected[i])))
+  assert.ok(delta <= 0.002, label + ' differs by ' + delta)
+}
+
+function verifyRig(rig, pair, baked) {
+  const source = primitives(rig.bytes, false)
+  const shipped = primitives(baked, true)
+  assert.deepEqual([...shipped.keys()].sort(), [...source.keys()].sort(), rig.id + ' node names')
+  assert.deepEqual([...new Set(rig.links.map(l => l.node))].sort(), [...source.keys()].sort(), rig.id + ' mounted nodes')
+  let count = 0
+  for (const { link, node } of rig.links) {
+    const label = rig.id + '/' + link
+    const expected = source.get(node)
+    assert.ok(expected.length, label + ' has no primitives')
+    const raw = pair.raw.meshes.filter(m => m.link === link)
+    const prod = pair.prod.meshes.filter(m => m.link === link)
+    assert.equal(raw.length, expected.length, label + ' source primitives')
+    assert.equal(prod.length, expected.length, label + ' shipped primitives')
+    for (const [i, { tris, bounds }] of expected.entries()) {
+      for (const m of [raw[i], prod[i]]) {
+        assert.equal(m.node, node, label + ' mounted node')
+        assert.equal(m.tris, tris, label + ' triangles')
+        close(m.bounds, bounds, label + ' local bounds')
+      }
+      close(prod[i].model, raw[i].model, label + ' world transform')
+      count++
+    }
+  }
+  assert.equal(pair.raw.meshes.length, count, rig.id + ' unexpected source draws')
+  assert.equal(pair.prod.meshes.length, count, rig.id + ' unexpected shipped draws')
+  const names = [...rig.names].sort()
+  assert.deepEqual(Object.keys(pair.raw.links).sort(), names, rig.id + ' source links')
+  assert.deepEqual(Object.keys(pair.prod.links).sort(), names, rig.id + ' shipped links')
+  for (const link of names) close(pair.prod.links[link], pair.raw.links[link], rig.id + '/' + link + ' position')
+  console.log('PASS ', rig.id, count, 'mounted primitives,', rig.names.length, 'link poses')
+}
+
+async function probe(page) {
   const errors = []
-  const wasm = []
-  page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)))
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(m.text().slice(0, 300))
+  const responses = new Map()
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  page.on('response', res => {
+    const path = new URL(res.url()).pathname
+    if (path.startsWith('/part-assets/') && path.endsWith('.glb')) responses.set(path, res)
   })
-  page.on('response', (r) => {
-    if (r.url().endsWith('.wasm')) wasm.push({ url: new URL(r.url()).pathname, enc: r.headers()['content-encoding'] ?? '-', status: r.status() })
-  })
+  for (const { rawUrl, bytes } of rigs) {
+    await page.route(url => url.pathname === rawUrl, route => route.fulfill({ contentType: 'model/gltf-binary', body: bytes }))
+  }
 
   await page.addInitScript(() => localStorage.setItem('oip-web/tutorial-done', '1'))
-  await page.goto(`${appUrl}?hook`, { waitUntil: 'domcontentloaded' })
-  await page.waitForSelector('.viewport canvas', { timeout: 120000 })
-  await page.waitForFunction(() => !!(window.__oip?.store?.getState && window.__oip?.view && window.__oip?.controller), { timeout: 120000 })
-  // the built-in parts are packages, registered by the viewport effect - wait for the catalog
-  await page.waitForFunction(() => !!window.__oip.getPackage('oip.agv'), { timeout: 120000 })
-
-  await page.evaluate((rigs) => {
-    const store = window.__oip.store
-    store.loadScene({
-      version: store.getState().scene.version,
-      parts: rigs.map((r) => ({ id: r.id, type: 'part', packageId: r.packageId, position: r.position, rotationY: 0, params: {} })),
-    })
-  }, RIGS)
-
-  // Model fetches wait on the building gate; with no building in the scene it opens on its 6 s
-  // fallback, so poll for the triangle total to stop moving rather than guessing a sleep.
-  //
-  // Sampling too early fails in a way that looks like a real regression. Raw public/ GLBs are big
-  // (the AGV alone is 9.25 MB), so on a slow, shared machine the load takes minutes, not seconds. A
-  // CI run sampled the AGV mid-load at 6 meshes / 436 triangles (vs 14 / 54,714) because three
-  // consecutive equal reads happened while it was still loading, and the gate reported a false
-  // parity failure. Hence a long ceiling, more consecutive stable reads, and a minimum settle time
-  // before any early break. A slow machine takes longer instead of failing. (--regen also refuses
-  // to overwrite a baseline with fewer meshes than the one already committed.)
-  let prev = -1
-  let stable = 0
-  for (let i = 0; i < 180; i++) {
-    await page.waitForTimeout(1000)
-    const tris = await page.evaluate((rigs) => {
-      let t = 0
-      for (const r of rigs)
-        window.__oip.view.scene.traverse((o) => {
-          if (o.userData?.partId !== r.id) return
-          o.traverse((m) => {
-            if (m.isMesh && m.geometry) t += m.geometry.index ? m.geometry.index.count / 3 : (m.geometry.attributes?.position?.count ?? 0) / 3
-          })
-        })
-      return t
-    }, RIGS)
-    stable = tris === prev && tris > 0 ? stable + 1 : 0
-    prev = tris
-    if (stable >= 6 && i >= 20) break
-  }
-
-  const parts = await page.evaluate((rigs) => {
-    const view = window.__oip.view
-    const out = {}
-    for (const r of rigs) {
-      const meshes = []
-      view.scene.traverse((o) => {
-        if (o.userData?.partId !== r.id) return
-        o.traverse((m) => {
-          if (!m.isMesh || !m.geometry) return
-          const g = m.geometry
-          if (!g.boundingBox) g.computeBoundingBox()
-          const bb = g.boundingBox
-          meshes.push({
-            name: m.name || '(anon)',
-            tris: g.index ? g.index.count / 3 : (g.attributes?.position?.count ?? 0) / 3,
-            box: bb ? [bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z] : null,
-            attrs: Object.keys(g.attributes ?? {}).sort(),
-          })
-        })
-      })
-      meshes.sort((a, b) => `${a.name}|${a.tris}`.localeCompare(`${b.name}|${b.tris}`))
-      const links = {}
-      for (const l of window.__oip.getPackage(r.packageId)?.geometry?.links ?? [])
-        links[l.name] = view.rigLinkGizmo(r.id, l.name)?.worldPos ?? null
-      out[r.id] = { meshes, links }
+  await page.goto('/app/?hook', { waitUntil: 'domcontentloaded' })
+  await appReady(page)
+  const subjects = rigs.map(({ id, rawUrl, bytes }) => ({ id, rawUrl, sha256: hash(bytes) }))
+  await page.waitForFunction(list => list.every(r => window.__oip.getPackage(r.id)), subjects, { timeout: 120000 })
+  await page.evaluate(list => {
+    const { store, getPackage, sim, view } = window.__oip
+    if (!view.session) throw Error('Expected the Rust viewport')
+    const parts = [], packages = []
+    for (const [i, { id, rawUrl, sha256 }] of list.entries()) {
+      const pkg = getPackage(id)
+      const raw = { ...pkg, id: id + '.raw', assets: pkg.assets.map(a => a.id === 'glb'
+        ? { id: a.id, mime: a.mime, url: rawUrl, sha256 } : a) }
+      packages.push(raw)
+      for (const [part, z] of [[pkg, 0], [raw, 8]]) {
+        parts.push({ type: 'part', id: part.id, packageId: part.id, name: part.name,
+          position: [i * 8, 0, z], rotationY: 0, params: {} })
+      }
     }
-    return out
-  }, RIGS)
-
-  // the sim worker: shows the Jolt wasm loaded (in prod, through the brotli-twin rewrite)
-  await page.evaluate(() => window.__oip.sim.prewarm())
-  let jolt = null
-  for (let i = 0; i < 90 && !jolt; i++) {
-    await page.waitForTimeout(1000)
-    jolt = await page.evaluate(() => window.__oip.sim.joltInfo)
+    store.loadScene({ version: store.getState().scene.version, parts, packages }, { persist: false })
+    sim.prewarm()
+  }, subjects)
+  await page.waitForFunction(list => {
+    const machines = window.__oip.view.session.factory.machines
+    return list.every(({ id }) => machines.has(id) && machines.has(id + '.raw'))
+  }, subjects, { timeout: 120000 })
+  await rendered(page, 180000)
+  await page.waitForFunction(() => window.__oip.sim.physicsInfo, null, { timeout: 90000 })
+  const { pairs, variant } = await page.evaluate(list => {
+    const { view, sim } = window.__oip
+    const { table, factory } = view.session
+    const visible = new Set(table.visible())
+    function inspect(id) {
+      const machine = factory.machines.get(id)
+      const url = machine.pkg.assets.find(a => a.id === 'glb').url
+      const z = machine.part.position[2]
+      const links = {}
+      for (const { name } of machine.template.rig.links) {
+        const [x, y, wz] = view.rigLinkGizmo(id, name).worldPos
+        links[name] = [x, y, wz - z]
+      }
+      const meshes = []
+      for (const { slot } of machine.slots) {
+        const { node, link } = slot.owner
+        if (node === undefined) continue
+        if (!visible.has(slot) || slot.owner.partId !== id) throw Error(id + '/' + link + ' missing draw')
+        const { min, max, indices } = slot.batch.mesh
+        const model = [...slot.model]
+        model[14] -= z
+        meshes.push({ node, link, model, tris: indices.length / 3, bounds: [...min, ...max] })
+      }
+      return { url, meshes, links }
+    }
+    return { pairs: list.map(({ id }) => ({ raw: inspect(id + '.raw'), prod: inspect(id) })), variant: sim.physicsInfo.variant }
+  }, subjects)
+  assert.equal(variant, 'rust-wasm', 'Production simulation worker')
+  console.log('PASS  Rust physics worker ready')
+  for (const [i, rig] of rigs.entries()) {
+    const pair = pairs[i]
+    assert.equal(pair.raw.url, rig.rawUrl)
+    assert.notEqual(pair.prod.url, rig.rawUrl, rig.id + ' shares its source file')
+    const responseBytes = async url => {
+      const res = responses.get(url)
+      assert.ok(res?.ok(), rig.id + ' missing model response ' + url)
+      const bytes = await res.body()
+      assert.equal(assetPath(bytes), url, rig.id + ' model hash')
+      return bytes
+    }
+    await responseBytes(pair.raw.url)
+    verifyRig(rig, pair, await responseBytes(pair.prod.url))
   }
-
-  log(`\n[${label}] ${Object.entries(parts).map(([id, p]) => `${id}:${p.meshes.length}m/${p.meshes.reduce((s, m) => s + m.tris, 0)}t`).join('  ')}`)
-  log(`[${label}] jolt=${jolt ? `${jolt.variant} (listener=${jolt.conveyorListener})` : 'NOT READY'}  wasm=${wasm.map((w) => `${w.url.split('/').pop()}[${w.enc}]`).join(' ') || 'none fetched'}`)
-  if (errors.length) log(`[${label}] console/page errors: ${errors.slice(0, 4).join(' | ')}`)
-  return { parts, jolt, wasm, errors }
+  assert.deepEqual(errors, [], 'Production page errors')
 }
 
-/** run one probe against a freshly cold-started dev server (raw public/ GLBs) */
-async function probeDev(browser) {
-  const { url, vite } = await startServer()
+async function main() {
+  const { port, vite } = await startServer({ production: true })
+  let browser
   try {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' })
-    return await probe(await ctx.newPage(), url, 'dev (raw GLB)')
+    browser = await chromium.launch({ headless: true })
+    const page = await browser.newPage({ baseURL: 'http://127.0.0.1:' + port, serviceWorkers: 'block' })
+    await probe(page)
   } finally {
+    await browser?.close()
     vite.kill()
   }
 }
 
-/** run one probe against dist/ served through the host emulator (Draco) */
-async function probeProd(browser) {
-  if (!distIsBuilt()) {
-    console.error('dist/ is not a finished build - run `npm run build` first')
-    process.exit(1)
-  }
-  const prod = await serveDist()
-  try {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' })
-    return await probe(await ctx.newPage(), `${prod.url}/app/`, 'prod (draco)')
-  } finally {
-    prod.close()
-  }
-}
-
-/** per-part diff of the prod render against the dev baseline; returns the failure list */
-function comparePartsToBaseline(baselineParts, builtParts) {
-  const fails = []
-  log('\n── per-part parity ──')
-  for (const r of RIGS) {
-    const a = baselineParts[r.id]
-    const b = builtParts[r.id]
-    const issues = []
-    if (!a?.meshes.length) issues.push('baseline has no meshes for this rig - regen it')
-    else if (!b?.meshes.length) issues.push('PROD has no meshes - Draco parse failed, part fell back')
-    else {
-      if (a.meshes.length !== b.meshes.length) issues.push(`mesh count ${a.meshes.length} -> ${b.meshes.length}`)
-      const n = Math.min(a.meshes.length, b.meshes.length)
-      for (let i = 0; i < n; i++) {
-        const x = a.meshes[i]
-        const y = b.meshes[i]
-        if (x.name !== y.name) issues.push(`mesh[${i}] name ${x.name} -> ${y.name}`)
-        else if (x.tris !== y.tris) issues.push(`${x.name} tris ${x.tris} -> ${y.tris}`)
-        if (x.box && y.box) {
-          const d = Math.max(...x.box.map((v, k) => Math.abs(v - y.box[k])))
-          if (d > BBOX_TOL) issues.push(`${x.name} local bbox moved ${(d * 1000).toFixed(1)} mm`)
-        }
-        const lost = x.attrs.filter((t) => !y.attrs.includes(t)).filter((t) => !DEAD_ATTRS.has(attrKey(t)))
-        const gained = y.attrs.filter((t) => !x.attrs.includes(t))
-        if (lost.length) issues.push(`${x.name} lost sampled attrs [${lost.join(',')}]`)
-        if (gained.length) issues.push(`${x.name} gained attrs [${gained.join(',')}]`)
-      }
-    }
-    for (const [name, pos] of Object.entries(a?.links ?? {})) {
-      const q = b?.links?.[name]
-      if (!pos || !q) {
-        if (pos !== q) issues.push(`link ${name}: ${pos ? 'present' : 'null'} -> ${q ? 'present' : 'null'}`)
-        continue
-      }
-      const d = Math.max(...pos.map((v, k) => Math.abs(v - q[k])))
-      if (d > LINK_TOL) issues.push(`link ${name} moved ${(d * 1000).toFixed(1)} mm`)
-    }
-    const nLinks = Object.keys(a?.links ?? {}).length
-    log(`  ${r.packageId.padEnd(22)} ${a?.meshes.length ?? 0} meshes / ${nLinks} links → ${issues.length ? `FAIL: ${issues.slice(0, 4).join('; ')}` : 'PASS'}`)
-    if (issues.length) fails.push(`${r.packageId}: ${issues.slice(0, 4).join('; ')}`)
-  }
-  return fails
-}
-
-/** the prod-only assertions: the Draco path ran at all, and the built Jolt wasm came up */
-function checkProdDelivery(built) {
-  const fails = []
-  log('\n── prod wasm delivery ──')
-  log(`  fetched: ${built.wasm.map((w) => `${w.url.split('/').pop()} [${w.enc}]`).join(', ') || 'none'}`)
-  if (!built.jolt) fails.push('prod: sim worker never reported ready - Jolt wasm failed to load')
-  // Encoding is not asserted here: Cloudflare compresses application/wasm at its own edge, which
-  // no local server reproduces (they show up as `-` above, uncompressed off disk). This gate checks
-  // that the built wasm loads and Jolt initialises; scripts/smoke-prod.mjs asserts the compression
-  // against real deployments, the only place it applies.
-  const dracoFetched = built.wasm.some((w) => /draco/i.test(w.url))
-  log(`  draco decoder fetched: ${dracoFetched ? 'yes' : 'no'}`)
-  if (!dracoFetched) fails.push('prod: draco decoder was never fetched - the rigs did not go through the Draco path')
-  const hardErrors = built.errors.filter((e) => !/WebGPU|GPUAdapter|Unable to create WebGL|deprecat/i.test(e))
-  if (hardErrors.length) fails.push(`prod console errors: ${hardErrors.slice(0, 3).join(' | ')}`)
-  return fails
-}
-
-/**
- * Re-record the baseline from a dev-server probe.
- *
- * Guarded, because a mid-load recording breaks every later run: a rig with no meshes is refused
- * outright, and a rig whose mesh count dropped against the committed baseline needs --force (a
- * recording taken too early looks like that, and only a person can tell it apart from a real
- * model edit).
- */
-async function regen(browser, force) {
-  const dev = await probeDev(browser)
-  const prior = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : null
-
-  log('\n── recording baseline ──')
-  const blocked = []
-  for (const r of RIGS) {
-    const now = dev.parts[r.id]?.meshes.length ?? 0
-    const was = prior?.parts?.[r.id]?.meshes.length ?? null
-    log(`  ${r.packageId.padEnd(22)} ${was === null ? `${now} meshes (new)` : `${was} -> ${now} meshes`}`)
-    if (!now) blocked.push(`${r.packageId}: rendered 0 meshes - the scene never finished loading`)
-    else if (was !== null && now < was && !force) blocked.push(`${r.packageId}: mesh count DROPPED ${was} -> ${now} (re-run, or --force if the model really shrank)`)
-  }
-  if (blocked.length) {
-    log('\nREFUSED to write the baseline:')
-    for (const b of blocked) log(`  - ${b}`)
-    process.exitCode = 1
-    return
-  }
-
-  const out = {
-    version: BASELINE_VERSION,
-    note: 'RECORDED, do not hand-edit. What the raw public/ GLBs render, as read off a dev server. Regen with `' + REGEN_CMD + '`.',
-    rigsSig: rigsSig(),
-    inputs: inputHashes(),
-    parts: dev.parts,
-  }
-  writeFileSync(BASELINE, JSON.stringify(out, null, 2) + '\n')
-  log(`\nwrote ${BASELINE.split(/[/\\]/).pop()} - commit it alongside the model change`)
-}
-
-async function main() {
-  const mode = process.argv.includes('--regen') ? 'regen' : process.argv.includes('--live') ? 'live' : 'verify'
-
-  // Check the recording before launching anything, so a stale baseline fails in a second instead
-  // of after a browser boot.
-  let recorded = null
-  if (mode === 'verify') {
-    if (!existsSync(BASELINE)) {
-      console.error(`no baseline recorded - run \`${REGEN_CMD}\` first`)
-      process.exit(1)
-    }
-    const base = JSON.parse(readFileSync(BASELINE, 'utf8'))
-    const stale = staleReason(base)
-    if (stale) {
-      console.error(`\nBASELINE STALE - ${stale}`)
-      console.error(`This is not a parity failure. Re-record it with \`${REGEN_CMD}\` and commit the result`)
-      console.error('alongside the change, then re-run this gate.')
-      process.exit(1)
-    }
-    log(`baseline: ${Object.entries(base.inputs).map(([n, h]) => `${n}@${h.slice(0, 8)}`).join('  ')}`)
-    recorded = base.parts
-  }
-
-  const browser = await chromium.launch({ headless: true })
-  try {
-    if (mode === 'regen') return await regen(browser, process.argv.includes('--force'))
-
-    let baselineParts = recorded
-    if (mode === 'live') {
-      log('--live: re-deriving the dev baseline in-browser instead of reading the recording')
-      baselineParts = (await probeDev(browser)).parts
-    }
-
-    const built = await probeProd(browser)
-    const fails = [...comparePartsToBaseline(baselineParts, built.parts), ...checkProdDelivery(built)]
-
-    log(`\nOVERALL: ${fails.length ? 'FAIL' : 'PASS'}`)
-    for (const f of fails) log(`  - ${f}`)
-    if (fails.length) process.exitCode = 1
-  } finally {
-    await browser.close()
-  }
-}
-main().catch((e) => {
-  console.error('SCRIPT ERROR', e)
-  process.exit(1)
+main().catch(error => {
+  console.error('FAIL  Production Draco rigs', error)
+  process.exitCode = 1
 })

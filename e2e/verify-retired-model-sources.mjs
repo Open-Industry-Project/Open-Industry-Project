@@ -13,6 +13,8 @@
 // retired source path. Checked to fail with the fetch-time mapping switched off.
 //
 // Run: node e2e/verify-retired-model-sources.mjs [--headed]
+import { rendered } from './_viewport.mjs'
+import { sceneSettled } from './_settle.mjs'
 import { chromium } from 'playwright'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -46,7 +48,8 @@ for (const dir of readdirSync(join(ROOT, 'test-corpus/parts'))) {
   const versions = readdirSync(join(ROOT, 'test-corpus/parts', dir)).sort()
   for (const v of versions.reverse()) {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'test-corpus/parts', dir, v), 'utf8'))
-    if (!(pkg.assets ?? []).some((a) => a.mime === 'model/gltf-binary' && pathOfSha.has(a.sha256))) continue
+    const models = (pkg.assets ?? []).filter((a) => a.mime === 'model/gltf-binary' && pathOfSha.has(a.sha256)).map(a => a.id)
+    if (!models.length) continue
     const stored = { ...pkg, id: `${pkg.id}.stored`, name: `${pkg.name} (stored)` }
     // as a pre-bake project held it: every retired asset by its source path, with no hash
     const byPath = {
@@ -55,7 +58,7 @@ for (const dir of readdirSync(join(ROOT, 'test-corpus/parts'))) {
       name: `${pkg.name} (by path)`,
       assets: pkg.assets.map((a) => (pathOfSha.has(a.sha256) ? { id: a.id, mime: a.mime, url: pathOfSha.get(a.sha256) } : a)),
     }
-    subjects.push({ part: pkg.id, version: v, stored, byPath })
+    subjects.push({ part: pkg.id, version: v, stored, byPath, models })
     break
   }
 }
@@ -75,8 +78,8 @@ async function main() {
     page.on('request', (r) => requests.push(new URL(r.url()).pathname))
     const failed = []
     page.on('response', (r) => { if (r.status() >= 400) failed.push(`${r.status()} ${new URL(r.url()).pathname}`) })
-    await page.goto(`http://localhost:${port}/app/`)
-    await page.waitForFunction(() => window.__oip?.store && window.__oip.view && window.__oip.assetsBusy, null, { timeout: 60000 })
+    await page.goto(`http://localhost:${port}/app/?hook`)
+    await sceneSettled(page)
 
     const packages = subjects.flatMap((s) => [s.stored, s.byPath])
     await page.evaluate((pkgs) => {
@@ -86,28 +89,26 @@ async function main() {
         for (const [k, spec] of Object.entries(pkg.params ?? {})) if (spec && 'default' in spec) params[k] = spec.default
         return { id: `p${i}`, type: 'part', packageId: pkg.id, position: [i * 6, 0, 0], rotationY: 0, name: pkg.name, params }
       })
-      store.loadScene({ version: store.getState().scene.version, parts, packages: pkgs })
+      store.loadScene({ version: store.getState().scene.version, parts, packages: pkgs }, { persist: false })
     }, packages)
-    await page.waitForFunction(() => window.__oip.assetsBusy() === false, null, { timeout: 120000 })
-    await page.waitForTimeout(500)
+    await page.waitForFunction(ids => {
+      const { machines } = window.__oip.view.session.factory
+      return ids.every((id, i) => machines.get('p' + i)?.pkg.id === id)
+    }, packages.map(pkg => pkg.id), { timeout: 120000 })
+    await rendered(page, 120000)
 
-    // drawn triangles per placed part: every mesh under its visual, instanced ones by their count
+    // Count all draws and check the retired models separately. A robot arm can
+    // still draw when its retired end effector is missing from both copies.
     const drawn = await page.evaluate((n) => {
-      const out = []
-      for (let i = 0; i < n; i++) {
-        const entry = window.__oip.view.entries.get(`p${i}`)
-        let meshes = 0
-        let tris = 0
-        entry?.visual.object.traverse((o) => {
-          if (!o.isMesh || !o.geometry) return
-          const idx = o.geometry.index
-          const t = (idx ? idx.count : o.geometry.getAttribute('position')?.count ?? 0) / 3
-          meshes++
-          tris += t * (o.isInstancedMesh ? o.count : 1)
-        })
-        out.push({ meshes, tris })
-      }
-      return out
+      const { table, factory } = window.__oip.view.session
+      const drawn = new Set(table.visible())
+      return Array.from({ length: n }, (_, i) => {
+        const machine = factory.machines.get('p' + i)
+        const assets = new Map(machine.pkg.geometry.links.map(link => [link.name, link.shape.asset]))
+        const slots = machine.slots.filter(s => drawn.has(s.slot))
+        const models = new Set(slots.filter(s => s.piece.mesh.indices.length).map(s => assets.get(s.piece.link)))
+        return { models: [...models], meshes: slots.length, tris: slots.reduce((sum, { piece }) => sum + piece.mesh.indices.length / 3, 0) }
+      })
     }, packages.length)
 
     subjects.forEach((s, i) => {
@@ -115,6 +116,7 @@ async function main() {
       const b = drawn[i * 2 + 1]
       const label = `${s.part} @ ${s.version}`
       check(`${label}: the stored copy draws`, a.tris > 0, `${a.meshes} meshes, ${a.tris} tris`)
+      for (const model of s.models) check(`${label}: both copies draw ${model}`, a.models.includes(model) && b.models.includes(model))
       check(`${label}: the by-path copy draws the same as the stored one`, a.meshes === b.meshes && a.tris === b.tris, `stored ${a.meshes}/${a.tris}, by path ${b.meshes}/${b.tris}`)
     })
     // the stored copies already fetch the baked files, so requests for them say nothing about the by-path ones. The

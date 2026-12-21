@@ -38,6 +38,8 @@ async function main() {
   const browser = await chromium.launch({ headless: true, args: ['--enable-unsafe-webgpu', '--disable-features=CalculateNativeWinOcclusion'] })
   try {
     const page = await browser.newPage({ colorScheme: 'dark', viewport: { width: 1280, height: 900 } })
+    // A dev-server reload between runs clears the session breakpoints under test.
+    await page.routeWebSocket(url => url.hostname === 'localhost' && url.port === String(PORT) && url.searchParams.has('token'), () => {})
     page.on('pageerror', (e) => {
       failures++
       console.error('  FAIL: page error:', e.message)
@@ -50,7 +52,7 @@ async function main() {
         /* private-mode storage: harmless here */
       }
     })
-    await page.goto(`http://localhost:${PORT}/app/`)
+    await page.goto(`http://localhost:${PORT}/app/?hook`)
     await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.controller), null, { timeout: 120000 })
     await page.waitForFunction(() => !!window.__oip.getPackage?.('oip.roller-conveyor') && !!window.__oip.getPackage?.('oip.box-spawner'), null, { timeout: 60000 })
     // the packages ride along: the spawner's part is not built (no box ever spawns) without its definition in the scene
@@ -156,7 +158,7 @@ async function main() {
     expect(exported.events.length > 0 && exported.events.every(e => e.cargo === fact.cargo), 'JSON contains only the filtered cargo')
     const openBreaks = () => page.locator('.event-breaks').click()
     const done = () => page.getByRole('button', { name: 'Done', exact: true }).click()
-    await page.locator('.event-row').first().click({ button: 'right' })
+    await page.locator('.event-row').filter({ has: page.locator('[data-kind=dropped]') }).first().click({ button: 'right' })
     await page.getByRole('button', { name: 'Pause when this happens again' }).click()
     await openBreaks()
     const custom = page.locator('.event-custom')
@@ -170,18 +172,31 @@ async function main() {
 
     expect(await eventsTab.locator('.dock-event-armed').isVisible(), 'background tab shows an armed breakpoint')
     await eventsTab.click()
-    await page.locator('.event-row').first().click({ button: 'right' })
+    await page.locator('.event-row').filter({ has: page.locator('[data-kind=dropped]') }).first().click({ button: 'right' })
     await page.getByRole('button', { name: /Ignore .*Dropped.* on Line/ }).click()
-    await page.locator('.event-row').waitFor({ state: 'detached' })
-    expect(await eventsTab.locator('.dock-event-count, .dock-event-armed').count() === 0, 'ignored drop hidden in the dock and repeat disarmed')
+    const drops = page.locator('.event-row [data-kind=dropped]')
+    await drops.first().waitFor({ state: 'detached' })
+    expect(await eventsTab.locator('.dock-event-armed').count() === 0, 'ignored repeat is disarmed')
+    // A case can tip during the fall. Its separate event must survive an ignore scoped to drops.
+    const tips = await page.evaluate(() => window.__oip.controller.sim.flowFacts.all().filter(f => f.kind === 'tipped').length)
+    if (tips) {
+      const tipped = page.locator('.event-row').filter({ has: page.locator('[data-kind=tipped]') })
+      expect(await tipped.count() === tips, 'the independent tip remains visible')
+      expect(Number(await eventsTab.locator('.dock-event-count').textContent()) === tips, 'dock excludes the ignored drops')
+      await tipped.first().click({ button: 'right' })
+      await page.getByRole('button', { name: /Ignore .*Tipped.* on Infeed/ }).click()
+    }
+    await page.locator('.event-row').first().waitFor({ state: 'detached' })
+    expect(await eventsTab.locator('.dock-event-count, .dock-event-armed').count() === 0, 'fully ignored events clear the dock badges')
     expect(await page.getByText('No simulation events yet', { exact: true }).isVisible(), 'ignored events use the ordinary empty state')
+    if (tips) await page.evaluate(() => window.__oip.store.undo())
     const manage = page.getByRole('button', { name: 'Ignore rules (1)' })
     expect(await manage.isVisible(), 'the ignore button counts rules')
     expect(await page.evaluate(() => window.__oip.controller.sim.flowFacts.all().some(f => f.kind === 'dropped')), 'full evidence is retained')
     await page.evaluate(() => window.__oip.store.undo())
-    await page.locator('.event-row').first().waitFor()
+    await drops.first().waitFor()
     await page.evaluate(() => window.__oip.store.redo())
-    await page.locator('.event-row').waitFor({ state: 'detached' })
+    await drops.first().waitFor({ state: 'detached' })
     await page.evaluate(() => window.__oip.controller.run())
     await page.waitForFunction(() => window.__oip.controller.sim.flowFacts.all().some(f => f.kind === 'dropped'), null, { timeout: 30000 })
     expect(await page.evaluate(() => !window.__oip.store.getState().paused), 'ignored repeat did not pause the next run')
@@ -255,6 +270,9 @@ async function main() {
     expect(await custom.count() === 1, 'removed only the repeat breakpoint')
     await page.locator('.break-add').click()
     const watchKey = page.getByLabel('Exact PLC watch key')
+    // The flyout's ResizeObserver repositions the taller form after Add.
+    // Measure the footer once the field is stable, before opening the list.
+    await watchKey.click({ trial: true })
     const beforePicker = await page.locator('.event-settings footer').boundingBox()
     await watchKey.click()
     const suggestions = page.locator('.break-list [role=option]')
@@ -366,18 +384,19 @@ async function main() {
     await page.evaluate(() => window.__oip.controller.stop())
     await openBreaks()
     await page.evaluate(() => window.__oip.controller.sim.setFlowBreakpoints({
-      kinds: [], stallSeconds: 3, variable: 'Count', variableLabel: 'Cycle count changes', setByAgent: ['variable'],
+      kinds: [], stallSeconds: 3, setByAgent: ['change:Count'],
+      conditions: [{ id: 'change:Count', name: 'Cycle count changes', hold: 0, test: { type: 'change', key: 'Count' } }],
     }))
     expect((await custom.textContent()).includes('Cycle count changes'), 'agent description is visible')
     expect((await custom.textContent()).includes('Set by agent'), 'agent origin is visible')
     await custom.getByRole('checkbox').uncheck()
-    expect(await page.evaluate(() => !window.__oip.controller.sim.flowFacts.activeBreakpoints.variable), 'disabled PLC rule is not sampled')
+    expect(await page.evaluate(() => !window.__oip.controller.sim.flowFacts.activeBreakpoints.conditions.length), 'disabled PLC rule is not sampled')
     await custom.getByRole('checkbox').check()
     await done()
     await page.evaluate(() => window.__oip.controller.run())
     await page.waitForFunction(() => window.__oip.store.getState().paused)
     const change = await page.evaluate(() => window.__oip.controller.sim.flowFacts.lastHit)
-    expect(change?.kind === 'variable' && change.before === 0 && change.after > 0, 'breaks on a PLC variable change')
+    expect(change?.kind === 'condition' && change.rule.test.key === 'Count' && change.before === 0 && change.after > 0, 'breaks on a PLC variable change')
     expect((await banner.textContent()).includes('Cycle count changes'), 'pause identifies the PLC rule')
     await page.evaluate(() => window.__oip.controller.sim.setFlowBreakpoints({ kinds: [], stallSeconds: 3 }))
     await banner.getByRole('button', { name: 'Resume' }).click()
@@ -390,7 +409,7 @@ async function main() {
       store.loadScene({ ...scene, packages: scene.parts.map(p => getPackage(p.packageId)) })
     }, SCENE)
     await page.evaluate(() => window.__oip.controller.sim.setFlowBreakpoints({
-      kinds: [], stallSeconds: 3, zone: { part: 'sink', link: 'mouth' }, zoneLabel: 'Product reaches the exit',
+      kinds: [], stallSeconds: 3, zones: [{ part: 'sink', link: 'mouth', name: 'Product reaches the exit' }],
     }))
     await openBreaks()
     expect((await custom.textContent()).includes('Product reaches the exit'), 'agent arrival rule is visible')

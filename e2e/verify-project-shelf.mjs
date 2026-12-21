@@ -25,7 +25,7 @@
 //
 // Every wait here polls on a timer. Once the scene settles the viewport renders on demand and the
 // page stops painting, so Playwright's default rAF-scheduled poller never runs again: the node is
-// there and waitForSelector still times out (verify-command-palette.mjs hit this first). Clicks are
+// there and waitForSelector still times out. Clicks are
 // forced for the same reason: actionability re-checks can hang on a page that is not painting.
 // Run: node e2e/verify-project-shelf.mjs
 /* global process, console, window, document, localStorage, Buffer, indexedDB */

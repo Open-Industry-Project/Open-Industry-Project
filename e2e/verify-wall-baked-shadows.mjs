@@ -1,28 +1,28 @@
-// Gate for the building walls' baked light (scripts/bake-wall-lighting.mjs writes it, src/render/parts/
-// wallLightmaps.ts draws it). Every way it breaks is silent: no error, just walls that look wrong.
+// Test the warehouse lightmaps as seen through the running viewport.
 //
 //   1. every world facing self-shadows. A lightmap that fails to load renders the neutral fallback, and a
 //      wall whose second UV set went missing (the prod optimizer strips attributes by model name) samples
 //      one texel: either way the light is uniform. Measured as the lightmap's own contribution: the shot
-//      divided by the same shot drawn with the lightmaps removed varies ~12% across a shadowed wall and
+//      divided by the same shot drawn with uniform irradiance varies ~12% across a shadowed wall and
 //      ~1% (quantization) across a uniform one. A plain luminance spread cannot tell them apart: the panel
 //      texture and the braces alone give 8.6 against the baked 9.9.
 //   2. the lightmap follows the world facing. The light is world-fixed like the sun, so a building turned a
-//      quarter turn must light its world -Z wall exactly as the unturned one did (building.ts litSide), even
+//      quarter turn must light its world -Z wall exactly as the unturned one did (Warehouse.material), even
 //      though that wall is now a different side of the building. The failure looks like shadows thrown
 //      against the sun's floor shadows beside them. The comparison is checked against a different facing
 //      first, so it cannot pass by being blind.
-//   3. the scene's Brightness reaches the walls (they take no scene light, so env.setLighting has to tell
-//      them separately).
-//   4. WebGL and WebGPU draw the same walls (both compute the lightmap term in their basic material).
+//   3. the scene's Brightness reaches the walls.
+//   4. WebGL and WebGPU draw the same walls through the same lighting shader.
 // Uncaptured GPU device errors are reported by _gpuGuard.mjs at exit.
 //
-// Run: node e2e/verify-wall-baked-shadows.mjs   (WebGL always; the WebGPU arm needs installed Edge)
+// Run: node e2e/verify-wall-baked-shadows.mjs
 /* global process, console, window, localStorage, requestAnimationFrame */
 import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright'
 import sharp from 'sharp'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
+import { frames, rendered } from './_viewport.mjs'
 import { startServer } from './_server.mjs'
 import { cleanShot } from './_shot.mjs'
 
@@ -46,13 +46,6 @@ const POSES = {
   nx: { px: -HALF + 14, py: 5, pz: 0, tx: -HALF, ty: 5, tz: 0 },
   px: { px: HALF - 14, py: 5, pz: 0, tx: HALF, ty: 5, tz: 0 },
 }
-
-const frames = (page, n) =>
-  page.evaluate((count) => new Promise((resolve) => {
-    let i = 0
-    const tick = () => (++i >= count ? resolve() : requestAnimationFrame(tick))
-    requestAnimationFrame(tick)
-  }), n)
 
 const commitBuilding = (page, patch) =>
   page.evaluate((patch) => {
@@ -107,45 +100,48 @@ async function measure(browser, query, tag, wantWebGPU) {
   })
   page.on('dialog', (d) => d.accept().catch(() => {}))
   try {
-    await page.goto(`http://localhost:${PORT}/app/?${query}`)
+    await page.goto(`http://localhost:${PORT}/app/?hook&${query}`)
     await page.waitForFunction(() => !!(window.__oip?.store && window.__oip.loadSceneText && window.__oip.view), { timeout: 60000 })
-    const isWebGPU = await page.evaluate(() => !!window.__oip.view.renderer.isWebGPURenderer)
+    const isWebGPU = await page.evaluate(() => window.__oip.view.getStats().backend === 'WebGPU')
     if (isWebGPU !== wantWebGPU) return null // an arm that fell back would measure the wrong path twice
     await page.evaluate((text) => window.__oip.loadSceneText(text), SCENE)
-    await page.waitForFunction(() => window.__oip.assetsBusy?.() === false, null, { timeout: 120000 })
-    await frames(page, 30)
-
+    await rendered(page)
     const maps = await page.evaluate(() => {
-      const out = { materials: 0, loaded: 0 }
-      window.__oip.view.scene.traverse((o) => {
-        if (!o.isMesh) return
-        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-          if (!m?.lightMap) continue
-          out.materials++
-          if (m.lightMap.image) out.loaded++
+      const { atlas, warehouse } = window.__oip.view.session
+      const materials = new Set()
+      const tiles = []
+      for (const side of ['px', 'nx', 'pz', 'nz']) {
+        const layers = new Set()
+        for (const { item } of warehouse.rows.get(side)) {
+          const m = item.surface
+          if (!m.lightMap || (m.flags & 256)) continue
+          materials.add(m)
+          layers.add((m.page << 8) + m.lightMap)
         }
-      })
-      return out
+        tiles.push(layers.size)
+      }
+      const loaded = [...materials].filter(m => {
+        const base = m.page << 8
+        const bytes = atlas.resident.get(base + m.lightMap)
+        return bytes && bytes !== atlas.resident.get(base) && bytes.some(b => b < 255)
+      }).length
+      return { materials: materials.size, loaded, tiles }
     })
     const r = { maps, edges: {} }
     for (const edge of Object.keys(POSES)) r.edges[edge] = await shoot(page, `${tag}-rot0`, edge)
 
     await commitBuilding(page, { part: { rotationY: Math.PI / 2 } })
-    await page.waitForFunction(() => window.__oip.assetsBusy?.() === false, null, { timeout: 60000 })
-    await frames(page, 20)
-    // an exact image match would also come out of a turn that never applied: read the turn back off the
-    // drawn walls (the building's +X run must now face world -Z, and draw the world -Z light)
+    await rendered(page)
     r.turnedRun = await page.evaluate(() => {
-      let out = null
-      window.__oip.view.scene.traverse((o) => {
-        if (o.name !== 'WallSide_px' || !o.parent?.parent?.userData?.partId) return
-        o.updateWorldMatrix(true, false)
-        const e = o.matrixWorld.elements
-        const names = new Set()
-        o.traverse((m) => { if (m.isMesh) for (const mat of [m.material].flat()) if (mat?.lightMap) names.add(mat.name.split('@')[1]) })
-        out = { yawDeg: Math.round((Math.atan2(e[8], e[10]) * 180) / Math.PI), facings: [...names] }
-      })
-      return out
+      const { warehouse, atlas } = window.__oip.view.session
+      const e = warehouse.root
+      const urls = new Map([...atlas.pages.entries()].map(([tile, id]) => [id, tile.key]))
+      const names = new Set()
+      for (const { item } of warehouse.rows.get('px')) {
+        const { lightMap, page, flags } = item.surface
+        if (lightMap && !(flags & 256)) names.add(urls.get((page << 8) + lightMap)?.match(/walls-(..)\.webp/)?.[1])
+      }
+      return { yawDeg: Math.round((Math.atan2(e[8], e[10]) * 180) / Math.PI), facings: [...names] }
     })
     r.turned = await shoot(page, `${tag}-rot90`, 'nz')
 
@@ -155,20 +151,18 @@ async function measure(browser, query, tag, wantWebGPU) {
 
     // last, because it is destructive: the same four views with every lightmap removed (albedo only)
     await commitBuilding(page, { params: { brightness: 1 } })
-    await frames(page, 10)
-    await page.evaluate(async () => {
-      const { notifyBundleStructureChanged } = await import('/src/render/bundleGroups.ts')
-      window.__oip.view.scene.traverse((o) => {
-        if (!o.isMesh) return
-        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-          if (!m?.lightMap) continue
-          m.lightMap = null
-          m.needsUpdate = true
-        }
-      })
-      // the walls draw in the WebGPU render bundles. Without a re-record, the next camera move
-      // refreshes the recorded draws, whose lightMap node now reads null and throws in TextureNode.update
-      notifyBundleStructureChanged()
+    await rendered(page)
+    await page.evaluate(() => {
+      // Change only the incoming light. A different shading model in
+      // the control would attribute live shadows to the lightmap.
+      const { atlas } = window.__oip.view.session
+      const uniform = new Map()
+      for (const [{ key }, layer] of atlas.pages.entries()) {
+        if (!key.includes('/lightmaps/walls-')) continue
+        const base = layer & ~255
+        if (!uniform.has(base)) uniform.set(base, atlas.resident.get(base).map((v, i) => i % 4 === 3 ? 255 : 188))
+        atlas.dirty.set(layer, uniform.get(base))
+      }
     })
     r.flat = {}
     for (const edge of Object.keys(POSES)) r.flat[edge] = await shoot(page, `${tag}-flat`, edge)
@@ -191,20 +185,13 @@ async function main() {
   } finally {
     await webglBrowser.close()
   }
-  let edge = null
+  const gpu = await launchWebGpu()
   try {
-    edge = await chromium.launch({ channel: 'msedge', headless: true, args: ['--enable-unsafe-webgpu'] })
-  } catch {
-    console.log('note: no msedge channel - the WebGPU arm was not exercised (bundled Chromium has no WebGPU device)')
-  }
-  if (edge) {
-    try {
-      const r = await measure(edge, 'webgpu', 'webgpu', true)
-      if (r) arms.push(['webgpu', r])
-      else console.log('note: Edge fell back to WebGL - the WebGPU arm was not exercised')
-    } finally {
-      await edge.close()
-    }
+    const r = await measure(gpu, 'webgpu', 'webgpu', true)
+    if (r) arms.push(['webgpu', r])
+    else check('WebGPU is active', false, 'No adapter')
+  } finally {
+    await gpu.close()
   }
   try {
     if (!arms[0][1]) {
@@ -214,6 +201,9 @@ async function main() {
     for (const [tag, r] of arms) {
       console.log(`${tag}: ${JSON.stringify({ maps: r.maps, ...Object.fromEntries(Object.entries(r.edges).map(([k, v]) => [k, { mean: +v.mean.toFixed(1), std: +v.std.toFixed(2) }])) })}`)
       check(`${tag}: the walls carry baked light, every lightmap decoded`, r.maps.materials > 0 && r.maps.loaded === r.maps.materials, `${r.maps.loaded}/${r.maps.materials}`)
+      // Each facing repeats one braced module and its eave. Shrinking a whole sheet
+      // into one layer still gives light variation but loses the thin shadows.
+      check(`${tag}: panel, frame and both eave materials keep separate tiles`, r.maps.tiles.every(n => n === 4), r.maps.tiles.join(', '))
       for (const e of Object.keys(r.edges)) {
         const v = lightVariation(r.edges[e], r.flat[e])
         check(`${tag}: the world-${e} wall self-shadows (its light varies across it)`, v >= 0.05, `variation ${(100 * v).toFixed(1)}%`)

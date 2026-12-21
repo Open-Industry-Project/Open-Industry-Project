@@ -9,10 +9,12 @@ const { port, vite } = await startServer()
 const browser = await chromium.launch({ headless: true })
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, colorScheme: 'dark' })
+  // Keep the in-memory recording across unrelated dev server edits.
+  await page.routeWebSocket(url => url.hostname === 'localhost' && url.port === String(port) && url.searchParams.has('token'), () => {})
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   await page.addInitScript(() => localStorage.setItem('oip-web/tutorial-done', '1'))
-  await page.goto(`http://localhost:${port}/app/?scene=demo`)
+  await page.goto(`http://localhost:${port}/app/?scene=demo&hook`)
   await page.waitForFunction(() => window.__oip?.controller && !window.__oip.assetsBusy(), null, { timeout: 120000 })
   const settings = page.getByRole('button', { name: 'Recording settings' })
   const label = () => settings.locator('span').textContent()

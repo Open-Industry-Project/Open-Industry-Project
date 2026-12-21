@@ -10,6 +10,13 @@
 // The front tab persists with the layout, so a plain reload keeps the editor up; a script that
 // clears localStorage and reloads is back on the default and calls this again.
 
+/** Runs inside the page. Only the rung temporary names are needed to identify a ladder program. */
+export async function ladderWatchReady() {
+  const { watchKeysOf } = await import('/src/core/watchTable.ts')
+  const watch = window.__oip.controller.plcWatch
+  return !!watch && watchKeysOf(watch).some((key) => /(^|\.)LD_/.test(key))
+}
+
 /**
  * A stored dock layout with the PLC editor floating and everything else at its default, for a script that needs the
  * code on screen beside a bottom-dock panel (Problems) - docked, the two share one strip. Write it to
@@ -33,7 +40,7 @@ export async function showPlcEditor(page, { timeout = 30000, face = 'text' } = {
   await page.locator('[data-testid="plc-header"]').first().waitFor({ state: 'attached', timeout })
   // ...and then a face, each one a lazy chunk
   await page.waitForFunction(
-    () => [...document.querySelectorAll('.cm-content, [data-testid="ladder-view"]')].some((el) => el.getBoundingClientRect().height > 0),
+    () => [...document.querySelectorAll('.cm-content, [data-testid="ladder-view"], .diagram-root')].some((el) => el.getBoundingClientRect().height > 0),
     null,
     { timeout, polling: 250 },
   )
@@ -59,6 +66,8 @@ export async function showText(page, { timeout = 30000 } = {}) {
     if (!b) throw new Error('showText: the element has no box')
     await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2, { button })
   }
+  const diagram = page.getByTestId('diagram-show-text')
+  if (await diagram.isVisible()) return press(diagram)
   const toText = page.locator('[data-testid="plc-view-text"]')
   if (await toText.isVisible()) return press(toText)
   // the organizer beside the code (a narrow panel keeps it closed until asked)

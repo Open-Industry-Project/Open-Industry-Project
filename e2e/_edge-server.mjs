@@ -12,29 +12,24 @@
 // the COEP pair fails locally instead of on the live site. It approximates the host's semantics
 // rather than reimplementing them, so a config change still needs a *.pages.dev preview before it
 // reaches the domain.
-//
-// The desktop app serves the same rules without HTTP (apps/desktop/distProtocol.cjs).
-//
 // Used by e2e/verify-prod-draco-rigs.mjs, e2e/verify-first-load.mjs and scripts/preview-prod.mjs.
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
-// The rules themselves live with the desktop app, which serves the same build through its own scheme:
-// one implementation, so the gates exercise what the desktop ships (apps/desktop/pagesHost.cjs).
-const { distIsBuilt: builtAt, pagesHost } = createRequire(import.meta.url)('../apps/desktop/pagesHost.cjs')
+const { distIsBuilt: builtAt, pagesHost } = createRequire(import.meta.url)('../scripts/lib/pagesHost.cjs')
 
 export const DIST = fileURLToPath(new URL('../dist/', import.meta.url))
 
 /** true when dist/ looks like a finished `npm run build` */
-export function distIsBuilt() {
-  return builtAt(DIST)
+export function distIsBuilt(dist = DIST) {
+  return builtAt(dist)
 }
 
 /** Start the emulator on `port` (0 = any free port). Resolves { url, port, close }. */
-export function serveDist(port = 0, host = '127.0.0.1') {
-  const host_ = pagesHost(DIST)
+export function serveDist(port = 0, host = '127.0.0.1', dist = DIST) {
+  const host_ = pagesHost(dist)
 
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
@@ -56,7 +51,7 @@ export function serveDist(port = 0, host = '127.0.0.1') {
   // Loopback by default: a gate has no business being reachable from the network. `host` exists
   // for one case - pointing a real phone at the prod asset set (npm run preview:prod --host), which
   // matters because dev serves public/ unresized: the demo scene holds ~448 MB of decoded textures
-  // that way against ~240 MB from dist/ (e2e/probes/texture-residency.mjs). A device run against the
+  // that way against ~240 MB from dist/ (e2e/verify-texture-residency.mjs). A device run against the
   // wrong one is measuring a build nobody ships.
   return new Promise((resolve, reject) => {
     server.on('error', reject)

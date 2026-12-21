@@ -8,6 +8,7 @@
 //
 //   node e2e/verify-sim-hang.mjs [--headed]
 /* global window, localStorage, console, process */
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { chromium } from 'playwright'
 import { startServer } from './_server.mjs'
 
@@ -24,7 +25,7 @@ definePart({ step(ctx) { if (++steps > 60) grow(48) } })
 `
 
 const { port } = await startServer()
-const browser = await chromium.launch({ headless: !process.argv.includes('--headed') })
+const browser = process.argv.includes('--headed') ? await launchWebGpu() : await chromium.launch({ headless: true })
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
 const alerts = []
 page.on('dialog', (d) => {
@@ -33,7 +34,7 @@ page.on('dialog', (d) => {
 })
 
 try {
-  await page.goto(`http://localhost:${port}/app/`)
+  await page.goto(`http://localhost:${port}/app/?hook`)
   await page.evaluate(() => {
     localStorage.clear()
     localStorage.setItem('oip-web/tutorial-done', '1')
@@ -77,7 +78,7 @@ try {
   check('the editor still takes edits', await page.evaluate(() => !window.__oip.store.getState().scene.parts.some((p) => p.id === 'hang_1')))
   await page.evaluate(() => window.__oip.controller.run())
   const ran = await page
-    .waitForFunction(() => (window.__oip.view.boxes.appliedFrame?.simTime ?? 0) > 1, null, { timeout: 60000 })
+    .waitForFunction(() => (window.__oip.view.lastFrameSimTime) > 1, null, { timeout: 60000 })
     .then(() => true)
     .catch(() => false)
   check('the next Play runs in a fresh worker', ran)

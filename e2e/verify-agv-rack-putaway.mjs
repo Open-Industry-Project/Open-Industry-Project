@@ -16,6 +16,7 @@
 /* global process, console, window */
 import { startServer } from './_server.mjs'
 import { clickDemo } from './_demo.mjs'
+import { rendered } from './_viewport.mjs'
 import { chromium } from 'playwright'
 import { cleanShot } from './_shot.mjs'
 
@@ -45,7 +46,7 @@ const results = []
 const check = (name, ok, detail) => { results.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`) }
 
 async function waitForApp(page) {
-  await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.sim), { timeout: 30000 })
+  await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.sim), null, { timeout: 30000 })
 }
 
 /**
@@ -62,9 +63,7 @@ async function shootLane(page, lane, truck) {
     const uz = alongZ ? Math.sign(l.pos[2] - t[1]) : 0
     // level with the blade (deck + ~0.06) and close, so the tips standing out of the pallet's face fill the frame
     const eye = l.pos[1] + 0.07
-    v.controls.target.set(t[0] + ux * 2.0, eye, t[1] + uz * 2.0)
-    v.camera.position.set(t[0] + ux * 3.3, eye, t[1] + uz * 3.3)
-    v.camera.lookAt(v.controls.target); v.controls.update()
+    v.setCameraPose({ px: t[0] + ux * 3.3, py: eye, pz: t[1] + uz * 3.3, tx: t[0] + ux * 2.0, ty: eye, tz: t[1] + uz * 2.0 }, { instant: true })
   }, [lane, truck])
   await page.waitForTimeout(200)
   await cleanShot(page, 'e2e/shots/agv-lane-pick.png')
@@ -78,7 +77,7 @@ async function main() {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text().split('\n')[0]))
   page.on('dialog', (d) => d.accept())
   try {
-    await page.goto(`http://localhost:${PORT}/app/`); await waitForApp(page)
+    await page.goto(`http://localhost:${PORT}/app/?hook`); await waitForApp(page)
     await page.waitForTimeout(1500)
     await page.evaluate(() => localStorage.clear())
     await page.reload(); await waitForApp(page)
@@ -86,7 +85,7 @@ async function main() {
     const tut = page.locator('.tut-close')
     if (await tut.count()) await tut.first().click()
     await clickDemo(page)
-    await page.waitForTimeout(3000)
+    await rendered(page)
     const lanes = await page.evaluate(() => window.__oip.store.getState().scene.parts
       .filter((p) => p.name === 'Staging lane')
       .map((p) => ({ name: p.name, pos: p.position, len: p.params.length, w: p.params.width, rotY: p.rotationY })))
@@ -109,9 +108,9 @@ async function main() {
       sim.onFrame = (f) => {
         window.__lastFrame = f
         if (!window.__freeze.held) prior(f)
-        for (const [, bp] of Object.entries(f.basePoses || {})) {
-          const lift = (() => { for (const [id, j] of Object.entries(f.joints || {})) if (f.basePoses[id] === bp && j && j.lift !== undefined) return j.lift; return null })()
-          if (lift === null) continue
+        for (const [id, bp] of Object.entries(f.basePoses ?? {})) {
+          const lift = f.joints?.[id]?.lift
+          if (lift == null) continue
           const fx = Math.cos(bp.yaw), fz = -Math.sin(bp.yaw)
           const lx = -fz, lz = fx
           const bottom = bp.pos[1] + lift + tine.rise
@@ -240,8 +239,9 @@ async function main() {
     check('the demo starts with racked stock for a truck to miss', STOCK.length >= 3, `${STOCK.length} loads`)
 
     const tags = () => page.evaluate(() => {
-      const w = Object.fromEntries(Object.entries(window.__oip.controller.plcWatch ?? {}).map(([k, v]) => [k.replace(/^Main\./, ''), v])) || {}
-      return { step: w.TruckStep, slot: w.TruckSlot }
+      const c = window.__oip.controller
+      const tag = name => c.plcWatch?.[c.plcAliases.get(name) ?? name]
+      return { step: tag('TruckStep'), slot: tag('TruckSlot') }
     })
     // delivery n is done when the dispatcher has been round n times (its slot advanced past n - 1). A load leaves
     // the cell every ~78 s of sim time, so the second delivery lands ~4.5 minutes in.
@@ -312,7 +312,7 @@ async function main() {
       // X is tighter than Z because nothing resists a load set into an upright (the poles between bays are
       // decorative; only the four corner posts collide). A 1.5 deg heading dead-band times the ~1.25 m from the
       // truck's pivot out to the load puts a delivery ~50 mm off centre and 2.3 deg skewed, 30 mm inside an
-      // upright. With ANG_TOL at 0.25 deg (examples/parts/agv/part.js) a delivery ends up within 14 mm, unyawed,
+      // upright. With ANGLE_TOL at 0.25 deg (engine/signals/src/builtin_agv.rs) a delivery ends up within 14 mm, unyawed,
       // 45 mm clear of the pole.
       // e2e/probes/rack-delivered-reach.mjs re-measures the lot, rotation-corrected.
       check(`${t.tag} delivery: centred in its pallet position`,
@@ -322,9 +322,7 @@ async function main() {
       await page.evaluate((tt) => {
         const v = window.__oip.view
         const y = tt.level * 1.6 + 0.6
-        v.controls.target.set(tt.x, y, tt.z)
-        v.camera.position.set(tt.x - 3.2, y + 2, tt.z + (tt.z < -10 ? 6.5 : -6.5))
-        v.camera.lookAt(v.controls.target); v.controls.update()
+        v.setCameraPose({ px: tt.x - 3.2, py: y + 2, pz: tt.z + (tt.z < -10 ? 6.5 : -6.5), tx: tt.x, ty: y, tz: tt.z }, { instant: true })
       }, t)
       await page.waitForTimeout(200)
       await cleanShot(page, `e2e/shots/agv-rack-putaway-${t.tag}.png`)
@@ -342,9 +340,7 @@ async function main() {
     const rackMidX = (Math.min(...BAYS.map((b) => b.x)) + Math.max(...BAYS.map((b) => b.x))) / 2
     await page.evaluate((mid) => {
       const v = window.__oip.view
-      v.controls.target.set(mid, 1.6, -10.7)
-      v.camera.position.set(mid - 10, 7.0, -10.7)
-      v.camera.lookAt(v.controls.target); v.controls.update()
+      v.setCameraPose({ px: mid - 10, py: 7.0, pz: -10.7, tx: mid, ty: 1.6, tz: -10.7 }, { instant: true })
     }, rackMidX)
     await page.waitForTimeout(200)
     await cleanShot(page, 'e2e/shots/agv-rack-putaway-aisle.png')

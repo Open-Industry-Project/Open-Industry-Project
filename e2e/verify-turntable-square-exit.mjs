@@ -14,14 +14,15 @@
 // from the deck's own pose, so anything beyond a rounding wobble means the carry is broken.
 // Run: node e2e/verify-turntable-square-exit.mjs [--headed] [--seconds=N]
 /* global process, console, window */
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
-import { clickDemo } from './_demo.mjs'
+import { rendered } from './_viewport.mjs'
 import { chromium } from 'playwright'
 
 const { port: PORT, vite } = await startServer()
 const HEADED = process.argv.includes('--headed')
 const SECONDS = Number((process.argv.find((a) => a.startsWith('--seconds=')) || '').split('=')[1] || 220)
-const URL = `http://localhost:${PORT}/app/`
+const URL = `http://localhost:${PORT}/app/?hook&scene=demo`
 /** enough turns to see a skew that differs from one cycle to the next */
 const TURNS = 2
 const BUDGET_DEG = 0.5 // a carried load tracks the deck exactly; this is wobble, not slip
@@ -34,24 +35,17 @@ const check = (name, ok, info = '') => {
 const waitForApp = (page) => page.waitForFunction(() => !!(window.__oip?.store && window.__oip.view && window.__oip.sim && window.__oip.controller), { timeout: 20000 })
 
 async function main() {
-  const browser = await chromium.launch({ headless: !HEADED })
+  const browser = HEADED ? await launchWebGpu() : await chromium.launch({ headless: true })
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]))
   try {
-    await page.goto(URL); await waitForApp(page)
-    await page.waitForTimeout(1500)
-    await page.evaluate(() => localStorage.clear())
-    await page.reload(); await waitForApp(page)
-    await page.waitForTimeout(1200)
-    const skip = page.locator('button.tut-skip')
-    if (await skip.count()) await skip.first().click().catch(() => {})
-    await page.waitForTimeout(400)
-    // the click waits for the demo to open, which from a blank project is a load: ~9 s measured on a quiet machine,
-    // two thirds of it shader compilation (getProgramParameter), so 15 s can time out on a busy one
-    await clickDemo(page, { timeout: 60000 })
-    await page.waitForTimeout(2500)
-
+    await page.addInitScript(() => localStorage.setItem('oip-web/tutorial-done', '1'))
+    await page.goto(URL)
+    await waitForApp(page)
+    await page.waitForFunction(() => window.__oip.store.getState().demoSession &&
+      window.__oip.store.getState().scene.parts.length > 1)
+    await rendered(page)
     const tt = await page.evaluate(() => {
       const p = window.__oip.store.getState().scene.parts.find((q) => q.name === 'Outfeed turntable')
       return p ? { id: p.id, x: p.position[0], z: p.position[2], radius: (p.params.width * 1.5) / 2 } : null
@@ -63,12 +57,14 @@ async function main() {
     // deck angle at that moment. A carried load turns exactly as far as the deck did.
     await page.evaluate((g) => {
       const sim = window.__oip.sim
-      const prior = sim.onFrame
+      const prior = sim.frameTap
       const S = { log: [], pallets: new Map(), seizedWhileParked: 0, prevDeck: null }
       window.__square = S
       const yawOf = (x, y, z, w) => Math.atan2(2 * (w * y + x * z), 1 - 2 * (y * y + z * z)) * 180 / Math.PI
-      sim.onFrame = (f) => {
-        prior(f)
+      sim.frameTap = (f) => {
+        prior?.(f)
+        const dt = f.simTime - (S.time ?? f.simTime)
+        S.time = f.simTime
         const j = f.joints?.[g.id]
         if (!j) return
         const deck = (j.rotate * 180) / Math.PI
@@ -85,9 +81,9 @@ async function main() {
           // for a long stretch while the lane is meant to be conveying it means the grip stayed on
           if (p.on && !p.done && deckStill && r < g.radius) {
             const moved = Math.hypot(x - p.lastX, z - p.lastZ)
-            p.frozen = moved < 1e-7 ? (p.frozen ?? 0) + 1 : 0
-            if (p.frozen === 240) S.seizedWhileParked++ // ~4 s pinned on a stationary deck
-          }
+            p.frozen = moved < 1e-7 ? (p.frozen ?? 0) + dt : 0
+            if (p.frozen >= 4 && !p.stalled) { S.seizedWhileParked++; p.stalled = true }
+          } else p.frozen = 0
           p.lastX = x; p.lastZ = z
           if (r < g.radius * 0.5 && !p.on) { p.on = true; p.y0 = y; p.d0 = deck }
           if (p.on && !p.done && r > g.radius) {
@@ -102,17 +98,14 @@ async function main() {
     }, tt)
 
     await page.locator('button.run-button.play').click()
-    await page.waitForTimeout(2500)
-    await page.evaluate(() => {
-      const w = window.__oip.controller.plcWatch
-      if (!w || !('Infeed' in w)) { const src = localStorage.getItem('oip-web/st-program') ?? ''; if (src) window.__oip.controller.runProgram(src) }
-    })
-    // SECONDS is the limit, not the length: the run ends once TURNS turning crossings are in. A load the plate never
-    // lets go of makes no crossing, so that run goes the full length and reports the pin.
+    await page.waitForFunction(() => window.__square.time > 0)
+    await page.evaluate(() => window.__oip.controller.setTimeScale(4))
     await page.waitForFunction((n) => window.__square.log.filter((e) => Math.abs(e.deckTurned) > 1).length >= n, TURNS, { timeout: SECONDS * 1000, polling: 500 })
       .catch((e) => { if (e.name !== 'TimeoutError') throw e })
 
-    const s = await page.evaluate(() => ({ log: window.__square.log, seized: window.__square.seizedWhileParked }))
+    const s = await page.evaluate(() => ({ log: window.__square.log, time: window.__square.time, seized: window.__square.seizedWhileParked }))
+    console.log('Simulated', s.time.toFixed(2), 's')
+    check('no page errors', errors.length === 0)
     for (const e of s.log) console.log(`   pallet ${e.id}: deck turned ${e.deckTurned}°, pallet turned ${e.turned}°  → skew ${e.skew}°`)
     // a run that saw no crossing shows nothing, so say so rather than passing vacuously
     check('pallets crossed the plate in the window', s.log.length > 0, `${s.log.length} crossings`)

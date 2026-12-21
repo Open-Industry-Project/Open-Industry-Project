@@ -10,14 +10,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { _electron } from 'playwright'
+import { nativeExe } from '../scripts/lib/nativePaths.mjs'
+import { openNative } from './_native-window.mjs'
+import { spawnedPids } from './_procs.mjs'
 import { startServer } from './_server.mjs'
 
-const require = createRequire(import.meta.url)
 export const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..')
-export const DESKTOP_DIR = join(ROOT, 'apps', 'desktop')
+export const DESKTOP_DIR = join(ROOT, 'apps', 'native')
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 export const squash = (s) => s.replace(/\s+/g, ' ').trim()
@@ -69,29 +69,28 @@ export const labelled = (text) => new RegExp('^\\s*' + escaped(text) + '(?![A-Za
 /** An Inspector label that is `text`: what may follow it is only a field badge (`read BOOL`, `write REAL`, `clash`, ...). */
 export const fieldLabel = (text) => new RegExp('^\\s*' + escaped(text) + '(?=$|read |write |clash|bad address|= )')
 
-/** The desktop shell (apps/desktop) on a dev server, past the tour and with the bundled parts loaded. */
+/** The native desktop shell (apps/native) on the staged build, past the tour and with the bundled parts loaded. */
 export async function launchShell() {
-  const { url, vite } = await startServer()
+  const { vite } = await startServer({ production: true, distDir: join(dirname(nativeExe), 'dist') })
   const profileDir = mkdtempSync(join(tmpdir(), 'oip-guide-'))
-  const env = { ...process.env, DESKTOP_URL: url }
-  delete env.ELECTRON_RUN_AS_NODE // else Electron runs main.cjs as plain Node (see docs/desktop-shell.md)
-  const electronPath = require(join(DESKTOP_DIR, 'node_modules', 'electron'))
-  // a window covered by the person's other windows stops painting on Windows (native occlusion), and a screenshot of
-  // it waits for a frame that never comes: the run is unattended, so it keeps painting
-  const args = [DESKTOP_DIR, `--user-data-dir=${profileDir}`, '--disable-features=CalculateNativeWinOcclusion']
-  const app = await _electron.launch({ executablePath: electronPath, args, env })
+  let browser, child
   const close = async () => {
-    await app.close().catch(() => {})
-    vite.kill()
-    rmSync(profileDir, { recursive: true, force: true })
+    await browser?.close().catch(() => {})
+    if (child && spawnedPids.has(child.pid)) child.kill()
+    await vite.kill()
+    try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch { /* Chromium profile still flushing */ }
   }
   try {
-    const page = await app.firstWindow()
+    const size = process.argv.includes('--images') ? PICTURE_WINDOW : { width: 1440, height: 900 }
+    const opened = await openNative({ dir: profileDir, size, exe: nativeExe })
+    browser = opened.browser
+    child = opened.child
+    const { page } = opened
     await page.waitForSelector('.toolbar', { timeout: 60000 })
     await page.waitForFunction(() => !!window.__oip?.store && !!window.__oip?.controller, null, { timeout: 60000, polling: 200 })
     await page.evaluate(() => localStorage.setItem('oip-web/tutorial-done', '1'))
     await page.waitForFunction(() => window.__oip.store.getState().bundledPackages.length > 0, null, { timeout: 60000, polling: 200 })
-    return { app, page, profileDir, close }
+    return { app: browser, page, profileDir, close }
   } catch (e) {
     await close()
     throw e
@@ -232,15 +231,10 @@ export function guidePictures(slug, { html, expect }, argv = process.argv.slice(
 
   return {
     publish,
-    /** Size the app's window for pictures (only when they are being taken): same crop on any monitor. */
-    async sizeWindow(app) {
+    /** launchShell() opens at PICTURE_WINDOW under --images; keep this hook for guide scripts. */
+    async sizeWindow() {
       if (!publish) return
-      await app.evaluate(({ BrowserWindow }, size) => {
-        const w = BrowserWindow.getAllWindows()[0]
-        w.unmaximize()
-        w.setContentSize(size.width, size.height)
-      }, PICTURE_WINDOW)
-      await sleep(800)
+      await sleep(200)
     },
     async ui(p, name, locator, { pad = 10 } = {}) {
       if (!wants(name)) return

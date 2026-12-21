@@ -4,8 +4,7 @@ import { chromium } from 'playwright'
 import { cases, distribution, factory, kinds, requiredBodies } from '../scripts/bench-factory/line.mjs'
 import { startServer } from './_server.mjs'
 
-const variant = process.env.BENCH_JOLT ?? 'wasm'
-if (variant !== 'wasm' && variant !== 'mt') throw new Error('BENCH_JOLT must be wasm or mt')
+const variant = 'rust-wasm'
 
 async function measure(page, port, spec) {
   await page.addInitScript(() => {
@@ -13,7 +12,7 @@ async function measure(page, port, spec) {
     window.Worker = class extends Worker {
       constructor(url, opts) {
         super(url, opts)
-        if (opts?.name?.startsWith('jolt')) this.addEventListener('message', ({ data }) => {
+        if (opts?.name?.startsWith('oip')) this.addEventListener('message', ({ data }) => {
           if (data.sentAt && window.factoryTimes) window.factoryTimes.push({
             sent: data.sentAt, steps: data.stepStats.steps,
             delay: performance.timeOrigin + performance.now() - data.sentAt,
@@ -23,7 +22,7 @@ async function measure(page, port, spec) {
     }
   })
   const timeout = 120000
-  await page.goto('http://localhost:' + port + '/app/?hook&joltthreads=' + (variant === 'mt' ? 1 : 0))
+  await page.goto('http://localhost:' + port + '/app/?hook')
   await page.waitForFunction(ids => window.__oip?.assetsBusy && ids.every(id => window.__oip?.getPackage?.(id)) && !window.__oip.assetsBusy(), kinds, { timeout })
   await page.evaluate(({ parts, program, kinds }) => {
     const { store, getPackage } = window.__oip
@@ -71,9 +70,9 @@ async function measure(page, port, spec) {
     for (let i = 0; i < b.boxes; i++) displacement += Math.abs(positions[3 * i] - start[3 * i])
     b.displacementM = displacement / b.boxes
     controller.stop()
-    return { a, b, intervals, stamps: window.factoryTimes, jolt: sim.joltInfo?.variant }
+    return { a, b, intervals, stamps: window.factoryTimes, physics: sim.physicsInfo?.variant }
   })
-  if (result.jolt !== (variant === 'mt' ? 'wasm-multithread' : 'wasm')) throw new Error('Wrong physics build: ' + result.jolt)
+  if (result.physics !== variant) throw new Error('Wrong physics build: ' + result.physics)
   const { a, b, intervals, stamps } = result
   const first = stamps[0]
   const last = stamps.at(-1)
@@ -85,7 +84,7 @@ async function measure(page, port, spec) {
   const steps = b.steps - a.steps
   if (!delays.length || frames <= 0 || steps <= 0 || b.boxes !== spec.cargo || b.bodies !== requiredBodies(spec)
       || b.framesPublished <= a.framesPublished || !Number.isFinite(b.displacementM)
-      || (spec.mode === 'production' && b.displacementM < steps * 0.008)
+      || ((spec.mode === 'production' || spec.mode === 'ramp') && b.displacementM < steps * 0.008)
       || b.physicsErrors || !b.plcSplit || b.behaviorCount !== spec.parts) throw new Error('Incomplete factory: ' + JSON.stringify(b))
   return { layout: 1, variant, workerSeconds: (last.sent - first.sent) / 1000, ...spec, backend: b.backend, plcThread: !!b.plcThread, displacementM: b.displacementM,
     stepsPerSecond: 1000 * (last.steps - first.steps) / (last.sent - first.sent), workerStepMs: (b.totalMs - a.totalMs) / steps,

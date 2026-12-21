@@ -1,8 +1,7 @@
 // Give headless Chromium the machine's GPU.
 //
-// Several places assume headless means SwiftShader (.github/workflows/ci.yml:70, AGENTS.md,
-// verify-bench-mode.mjs:69 "~400 ms/frame", docs/projects.md:304 "~2 fps", e2e/_plc.mjs:52,
-// perf-webgpu-vs-webgl.mjs, which runs headed for any real-GPU number). On Windows that is not true:
+// Several places assume headless means SwiftShader (.github/workflows/ci.yml, docs/projects.md "~2 fps",
+// e2e/_plc.mjs). On Windows that is not true:
 // one flag moves Chromium's headless mode off Dawn's software backend and onto the machine's adapter.
 //
 // Measured back to back on one server and one build, default headless vs `--use-angle=d3d11`:
@@ -17,8 +16,8 @@
 //
 // The ~22x frame rate matters because a Playwright locator action waits for its target to hold still
 // across animation frames. At ~1 fps every click takes seconds and some exceed their timeout
-// (`e2e/_plc.mjs` uses page.mouse to avoid this; verify-sim-speed-ladder has failed on a 30 s
-// locator.click that had already resolved its element as "visible, enabled and stable").
+// (`e2e/_plc.mjs` uses page.mouse to avoid this; a gate has failed on a 30 s locator.click that had
+// already resolved its element as "visible, enabled and stable").
 //
 // Gates stay on the WebGL renderer. Since Chromium 153 the headless shell exposes `navigator.gpu` and a
 // real adapter but cannot create a device (it ships no dxil.dll). three would then run a WebGPURenderer
@@ -27,8 +26,7 @@
 // software one. CI is unaffected: the flag is applied on win32 only, and a GitHub runner has no adapter.
 //
 // OIP_E2E_SOFTWARE_GL=1 restores SwiftShader, for A/B runs or to match CI's GPU-less environment. A
-// caller that has already chosen a backend (perf-webgpu-*.mjs pick a real one;
-// verify-browser-authoring-persistence.mjs forces swiftshader) is left alone.
+// caller that has already chosen a backend with --use-angle or --use-gl is left alone.
 /* global process */
 
 const CHOSE_BACKEND = /^--use-(angle|gl)=/

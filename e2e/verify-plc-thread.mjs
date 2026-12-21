@@ -8,6 +8,8 @@
 /* global process, console, window, localStorage */
 import { startServer } from './_server.mjs'
 import { chromium } from 'playwright'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 
 const { port: PORT, vite } = await startServer()
 const HEADED = process.argv.includes('--headed')
@@ -25,12 +27,14 @@ const PROGRAM = `VAR
   Moving : BOOL;
   Echo : BOOL;
   Count : DINT;
+  Pulse : BOOL;
   Bad : INT;
   Slots : ARRAY[0..3] OF INT;
 END_VAR
 Go := TRUE;
 Echo := Moving;
 Count := Count + 1;
+Pulse := NOT Pulse;
 Slots[Bad] := 1;
 `
 
@@ -39,6 +43,8 @@ const stats = (page) => page.evaluate(() => ({ ...(window.__oip.sim.stepStats ??
 async function run(browser, query, threaded) {
   const label = threaded ? 'own worker' : 'sim worker'
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
+  // Keep a dev server reload from discarding the controller between restarts.
+  await page.routeWebSocket(url => url.hostname === 'localhost' && url.port === String(PORT) && url.searchParams.has('token'), () => {})
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
   try {
@@ -55,6 +61,11 @@ async function run(browser, query, threaded) {
       })
       st.loadStProgram(src)
     }, PROGRAM)
+    await page.evaluate(() => window.__oip.store.revealPanel('watch'))
+    const add = page.getByTestId('plc-watch-add-name')
+    await add.fill('Count, Pulse')
+    await add.press('Enter')
+    await page.getByTestId('plc-watch-row').last().waitFor()
     await page.evaluate(() => window.__oip.controller.run())
     const counting = await page.waitForFunction(() => (window.__oip.controller.plcWatch?.Count ?? 0) > 50, null, { timeout: 90000 }).then(() => true, () => false)
     check(`${label}: the program scans`, counting)
@@ -68,6 +79,45 @@ async function run(browser, query, threaded) {
     check(`${label}: the belt runs on the program's output and the program reads the belt's answer`, echoed)
     check(`${label}: a frame carries the process image`, await page.evaluate(() => window.__oip.sim.plcState?.outputs?.Go === true && window.__oip.sim.plcState?.inputs?.Moving === true), JSON.stringify(await page.evaluate(() => ({ o: window.__oip.sim.plcState?.outputs, i: window.__oip.sim.plcState?.inputs }))))
     check(`${label}: ...and each task's scan time`, await page.evaluate(() => (window.__oip.sim.plcState?.scanTimes?.[0]?.scans ?? 0) > 0))
+
+    // At 100 scans/s a one-scan pulse can disappear between two editor frames.
+    const trace = await page.evaluate(() => window.__oip.sim.traceTags(['Count', 'Pulse', 'Absent'], 0.6))
+    const counts = trace?.changes?.filter(c => c.tag === 'Count') ?? []
+    const pulses = trace?.changes?.filter(c => c.tag === 'Pulse') ?? []
+    check(`${label}: one change per scan, including both edges of a pulse`,
+      trace?.scans > 3 && trace.missing?.[0] === 'Absent' && counts.length === trace.scans && pulses.length === trace.scans &&
+      counts.every((c, i) => c.scan === i + 1 && c.value === trace.initial.Count + i + 1 &&
+        Math.abs(c.t - c.value * 0.01) < 1e-6 && c.t >= trace.from && c.t <= trace.to + 1e-6 &&
+        pulses[i].scan === c.scan && pulses[i].t === c.t && pulses[i].value === (i % 2 ? trace.initial.Pulse : !trace.initial.Pulse)),
+      trace?.error ?? `${counts.length} counts, ${pulses.length} edges in ${trace?.scans} scans`)
+
+    // A saved clip needs a frame. Under load many scans can run between two frames.
+    if (threaded) await page.waitForFunction(() => {
+      const h = window.__oip.controller.recording.history
+      return h.end - h.start > 0.4 && h.scans.info().ranges.at(-1)?.to > h.adjacent(h.start + 0.05, 1) + 0.01
+    }, null, { timeout: 60000 })
+    const recorded = await page.evaluate(() => {
+      const h = window.__oip.controller.recording.history
+      return { count: h.scans.read('Count'), pulse: h.scans.read('Pulse'), frame: h.adjacent(h.start + 0.05, 1) }
+    })
+    const values = recorded.count?.changes ?? []
+    const edges = recorded.pulse?.changes ?? []
+    check(`${label}: recording keeps every selected scan through a separate live trace`,
+      values.length > 40 && values.length === edges.length && values.every(({ t, scan, value }, i) =>
+        value === scan && value === recorded.count.valueAtFrom + i + 1 && Math.abs(t - value * 0.01) < 1e-6 &&
+        edges[i].scan === scan && edges[i].value === !!(value % 2)), `${values.length} counts and ${edges.length} edges`)
+    if (threaded && values.length > 40) {
+      const first = Math.min(values.length - 29, Math.max(0, values.findIndex(c => c.t >= recorded.frame) - 14))
+      const from = values[first].t, to = values[first + 28].t
+      const saving = page.waitForEvent('download')
+      await page.evaluate(([a, b]) => window.__oip.controller.recording.save(a, b), [from, to])
+      const { stdout } = await promisify(execFile)(process.execPath, ['scripts/read-recording.mjs', await (await saving).path()])
+      const [summary, ...rows] = stdout.trim().split('\n').map(line => JSON.parse(line))
+      const changes = rows.filter(row => row.tag === 'Count' && row.scan)
+      check(`${label}: the CLI reads a scan-accurate clip with the correct baseline`,
+        summary.scans?.ranges[0]?.initial.Count === values[first].value && changes.length === 28 &&
+        changes.every((row, i) => row.scan === values[first + i + 1].scan && row.value === values[first + i + 1].value))
+    }
 
     // a force holds Go off against the program, so the belt stops and Echo follows it down
     await page.evaluate(() => window.__oip.controller.forcePlcValue('Go', 'FALSE'))
@@ -108,6 +158,8 @@ async function run(browser, query, threaded) {
     check(`${label}: the physics steps on without it`, (await stats(page)).steps > stepsAt)
 
     // Stop, and a second run from the top
+    const detached = await page.evaluate(() => window.__oip.sim.traceTags(['Count'], 0.1))
+    check(`${label}: the detached program cannot be traced`, !!detached?.error)
     await page.evaluate(() => window.__oip.controller.stop())
     await page.waitForFunction(() => window.__oip.store.getState().running === false, null, { timeout: 15000 })
     await page.evaluate(() => window.__oip.controller.run())
@@ -118,7 +170,15 @@ async function run(browser, query, threaded) {
     // Stop with nothing wrong, and a third run: the controller of the second is kept and restarted, not compiled
     await page.waitForFunction(() => (window.__oip.controller.plcWatch?.Count ?? 0) > 300, null, { timeout: 30000 })
     const counted = await page.evaluate(() => window.__oip.controller.plcWatch.Count)
-    await page.evaluate(() => window.__oip.controller.stop())
+    const partial = await page.evaluate(async () => {
+      const pending = window.__oip.sim.traceTags(['Count'], 10)
+      const other = await window.__oip.sim.traceTags(['Count'], 0.1)
+      window.__oip.controller.stop()
+      return { other, trace: await pending }
+    })
+    check(`${label}: a second request leaves the first trace intact and Stop returns it`,
+      !!partial.other?.error && !!partial.trace?.stopped && typeof partial.trace.initial.Count === 'number',
+      partial.trace?.error ?? partial.trace?.stopped)
     await page.waitForFunction(() => window.__oip.store.getState().running === false, null, { timeout: 15000 })
     await page.evaluate(() => window.__oip.controller.run())
     const fromZero = await page.waitForFunction((n) => { const c = window.__oip.controller.plcWatch?.Count ?? 0; return c > 0 && c < n && window.__oip.controller.programStatus?.attached === true }, counted, { timeout: 60000 }).then(() => true, () => false)
@@ -138,8 +198,8 @@ async function run(browser, query, threaded) {
 
 const browser = await chromium.launch({ headless: !HEADED, ...(process.env.OIP_BROWSER_CHANNEL ? { channel: process.env.OIP_BROWSER_CHANNEL } : {}) })
 try {
-  await run(browser, '?plcthread', true)
-  await run(browser, '?plcthread=0', false)
+  await run(browser, '?hook&plcthread', true)
+  await run(browser, '?hook&plcthread=0', false)
 } finally {
   await browser.close()
   vite?.kill()

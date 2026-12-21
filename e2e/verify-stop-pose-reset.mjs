@@ -10,7 +10,7 @@ import { startServer } from './_server.mjs'
 import { chromium } from 'playwright'
 
 const { port: PORT, vite } = await startServer()
-const URL = `http://localhost:${PORT}/app/`
+const URL = `http://localhost:${PORT}/app/?hook`
 const HEADED = process.argv.includes('--headed')
 let failures = 0
 const check = (n, ok, info = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${info ? `  (${info})` : ''}`) }
@@ -34,37 +34,26 @@ async function main() {
   const browser = await chromium.launch({ headless: !HEADED })
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
   const errors = []
-  const benign = (s) => /GLTFLoader: Couldn't load texture/.test(s)
-  page.on('pageerror', (e) => !benign(String(e)) && errors.push(String(e)))
-  page.on('console', (m) => { if (m.type() === 'error' && !benign(m.text())) errors.push(m.text()) })
-
-  // per-part TRS snapshot: the visual root's position/yaw + every named descendant's local position
-  // + quaternion (path-keyed). The frame appliers write local TRS, so a stale matrixWorld can't skew it.
+  page.on('pageerror', e => errors.push(String(e)))
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   const snap = (id) => page.evaluate((id) => {
-    const e = window.__oip.view.entries?.get(id) // TS-private map, reachable at runtime
-    if (!e) return null
-    const root = e.visual.object
+    const machine = window.__oip.view.session.factory.machines.get(id)
+    if (!machine) return null
     const links = {}
-    const walk = (o, path) => {
-      o.children.forEach((c, i) => {
-        const key = `${path}/${c.name || i}`
-        links[key] = [c.position.x, c.position.y, c.position.z, c.quaternion.x, c.quaternion.y, c.quaternion.z, c.quaternion.w]
-        walk(c, key)
-      })
-    }
-    walk(root, '')
-    return { root: [root.position.x, root.position.y, root.position.z, root.rotation.y], links }
+    for (const { name } of machine.template.rig.links) links[name] = machine.world(name)
+    machine.slots.forEach(({ slot }, i) => { links['instance-' + i] = slot.model })
+    return { root: machine.root, links }
   }, id)
 
   // max abs TRS delta between two snapshots across common link keys (+ the root)
   const diff = (a, b) => {
     let max = 0, n = 0
-    for (let i = 0; i < 4; i++) max = Math.max(max, Math.abs(a.root[i] - b.root[i]))
+    for (let i = 0; i < a.root.length; i++) max = Math.max(max, Math.abs(a.root[i] - b.root[i]))
     for (const k of Object.keys(a.links)) {
       const l1 = a.links[k], l2 = b.links[k]
-      if (!l2) continue
+      if (!l2) throw Error('Missing link ' + k)
       n++
-      for (let i = 0; i < 7; i++) max = Math.max(max, Math.abs(l1[i] - l2[i]))
+      for (let i = 0; i < l1.length; i++) max = Math.max(max, Math.abs(l1[i] - l2[i]))
     }
     return { max, n }
   }
@@ -74,11 +63,7 @@ async function main() {
     // destroying evaluate contexts. Visit once, let it settle, then reload and run for real
     await page.goto(URL)
     await page.waitForFunction(() => !!(window.__oip?.store && window.__oip.view && window.__oip.controller), { timeout: 60000 })
-    await page.waitForTimeout(3000)
-    errors.length = 0 // drop warm-up noise (interrupted fetches from the re-optimize reload)
-    await page.reload()
-    await page.waitForFunction(() => !!(window.__oip?.store && window.__oip.view && window.__oip.controller), { timeout: 20000 })
-    await page.waitForTimeout(800)
+    await page.waitForFunction(() => window.__oip.store.getState().bundledPackages.some(p => p.id === 'oip.agv'))
     const skip = page.locator('button', { hasText: /^Skip tour$/ })
     if (await skip.count()) await skip.first().click({ force: true }).catch(() => {})
 
@@ -106,7 +91,7 @@ async function main() {
     check('scene loaded (robot + AGV packages found)', ok)
     if (!ok) throw new Error('bundled packages missing')
 
-    await page.waitForTimeout(3000) // GLB rig links stream in + the authored idle pose settles
+    await page.waitForFunction(() => !window.__oip.assetsBusy(), null, { timeout: 60000 })
     const robot0 = await snap('robot_1')
     const agv0 = await snap('agv_1')
     check('authored snapshots captured', !!robot0 && !!agv0,

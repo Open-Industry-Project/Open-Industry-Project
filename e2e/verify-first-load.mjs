@@ -5,18 +5,16 @@
 // built dist through the host emulator with the network throttled to a pessimistic profile, and
 // asserts the things that have broken:
 //
-//   1. Renderer chunks load in parallel. Awaiting createWebGPURenderer's thirteen `import()`s in
-//      sequence turns ~15 KB of code into 5.3 s of pure round-trip latency, with the view mount and
-//      the loading cover queued behind it. Asserting that they all start within a short window of
-//      each other catches any re-serialisation immediately. This is the most valuable assertion here
-//      and it is timing-independent (it compares starts to each other, not to the clock).
+//   1. The renderer's JavaScript, decoder and one selected WebAssembly module
+//      start together. A serial import makes the next request wait for the
+//      previous transfer and compilation on a slow connection.
 //   2. The building is complete when the cover lifts. The cover exists so the first thing the user
 //      sees is the finished, textured environment. The guard is against scenery such as the dock-door
 //      bay (gated via gateBuildingLoad(..., {coverOnly:true})) texturing itself ~1 s after the reveal.
 //   3. Nothing speculative runs before the user's own scene. The idle catalog warm must not fetch
 //      catalog parts while the loaded scene's own assets are still arriving. Which bytes were
 //      speculation is answered by the app (window.__oip.speculativeFetches - the ledger in
-//      render/gltf.ts, written at the same seam that decides whether a load counts toward the
+//      render/scene/assets.ts, written at the same seam that decides whether a load counts toward the
 //      assets-quiet signal), never guessed here.
 //   4. Cover time under a loose ceiling - reported always, enforced generously, because it depends
 //      on the host's CPU (WebGPU pipeline compile) in a way the structural checks do not.
@@ -24,10 +22,8 @@
 // Usage: npm run build && node e2e/verify-first-load.mjs        (OIP_COVER_BUDGET_MS to override)
 /* global process, console, window, document, performance */
 import { chromium } from 'playwright'
-import { distIsBuilt, serveDist } from './_edge-server.mjs'
-// the device guard is imported by _server.mjs, which this gate does not use (it serves dist/
-// through the real host config instead) - so import it directly (e2e/_gpuGuard.mjs)
-import './_gpuGuard.mjs'
+import { startServer } from './_server.mjs'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 
 // Pessimistic (~550 KB/s, 60 ms RTT), a slow visitor link. Cloudflare serves several MB/s, so this
 // is a floor, not a simulation: throttling keeps ordering bugs visible and keeps runs comparable
@@ -68,27 +64,10 @@ const COVER_ASSETS = /\/models\/(building|dockDoor)\//
 // baked models and textures from (core/shippedAssets.ts); without it every part asset is invisible to check 3.
 const SCENE_BYTES = /\/(models|textures|part-assets)\//
 
-async function launch() {
-  for (const opts of [
-    { channel: 'msedge', headless: true, args: ['--enable-unsafe-webgpu'] },
-    { headless: true, args: ['--enable-unsafe-webgpu'] }, // bundled Chromium → WebGL2 backend
-  ]) {
-    try {
-      return { browser: await chromium.launch(opts), channel: opts.channel ?? 'chromium' }
-    } catch {
-      // try the next launcher
-    }
-  }
-  throw new Error('could not launch any Chromium')
-}
-
 async function main() {
-  if (!distIsBuilt()) {
-    console.error('dist/ is not a finished build - run `npm run build` first')
-    process.exit(1)
-  }
-  const prod = await serveDist()
-  const { browser, channel } = await launch()
+  const prod = await startServer({ production: true })
+  const channel = process.argv.includes('--webgl') || (process.env.CI && !process.argv.includes('--webgpu')) ? 'webgl' : 'webgpu'
+  const browser = channel === 'webgl' ? await chromium.launch() : await launchWebGpu()
   const fails = []
   try {
     const ctx = await browser.newContext({ viewport: { width: 1400, height: 850 }, serviceWorkers: 'block' })
@@ -96,8 +75,13 @@ async function main() {
     const cdp = await ctx.newCDPSession(page)
     // every script the page itself requests (check 1): a worker's fetches go through the worker's own session, never
     // this one, even though Chromium lists them in the page's resource timeline too
-    const pageRequested = new Set()
-    cdp.on('Network.requestWillBeSent', (e) => pageRequested.add(new URL(e.request.url).pathname))
+    const pageRequested = new Map()
+    // One monotonic clock for page and decoder requests. A worker's
+    // PerformanceResourceTiming.startTime can even exceed its responseEnd.
+    cdp.on('Network.requestWillBeSent', e => {
+      const path = new URL(e.request.url).pathname
+      if (!pageRequested.has(path)) pageRequested.set(path, e.timestamp * 1000)
+    })
     await cdp.send('Network.enable')
     await cdp.send('Network.emulateNetworkConditions', {
       offline: false,
@@ -118,7 +102,7 @@ async function main() {
       }, 16)
     })
 
-    await page.goto(`${prod.url}/app/?webgpu&scene=demo&hook`, { waitUntil: 'domcontentloaded' })
+    await page.goto(`${prod.url}?${channel === 'webgl' ? 'nowebgpu' : 'webgpu'}&scene=demo&hook`, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => window.__coverAt != null, null, { timeout: 180000 })
     // Check 3 can only judge the warm once the warm has actually run, so wait for it rather than
     // hoping the fixed tail below covers it - on a slow host the sweep starts well after the reveal.
@@ -134,11 +118,8 @@ async function main() {
 
     const r = await page.evaluate(() => ({
       coverAt: Math.round(window.__coverAt),
-      backend: (() => {
-        const x = window.__oip?.view?.renderer
-        return x ? (x.isWebGPURenderer ? 'WebGPU' : 'WebGL') : '?'
-      })(),
-      // the app's own classification: every url a speculative warm fetched (render/gltf.ts)
+      backend: window.__oip.view.getStats().backend,
+      // the app's own classification: every url a speculative warm fetched (render/scene/assets.ts)
       spec: window.__oip?.speculativeFetches?.().map((f) => new URL(f.url, location.origin).pathname) ?? null,
       res: performance.getEntriesByType('resource').map((e) => ({
         u: new URL(e.name).pathname,
@@ -152,39 +133,35 @@ async function main() {
     log(`cover lifted at ${r.coverAt} ms`)
 
     // ── 1. renderer chunks in one parallel round
-    // The WebGPU renderer's boot chunks are every JS chunk fetched after the entry bundle except
-    // the ones legitimately loaded on their own schedule: the sim worker (spawned on idle by
-    // main.tsx's prewarm), the Draco decoder wrapper (fetched when the first compressed GLB parses,
-    // or by the scene prefetch), and the service-worker plumbing. Anything else appearing here is
-    // part of createWebGPURenderer's Promise.all and must start with the rest of it.
-    // On the WebGL fallback there are none and the check is vacuously true.
-    //
-    // Only what the page requested counts. The sim worker is excluded above, but not the chunks it imports, and those
-    // appear in the page's resource timeline as well: the worker lazily loads a PLC family, so the bundler splits
-    // the modules the two share into a chunk of their own (structure-*.js), which the worker imports on its idle
-    // prewarm, ~3.5 s after the renderer's round. Counted, that reads as "renderer chunks are serialised" with the
-    // renderer's own twenty starting within 6 ms of each other. A worker's fetch never goes through the page's CDP
-    // session, so the page's own requests are the renderer's by construction, whatever the bundler calls them.
-    const NOT_RENDERER_BOOT = /workbox|registerSW|\/worker-|draco_/
+    // The page requests the linked or script simulation worker when the
+    // project opens. Only the model decoder belongs to renderer startup.
+    const binaries = r.res.filter(x => /\/oip_(renderer|webgl)_bg.*\.wasm$/.test(x.u))
+    const expected = channel === 'webgl' ? 'oip_webgl_bg' : 'oip_renderer_bg'
+    if (r.backend.toLowerCase() !== channel || binaries.length !== 1 || !binaries[0].u.includes(expected)) {
+      fails.push('Expected one ' + channel + ' renderer binary. Loaded ' + binaries.map(x => x.u).join(', '))
+    }
+    const NOT_RENDERER_BOOT = /workbox|registerSW|\/(?:native\.)?worker-|draco_/
     const entryEnd = Math.max(0, ...r.res.filter((x) => /\/assets\/app-.*\.js$/.test(x.u)).map((x) => x.e))
     const rendererChunks = r.res.filter(
-      (x) => /\/assets\/.*\.js$/.test(x.u) && x.s >= entryEnd && !NOT_RENDERER_BOOT.test(x.u) && pageRequested.has(x.u),
+      (x) => /\/assets\/.*\.js$/.test(x.u) && x.s >= entryEnd && x.s < r.coverAt && !NOT_RENDERER_BOOT.test(x.u) && pageRequested.has(x.u),
     )
+    rendererChunks.push(...binaries)
     if (rendererChunks.length > 1) {
-      const first = Math.min(...rendererChunks.map((x) => x.s))
-      const spread = Math.max(...rendererChunks.map((x) => x.s)) - first
+      const starts = rendererChunks.map(x => pageRequested.get(x.u))
+      if (!starts.every(Number.isFinite)) throw Error('Missing renderer request timestamp')
+      const first = Math.min(...starts)
+      const spread = Math.ceil(Math.max(...starts) - first)
       const ok = spread <= PARALLEL_WINDOW_MS
       log(`\n1) renderer chunks: ${rendererChunks.length} chunks, start spread ${spread} ms → ${ok ? 'PASS' : 'FAIL'}`)
       if (!ok) {
-        for (const x of rendererChunks.sort((a, b) => a.s - b.s)) log(`     ${String(x.s).padStart(6)} → ${String(x.e).padStart(6)} ms  ${x.u}`)
+        for (const x of rendererChunks) log('  +' + Math.round(pageRequested.get(x.u) - first) + ' ms  ' + x.u)
         fails.push(
           `renderer chunks are serialised (${spread} ms spread over ${rendererChunks.length} chunks). ` +
-            'They must be issued by ONE Promise.all in createWebGPURenderer - a new `await import()` there ' +
-            'costs a full round trip each, ahead of the view mount and the cover.',
+            'Start the selected renderer, decoder and view together in render/wgpu/load.ts.',
         )
       }
     } else {
-      log(`\n1) renderer chunks: ${rendererChunks.length} (WebGL fallback - nothing to parallelise)`)
+      fails.push('No renderer scripts in the first-load trace')
     }
 
     // ── 2. the building is finished when the cover lifts
@@ -201,7 +178,7 @@ async function main() {
     // ── 3. no speculative warm before the scene's own assets
     //
     // The split between "the user's own bytes" and "speculation" comes from the app, not from a
-    // pattern here: window.__oip.speculativeFetches is written by render/gltf.ts at the same seam that
+    // pattern here: window.__oip.speculativeFetches is written by render/scene/assets.ts at the same seam that
     // decides whether a load counts toward the assets-quiet signal, so the gate checks the ordering the
     // app actually believes in. A hardcoded list of "catalog parts that are not in the demo scene"
     // breaks the day the demo gains one of them, and can go vacuous just as easily in the other
@@ -211,7 +188,7 @@ async function main() {
       log('\n3) catalog warm yields to the scene: FAIL (no speculative ledger - nothing to classify)')
       fails.push(
         'window.__oip.speculativeFetches is missing, so this check cannot tell the scene\'s own assets from ' +
-          'the catalog warm. Expose the render/gltf.ts ledger on the hook (main.tsx) - a silent pass here ' +
+          'the catalog warm. Expose the render/scene/assets.ts ledger on the hook (main.tsx) - a silent pass here ' +
           'would mean nothing.',
       )
     } else if (!warmRan) {
@@ -265,6 +242,7 @@ async function main() {
     // scene assets are the pop-in.
     const tail = r.res.filter((x) => SCENE_BYTES.test(x.u) && x.e > r.coverAt && x.kb > 0)
     const sceneTail = tail.filter((x) => !spec.has(x.u))
+    for (const x of sceneTail) log('   +' + (x.e - r.coverAt) + ' ms  ' + x.kb + ' KB  ' + x.u)
     const tailMb = (list) => (list.reduce((s, x) => s + x.kb, 0) / 1024).toFixed(2)
     log(
       `\n   after the reveal (informational): ${sceneTail.length} scene assets, ${tailMb(sceneTail)} MB, ` +
@@ -277,7 +255,7 @@ async function main() {
     if (fails.length) process.exitCode = 1
   } finally {
     await browser.close()
-    prod.close()
+    prod.vite.kill()
   }
 }
 main().catch((e) => {

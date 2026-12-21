@@ -16,36 +16,29 @@
 //      tag name (a typed tag name pins it, hand Use dead) and a missing autoWhenDriven (owned → dead "Use").
 // Run: node e2e/verify-tag-driven-auto.mjs [--headed]
 /* global process, console, window */
+import { launchWebGpu } from './_webgpuBrowser.mjs'
+import { drawnBounds, rendered } from './_viewport.mjs'
 import { startServer } from './_server.mjs'
 import { chromium } from 'playwright'
 
 const { port: PORT, vite } = await startServer()
-const URL = `http://localhost:${PORT}/app/`
+const URL = `http://localhost:${PORT}/app/?hook`
 const HEADED = process.argv.includes('--headed')
 let failures = 0
 const check = (n, ok, info = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${info ? `  (${info})` : ''}`) }
 
 async function main() {
-  const browser = await chromium.launch({ headless: !HEADED })
+  const browser = HEADED ? await launchWebGpu() : await chromium.launch({ headless: true })
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
   const errors = []
-  const benign = (s) => /GLTFLoader: Couldn't load texture/.test(s)
-  page.on('pageerror', (e) => !benign(String(e)) && errors.push(String(e)))
-  page.on('console', (m) => { if (m.type() === 'error' && !benign(m.text())) errors.push(m.text()) })
+  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 
   const waitForApp = () => page.waitForFunction(
     () => !!(window.__oip?.store && window.__oip.view && window.__oip.controller), { timeout: 20000 })
 
   // highest blade-mesh world-Y - rises ~0.055 m when the blade actuates (same probe as the idle-preview verify)
-  const measure = () => page.evaluate(() => {
-    const v = window.__oip.view
-    v.scene.updateMatrixWorld(true)
-    const root = v.entries?.get('blade_shot')?.visual?.object ?? null
-    if (!root) return null
-    let max = -Infinity
-    root.traverse((o) => { if (o.isMesh) { const y = o.matrixWorld.elements[13]; if (y > max) max = y } })
-    return max
-  })
+  const measure = async () => (await page.evaluate(drawnBounds, { id: 'blade_shot' })).hi[1]
   const running = () => page.evaluate(() => window.__oip.store.getState().running)
   const prompt = () => page.evaluate(() => window.__oip.store.getState().pilotPrompt)
   const interact = () => page.evaluate(() => window.__oip.controller.pilotInteract())
@@ -96,12 +89,13 @@ async function main() {
     await page.waitForTimeout(300)
     const aimAt = (id, x) => page.evaluate(async ({ id, x }) => {
       const v = window.__oip.view
-      v.pilot.pos.set(x, 0, 1.8)
-      v.pilot.yaw = 0
-      v.pilot.velY = 0
+      const walk = v.session.walk
+      walk.pos = [x, 0, 1.8]
+      walk.yaw = 0
+      walk.vertical = 0
       const frame = () => new Promise((r) => requestAnimationFrame(r))
       for (let pitch = -0.1; pitch >= -1.1; pitch -= 0.025) {
-        v.pilot.pitch = pitch
+        walk.pitch = pitch
         await frame(); await frame()
         if (v.pilotLookParts().includes(id)) return pitch
       }
@@ -189,22 +183,9 @@ async function main() {
       const parts = [{ id: 'chain_shot', type: 'part', packageId: 'oip.chain-transfer', position: [0, 0.9, 0], rotationY: 0, params: { chains: 5, distance: 0.33, laneLength: 2, speed: 2, raised: false, speedTag: '', popupTag: 'Popup' } }]
       st.loadScene({ ...scene, parts, packages: [...(scene.packages ?? []).filter((p) => p.id !== pkg.id), pkg] })
     })
-    await page.waitForFunction(() => {
-      let n = 0
-      window.__oip.view.entries?.get('chain_shot')?.visual?.object?.traverse((o) => { if (o.isMesh) n++ })
-      return n > 2
-    }, { timeout: 30000 })
-    await page.waitForTimeout(1500)
-    // highest chain-lane mesh Y - the bank rises the 0.095 m pop-up stroke when raised
-    const chainY = () => page.evaluate(() => {
-      const v = window.__oip.view
-      v.scene.updateMatrixWorld(true)
-      const root = v.entries?.get('chain_shot')?.visual?.object ?? null
-      if (!root) return null
-      let max = -Infinity
-      root.traverse((o) => { if (o.isMesh) { const y = o.matrixWorld.elements[13]; if (y > max) max = y } })
-      return max
-    })
+    await rendered(page)
+    const chainY = async () => (await page.evaluate(drawnBounds, { id: 'chain_shot' })).hi[1]
+    check('Chain meshes are present', (await page.evaluate(drawnBounds, { id: 'chain_shot' })).count > 2)
     const POP = 0.05 // pass threshold in metres (full stroke = 0.095)
     await page.evaluate(() => window.__oip.store.enterPilot())
     await page.waitForTimeout(300)

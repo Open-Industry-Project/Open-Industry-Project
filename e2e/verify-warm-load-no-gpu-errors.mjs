@@ -1,31 +1,9 @@
-// Gate: a reload (the load every returning user actually gets) must raise zero uncaptured WebGPU
-// errors, and the viewport must never go black behind or through the lifting loading cover.
-//
-// Why a separate gate: every other script in this fleet launches a fresh browser profile, so Dawn's
-// pipeline cache is always cold and the staged pre-warm takes ~5-8 s. A returning user does not see
-// that. On a warm cache the compile is much shorter and the loading cover lifts ~2.5 s sooner, inside
-// the tail of the scene load (async GLB swaps, pool rebuild, the deferred interaction warm) instead
-// of after it. A use-after-free that a cold load hides completely then shows on screen.
-//
-// Example: freeing the module-shared `unitBox` geometry in sdk/cargo.ts (which building.ts, rig.ts
-// and deck.ts all draw) once per box-cargo part on the Box GLB swap. Cold, the swap finishes long
-// before anything draws it. Warm, ~80 of them destroy a live geometry just after the cover lifts:
-// "[Buffer (unlabeled)] used in submit while destroyed", Dawn rejects the command buffer, and ~73% of
-// the canvas goes black for half a second until three re-uploads. Cold-profile gates stay green.
-//
-// So this gate measures the second load. It costs one extra page load.
-//
-// Run: node e2e/verify-warm-load-no-gpu-errors.mjs
-/* global process, console, window, document, performance, requestAnimationFrame, localStorage */
+// A cold load and a repeat visit share a browser cache. Capture the cover
+// transition and require the Rust device to report every validation error.
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
-import { chromium } from 'playwright'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { rmSync } from 'node:fs'
-
 const { port: PORT, vite } = await startServer()
-const URL = `http://localhost:${PORT}/app/?scene=demo`
-const PROFILE = join(tmpdir(), `oip-warm-gate-${process.pid}`)
+const URL = `http://localhost:${PORT}/app/?hook&scene=demo`
 /** how long past the cover lift to keep watching: the black window opens ~100-900ms after it */
 const WATCH_MS = 2500
 /** canvas pixels below this are "dark"; the demo's own shadows sit around 11% and never move */
@@ -42,11 +20,8 @@ function probeInit() {
       const v = window.__oip && window.__oip.view
       if (v) {
         mark('viewUp')
-        if (P.backend == null) {
-          const r = v.renderer
-          P.backend = r && r.isWebGPURenderer ? (r.backend ? r.backend.constructor.name : 'unknown-webgpu') : 'WebGLRenderer'
-        }
-        if (v.incrementalWarmReady === true) mark('warmDone')
+        P.backend = v.getStats().backend
+        if (v.getStats().frames > 0 && !window.__oip.assetsBusy()) mark('warmDone')
       }
       const cover = document.querySelector('.viewport-cover')
       if (cover && cover.classList.contains('ready')) { mark('coverLift'); if (liftAt == null) liftAt = performance.now() }
@@ -58,20 +33,8 @@ function probeInit() {
 }
 
 const fails = []
-let ctx = null
-let channel = 'chromium'
-for (const opts of [
-  { channel: 'msedge', headless: true, args: ['--enable-unsafe-webgpu'] },
-  { headless: true, args: ['--enable-unsafe-webgpu'] },
-]) {
-  try {
-    ctx = await chromium.launchPersistentContext(PROFILE, { ...opts, viewport: { width: 1600, height: 950 } })
-    channel = opts.channel ?? 'chromium'
-    break
-  } catch { /* next launcher */ }
-}
-if (!ctx) { vite.kill(); throw new Error('could not launch any Chromium') }
-
+const browser = await launchWebGpu()
+const ctx = await browser.newContext({ viewport: { width: 1600, height: 950 } })
 try {
   for (const load of [1, 2]) {
     const page = await ctx.newPage()
@@ -95,10 +58,8 @@ try {
         marks: window.__warmProbe.marks, backend: window.__warmProbe.backend,
       }))
       const tag = `load ${load} (${load === 1 ? 'cold' : 'WARM'})`
-      if (backend === 'WebGLRenderer') {
-        console.log(`SKIP  ${tag}: no WebGPU on this machine - the hazard is WebGPU-only`)
-        continue
-      }
+      if (backend !== 'WebGPU') fails.push(tag + ': WebGPU device unavailable')
+      if (!frames.length) fails.push(tag + ': no frames recorded')
       if (marks.coverLift == null) { fails.push(`${tag}: the loading cover never lifted`); continue }
 
       const gpu = await page.evaluate(() => {
@@ -108,7 +69,7 @@ try {
       if (!gpu) { fails.push(`${tag}: gpuErrorWatch never attached - every check here would be vacuous`); continue }
       if (gpu.count > 0) {
         fails.push(`${tag}: ${gpu.count} uncaptured GPU errors - something freed a resource a recording still ` +
-          `draws (src/render/gpuRetire.ts):\n        ${gpu.distinct.join('\n        ')}`)
+          `draws (check the renderer resource lifetimes):\n        ${gpu.distinct.join('\n        ')}`)
       } else {
         console.log(`PASS  ${tag}: zero uncaptured GPU errors  [${backend}]`)
       }
@@ -116,7 +77,7 @@ try {
       // Pixels: decode the captured frames back in the browser and measure the canvas rect only,
       // so the surrounding UI can't dilute a black viewport.
       const rect = await page.evaluate(() => {
-        const c = window.__oip.view.renderer.domElement
+        const c = window.__oip.view.session.canvas
         const r = c.getBoundingClientRect()
         return { x: r.x, y: r.y, w: r.width, h: r.height, innerW: window.innerWidth }
       })
@@ -161,13 +122,13 @@ try {
 } finally {
   await ctx.close().catch(() => {})
   vite.kill()
-  rmSync(PROFILE, { recursive: true, force: true })
+  await browser.close()
 }
 
 if (fails.length) {
-  console.error(`\nFAIL [${channel}] a warm reload is not clean:`)
+  console.error(`\nFAIL [WebGPU] a warm reload is not clean:`)
   for (const f of fails) console.error(`  - ${f}`)
   process.exitCode = 1
 } else {
-  console.log(`\nOVERALL: PASS [${channel}] cold and warm loads both raise no GPU errors and never blank the viewport`)
+  console.log(`\nOVERALL: PASS [WebGPU] cold and warm loads both raise no GPU errors and never blank the viewport`)
 }

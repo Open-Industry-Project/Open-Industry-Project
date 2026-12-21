@@ -24,10 +24,11 @@
 //
 // Usage:
 //   node e2e/guide-s7.mjs                    follow the guide; exit 0 = it works as written
+//   node e2e/guide-s7.mjs --check            check the page and Rust prompt without a window or sockets
 //   node e2e/guide-s7.mjs --shots <dir>      also save a screenshot per step
 //   node e2e/guide-s7.mjs --images           also retake the page's pictures (guides/s7/img/, see guidePictures)
 //
-// Needs no PLC software. Opens a desktop-shell window for the run.
+// A desktop run asks for approval on two local ports. Check each against the printed address.
 // Exit 0 = the guide works; 1 = a step did not; 2 = it could not run.
 /* global process, console, window, setInterval, clearInterval */
 
@@ -151,7 +152,16 @@ async function main() {
     const t = Object.values(tags).find((t) => `%${t.area}X${t.byte}.${t.bit}` === row.address)
     expect(!!t && t.type === 'Bool', `${row.part}'s ${row.address} is one of step 3b's Bool tags`)
   }
+  // The Windows dialog is outside the browser page.
+  const sockets = readFileSync(join(DESKTOP_DIR, 'src/services/plc.rs'), 'utf8')
+  const platform = readFileSync(join(DESKTOP_DIR, 'src/platform.rs'), 'utf8')
+  const prompt = says('Connect to a PLC at 192.168.0.1:102?')
+  expect(sockets.includes('_ => "Connect to a PLC at"') && sockets.includes('format!("{action} {host}:{port}?")'),
+    `the desktop asks "${prompt}"`)
+  expect(platform.includes('MB_OKCANCEL | MB_DEFBUTTON2') && platform.includes('== IDOK'),
+    `the Windows dialog offers OK and Cancel with Cancel selected (${says('Choose OK')}, ${says('choose Cancel')})`)
   if (failures()) return 1
+  if (argv.includes('--check')) return 0
   const [, runName, eyeName] = line
 
   const cpu = await standInCpu({ run: tags[runName], eye: tags[eyeName] })
@@ -193,12 +203,6 @@ async function main() {
     await shot(page, 'step4-external-plc')
     await pics.ui(page, 'external-plc-s7', section)
 
-    // the prompt the shell shows the first time a CPU off this machine is connected (a native dialog, out of reach)
-    const main = readFileSync(join(DESKTOP_DIR, 'main.cjs'), 'utf8')
-    const plcIo = readFileSync(join(DESKTOP_DIR, 'plcIo.cjs'), 'utf8')
-    const prompt = says('Allow Open Industry Project to connect to a PLC at 192.168.0.1:102?')
-    expect(main.includes('message: `Allow Open Industry Project to ${what}?`') && plcIo.includes("const what = `connect to ${link === MQTT_LINK ? 'an MQTT broker' : 'a PLC'} at ${host}:${port}`"), `the shell's consent prompt reads "${prompt}"`)
-
     // the run's CPU is the stand-in on this machine
     const setField = async (loc, value) => {
       await loc.fill(value)
@@ -208,10 +212,12 @@ async function main() {
 
     console.log('--- step 5: run it ---')
     // nothing listening yet
-    await setField(port, String(await freePort()))
+    const unusedPort = await freePort()
+    await setField(port, String(unusedPort))
     await page.keyboard.press('Escape')
+    console.log(`Expected Windows prompt for the unused port at 127.0.0.1:${unusedPort}`)
     await run(page)
-    const waiting = await statusUntil(page, (s) => s.startsWith('Waiting for the PLC'), 15000)
+    const waiting = await statusUntil(page, (s) => s.startsWith('Waiting for the PLC') && s.includes('nothing is listening'), 60000)
     expect(waiting.startsWith(says('Waiting for the PLC at')) && waiting.includes(says('nothing is listening')), `with nothing listening: "${waiting}"`)
     await stop(page)
 
@@ -220,8 +226,9 @@ async function main() {
     await setField(port, String(cpu.port))
     await setField(slot, '2')
     await page.keyboard.press('Escape')
+    console.log(`Expected Windows prompt for the stand-in CPU at 127.0.0.1:${cpu.port}`)
     await run(page)
-    const wrongSlot = await statusUntil(page, (s) => /slot/.test(s) && s.startsWith('Waiting'), 15000)
+    const wrongSlot = await statusUntil(page, (s) => /slot/.test(s) && s.startsWith('Waiting'), 60000)
     expect(wrongSlot.includes(says('(rack 0, slot 1 for an S7-1200 or S7-1500)')), `a wrong slot is refused with the page's advice: "${wrongSlot}"`)
     await stop(page)
 

@@ -5,10 +5,9 @@
 // picker for a real folder is a native dialog Playwright cannot drive. It is a genuine
 // FileSystemDirectoryHandle - entries, getFileHandle, createWritable, removeEntry - so the guarded writes
 // and reads here are the ones a user's folder gets. One constraint shapes this gate: an OPFS handle stored
-// in IndexedDB crashes the browser on the next reload (see verify-folder-link-persist.mjs). The link does store
-// its handle, so this gate never reloads; the reload half is that gate's job, with a stand-in.
+// in IndexedDB crashes the browser on the next reload. The link does store its handle, so this gate never reloads.
 //
-// Rounds are driven explicitly (window.__oip.folderSync.now()) rather than waited out on the engine's
+// Except for live script edits, rounds are driven explicitly (window.__oip.folderSync.now()) rather than waited out on the engine's
 // timers. Headless Chromium renders this app at ~2 fps, so every task waits behind a ~0.8 s frame and one
 // round over a real handle (a few dozen awaits) takes 8-20 s here, against well under a second at 60 fps.
 // The timers' own behaviour - the write delay, the poll - is pinned on a fake clock in
@@ -20,9 +19,10 @@
 //   4. the same file changed in both places is held as a conflict until "Keep my version"
 //   5. Ctrl+S writes and names the folder
 //   6. Unlink stops the writes; Link opens the folder's project again, in sync
+//   7. A saved behavior reaches a live worker without resetting the part
 //
-// Run: node e2e/verify-browser-folder-sync.mjs
-/* global process, console, window, document, navigator, localStorage */
+// Run: node e2e/verify-browser-folder-sync.mjs [--timing] [--poll-only]
+/* global process, console, window, document, navigator, localStorage, performance, requestAnimationFrame, setTimeout */
 import { startServer } from './_server.mjs'
 import { chromium } from 'playwright'
 
@@ -85,6 +85,30 @@ const addGroup = (page, id) =>
     store.commit('Add group', { ...scene, parts: [...scene.parts, { id: partId, type: 'group', position: [0, 0.2, 0], rotationY: 0, params: {} }] })
   }, id)
 
+// Time from starting the file write through the first frame showing the new sign.
+// Vary the interval so saves sample different phases of the one-second poll.
+async function timeEdits([path, source]) {
+  const samples = []
+  for (let i = 0; i < 12; i++) {
+    await new Promise(resolve => setTimeout(resolve, (i * 137 + 31) % 500))
+    const sign = i % 2 === 0 ? 1 : -1
+    const text = (sign === 1 ? source : source.replace('count = n;', 'count = -n;')) + '\n// save ' + i
+    const start = performance.now()
+    await window.__folder.write(path, text)
+    while (!(window.__oip.controller.lastFrame?.tags?.counter?.Cycles * sign > 0)) {
+      if (performance.now() - start > 15000) {
+        const { running, folderError, folderConflict } = window.__oip.store.getState()
+        throw Error('No updated frame for save ' + i + ' ' + JSON.stringify({ running, folderError, folderConflict, samples }))
+      }
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+    samples.push(Math.round(performance.now() - start))
+  }
+  samples.sort((a, b) => a - b)
+  const mid = samples.length / 2
+  return { observer: typeof window.FileSystemObserver === 'function', medianMs: (samples[mid - 1] + samples[mid]) / 2, samples }
+}
+
 async function main() {
   const browser = await chromium.launch({
     headless: true,
@@ -92,7 +116,11 @@ async function main() {
   })
   try {
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
+    if (process.argv.includes('--poll-only'))
+      await page.addInitScript(() => Object.defineProperty(window, 'FileSystemObserver', { value: undefined }))
     page.on('pageerror', (e) => console.error('  page error:', e.message))
+    // A Vite reload would discard the live OPFS handle and the running worker.
+    await page.routeWebSocket(url => url.hostname === 'localhost' && url.port === String(PORT) && url.searchParams.has('token'), () => {})
     await page.addInitScript(() => {
       try {
         localStorage.setItem('oip-web/tutorial-done', '1')
@@ -176,6 +204,57 @@ async function main() {
     await addGroup(page, 'after-link')
     await syncNow(page)
     expect(((await readFile(page, scenePath)) ?? '').includes('after-link'), 'and edits reach the folder again')
+
+    console.log('--- live OIP Script edit ---')
+    const source = `oip Counter {
+      output count: dint = "Cycles";
+      state n: number = 0;
+      next n = n + 1;
+      write count = n;
+    }`
+    const id = await page.evaluate(async src => {
+      const { controller, store } = window.__oip
+      const id = controller.createBlankPart()
+      const diagnostics = await controller.editBehavior(id, src)
+      if (diagnostics.length) throw Error(JSON.stringify(diagnostics))
+      store.exitPartFocus()
+      const scene = store.getState().scene
+      const part = { type: 'part', id: 'counter', packageId: id, position: [0, 1, 0], rotationY: 0, params: {} }
+      store.commit('Place counter', { ...scene, parts: [...scene.parts, part] })
+      return id
+    }, source)
+    await syncNow(page)
+    const paths = JSON.parse(await readFile(page, 'project.json')).packages
+    let script
+    for (const path of paths) {
+      const folder = path.replace(/^\.\//, '')
+      if (JSON.parse(await readFile(page, folder + '/manifest.json')).id === id) script = folder + '/behavior.oips'
+    }
+    if (!script) throw Error('Missing counter package')
+    expect(await readFile(page, script) === source, 'the project saves the original OIP Script')
+    await page.evaluate(() => window.__oip.controller.run())
+    const sample = () => window.__oip.controller.lastFrame?.tags?.counter?.Cycles
+    await page.waitForFunction(() => window.__oip.controller.lastFrame?.tags?.counter?.Cycles > 5)
+    const before = await page.evaluate(sample)
+    await writeFile(page, script, source.replace('n + 1', 'n + missing'))
+    await page.waitForFunction(() => !!window.__oip.store.getState().folderError)
+    expect(await page.evaluate(() => {
+      const state = window.__oip.store.getState()
+      return state.running && /missing/.test(state.folderError) && /line 4:/.test(state.folderError)
+    }), 'an invalid edit named the missing variable and line without stopping the run')
+    await page.waitForFunction(n => window.__oip.controller.lastFrame?.tags?.counter?.Cycles > n, before)
+    // A new instance would start above a million. A live one keeps its count.
+    const edited = source.replace('number = 0', 'number = 1000000').replace('count = n', 'count = -n')
+    await writeFile(page, script, edited)
+    await page.waitForFunction(() => window.__oip.controller.lastFrame?.tags?.counter?.Cycles < 0)
+    const after = await page.evaluate(sample)
+    expect(-after > before && -after < 1000000 && await page.evaluate(() => {
+      const state = window.__oip.store.getState()
+      return state.running && !state.folderError
+    }),
+      `an edited component kept counting in the same run (${before} to ${after})`)
+    if (process.argv.includes('--timing')) console.log('Write to live tag', await page.evaluate(timeEdits, [script, source]))
+    await page.evaluate(() => window.__oip.controller.stop())
 
     // leave nothing behind: the remembered handle is an OPFS one (see the header)
     await page.evaluate(() => window.__oip.unlinkFolder())

@@ -14,14 +14,15 @@
 //   E) control: an Inspector edit of the gate        -> a real edit, and it does fork (so A-D aren't vacuous)
 //
 // The crosshair is stubbed (view.pilotLookParts / pilotLookDockLeaf) rather than aimed: what is under test is
-// what a press routes to, not the raycast (verify-pilot-idle-use.mjs and verify-pilot-dock-door.mjs aim).
+// what a press routes to, not the raycast.
 // Run: node e2e/verify-walk-session.mjs [--headed]
 /* global process, console, window, localStorage, location, performance, requestAnimationFrame, sessionStorage */
 import { startServer } from './_server.mjs'
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { chromium } from 'playwright'
 
 const { port: PORT, vite } = await startServer()
-const URL = `http://localhost:${PORT}/app/`
+const URL = `http://localhost:${PORT}/app/?hook`
 const HEADED = process.argv.includes('--headed')
 
 let failures = 0
@@ -34,11 +35,10 @@ const waitForAssets = (page) =>
   page.waitForFunction(() => !!window.__oip.assetsBusy && !window.__oip.assetsBusy(), undefined, { timeout: 180000 })
 
 async function main() {
-  const browser = await chromium.launch({ headless: !HEADED, args: ['--disable-features=CalculateNativeWinOcclusion'] })
+  const browser = HEADED ? await launchWebGpu() : await chromium.launch({ headless: true })
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   const errors = []
-  const benign = (s) => /GLTFLoader: Couldn't load texture/.test(s)
-  page.on('pageerror', (e) => !benign(String(e)) && errors.push(String(e)))
+  page.on('pageerror', (e) => errors.push(String(e)))
 
   try {
     // a first-ever visitor on the landing page's "See it run" link
@@ -46,7 +46,7 @@ async function main() {
     await waitForApp(page)
     // the tab's own open-project pointer is in sessionStorage (libraryDb.ts): clear it too, or the demo tab keeps the first visit's project
     await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('oip-web/tutorial-done', '1') })
-    await page.goto(`${URL}?scene=demo`)
+    await page.goto(`${URL}&scene=demo`)
     await waitForApp(page)
     await waitForAssets(page)
     await page.waitForTimeout(1500)
@@ -75,7 +75,11 @@ async function main() {
       // a leaf the demo keeps shut: its receiving door stands open (the trailer being unloaded), so the first leaf found
       // is not necessarily a closed one
       const authoredOpen = new Set(bld?.params.openDoors ?? [])
-      window.__oip.view.scene.traverse((o) => { if (leafKey === null && typeof o.userData?.dockLeaf === 'string' && !authoredOpen.has(o.userData.dockLeaf)) leafKey = o.userData.dockLeaf })
+      const leaves = window.__oip.view.session.warehouse.leaves
+      for (const [key, leaf] of leaves) if (!authoredOpen.has(key) && leaf.moving.some(r => r.part === 'Door')) {
+        leafKey = key
+        break
+      }
       return { gateId: gate?.id ?? null, gateOpen: gate?.params.open ?? null, bldId: bld?.id ?? null, openDoors: bld?.params.openDoors ?? [], leafKey }
     })
     check('the demo has a safety gate, a building and a dock-door leaf', !!ids.gateId && !!ids.bldId && !!ids.leafKey, JSON.stringify(ids))
@@ -84,13 +88,8 @@ async function main() {
 
     /** world Y of the leaf's drawn panel; it rises DOOR_TRAVEL (3.1 m) when the leaf is open */
     const leafY = () => page.evaluate((key) => {
-      let y = null
-      window.__oip.view.scene.traverse((o) => {
-        if (y !== null || o.userData?.dockLeaf !== key || !o.visible || o.isMesh) return // the slide group, not the hidden Use clone
-        o.updateWorldMatrix(true, false)
-        y = o.matrixWorld.elements[13]
-      })
-      return y
+      const leaf = window.__oip.view.session.warehouse.leaves.get(key)
+      return leaf?.moving.find(r => r.part === 'Door')?.placed.item.model[13] ?? null
     }, ids.leafKey)
     const closedY = await leafY()
     /** poll the panel until `done(y)`: the ease is per rendered frame, and headless frames are slow, so a
@@ -176,12 +175,7 @@ async function main() {
     const midRise = await page.evaluate(([key, y0]) => new Promise((resolve) => {
       const v = window.__oip.view
       const rise = () => {
-        let y = null
-        v.scene.traverse((o) => {
-          if (y !== null || o.userData?.dockLeaf !== key || !o.visible || o.isMesh) return
-          o.updateWorldMatrix(true, false)
-          y = o.matrixWorld.elements[13]
-        })
+        const y = v.session.warehouse.leaves.get(key)?.moving.find(r => r.part === 'Door')?.placed.item.model[13] ?? null
         return y === null ? null : y - y0
       }
       const t0 = performance.now()

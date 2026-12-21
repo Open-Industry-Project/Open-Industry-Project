@@ -1,42 +1,18 @@
-// WebGPU resource-lifetime guard: dragging a procedural part's resize handle must not raise a single
-// uncaptured GPU error.
-//
-// A WebGPU validation error never throws: the device fires `uncapturederror`, three logs it, and
-// the frame is silently wrong. Resizing a fence re-emits its geometry on every pointer-move
-// (sdk/rigProcedural.ts realizeProceduralGeometry). Disposing the outgoing geometry would destroy GPUBuffers
-// that a recorded render bundle still holds by handle. The replay then submits them (hundreds of
-// "[Buffer (unlabeled)] used in submit while destroyed"), Dawn rejects the whole command buffer, and
-// since the main pass is the only bundled one, everything except the (unbundled) wall + overlay passes
-// goes black at a fraction of the normal draw count. No gate that ignores the device notices.
-//
-// src/render/gpuRetire.ts prevents it (retire, never dispose, until a re-record has happened);
-// src/render/gpuErrorWatch.ts makes the failure visible. This asserts both: zero uncaptured
-// errors, and a main pass that still draws what it did before the drag.
-//
-// SKIPs (does not fail) where WebGPU isn't available: the WebGL path has no bundles and no device
-// to validate. Run: node e2e/verify-webgpu-resize-no-gpu-errors.mjs [--headed]
-/* global process, console, window, localStorage, requestAnimationFrame */
-import { chromium } from 'playwright'
+// Check the live GPU device during a real pointer drag in the editor.
+import { launchWebGpu } from './_webgpuBrowser.mjs'
+import { auditRows, rendered } from './_viewport.mjs'
+import { appReady, coverLifted } from './_settle.mjs'
 import { startServer } from './_server.mjs'
 
-const HEADED = process.argv.includes('--headed')
 const STEPS = 14 // small steps, like a real drag: one geometry re-emit per move
 const METRES = 4 // total extend distance
 
 let failures = 0
 const check = (n, ok, info = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${info ? `  (${info})` : ''}`) }
 
-async function launchWebGPU() {
-  for (const opts of [
-    { channel: 'msedge', headless: !HEADED, args: ['--enable-unsafe-webgpu', '--disable-features=CalculateNativeWinOcclusion'] },
-    { headless: !HEADED, args: ['--enable-unsafe-webgpu'] },
-  ]) { try { return await chromium.launch(opts) } catch { /* next */ } }
-  return null
-}
 
 const drawsOf = (page) => page.evaluate(() => {
-  const info = window.__oip.view.renderer.info.render
-  return info.drawCalls ?? info.calls
+  return window.__oip.view.getStats().drawCalls
 })
 
 // `installed: false` matters as much as the count: a watch that never attached would make every
@@ -48,22 +24,16 @@ const gpuErrors = (page) => page.evaluate(() => {
 })
 
 async function main() {
-  const browser = await launchWebGPU()
-  if (!browser) { console.log('SKIP: no chromium/WebGPU browser available'); return }
   const { port, vite } = await startServer()
+  const browser = await launchWebGpu()
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   try {
     await page.addInitScript(() => { try { localStorage.setItem('oip-web/tutorial-done', '1') } catch { /* private mode */ } })
-    await page.goto(`http://localhost:${port}/app/?webgpu&scene=demo`)
-    await page.waitForFunction(() => !!(window.__oip?.store && window.__oip.view), { timeout: 30000 })
-    if (!(await page.evaluate(() => !!window.__oip.view.renderer.isWebGPURenderer))) {
-      console.log('SKIP: WebGPU renderer not active (fell back to WebGL)')
-      return
-    }
-    await page.locator('text=Loading models').waitFor({ state: 'hidden', timeout: 60000 }).catch(() => {})
-    // the staged pre-warm captures + restores overlay visibility; selecting mid-warm loses the handles
-    await page.waitForFunction(() => window.__oip?.view?.incrementalWarmReady === true, { timeout: 90000 }).catch(() => {})
-    await page.waitForTimeout(3000)
+    await page.goto(`http://localhost:${port}/app/?hook&webgpu&scene=demo`)
+    await appReady(page)
+    check('WebGPU is active', await page.evaluate(() => window.__oip.view.getStats().backend === 'WebGPU'))
+    await coverLifted(page)
+    await rendered(page)
 
     // A fence: procedural geometry() that re-emits every post and wire for every length value, so a
     // drag guarantees a geometry swap per pointer-move, the maximum-churn case for this hazard.
@@ -84,16 +54,7 @@ async function main() {
     const before = await gpuErrors(page)
     check('the uncaptured-error watch is installed on the device', before.installed,
       before.installed ? '' : 'globalThis.__oipGpuErrors missing - gpuErrorWatch never attached, so every check below would be vacuous')
-    // Known open, reported not gated: an intermittent load-time race raises a couple of these
-    // (~1 run in 3 here). Traced with e2e/probes/gpu-dispose-trace.mjs: a failing run's dispose call
-    // sites are identical to a passing one's, so it is not one of our dispose seams but three's own
-    // bind-group refcount destroying buffers under a recording, which the stale-recording guard's
-    // `_bindings.has(ro)` check cannot see. Gating on it would make this gate permanently flaky and
-    // hide the regression it is meant to catch, so the assertion below is on the drag's delta.
-    if (before.count > 0) {
-      console.log(`KNOWN-OPEN  ${before.count} load-time GPU error(s) - three-internal lifetime race, not a resize regression`)
-      console.log(`            ${before.distinct.join('\n            ')}`)
-    }
+    check('no GPU errors before the resize', before.count === 0, before.distinct.join(' | '))
 
     // The transform gizmo keeps a constant screen size and is picked before the resize dots, so a press on a dot
     // that lands on one of its rings moves or rotates the part and the drag tests nothing. Where the dot falls
@@ -105,16 +66,14 @@ async function main() {
       const r = await page.evaluate(async ({ f, dist }) => {
         const view = window.__oip.view
         const nx = Math.sin(f.rotationY), nz = Math.cos(f.rotationY) // local +Z in world: the fence's side normal
-        view.camera.position.set(f.position[0] + nx * dist, 10, f.position[2] + nz * dist)
-        view.controls.target.set(f.position[0], 1, f.position[2])
-        view.controls.update()
-        view.camera.updateMatrixWorld(true)
+        view.setCameraPose({ px: f.position[0] + nx * dist, py: 10, pz: f.position[2] + nz * dist,
+          tx: f.position[0], ty: 1, tz: f.position[2] }, { instant: true })
         // the gizmo and the dots rescale to the new distance in the render loop
         for (let i = 0; i < 3; i++) await new Promise((res) => requestAnimationFrame(res))
-        const dot = view.handles.cubes.find((c) => c.group.visible && 'axis' in c.handle && c.handle.axis === 'x' && c.handle.sign === 1)
+        const dot = view.session.tools.resize.dots.find((c) => 'axis' in c.handle && c.handle.axis === 'x' && c.handle.sign === 1)
         if (!dot) return { dist, why: 'no visible +X dot' }
-        const p = dot.group.position
-        const s = view.worldToScreen(p.x, p.y, p.z)
+        const p = dot.at
+        const s = view.worldToScreen(...p)
         const gizmo = view.pickGizmoHandle(s.x, s.y)
         if (gizmo) return { dist, why: `gizmo ${gizmo} picked first` }
         if (!view.pickResizeHandle(s.x, s.y)) return { dist, why: 'dot not picked' }
@@ -125,12 +84,12 @@ async function main() {
       await page.waitForTimeout(300)
     }
     check('the +X length dot is pickable', !!from, picked.join(', '))
-    if (!from) return
+    if (!from) throw Error("Could not start fence drag")
 
     // where the dot starts: each step is measured from here, since the dot itself follows the drag
     const origin = await page.evaluate(() => {
-      const dot = window.__oip.view.handles.cubes.find((c) => 'axis' in c.handle && c.handle.axis === 'x' && c.handle.sign === 1)
-      return dot.group.position.toArray()
+      const dot = window.__oip.view.session.tools.resize.dots.find((c) => 'axis' in c.handle && c.handle.axis === 'x' && c.handle.sign === 1)
+      return dot.at
     })
     await page.mouse.move(from.x, from.y)
     await page.mouse.down()
@@ -149,9 +108,7 @@ async function main() {
     const grew = await page.evaluate((id) => window.__oip.store.getState().scene.parts.find((x) => x.id === id).params.length, target.id)
     check('the drag actually resized the fence', grew > target.length + 1, `${target.length} -> ${grew}`)
 
-    // The main assertion: the drag itself must not raise a single new uncaptured error. Measured as a
-    // delta over the load baseline above, so the open load-time race can't mask a real regression
-    // here (and vice versa). Without the retire seam this drag produces them reliably.
+    // Keep errors during the drag separate from errors during startup.
     const after = await gpuErrors(page)
     const added = after.count - before.count
     check('the resize drag raised no new uncaptured GPU errors', added === 0,
@@ -164,8 +121,8 @@ async function main() {
       `draws ${drawsBefore} -> ${drawsAfter}`)
 
     // the merges must also still agree with their sources after all that churn
-    const audit = await page.evaluate(() => window.__oip.view.auditMergeCoherence())
-    check('merges coherent after the drag', audit.ok, audit.reason)
+    const audit = await page.evaluate(auditRows)
+    check('rows coherent after the drag', audit.visible > 0, JSON.stringify(audit))
   } finally {
     await browser.close()
     vite.kill()

@@ -3,7 +3,7 @@
 //
 //   OIP_E2E_CPU_THROTTLE=4 NODE_OPTIONS=--import=<repo>/e2e/_throttle.mjs npm run gates
 //
-// Each Chromium page and Electron window then runs `rate` times slower (DevTools Emulation.setCPUThrottlingRate).
+// Each Chromium page then runs `rate` times slower (DevTools Emulation.setCPUThrottlingRate).
 // A gate that passes at full speed and fails here waited on the clock, or on one event happening before another,
 // instead of on the state it checks: verify-desktop-file-open-electron passed for months while the app dropped a
 // file that arrived before the editor was listening. A slowed failure is a lead, not a verdict: read why it failed.
@@ -42,10 +42,4 @@ if (rate > 1) {
   pw.chromium.launch = async (...args) => browserWatched(await launch(...args))
   const launchPersistent = pw.chromium.launchPersistentContext.bind(pw.chromium)
   pw.chromium.launchPersistentContext = async (...args) => watch(await launchPersistent(...args))
-  const launchElectron = pw._electron.launch.bind(pw._electron)
-  pw._electron.launch = async (...args) => {
-    const app = await launchElectron(...args)
-    watch(app.context())
-    return app
-  }
 }

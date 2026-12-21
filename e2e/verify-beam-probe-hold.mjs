@@ -1,9 +1,6 @@
-// While the sim runs, a sensor whose matrices, params and worker hits are as its last probe read them is not probed
-// again (src/render/viewport/beamProbeHold.ts). This gate runs the demo line and, many times over, re-probes every
-// held sensor and checks its beam does not change (view.auditMergeCoherence's sensorBeams check, which does that
-// while running). It also checks the run is not vacuous: sensors are held, and beams change length as cargo passes.
-// Run: node e2e/verify-beam-probe-hold.mjs
-/* global process, console, window, localStorage, requestAnimationFrame, performance */
+// Stable sensor hits retain their transforms. Compare their length, colour
+// and position to a fresh sensor built from the same published physics frame.
+import { auditBeams, rendered } from './_viewport.mjs'
 import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
 
@@ -25,30 +22,28 @@ try {
   })
   await page.addInitScript(() => localStorage.setItem('oip-web/tutorial-done', '1'))
   await page.goto(`http://localhost:${port}/app/?hook&webgpu&scene=demo`)
-  await page.waitForFunction(() => window.__oip?.view?.incrementalWarmReady === true && window.__oip.assetsBusy?.() === false, null, {
-    timeout: 300000,
-    polling: 250,
-  })
-  await page.waitForTimeout(1500)
+  await rendered(page)
   await page.evaluate(() => window.__oip.controller.run())
   await page.waitForFunction(() => window.__oip.view.lastFrameSimTime > 1, null, { timeout: 60000 })
 
-  const samples = await page.evaluate(async () => {
-    const v = window.__oip.view
-    const mod = await import('/src/render/sensorBeamOverlay.ts')
-    const frame = () => new Promise((r) => requestAnimationFrame(() => r()))
-    const out = []
-    const t0 = performance.now()
-    while (performance.now() - t0 < 15000) {
-      for (let i = 0; i < 6; i++) await frame()
-      const refs = v.registries.probeTickRefs
-      const held = refs.filter((r) => r.held).length
-      const beams = mod.sensorBeamDebug().beams.filter((b) => b.visible).map((b) => +b.length.toFixed(3))
-      const audit = v.auditMergeCoherence().checks.find((c) => c.name === 'sceneConsumer:sensorBeams')
-      out.push({ held, sensors: refs.length, beams, ok: audit?.ok ?? null, reason: audit?.reason ?? 'no sensorBeams check' })
-    }
-    return out
-  })
+  const samples = []
+  const start = Date.now()
+  while (Date.now() - start < 15000) {
+    const sample = await page.evaluate(async () => {
+      const { factory } = window.__oip.view.session
+      const start = factory.frame.simTime
+      const sensors = [...factory.machines.values()].filter(m => m.beams?.rays.length)
+      const before = new Map()
+      for (const m of sensors) for (const r of m.beams.rays) before.set(r, [r.slot.model, r.slot.color])
+      for (let i = 0; i < 6 || factory.frame.simTime === start; i++) await new Promise(requestAnimationFrame)
+      const held = sensors.filter(m => m.beams.rays.every(r =>
+        r.slot.model === before.get(r)[0] && r.slot.color === before.get(r)[1])).length
+      const beams = sensors.flatMap(m => m.beams.rays.filter(r => r.slot.visible).map(r => +r.length.toFixed(3)))
+      return { held, sensors: sensors.length, beams }
+    })
+    const issues = await page.evaluate(auditBeams)
+    samples.push({ ...sample, ok: issues.length === 0, reason: issues.join(', ') })
+  }
   await page.evaluate(() => window.__oip.controller.stop())
 
   const bad = samples.filter((s) => s.ok !== true)

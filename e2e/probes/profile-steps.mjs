@@ -61,8 +61,8 @@ if (!args.includes('--no-build') || !existsSync(`${BUILD}app/index.html`)) {
   execFileSync(process.execPath, [fileURLToPath(new URL('../../node_modules/vite/bin/vite.js', import.meta.url)), 'build', '--minify', 'false', '--outDir', '.profile-build', '--emptyOutDir', '--logLevel', 'error'], { cwd: root, stdio: 'inherit' })
 }
 
-// the build behind the real host's headers (cross-origin isolation, the app-shell rewrite): apps/desktop/pagesHost.cjs
-const { pagesHost } = createRequire(import.meta.url)('../../apps/desktop/pagesHost.cjs')
+// the build behind the real host's headers (cross-origin isolation, the app-shell rewrite): scripts/lib/pagesHost.cjs
+const { pagesHost } = createRequire(import.meta.url)('../../scripts/lib/pagesHost.cjs')
 const host = pagesHost(BUILD)
 const server = createServer((req, res) => {
   const { status, headers, file, location } = host.respond(decodeURIComponent(new URL(req.url, 'http://x').pathname))

@@ -28,7 +28,7 @@ try {
       /* storage disabled: the tour just shows up */
     }
   })
-  await page.goto(`${BASE}?scene=demo`)
+  await page.goto(`${BASE}?scene=demo&hook`)
   await page.waitForFunction(() => !!(window.__oip?.controller && window.__oip.sim && window.__oip.store.getState().scene.parts.length > 0), null, { timeout: 60000 })
 
   const read = () =>

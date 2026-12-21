@@ -47,12 +47,9 @@ const reloadState = (page) =>
     const b = document.querySelector('[data-testid="st-reload"]')
     return b ? { enabled: !b.disabled, title: b.getAttribute('title') ?? '' } : null
   })
-const marker = (page) =>
-  page.evaluate(() => {
-    const w = window.__oip.controller.plcWatch ?? {}
-    const key = Object.keys(w).find((k) => k.toLowerCase() === 'marker')
-    return key === undefined ? null : w[key]
-  })
+const marker = (page) => page.evaluate(() => window.__oip.controller.plcWatch?.Marker ?? null)
+const waitMarker = (page, expected) =>
+  page.waitForFunction((value) => window.__oip.controller.plcWatch?.Marker === value, expected, { timeout: 15000 }).catch(() => {})
 const attached = (page) => page.evaluate(() => window.__oip.controller.programStatus.attached)
 const waitReload = (page, enabled) =>
   page
@@ -80,8 +77,8 @@ async function main() {
       }
     })
     await page.goto(`http://localhost:${PORT}/app/`)
-    await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.controller), { timeout: 60000 })
-    await page.waitForFunction(() => !!window.__oip.getPackage?.('oip.roller-conveyor'), { timeout: 60000 })
+    await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.controller), null, { timeout: 60000 })
+    await page.waitForFunction(() => !!window.__oip.getPackage?.('oip.roller-conveyor'), null, { timeout: 60000 })
     await page.evaluate((s) => window.__oip.store.loadScene(s), SCENE)
     await page.evaluate((s) => window.__oip.store.loadStProgram(s), FIRST)
     await page.evaluate(() => window.__oip.store.revealPanel('st'))
@@ -100,10 +97,8 @@ async function main() {
     await ctrlEnter(page)
     await page.waitForFunction(() => window.__oip.store.getState().running && window.__oip.controller.programStatus.attached, null, { timeout: 30000 }).catch(() => {})
     expect(await attached(page), 'the sim runs with the program attached')
-    await page.waitForFunction(() => Object.keys(window.__oip.controller.plcWatch ?? {}).length > 0, null, { timeout: 15000 }).catch(() => {})
-    // the first watch frame can predate the first scan (Marker still its declared 0); wait for the scan to reach the
-    // 10 Hz mirror. Only FIRST is loaded, so this cannot mask a stale program - nothing else could write 1 or not-1
-    for (let t = 0; t < 5000 && (await marker(page)) !== 1; t += 100) await page.waitForTimeout(100)
+    // The mirror can publish the declared zero before scan one.
+    await waitMarker(page, 1)
     expect((await marker(page)) === 1, `the running program is the one on screen (Marker = ${await marker(page)})`)
     r = await reloadState(page)
     expect(r && !r.enabled && /up to date/.test(r.title), `Reload is dim while the program is up to date (got ${JSON.stringify(r)})`)
@@ -121,11 +116,7 @@ async function main() {
     await page.waitForTimeout(500)
     expect((await marker(page)) === 1, `...and the running program keeps the old code until it is pressed (Marker = ${await marker(page)})`)
     await reload(page).click()
-    await page.waitForFunction(() => {
-      const w = window.__oip.controller.plcWatch ?? {}
-      const key = Object.keys(w).find((k) => k.toLowerCase() === 'marker')
-      return key !== undefined && w[key] === 2
-    }, null, { timeout: 15000 }).catch(() => {})
+    await waitMarker(page, 2)
     expect((await marker(page)) === 2, `pressing it runs the edited program (Marker = ${await marker(page)})`)
     expect(await page.evaluate(() => window.__oip.store.getState().running), '...without stopping the sim')
     r = await reloadState(page)
@@ -150,7 +141,7 @@ async function main() {
     await waitReload(page, true)
     await reload(page).click()
     await page.waitForFunction(() => window.__oip.controller.programStatus.error === null, null, { timeout: 15000 }).catch(() => {})
-    await page.waitForTimeout(500)
+    await waitMarker(page, 3)
     const fixedStatus = await page.evaluate(() => window.__oip.controller.programStatus)
     expect((await marker(page)) === 3 && !fixedStatus.warnings.some((w) => /previous/.test(w)), `the fixed text reloads and the note goes (Marker = ${await marker(page)})`)
 

@@ -8,7 +8,7 @@
 //      server once and every script reuses it without any env coordination.
 //   3. a `vite` dev server already running in this checkout (`npm run dev`), found
 //      through vite's command lock (e2e/_viteLock.mjs): vite refuses a second one.
-//      An `isolated` run refuses it and says which server is in the way.
+//      An isolated gate uses its own cache and lock so it can start beside the editor.
 //   4. otherwise - cold-start a private `vite` on a free port
 //      (--strictPort) so the script stays fully self-contained.
 //
@@ -23,7 +23,7 @@
 // down here is intentionally a no-op).
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { freePort } from './_port.mjs'
 import { runningDevServer } from './_viteLock.mjs'
@@ -34,8 +34,6 @@ import { installCleanup, spawnedPids, treeKill } from './_procs.mjs'
 // own assertions: a bad frame still has the right positions, params and draw counts. A new gate gets
 // it by calling startServer().
 import './_gpuGuard.mjs'
-// Same reason, for the desktop gates: their window opens off screen and without focus (e2e/_background.mjs).
-import './_background.mjs'
 // The GPU lease is here for the same reason: a machine has one GPU, and agents that don't know about
 // each other can't queue for it otherwise. Every script calls `startServer()`, so every script takes
 // the lease (e2e/_lease.mjs explains the design and how to opt out).
@@ -86,10 +84,18 @@ async function isAlive(url, timeoutMs = 1500) {
 // `quiet: true` drops the server's stderr instead of forwarding it. A single script wants the
 // forwarding (a vite error explains its broken page). A batch runner does not: its server is shared
 // by every gate, and the client warnings would interleave with the result table.
-export async function startServer({ appPath = '/app/', readyTimeoutMs = 30000, isolated = false, lease = true, quiet = false } = {}) {
+// Production comparisons can pin a saved build while a new one is being compiled.
+export async function startServer({ appPath = '/app/', readyTimeoutMs = 30000, isolated = false, production = false, distDir, lease = true, quiet = false } = {}) {
   // Queue before starting anything: a script waiting its turn should not be holding a vite (or a
   // browser) while it waits. Released automatically at exit, so no script has to remember to.
   if (lease) await acquireLease({ label: scriptLabel() })
+  if (production) {
+    const { distIsBuilt, serveDist } = await import('./_edge-server.mjs')
+    const root = distDir ? resolve(distDir) : undefined
+    if (!distIsBuilt(root)) throw Error(root ? 'Missing production build in ' + root : 'Run npm run build before testing the production editor')
+    const server = await serveDist(0, '127.0.0.1', root)
+    return { url: `http://localhost:${server.port}${appPath}`, port: server.port, vite: { kill: server.close } }
+  }
   const shared = isolated ? null : resolveSharedPort()
   if (shared) {
     const url = `http://localhost:${shared.port}${appPath}`
@@ -104,10 +110,7 @@ export async function startServer({ appPath = '/app/', readyTimeoutMs = 30000, i
   }
   // Vite starts one dev server per checkout, so with `npm run dev` up a cold start below exits 1. Attach to that
   // server instead, and say so: its page reloads when a file under src/ is saved.
-  const running = runningDevServer()
-  if (running && isolated) {
-    throw new Error(`a dev server is already running in this checkout at ${running.url} (PID ${running.pid}). Vite runs one per checkout, and this run needs its own: stop that one first`)
-  }
+  const running = isolated ? null : runningDevServer()
   if (running) {
     const url = `http://localhost:${running.port}${appPath}`
     if (await isAlive(url)) {
@@ -118,7 +121,10 @@ export async function startServer({ appPath = '/app/', readyTimeoutMs = 30000, i
   const port = await freePort()
   const url = `http://localhost:${port}${appPath}`
   // vite's own bin through node, not `npx vite`: npx resolves the package first, ~1.5 s per cold start
-  const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort'], {
+  const args = ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort']
+  if (isolated) args.push('--config', 'e2e/_isolated.config.mjs')
+  const vite = spawn(process.execPath, args, {
+    env: isolated ? { ...process.env, OIP_ISOLATED_GATE: scriptLabel().replace(/[^a-zA-Z0-9_-]/g, '_') } : process.env,
     cwd: join(here, '..'),
     stdio: ['ignore', 'pipe', 'pipe'],
     // own process group on POSIX so treeKill can signal the whole group

@@ -59,8 +59,9 @@ function alive(pid) {
 function readRaw() {
   try {
     return readFileSync(LOCK_PATH, 'utf8')
-  } catch {
-    return null
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
   }
 }
 
@@ -86,9 +87,9 @@ function clearIfStale() {
   let stale
   if (h === null) {
     // unreadable or corrupt: not a lease anyone can honour - unless it is one being written right now
-    let age = Infinity
-    try { age = Date.now() - statSync(LOCK_PATH).mtimeMs } catch { return true }
-    stale = age > UNREADABLE_GRACE_MS
+    const stat = statSync(LOCK_PATH, { throwIfNoEntry: false })
+    if (!stat) return true
+    stale = Date.now() - stat.mtimeMs > UNREADABLE_GRACE_MS
   } else {
     stale = !alive(h.pid) || Date.now() - (h.started ?? 0) > MAX_AGE_MS
   }
@@ -96,7 +97,9 @@ function clearIfStale() {
   // Break only the lease we judged. Another waiter may have broken the same dead one and taken it since we read it,
   // and deleting that one would put two batches on the GPU; the re-read narrows that to the gap between two syscalls.
   if (readRaw() !== raw) return true
-  try { unlinkSync(LOCK_PATH) } catch { /* raced with the owner's release */ }
+  try { unlinkSync(LOCK_PATH) } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
   return true
 }
 
@@ -106,18 +109,20 @@ function tryTake(label) {
   try {
     // 'wx' is an exclusive create: two processes racing here, exactly one wins.
     fd = openSync(LOCK_PATH, 'wx')
-  } catch {
-    return false
+  } catch (error) {
+    // Only an existing file means contention. Retrying a denied create spins on a missing lock.
+    if (error.code === 'EEXIST') return false
+    throw error
   }
   try {
     // The identity goes in through this descriptor, before it is closed. Closing first and writing by path would leave
     // an empty file between the two, which a peer would read as a corrupt lease, break, and take - two holders, both
     // running.
     writeSync(fd, JSON.stringify({ pid: process.pid, label, started: Date.now() }) + '\n')
-  } catch {
+  } catch (error) {
     closeSync(fd)
     try { unlinkSync(LOCK_PATH) } catch { /* already gone */ }
-    return false
+    throw error
   }
   closeSync(fd)
   return true

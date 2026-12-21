@@ -11,12 +11,13 @@
 //   4. the vertical (+Y) resize dot drags `height`, and the footprint top follows it
 // Run: node e2e/verify-shape-part.mjs [--headed]
 /* global process, console, window */
+import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { startServer } from './_server.mjs'
 import { chromium } from 'playwright'
 import { cleanShot } from './_shot.mjs'
 
 const { port: PORT, vite } = await startServer()
-const URL = `http://localhost:${PORT}/app/`
+const URL = `http://localhost:${PORT}/app/?hook`
 const HEADED = process.argv.includes('--headed')
 
 let failed = false
@@ -49,7 +50,7 @@ async function liveCargo(page) {
 }
 
 async function main() {
-  const browser = await chromium.launch({ headless: !HEADED })
+  const browser = HEADED ? await launchWebGpu() : await chromium.launch({ headless: true })
   const page = await browser.newPage({ viewport: { width: 1600, height: 950 } })
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
@@ -112,10 +113,7 @@ async function main() {
       const packages = [window.__oip.getPackage('oip.shape'), window.__oip.getPackage('oip.box')]
       st.loadScene({ version: st.getState().scene.version, parts, packages }, { persist: false })
       const v = window.__oip.view
-      v.controls.target.set(0, 0.5, 3)
-      v.camera.position.set(-1, 9, 17)
-      v.camera.lookAt(v.controls.target)
-      v.controls.update()
+      v.setCameraPose({ px: -1, py: 9, pz: 17, tx: 0, ty: 0.5, tz: 3 }, { instant: true })
       return { ok: true, name: shapePkg.name, category: shapePkg.category, params: Object.keys(shapePkg.params ?? {}) }
     })
 
@@ -141,29 +139,19 @@ async function main() {
     // ---- 1. it renders: one shot of all four, for a visual check ----
     await cleanShot(page, 'e2e/_out-shape-part.png')
     console.log('SHOT  e2e/_out-shape-part.png  (box / cylinder / cone / ramps)')
-    // Per-part triangle census: the nearest ancestor carrying userData.partId names the owner (the same walk
-    // e2e/probes/draw-census.mjs uses). A shape merged into a static fold loses that tag, so this reports rather
-    // than asserts: the shot above is the render check, and the collision phases below show geometry() ran.
+    // Per-part triangle census from the visible scene table slots.
     const drawn = await page.evaluate(() => {
       const v = window.__oip.view
       const want = new Set(['sh_box', 'sh_cyl', 'sh_cone', 'sh_ramp', 'sh_steep'])
       const tris = {}
-      v.scene.traverseVisible((o) => {
-        if (!o.isMesh && !o.isInstancedMesh) return
-        let cur = o
-        while (cur && cur !== v.scene) {
-          const id = cur.userData?.partId
-          if (typeof id === 'string' && want.has(id)) {
-            tris[id] = (tris[id] ?? 0) + (o.geometry?.index ? o.geometry.index.count / 3 : 0) * (o.isInstancedMesh ? (o.count ?? 1) : 1)
-            return
-          }
-          cur = cur.parent
-        }
-      })
+      for (const slot of v.session.table.visible()) {
+        const id = slot.owner.partId
+        if (want.has(id)) tris[id] = (tris[id] ?? 0) + slot.batch.mesh.indices.length / 3
+      }
       return tris
     })
     console.log(`INFO  per-part triangles: ${JSON.stringify(drawn)}`)
-    check('at least one shape is tagged with its own drawable geometry', Object.values(drawn).some((t) => t > 0), JSON.stringify(drawn))
+    check('all five shapes have their own drawable geometry', Object.keys(drawn).length === 5 && Object.values(drawn).every((t) => t > 0), JSON.stringify(drawn))
 
     // ---- 2. collision ----
     await page.evaluate(() => window.__oip.controller.run()) // run(), not store.setRunning: run() starts the sim worker
@@ -230,7 +218,6 @@ async function main() {
     await page.waitForTimeout(700)
     const dot = await page.evaluate(() => {
       const view = window.__oip.view
-      view.camera.updateMatrixWorld(true)
       // the +Y dot sits on the footprint top, height 1 above the part origin at (0,0,0)
       const c = view.worldToScreen(0, 1, 0)
       const up = view.worldToScreen(0, 2, 0)

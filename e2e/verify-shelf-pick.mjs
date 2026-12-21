@@ -63,7 +63,7 @@ async function main() {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text().split('\n')[0]))
   try {
     await page.addInitScript(() => { try { localStorage.setItem('oip-web/tutorial-done', '1') } catch { /* */ } })
-    await page.goto(`http://localhost:${port}/app/?scene=demo`)
+    await page.goto(`http://localhost:${port}/app/?hook&scene=demo`)
     await page.waitForFunction(() => !!(window.__oip?.store && window.__oip?.view && window.__oip?.sim), { timeout: 60000 })
     await page.waitForSelector('.viewport-cover.ready', { timeout: 120000 }).catch(() => {})
     await page.waitForTimeout(1500)
@@ -215,7 +215,7 @@ async function main() {
     // start the line the way a person does: the cell's own Start button
     if (ids.start) await page.evaluate((id) => window.__oip.sim.usePart(id), ids.start)
     await page.waitForTimeout(1500)
-    // `running` is a program-local variable the watch does not carry (verify-turntable-transfer says why), so
+    // `running` is a program-local variable the watch does not carry, so
     // "the cell runs" is read as the program being attached and the sim running
     const running = await page.evaluate(() => window.__oip.controller.programStatus?.attached === true && window.__oip.store.getState().running === true)
     check('the cell is running', running, running ? 'program attached' : 'the program never attached')
@@ -248,8 +248,11 @@ async function main() {
     // blades. (Polled fast, because the shot below needs that moment, not the minute after it.)
     let step = 0, maxStep = 0, bay = before, forks = { n: 0 }
     for (let i = 0; i < 2400; i++) {
-      const w = await page.evaluate(() => Object.fromEntries(Object.entries(window.__oip.controller.plcWatch ?? {}).map(([k, v]) => [k.replace(/^Main\./, ''), v])) || {})
-      step = w.TruckStep ?? 0; maxStep = Math.max(maxStep, step)
+      step = await page.evaluate(() => {
+        const c = window.__oip.controller
+        return c.plcWatch?.[c.plcAliases.get('TruckStep') ?? 'TruckStep'] ?? 0
+      })
+      maxStep = Math.max(maxStep, step)
       bay = await page.evaluate(([x, z]) => window.__bay(x, z), [BAY_X, RACK_Z])
       forks = await page.evaluate(() => window.__forks())
       if (forks.n >= before.n && bay.n === 0) break //  it has the load and the shelf is clear
@@ -261,9 +264,7 @@ async function main() {
     // empty-handed with the load already back on a shelf.
     await page.evaluate(() => {
       const p = window.__pose(), v = window.__oip.view
-      v.controls.target.set(p.x + 0.4, 1.5, p.z + 1.1)
-      v.camera.position.set(p.x - 7.5, 3.0, p.z + 2.2)
-      v.camera.lookAt(v.controls.target); v.controls.update()
+      v.setCameraPose({ px: p.x - 7.5, py: 3.0, pz: p.z + 2.2, tx: p.x + 0.4, ty: 1.5, tz: p.z + 1.1 }, { instant: true })
     })
     await cleanShot(page, 'e2e/shots/shelf-pick.png')
 

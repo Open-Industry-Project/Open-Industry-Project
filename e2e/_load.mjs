@@ -18,6 +18,7 @@
 /* global process */
 import { spawnSync } from 'node:child_process'
 import { cpus, tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 
 /**
  * Cumulative CPU time across all cores, for differencing against a later sample.
@@ -43,6 +44,22 @@ export function cpuBusyPct(a, b) {
   const dIdle = b.idle - a.idle
   if (!(dTotal > 0)) return null
   return Math.max(0, Math.min(100, Math.round(((dTotal - dIdle) / dTotal) * 100)))
+}
+
+// Timing sweeps can opt into repeating a sample under less load.
+export function hostCpuLimit() {
+  const limit = Number(process.env.OIP_MAX_HOST_CPU ?? 100)
+  if (!(limit > 0 && limit <= 100)) throw Error('OIP_MAX_HOST_CPU must be in (0, 100]')
+  return limit
+}
+
+export async function waitForHostCpu(limit, deadline, name) {
+  for (;;) {
+    if (Date.now() >= deadline) throw Error('Host still busy during ' + name)
+    const before = cpuTimes()
+    await delay(1500)
+    if (cpuBusyPct(before, cpuTimes()) <= limit) return
+  }
 }
 
 // One process census, capped. The counts that matter here are node (vite, vitest, other runs'

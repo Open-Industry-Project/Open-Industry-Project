@@ -27,13 +27,15 @@ async function waitForApp(page) {
 
 /** bands the view is drawing, and the wraps the frame it drew from carried (with each anchor's position) */
 const filmState = (page) => page.evaluate(() => {
-  const film = window.__oip.view.boxes?.dressing
-  const f = window.__lastFrame
+  const { table, factory } = window.__oip.view.session
+  const f = factory.frame
+  const film = [...table.visible()].filter(row => (row.surface.flags & 0x80000000) !== 0)
   const wraps = (f?.dressings ?? []).map((w) => {
     const i = Array.from(f.ids).indexOf(w.anchor)
     return { top: w.max[1], x: f.positions[i * 3], y: f.positions[i * 3 + 1], z: f.positions[i * 3 + 2] }
   })
-  const c = film ? film.counts() : { dressings: -1, webs: -1 }
+  const c = { dressings: film.filter(s => s.batch.mesh.indices.length === 24).length,
+    webs: film.filter(s => s.batch.mesh.indices.length === 6).length / 3 }
   return { drawn: c.dressings, webs: c.webs, wrapWebs: (f?.dressings ?? []).filter((w) => w.web).length, wraps }
 })
 
@@ -45,7 +47,7 @@ async function main() {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text().split('\n')[0]))
   page.on('dialog', (d) => d.accept())
   try {
-    await page.goto(`http://localhost:${PORT}/app/`); await waitForApp(page)
+    await page.goto(`http://localhost:${PORT}/app/?hook`); await waitForApp(page)
     await page.evaluate(() => localStorage.clear())
     await page.reload(); await waitForApp(page)
     const tut = page.locator('.tut-close')
@@ -56,7 +58,7 @@ async function main() {
     // stopped: the racked stock is already wrapped
     const wrapper = await page.evaluate(() => window.__oip.store.getState().scene.parts.find((p) => p.packageId === 'oip.stretch-wrapper'))
     check('the demo has a stretch wrapper on the outfeed', !!wrapper, wrapper ? `at ${wrapper.position.map((v) => v.toFixed(2)).join(',')}` : 'none')
-    const idle = await page.evaluate(() => window.__oip.view.boxes.dressing.counts().dressings)
+    const idle = (await filmState(page)).drawn
     const wrappedLoads = await page.evaluate(() => window.__oip.store.getState().scene.parts
       .filter((p) => p.packageId === 'oip.unit-load' && p.params.wrapped === true).length)
     check('stopped, every wrapped unit load draws a band of film', wrappedLoads > 6 && idle === wrappedLoads, `${idle} bands / ${wrappedLoads} wrapped loads`)
@@ -65,10 +67,7 @@ async function main() {
     await cleanShot(page, 'e2e/shots/stretch-wrap-racks-idle.png')
 
     // running: watch the first built load through the wrapper
-    await page.evaluate(() => {
-      const sim = window.__oip.sim, prior = sim.onFrame
-      sim.onFrame = (f) => { prior(f); window.__lastFrame = f }
-    })
+    await page.evaluate(() => window.__oip.controller.setTimeScale(4))
     await page.evaluate(() => window.__oip.controller.run())
     const [wx, , wz] = wrapper.position
     const atStation = (w) => Math.abs(w.x - wx) < 0.5 && Math.abs(w.z - wz) < 0.5

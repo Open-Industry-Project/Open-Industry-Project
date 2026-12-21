@@ -27,21 +27,24 @@ import { dirname } from 'node:path'
 function hideOverlays() {
   const canvases = [...document.querySelectorAll('canvas')]
   if (!canvases.length) return null
-  const canvas = canvases.sort(
+  // During Play the WebGPU surface draws above the original pointer target.
+  const canvas = canvases.find((c) => c.dataset.renderer === 'wgpu' && c.clientWidth && c.clientHeight) ?? canvases.sort(
     (a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight,
   )[0]
-  const keep = new Set()
-  for (let el = canvas; el; el = el.parentElement) keep.add(el)
-  const touched = []
-  for (let el = canvas; el && el.parentElement; el = el.parentElement) {
-    for (const sib of el.parentElement.children) {
-      if (keep.has(sib)) continue
-      if (sib.style.visibility === 'hidden') continue
-      touched.push(sib)
-      sib.style.visibility = 'hidden'
-    }
+  // React can mount annotation chips after this call but before the
+  // compositor captures the page. Keep the rule active for new siblings.
+  const path = []
+  for (let el = canvas; el && el !== document.body; el = el.parentElement) {
+    el.setAttribute('data-oip-shot', '')
+    path.push(el)
   }
-  window.__cleanshotHidden = touched
+  const rule = document.createElement('style')
+  rule.textContent = 'body :not([data-oip-shot]) { visibility: hidden !important }'
+  document.head.append(rule)
+  window.__cleanshotHidden = () => {
+    rule.remove()
+    for (const el of path) el.removeAttribute('data-oip-shot')
+  }
   const r = canvas.getBoundingClientRect()
   return { x: r.x, y: r.y, width: r.width, height: r.height }
 }
@@ -59,7 +62,8 @@ function intersect(a, b) {
 }
 
 function restoreOverlays() {
-  for (const el of window.__cleanshotHidden ?? []) el.style.visibility = ''
+  const restore = window.__cleanshotHidden
+  if (typeof restore === 'function') restore()
   window.__cleanshotHidden = undefined
 }
 

@@ -1,18 +1,21 @@
 // Verifies the in-app project-test run (src/editor/project/projectTestsRun.ts + TestResultsOverlay) end to
 // end in a real browser:
 //   - the command is disabled while the project carries no tests, and reachable once it does
-//   - running it loads jolt lazily, steps real physics + the ST scan in a worker of its own, and shows
+//   - running it loads physics lazily, steps real physics + the ST scan in a worker of its own, and shows
 //     a verdict per spec with the individual check details
 //   - closing the overlay while a test runs ends its worker
 //   - a passing and a failing spec are told apart, and the failing one's passing checks still show
 //     as passing (CSS scoping: a blanket rule would turn every mark in a failed row red)
 //
-// The project is program-only on purpose: a VAR_OUTPUT name is a global tag key (see
+// The first project is program-only on purpose: a VAR_OUTPUT name is a global tag key (see
 // projectTestRunner's "the program's own output names are the global keys"), so this needs no parts
 // and no part baking, which keeps the gate about the run rather than about the catalog.
 //
 // Run: node e2e/verify-project-tests-ui.mjs
 /* global process, console, window, localStorage */
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { join } from 'node:path'
 import { startServer } from './_server.mjs'
 import { chromium } from 'playwright'
 
@@ -74,40 +77,38 @@ const PROJECT = {
 }
 
 async function waitForApp(page) {
-  await page.waitForFunction(() => !!(window.__oip && window.__oip.store && window.__oip.controller), { timeout: 120000 })
+  await page.waitForFunction(() => window.__oip?.controller && !window.__oip.assetsBusy(), null, { timeout: 120000 })
 }
 
-// The palette re-renders on every store tick, so a Playwright element handle goes stale between
-// polls (waitForSelector reports the node visible and still times out). Everything below therefore
-// polls and types in-page, where there is no handle to go stale.
-async function openPalette(page, query) {
+async function testsCommand(page) {
   await page.keyboard.press('Control+Shift+P')
-  await page.waitForFunction(() => !!document.querySelector('.palette-input'), { timeout: 5000 })
-  await page.evaluate((q) => {
-    const input = document.querySelector('.palette-input')
-    // React controls this input, so assigning .value directly is ignored; go through the native
-    // setter and fire the event React actually listens to
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
-    setter.call(input, q)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    input.focus()
-  }, query)
-  await page.waitForTimeout(200)
+  await page.locator('.palette-input').fill('Run Project Tests')
+  const row = page.locator('.palette-item').filter({ hasText: 'Run Project Tests' })
+  await row.waitFor()
+  return row
 }
 
-/** the "Run Project Tests" row's state in the open palette (found:false = not listed at all) */
-async function paletteRow(page) {
-  return page.evaluate(() => {
-    const row = [...document.querySelectorAll('.palette-item')].find((b) =>
-      b.textContent?.includes('Run Project Tests'),
-    )
-    return row ? { found: true, disabled: row.disabled } : { found: false, disabled: null }
-  })
+async function startTests(page) {
+  const row = await testsCommand(page)
+  expect(await row.isEnabled(), 'Run Project Tests is available')
+  await page.locator('.palette-item[data-active="true"]').filter({ hasText: 'Run Project Tests' }).waitFor()
+  const [worker] = await Promise.all([
+    page.waitForEvent('worker', { predicate: w => w.url().includes('projectTests.worker') }),
+    page.keyboard.press('Enter'),
+  ])
+  await page.locator('[data-test-results-overlay]').waitFor()
+  return worker
 }
 
-async function closePalette(page) {
+async function settled(page) {
+  await page.locator('[data-test-run-summary]:is([data-state="pass"], [data-state="fail"])').waitFor({ timeout: 60000 })
+  const errors = await page.locator('[data-test-results-overlay] .test-run-error').allTextContents()
+  if (errors.length) throw Error(errors.join('\n'))
+}
+
+async function closeTests(page) {
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(150)
+  await page.locator('[data-test-results-overlay]').waitFor({ state: 'detached' })
 }
 
 async function main() {
@@ -117,14 +118,6 @@ async function main() {
   })
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-    // every worker the page starts, by url: the tests run in one of their own
-    const workers = []
-    // the test workers that have ended
-    let testWorkersClosed = 0
-    page.on('worker', (w) => {
-      workers.push(w.url())
-      if (w.url().includes('projectTests.worker')) w.on('close', () => testWorkersClosed++)
-    })
     page.on('pageerror', (e) => {
       failures++
       console.error('  FAIL: page error:', e.message)
@@ -136,15 +129,14 @@ async function main() {
         /* private-mode storage - the tour just shows up, harmless here */
       }
     })
-    await page.goto(`http://localhost:${PORT}/app/`, { timeout: 180000 })
+    await page.goto(`http://localhost:${PORT}/app/?hook`, { timeout: 180000 })
     await waitForApp(page)
-    await page.waitForTimeout(2000)
 
     console.log('--- enablement ---')
-    await openPalette(page, 'Run Project')
-    const before = await paletteRow(page)
-    await closePalette(page)
-    expect(before.found && before.disabled === true, 'the command is greyed out before any test exists')
+    const before = await testsCommand(page)
+    expect(await before.isDisabled(), 'the command is greyed out before any test exists')
+    await page.keyboard.press('Escape')
+    await page.locator('.palette-input').waitFor({ state: 'detached' })
     expect(
       await page.evaluate(() => window.__oip.store.getState().testCount === 0),
       'testCount starts at 0',
@@ -152,25 +144,14 @@ async function main() {
 
     console.log('--- load a graded project ---')
     await page.evaluate((project) => window.__oip.store.loadProject(project), PROJECT)
-    await page.waitForTimeout(400)
+    await waitForApp(page)
     expect(
       await page.evaluate(() => window.__oip.store.getState().testCount === 2),
       'loadProject publishes the test count',
     )
-    await openPalette(page, 'Run Project')
-    const after = await paletteRow(page)
-    expect(after.found && after.disabled === false, 'the command becomes available once the project carries tests')
-
     console.log('--- run them ---')
-    await page.keyboard.press('Enter')
-
-    await page.waitForSelector('[data-test-results-overlay]', { timeout: 10000 })
-    expect(true, 'the verdict overlay opens')
-    // jolt is a lazy import + a wasm init, then two 2 s sims: generous, but it must actually finish
-    await page.waitForFunction(
-      () => document.querySelectorAll('[data-test-results-overlay] .test-run-row').length === 2,
-      { timeout: 60000 },
-    )
+    await startTests(page)
+    await settled(page)
 
     const verdicts = await page.evaluate(() =>
       [...document.querySelectorAll('[data-test-results-overlay] .test-run-row')].map((row) => ({
@@ -182,6 +163,7 @@ async function main() {
     )
     console.log(JSON.stringify(verdicts, null, 2))
 
+    expect(verdicts.length === 2, 'the overlay shows both verdicts')
     expect(verdicts[0]?.error === null, 'the first spec ran (no thrown error)')
     expect(verdicts[0]?.name === 'seal-in latches and unlatches', 'the first row is named from the spec')
     expect(verdicts[0]?.ok === 'true', 'the correct spec PASSES - real ST scan + physics, in the app')
@@ -190,16 +172,14 @@ async function main() {
       'all three of its checks are shown, and pass',
     )
 
-    expect(verdicts[1]?.ok === 'false', 'the deliberately-wrong spec FAILS')
+    expect(verdicts[1]?.name === 'deliberately failing' && verdicts[1]?.ok === 'false', 'the deliberately-wrong spec FAILS')
     expect(
       verdicts[1]?.checks[0] === 'true' && verdicts[1]?.checks[1] === 'false',
       'inside the failed row, the passing check still reads as passing',
     )
 
-    expect(
-      workers.some((u) => u.includes('projectTests.worker')),
-      'the tests ran in their own worker, not on the page (which would freeze the editor for the run)',
-    )
+    const mismatch = await page.locator('.test-run-check[data-ok="false"]').innerText()
+    expect(mismatch.includes('Run was true at t=1s, expected = false'), 'the failed check shows the observed value and time')
 
     const summary = await page.textContent('[data-test-run-summary]')
     expect(/1 of 2 tests failed/.test(summary ?? ''), `the summary counts the failure (got: ${summary})`)
@@ -209,35 +189,90 @@ async function main() {
     // deliberately a raw screenshot, not cleanShot: this captures the UI chrome
     if (process.env.OIP_SHOT) await page.screenshot({ path: process.env.OIP_SHOT })
 
-    await page.keyboard.press('Escape')
-    await page.waitForTimeout(200)
-    expect(
-      (await page.locator('[data-test-results-overlay]').count()) === 0,
-      'Escape closes the overlay',
-    )
+    expect(await page.locator('[data-test-physics]').count() === 0, 'running tests requires no solver choice')
+    await closeTests(page)
+
+    const root = join(import.meta.dirname, '..')
+    const jam = JSON.parse(execFileSync(process.execPath, [join(root, 'scripts/lib/readProject.mjs'), join(root, 'examples/projects/jam-detect')],
+      { cwd: root, encoding: 'utf8', maxBuffer: 16 << 20 }))
+    await page.evaluate(project => window.__oip.store.loadProject(project), jam)
+    await waitForApp(page)
+    await startTests(page)
+    await settled(page)
+    const passing = await page.locator('.test-run-row[data-ok="true"]').evaluateAll(rows =>
+      rows.map(row => row.querySelectorAll('.test-run-check[data-ok="true"]').length))
+    expect(passing.length === 2 && passing[0] === 4 && passing[1] === 9, 'all 13 saved Jam Detection checks pass')
+    expect(await page.getAttribute('[data-test-run-summary]', 'data-state') === 'pass', 'the saved line tests pass')
+    await closeTests(page)
+
+    await page.evaluate(() => {
+      const { controller } = window.__oip
+      controller.recording.enable(true)
+      controller.run()
+    })
+    // Play can return while its program is still loading.
+    await page.waitForFunction(() => {
+      const c = window.__oip.controller
+      return c.lastFrame?.simTime > 0 && c.plcWatch?.Start === false
+    }, null, { timeout: 60000 })
+    await page.evaluate(() => {
+      const { controller } = window.__oip
+      const error = controller.writePlcValue('Start', 'TRUE')
+      if (error) throw Error(error)
+    })
+    // The guided solver sleeps while the line is empty and stationary.
+    // Once the first box moves, every tick must advance it in Rust.
+    const first = await page.waitForFunction(() => {
+      const { controller, sim } = window.__oip
+      if (!controller.lastFrame?.count || controller.plcWatch?.BeltRun !== true) return
+      const { steps, rustSteps } = sim.stepStats
+      return { steps, rustSteps, time: controller.lastFrame.simTime }
+    }, null, { timeout: 60000 }).then(handle => handle.jsonValue())
+    await page.waitForFunction(t => {
+      const { controller, assetsBusy } = window.__oip
+      return controller.lastFrame?.simTime >= t + 3 && controller.plcWatch?.BeltRun === true && !assetsBusy()
+    }, first.time, { timeout: 60000 })
+    const live = await page.evaluate(async () => {
+      const { sim, controller } = window.__oip
+      controller.setPaused(true)
+      const log = await sim.readRun()
+      const { rustSteps, steps, nativeSceneCompiled, nativePlcScans, runtime } = sim.stepStats
+      const variant = sim.physicsInfo?.variant
+      const linked = sim.linkedReplay
+      const count = controller.lastFrame.count
+      controller.stop()
+      controller.recording.enable(false)
+      return { rustSteps, steps, count, nativeSceneCompiled, nativePlcScans, runtime, variant, linked,
+        physics: log?.physics, hz: log?.hz, end: log?.end, checks: log?.checks }
+    })
+    expect(live.variant === 'rust-wasm' && live.runtime?.kind === 'wasm' && live.linked && live.nativeSceneCompiled,
+      'ordinary Play uses the linked Rust world ' + JSON.stringify(live))
+    expect(live.nativePlcScans > 0 && live.count >= 2 && live.rustSteps > first.rustSteps &&
+      live.rustSteps - first.rustSteps === live.steps - first.steps, 'the Rust solver advances every moving step')
+    expect(live.physics === 'industrial', 'Play keeps its physics in the input recording')
+    expect(live.checks?.length >= 3 && live.checks.length === Math.floor(live.end / live.hz) &&
+      live.checks.every(({ step, plc, world }, i) => step === (i + 1) * live.hz && Number.isInteger(plc) && Number.isInteger(world)),
+      'every second has a recorded PLC and world checkpoint')
 
     console.log('--- closing the overlay stops a run under way ---')
-    // ten simulated hours of the program alone: far longer than this gate waits, so only a stop can end it
-    const LONG = { ...PROJECT, name: 'Long', tests: [{ name: 'long', duration: 36000, checks: [{ at: 35999, tag: 'Run', equals: false }] }] }
+    // Wait for a completed first test to prove the worker has loaded and
+    // executed before cancelling its ten-hour second test.
+    const LONG = { ...PROJECT, name: 'Long', tests: [
+      PROJECT.tests[0], { name: 'long', duration: 36000, checks: [{ at: 35999, tag: 'Run', equals: false }] },
+    ] }
     await page.evaluate((project) => window.__oip.store.loadProject(project), LONG)
-    await page.waitForTimeout(400)
-    const startedBefore = workers.filter((u) => u.includes('projectTests.worker')).length
-    const closedBefore = testWorkersClosed
-    await openPalette(page, 'Run Project')
-    await page.keyboard.press('Enter')
-    await page.waitForSelector('[data-test-results-overlay]', { timeout: 10000 })
-    // let the worker load and get into the test
-    await page.waitForTimeout(3000)
-    expect(workers.filter((u) => u.includes('projectTests.worker')).length === startedBefore + 1, 'the long run started a worker')
-    expect(
-      (await page.locator('[data-test-results-overlay] .test-run-row').count()) === 0 && testWorkersClosed === closedBefore,
-      'the long test is still running after 3 s',
-    )
-    await page.keyboard.press('Escape')
-    // a worker busy inside a test does not answer the request to end, and the browser ends it by force about 2 s on
-    const t0 = Date.now()
-    while (testWorkersClosed === closedBefore && Date.now() - t0 < 10000) await page.waitForTimeout(100)
-    expect(testWorkersClosed === closedBefore + 1, 'closing the overlay ended the worker, in the middle of its test')
+    await waitForApp(page)
+    const worker = await startTests(page)
+    await page.locator('.test-run-row[data-ok="true"]').first().waitFor({ timeout: 60000 })
+    const running = await page.locator('[data-test-run-summary]').getAttribute('data-state')
+    const active = page.workers().filter(w => w.url().includes('projectTests.worker'))
+    expect(active.length === 1 && active[0] === worker, 'the long run has one active test worker')
+    expect(running === 'running' && await page.locator('.test-run-row').count() === 1, 'the second test is still running')
+    await Promise.all([
+      once(worker, 'close', { signal: AbortSignal.timeout(15000) }),
+      closeTests(page),
+    ])
+    expect(!page.workers().includes(worker), 'Escape dismissed the overlay and ended that worker during its test')
   } finally {
     await browser.close()
     vite.kill()

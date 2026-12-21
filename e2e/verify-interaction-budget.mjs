@@ -32,6 +32,7 @@
 // is absent, like the WebGPU gates skip without an adapter.
 // Run: npm run build && node e2e/verify-interaction-budget.mjs
 /* global process, console, window, localStorage, performance, requestAnimationFrame, setTimeout */
+import { auditBeams, auditRows, countPipelines, rendered } from './_viewport.mjs'
 import { launchWebGpu } from './_webgpuBrowser.mjs'
 import { serveDist, distIsBuilt } from './_edge-server.mjs'
 
@@ -85,20 +86,17 @@ const FIRST_COMPILE_CEILING = { webgl: 0, webgpu: 0 }
 async function firstSelectionCompiles(backend) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } })
   try {
+    await page.addInitScript(countPipelines)
     await page.addInitScript(() => {
       try { localStorage.clear(); localStorage.setItem('oip-web/tutorial-done', '1') } catch { /* ignore */ }
     })
     await page.goto(`http://localhost:${port}/app/?scene=demo&hook&${backend === 'webgpu' ? 'webgpu' : 'nowebgpu'}`)
     await page.waitForFunction(() => !!(window.__oip?.view && window.__oip?.store?.getState().scene.parts.length > 0), { timeout: 90000 })
-    await page.waitForFunction(() => window.__oip.view.stagedReveal === false, { timeout: 60000 })
-    await page.waitForFunction(() => window.__oip.view.warming.size === 0 && window.__oip.view.warmQueue.size === 0, { timeout: 60000 })
-    // the warm is the thing under test: wait for it, or this measures the app warming itself
-    await page.waitForFunction(() => window.__oip.view.extrasWarmDone === true, { timeout: 40000 }).catch(() => {})
-    await page.waitForTimeout(4000)
+    await rendered(page)
     return await page.evaluate(async () => {
       const view = window.__oip.view
-      const isGPU = view.renderer?.isWebGPURenderer === true
-      const count = () => (isGPU ? (view.renderer?._pipelines?.caches?.size ?? -1) : (view.renderer.info?.programs?.length ?? -1))
+      const isGPU = view.getStats().backend === 'WebGPU'
+      const count = () => isGPU ? window.viewportCommands.pipelines.length : window.viewportCommands.programs
       const before = count()
       const id = window.__oip.store.getState().scene.parts.find((p) => /conveyor|belt|roller/i.test(p.packageId ?? '')).id
       window.__oip.store.select(id)
@@ -208,10 +206,8 @@ try {
   for (const backend of ['webgl', 'webgpu']) {
     // one surface failing to come up must not take the run with it - the other arm is still a result
     const r = await firstSelectionCompiles(backend).catch((e) => ({ error: String(e).split('\n')[0] }))
-    if (r.error || (backend === 'webgpu' && r.backend !== 'webgpu')) {
-      console.log(`SKIP  first-compile check on ${backend}: ${r.error ?? 'no WebGPU adapter here'}`)
-      continue
-    }
+    check(`rendering and pipeline instrumentation active on ${backend}`, r.backend === backend && r.before > 0, r.error)
+    if (r.error) continue
     const minted = r.after - r.before
     const unit = r.backend === 'webgpu' ? 'pipelines' : 'programs'
     const ceiling = FIRST_COMPILE_CEILING[r.backend]
@@ -224,13 +220,7 @@ try {
   })
   await page.goto(`http://localhost:${port}/app/?scene=demo&hook`)
   await page.waitForFunction(() => !!(window.__oip?.view && window.__oip?.store?.getState().scene.parts.length > 0), { timeout: 90000 })
-  await page.waitForFunction(() => window.__oip.view.stagedReveal === false, { timeout: 60000 })
-  await page.waitForFunction(() => window.__oip.view.warming.size === 0 && window.__oip.view.warmQueue.size === 0, { timeout: 60000 })
-  // wait out the deferred interaction warm (gizmo pipelines + the outline mask), or the 'first
-  // selection' below measures a compile the app was already doing for itself - moving the cost
-  // rather than reporting it. A user who takes a second to click never races it.
-  await page.waitForFunction(() => window.__oip.view.extrasWarmDone === true, { timeout: 30000 }).catch(() => {})
-  await page.waitForTimeout(2500)
+  await rendered(page)
   await page.evaluate(INSTRUMENT)
   await page.evaluate(() => {
     const rec = []
@@ -283,44 +273,23 @@ try {
     await page.evaluate(() => window.__oip.controller.run())
     await page.waitForFunction(() => (window.__oip.controller?.boxCount ?? 0) > 0, { timeout: 30000 })
     // wait for an actually un-owned body rather than a fixed sleep - that is what the gesture needs
-    await page.waitForFunction(() => {
-      const b = window.__oip.view.boxes
-      return b.boxMeta.some((m) => !m.partId) || b.palletMeta.some((m) => !m.partId)
-    }, { timeout: 30000 }).catch(() => {})
+    const transient = () => [...window.__oip.view.session.factory.cargo.bodies.values()].some(b => !b.partId)
+    await page.waitForFunction(transient, null, { timeout: 30000 })
     await readProbe(page)
     const promoteOnce = () => {
-      const view = window.__oip.view
-      const boxes = view.boxes
-      for (const mesh of [boxes.mesh, boxes.palletMesh]) {
-        const meta = mesh === boxes.mesh ? boxes.boxMeta : boxes.palletMeta
-        for (let i = 0; i < meta.length; i++) {
-          if (meta[i].partId) continue
-          const m = mesh.instanceMatrix.array
-          const o = i * 16
-          // the product the body was made as, read the way the view's own pick reads it (boxes.ts batchPick): a pick
-          // without one stays a transient body, and the gesture would measure a no-op
-          const product = meta[i].key !== null ? boxes.appliedFrame?.shapeRefs?.[meta[i].key] : undefined
-          const id = window.__oip.controller.promoteCargoBox({
-            frameId: meta[i].id, partId: null,
-            position: [m[o + 12], m[o + 13], m[o + 14]], rotationY: 0,
-            size: [0.4, 0.3, 0.3], color: '#cc9966', kind: 'box',
-            ...(product ? { product } : {}),
-          })
-          if (id) window.__oip.store.select(id)
-          return
-        }
+      const { controller, view, store } = window.__oip
+      const cargo = view.session.factory.cargo
+      for (const body of cargo.bodies.values()) {
+        if (body.partId) continue
+        const id = controller.promoteCargoBox(cargo.pick(body.id))
+        if (id) store.select(id)
+        return
       }
     }
-    // Each promotion consumes the body it promotes, so the three samples cannot be taken back to back:
-    // runs 2 and 3 would find nothing, measure a no-op, and pull the median to zero, which then passes
-    // the scaling check as "no cost". Wait for a fresh un-owned body before each one.
     const promoteRuns = []
     for (let i = 0; i < 3; i++) {
       const ready = await page
-        .waitForFunction(() => {
-          const b = window.__oip.view.boxes
-          return b.boxMeta.some((m) => !m.partId) || b.palletMeta.some((m) => !m.partId)
-        }, { timeout: 20000 })
+        .waitForFunction(transient, null, { timeout: 20000 })
         .then(() => true)
         .catch(() => false)
       if (!ready) break
@@ -340,8 +309,7 @@ try {
 
   /**
    * A streamed edit: STREAM_STEPS transient steps of one part, one per frame, as a drag sends them. "rack length" is a
-   * resize drag: it re-runs the rack's geometry() and rewrites ~50k vertices in place per step, and it holds a real
-   * 'resize' drag so the rack leaves the instance pool as a pointer-down does (controller.syncPoolDragEject). Timed through
+   * resize drag. It keeps the controller gesture active while the view updates the rack geometry. Timed through
    * store.setTransient, which runs the whole store → controller → view sync synchronously: every consumer of a scene
    * change. Median ms per step, plus how often the beam re-probe ran and whether anything was written.
    */
@@ -359,7 +327,9 @@ try {
       // the box stream's first step puts the box into a sensor's beam, half a metre out along a cast the last stopped
       // probe made, and the rest nudge it along there, so every step has a beam to re-cast
       let beamAt = null
-      for (const casts of view.beamCasts.values()) {
+      const { factory } = view.session
+      const sensors = [...factory.machines.values()].filter(m => m.beams?.rays.length)
+      for (const { beams: { casts } } of sensors) {
         if (casts.length >= 7 && casts[6] >= 0.6) {
           beamAt = [casts[0] + 0.5 * casts[3], casts[1] + 0.5 * casts[4], casts[2] + 0.5 * casts[5]]
           break
@@ -376,21 +346,31 @@ try {
       const ctrl = window.__oip.controller
       const resize = kind === 'rack length'
       if (resize) {
-        ctrl.drag = { kind: 'resize', pointerId: 1, start, id: target.id, handle: { axis: 'x', sign: 1 }, moved: true }
-        ctrl.syncPoolDragEject()
+        store.select(target.id)
+        const dot = view.session.tools.resize.dots.find(d => d.handle.axis === 'x' && d.handle.sign === 1)
+        if (!dot) throw new Error('No rack length handle')
+        const { x, y } = view.worldToScreen(...dot.at)
+        view.beginResizeDrag(dot.handle, x, y)
+        if (view.resizeDragExtent(x, y) == null) throw new Error('Rack resize did not start')
+        ctrl.drag = { kind: 'resize', pointerId: 1, start, id: target.id, handle: dot.handle, moved: true }
       }
-      // full probe passes (every sensor's beam re-cast), whatever scheduled them, and single sensors re-probed, by a
-      // full pass or by a partial one (runPartialBeamProbes)
-      if (!window.__oipBeamPasses) {
-        window.__oipBeamPasses = { n: 0, sensors: 0 }
-        const run = view.runBeamProbes.bind(view)
-        view.runBeamProbes = () => { window.__oipBeamPasses.n++; run() }
-        const probe = view.probeSensor.bind(view)
-        view.probeSensor = (...a) => { window.__oipBeamPasses.sensors++; probe(...a) }
+      // Count ray batches only when the broad-phase test actually reaches
+      // the sensor. Compare with a cold rebuild after the stream.
+      const sensorCount = sensors.length
+      let sensorsProbed = 0, beamsRan = 0, previous = 0
+      const proto = Object.getPrototypeOf(sensors[0].beams)
+      const probe = proto.probe
+      const active = new Set()
+      proto.probe = function (...args) {
+        if (!active.has(this.casts)) {
+          active.add(this.casts)
+          Object.defineProperty(this.casts, 'push', { configurable: true, value(...values) {
+            if (!this.length) sensorsProbed++
+            return Array.prototype.push.apply(this, values)
+          } })
+        }
+        return probe.apply(this, args)
       }
-      const beams = () => window.__oipBeamPasses.n
-      const beams0 = beams()
-      const sensors0 = window.__oipBeamPasses.sensors
       const ms = []
       for (let i = 1; i <= steps; i++) {
         const scene = { ...start, parts: start.parts.map((p) => (p.id === target.id ? step(p, i) : p)) }
@@ -398,22 +378,21 @@ try {
         store.setTransient(scene)
         ms.push(performance.now() - t)
         await new Promise((res) => requestAnimationFrame(res))
+        if (sensorsProbed - previous >= sensorCount) beamsRan++
+        previous = sensorsProbed
       }
-      const beamsRan = beams() - beams0
-      const sensorsProbed = window.__oipBeamPasses.sensors - sensors0
-      const sensorCount = view.registries.probeTickRefs.length
-      // mid-stream, before the revert: a fresh full probe must agree with every beam the stream left on screen
-      await new Promise((res) => requestAnimationFrame(res))
-      const beamAudit = view.sceneConsumers.audit().filter((c) => c.name === 'sceneConsumer:sensorBeams' && !c.ok).map((c) => c.reason)
-      // end as a cancelled drag does (drag.ts cancelDrag): drop the drag, then revert. That one store change
-      // returns the rack to the pool and syncs the reverted shape, which re-bakes it
-      if (resize) ctrl.drag = null
-      store.setTransient(start)
+      proto.probe = probe
+      for (const a of active) delete a.push
+      if (resize) { view.endResizeDrag(); ctrl.drag = null; store.clearSelection() }
+      window.restoreStream = () => store.setTransient(start)
       ms.sort((a, b) => a - b)
-      return { ms: +ms[Math.floor(ms.length / 2)].toFixed(2), beamsRan, sensorsProbed, sensorCount, beamAudit, cargoRows: view.idleCargoFrame?.count ?? 0 }
+      return { ms: +ms[Math.floor(ms.length / 2)].toFixed(2), beamsRan, sensorsProbed, sensorCount, cargoRows: factory.cargo.bodies.size }
     }, { kind, steps: STREAM_STEPS })
+    if (!r) return null
+    const beamAudit = await page.evaluate(auditBeams)
+    await page.evaluate(() => { window.restoreStream(); delete window.restoreStream })
     const probe = await readProbe(page)
-    return r && { ...r, writes: probe.writes }
+    return { ...r, beamAudit, writes: probe.writes }
   }
   const STREAM_KINDS = ['robot tool size', 'conveyor speed', 'conveyor pose', 'rack length', 'box pose', 'sensor pose']
   const streams = async (scale) => {
@@ -421,9 +400,9 @@ try {
     for (const k of STREAM_KINDS) out[k] = await stream(k)
     await page.waitForTimeout(1500)
     // the consumers' and the pool's idle audits after the streams: a `reads` too narrow to see a dependency fails here
-    out.audit = await page.evaluate(() => window.__oip.view.auditMergeCoherence().checks
-      .filter((c) => !c.ok && (c.name.startsWith('sceneConsumer:') || c.name === 'instancePool'))
-      .map((c) => `${c.name}: ${c.reason}`))
+    await rendered(page)
+    await page.evaluate(auditRows)
+    out.audit = await page.evaluate(auditBeams)
     return out
   }
 
@@ -539,7 +518,7 @@ try {
     check('streaming "sensor pose" re-probes only the moved sensor, once per step',
       sensor.every((r) => r.sensorsProbed > 0 && r.sensorsProbed <= STREAM_STEPS), sensor.map((r) => `${r.sensorsProbed}/${STREAM_STEPS} steps`).join(' / '))
   }
-  check('after streamed edits, every scene-change consumer and the pool audit clean at idle', [s1, s2, s3].every((s) => s.audit.length === 0),
+  check('after streamed edits, scene rows and stopped casts agree with their sources', [s1, s2, s3].every((s) => s.audit.length === 0),
     [s1, s2, s3].flatMap((s) => s.audit).join('; '))
 
   // --- the invariant: gesture cost must not scale with the document ---
@@ -554,7 +533,7 @@ try {
     // Known gap, reported rather than enforced - with the number, so it has a target.
     //
     // Selecting a moving box mints a part, which is a structural scene change, and that costs a full
-    // instance-pool rebuild. Measured per promoting click at 250 parts (e2e/probes/syncscene-profile.mjs):
+    // instance-pool rebuild. Measured per promoting click at 250 parts:
     //
     //   view.syncScene TOTAL   3.7 - 4.2 ms
     //     poolRebuild          3.7 - 4.3 ms   <-- all of it
@@ -572,13 +551,9 @@ try {
     // and the fix then is a membership-can't-have-moved fast path, not a deferral.
     const a = x1.promote
     const b = x2.promote
-    const perPart = (ms, parts) => (ms / parts).toFixed(4)
-    console.log(
-      `note  KNOWN GAP - "select a MOVING box" still scales with the scene: ${a.ms}ms at ${x1.parts} parts ` +
-      `→ ${b.ms}ms at ${x2.parts} (${perPart(a.ms, x1.parts)} → ${perPart(b.ms, x2.parts)} ms/part). ` +
-      `Cause: minting the part is a structural change, and instancePool.rebuild walks every eligible ` +
-      `mesh to re-decide merge membership. Fine at this size; revisit when the walk crosses a frame.`,
-    )
+    const budget = a.ms * SCALE_TOLERANCE + SCALE_FLOOR_MS
+    check('promoting moving cargo stays within the interaction budget', b.ms <= budget,
+      `${a.ms}ms at ${x1.parts} parts, ${b.ms}ms at ${x2.parts} parts (budget ${budget.toFixed(1)}ms)`)
   }
 
   // --- absolute frame time: reported by default, enforced only on a machine known to be quiet ---
