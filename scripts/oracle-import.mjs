@@ -173,11 +173,11 @@ async function main() {
   mkdirSync(WORK, { recursive: true })
 
   const vite = await createServer({ configFile: false, root: ROOT, logLevel: 'error' })
-  let importIecText, importPlcopenXml, parseXml, parseAndCheck
+  let importIecText, importPlcopenXml, parseXml, compile
   try {
     ;({ importIecText } = await vite.ssrLoadModule('/src/plc/exchange/importText.ts'))
     ;({ importPlcopenXml, parseXml } = await vite.ssrLoadModule('/src/plc/exchange/importXml.ts'))
-    ;({ parseAndCheck } = await vite.ssrLoadModule('/src/plc/checker.ts'))
+    ;({ compile } = await vite.ssrLoadModule('/src/plc/compile.ts'))
   } finally {
     await vite.close()
   }
@@ -244,7 +244,7 @@ async function main() {
       let compiles = true
       let why = ''
       try {
-        parseAndCheck(result.source)
+        compile(result.source)
       } catch (e) {
         compiles = false
         why = e instanceof Error ? e.message : String(e)

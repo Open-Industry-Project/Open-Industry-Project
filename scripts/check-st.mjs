@@ -3,7 +3,7 @@
 //
 //   npm run check-st -- <path...> [--json]
 //
-// Each <path> is a .st or .ld FILE or a FOLDER to walk. A project folder works as-is: its program's files (plc/, one
+// Each <path> is a .st, .ld, .sfc or .fbd FILE or a FOLDER to walk. A project folder works as-is: its program's files (plc/, one
 // per POU; program.st in formats 4-6, scenes/<name>.st before format 4) are found by the walk and checked together, as
 // the program they make. Dot-folders are skipped, so a repo-root run does not pick up the generated .oracle/
 // corpus (which contains deliberately-INVALID programs - the `rejects` cases).
@@ -16,17 +16,15 @@
 //
 // Runs the real src/plc front door through vite's SSR module loader (the repo's programmatic-vite
 // pattern, see validate-project.mjs), so there is no second checker to drift from the app:
-//   • diagnostics() - the multi-error, recovering pass behind the editor's lint gutter. Note its
-//     deliberate anti-cascade rule: if a program has SYNTAX errors, type checking is skipped, so a
-//     clean-looking type surface after a syntax error just means it was never reached.
-//   • compile() - fail-fast, and the thing the app actually calls to LOAD a program. Run only
-//     when diagnostics() is clean, to catch anything that surfaces at build rather than at check.
+//   • controllerDiagnostics() returns the editor's positioned messages.
+//   • compile() binds the same image as Play after a clean check.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
+import { readProjectFolder } from './lib/projectFolderFiles.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = splitEqualsArgs()
@@ -37,7 +35,7 @@ if (targets.length === 0) {
   process.exit(2)
 }
 
-/** Every `.st` and `.ld` under a folder, recursively; dot-folders and node_modules are not walked. */
+/** Every PLC source file under a folder, recursively; dot-folders and node_modules are not walked. */
 function walk(dir) {
   let out = []
   let entries
@@ -51,7 +49,7 @@ function walk(dir) {
     if (entry.isDirectory()) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') continue
       out = out.concat(walk(abs))
-    } else if (entry.isFile() && /\.(st|ld)$/i.test(entry.name)) {
+    } else if (entry.isFile() && /\.(st|ld|sfc|fbd)$/i.test(entry.name)) {
       out.push(abs)
     }
   }
@@ -96,6 +94,16 @@ function manifestIn(dir) {
       // absent or unreadable: not a project folder, so the walk goes on up
     }
     // a project manifest: one naming its scene (format 4 on), or one listing scenes (an older folder)
+    if (m?.controller?.devices?.length && typeof m.scene === 'string') {
+      // One check per controller, so two PLCs may both declare Main. The codec checks every nested path.
+      const errors = []
+      const devices = devicePrograms(m.controller, readProjectFolder(dir), errors)
+      if (errors.length) {
+        console.error(`${dir}: ${errors.join('\n')}`)
+        process.exit(1)
+      }
+      m = { scenes: [m, ...devices] }
+    }
     manifests.set(dir, m && typeof m === 'object' && (typeof m.scene === 'string' || Array.isArray(m.scenes)) ? m : null)
   }
   return manifests.get(dir)
@@ -127,9 +135,17 @@ function programOf(abs) {
   return { key: abs, files: [abs], dialect: undefined }
 }
 if (unique.length === 0) {
-  console.error(`✗ no .st or .ld files found in: ${targets.join(', ')}`)
+  console.error(`✗ no .st, .ld, .sfc or .fbd files found in: ${targets.join(', ')}`)
   process.exit(2)
 }
+const vite = await createServer({
+  configFile: false,
+  root: repo,
+  logLevel: 'error',
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true },
+})
+const { devicePrograms, joinProgramFiles, programFileOffset } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
 const programs = new Map()
 // A file found by walking a project folder that the project does not list is not part of what the project runs (a
 // draft, a copy kept beside it), so it is skipped and named, not checked alone: alone it fails on the blocks other
@@ -145,26 +161,15 @@ for (const abs of unique) {
 }
 if (programs.size === 0) {
   for (const p of skipped) console.error(`note: ${p.files[0]} is not in the "program" list of ${join(p.unlistedIn, 'project.json')}`)
-  console.error(`✗ no program file to check: the project lists none of the .st or .ld files found (npm run set-program -- <project> <files in order> makes the program of them)`)
+  console.error(`✗ no program file to check: the project lists none of the .st, .ld, .sfc or .fbd files found (npm run set-program -- <project> <files in order> makes the program of them)`)
   process.exit(2)
 }
 
-// appType 'custom' on the CLI server: no HTTP server, no HTML handling - just the module runner.
-const vite = await createServer({
-  configFile: false,
-  root: repo,
-  logLevel: 'error',
-  appType: 'custom',
-  // src/plc has no bare-import deps; without this, vite's scanner walks the whole app entry and
-  // complains about plugin-provided virtual modules (the PWA register) our bare config doesn't have
-  optimizeDeps: { noDiscovery: true },
-})
-
 try {
-  const { compile, diagnostics } = await vite.ssrLoadModule('/src/plc/index.ts')
+  const { controllerDiagnostics } = await vite.ssrLoadModule('/src/plc/controller.ts')
+  const { compile } = await vite.ssrLoadModule('/src/plc/compile.ts')
   const { StError } = await vite.ssrLoadModule('/src/plc/types.ts')
   const { dialectRefusal, isKnownDialect } = await vite.ssrLoadModule('/src/core/dialect.ts')
-  const { joinProgramFiles, programFileOffset } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
 
   // repo-relative where possible (clickable in an editor); absolute for anything outside it, since a "../../../.."
   // chain is worse than the real path
@@ -202,7 +207,7 @@ try {
       const { line, col } = lineCol(texts[place.file], place.offset)
       at[place.file].diagnostics.push({ ...d, line, col, offset: place.offset })
     }
-    const found = diagnostics(source)
+    const found = controllerDiagnostics(source, null).source
     for (const d of found) report(d.pos.offset, { length: d.length, message: d.message, ...(d.severity ? { severity: d.severity } : {}) })
     // Clean under the recovering pass - now prove it LOADS. compile() is fail-fast, so this adds at
     // most one diagnostic, and only for errors raised past the checker.

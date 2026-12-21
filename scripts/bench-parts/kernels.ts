@@ -1,5 +1,5 @@
 import type { PartDefinition } from '../../src/core/parts/partApi'
-import { Bytes, F64, I32 } from '../../src/plc/scanWasmBase'
+import { Bytes, F64, I32 } from './wasm'
 
 export const belt = `definePart({ react(ctx) {
   ctx.setSurfaceSpeed(ctx.readTag('Run') ? 1.5 : 0)

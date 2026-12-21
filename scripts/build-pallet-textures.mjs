@@ -8,11 +8,8 @@
 // (build-box-textures.mjs), nothing is painted in UV space: the mesh's UV triangles are rasterized, each
 // texel keeps the pallet-space position,
 // normal and piece it maps to, and the wood is drawn in pallet space, with its grain along each piece's
-// long axis. The contact shadows where boards meet are baked into the colour map: a few short rays from
-// each texel, tested against the pieces.
-//
-// The colour map ships at 1024 and the normal and roughness maps at 512, as the model's maps did
-// (scripts/optimize-assets.mjs: albedo kept for the nail heads, the detail maps lose nothing at 512).
+// long axis. The roughness map packs contact occlusion into red and nail metalness into blue.
+// Bake at twice the shipping resolution to keep narrow edges and nail rims smooth.
 import sharp from 'sharp'
 import { mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -22,7 +19,7 @@ import { createServer } from './lib/cliVite.mjs'
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const TEXTURES = join(repo, 'public', 'textures')
 const SIZE = 1024
-const DETAIL_SIZE = 512
+const OUTPUT_SIZE = 512
 const previewAt = process.argv.indexOf('--preview')
 const PREVIEW = previewAt > 0 ? process.argv[previewAt + 1] : null
 
@@ -151,9 +148,10 @@ function occlusion(p, n) {
 
 // ---------------------------------------------------------------- the wood, in pallet space
 
-const WOOD = [124, 95, 62] // sRGB, before contact shadows and weathering
-const NAIL = [88, 84, 78]
-const NAIL_R = 0.0035
+const WOOD = [188, 149, 101]
+const NAIL = [132, 132, 128]
+const NAIL_R = 0.0048
+const unit = (x) => Math.max(0, Math.min(1, x))
 
 // Nail heads: two per crossing of a deck board over a stringer, on the deck board's outer face.
 const nails = []
@@ -173,7 +171,7 @@ function nailAt(p, n) {
   for (const nl of nails) {
     if ((n[1] > 0) !== nl.top || Math.abs(p[1] - nl.y) > 0.002) continue
     const r = Math.hypot(p[0] - nl.x, p[2] - nl.z)
-    if (r < NAIL_R + 0.0015) return Math.max(0, Math.min(1, (NAIL_R + 0.0015 - r) / 0.0015))
+    if (r < NAIL_R + .003) return NAIL_R + .003 - r
   }
   return 0
 }
@@ -181,6 +179,8 @@ function nailAt(p, n) {
 const albedo = new Float32Array(N * 3)
 const height = new Float32Array(N)
 const rough = new Float32Array(N)
+const ao = new Float32Array(N).fill(1)
+const metal = new Float32Array(N)
 
 for (let k = 0; k < N; k++) {
   if (!covered[k]) continue
@@ -197,9 +197,9 @@ for (let k = 0; k < N; k++) {
   const across = p[A] - piece.center[A]
   const up = p[1] - piece.center[1]
   const seed = pi * 7.31
-  const tone = 0.78 + 0.3 * hash3(pi, 3, 7) // one board lighter than the next
-  const hueShift = (hash3(pi, 11, 5) - 0.5) * 0.12
-  const ringFreq = 38 + 30 * hash3(pi, 4, 9) // growth rings per metre, by board
+  const tone = 0.85 + 0.27 * hash3(pi, 3, 7)
+  const hueShift = (hash3(pi, 11, 5) - 0.5) * 0.075
+  const ringFreq = 33 + 26 * hash3(pi, 4, 9)
 
   const endGrain = Math.abs(n[L]) > 0.7
   let shade, h, r
@@ -207,45 +207,56 @@ for (let k = 0; k < N; k++) {
     // growth rings about a pith off to one side of the board
     const cx = (hash3(pi, 1, 1) - 0.5) * 0.12, cy = -0.03 - 0.05 * hash3(pi, 2, 2)
     const rr = Math.hypot(across - cx, up - cy)
-    const ring = 0.5 + 0.5 * Math.sin(rr * Math.PI * 2 * 140 + 3 * fbm(across * 40, up * 40, seed, 2))
-    shade = 0.78 - 0.1 * ring + 0.06 * fbm(across * 120, up * 120, seed, 3)
-    h = 0.4 + 0.3 * ring
+    const ring = 0.5 + 0.5 * Math.sin(rr * Math.PI * 2 * 72 + 3 * fbm(across * 40, up * 40, seed, 2))
+    shade = .83 - .115 * ring + .14 * fbm(across * 120, up * 120, seed, 3)
+    h = .4 + .10 * ring
     r = 0.88
   } else {
-    // long grain: growth lines across the board that waver and fade along it, over slower figure and streaks
-    const warp = 0.012 * (fbm(along * 1.6, seed, across * 8, 3) - 0.5) + 0.004 * Math.sin(along * 5 + seed)
-    const lines = 0.5 + 0.5 * Math.sin((across + up * 0.5 + warp) * Math.PI * 2 * ringFreq)
-    const lineStrength = 0.5 + 0.8 * fbm(along * 3, across * 20, seed, 2)
+    // Bend the grain around an occasional knot. Both sides of a board
+    // sample the same knot through the thickness of the timber.
+    const radius = .006 + .011 * hash3(pi, 8, 3)
+    const u = (along + (hash3(pi, 3, 1) - .5) * 1.4 * piece.half[L]) / (1.6 * radius)
+    const v = (across + (hash3(pi, 4, 6) - .5) * 2.6 * piece.half[A] + .2 * up) / radius
+    const d2 = u*u + v*v
+    const bend = radius * v * Math.exp(-.20 * d2)
+    const knot = .32 * unit(1.3 - d2) + .16 * Math.exp(-3 * Math.abs(1.4 - d2))
+    // Growth rings open up and converge where the saw crosses the pith.
+    const warp = .038 * (fbm(along * 3, seed, across * 9, 3) - .5) + .011 * Math.sin(along * 9 + seed) - bend
+    const pith = .07 * (hash3(pi, 2, 8) - .5)
+    const radiusFromPith = Math.hypot(across + warp - pith, up + .028)
+    const phase = radiusFromPith * Math.PI * 2 * ringFreq + 3.7 * fbm(along * 7, across * 50, seed, 2)
+    const lines = .5 + .5 * Math.sin(phase)
+    const lineStrength = .16 + 1.2 * fbm(along * 4, across * 25, seed, 2)
     const late = Math.pow(lines, 6) * lineStrength
     const figure = fbm(along * 2.5, across * 30, up * 30 + seed, 4)
     const streak = fbm(along * 0.9, across * 45, up * 45 + seed, 3)
-    const fibre = fbm(along * 40, across * 400, up * 400 + seed, 2)
+    const fibre = fbm(along * 35, (across + warp) * 180, up * 180 + seed, 2)
     const mottle = fbm(along * 6, across * 12, up * 12 + seed * 3, 4)
-    shade = 1.0 + 0.12 * (figure - 0.5) - 0.09 * late - 0.22 * Math.max(0, streak - 0.55) - 0.16 * (mottle - 0.5) - 0.05 * fibre
-    h = 0.55 - 0.3 * late + 0.15 * fibre
-    r = 0.76 + 0.1 * fibre
+    shade = 1.02 + .23 * (figure - .5) - .16 * late - .34 * Math.max(0, streak - .55) - .16 * (mottle - .5) - .1 * fibre - knot
+    h = .55 - .1 * late + .11 * fibre - knot * .45
+    r = .73 + .11 * fibre + .08 * late
   }
-  // weathering: dirty, greyed blotches and darker, worn arrises
+  // Handling burnishes the chamfer and exposes lighter wood.
   const weather = fbm(p[0] * 3 + 5, p[1] * 3, p[2] * 3 - 1, 4)
-  const grime = fbm(p[0] * 9 - 2, p[1] * 9, p[2] * 9 + 4, 3)
   const arris = 1 - Math.max(Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2]))
-  shade *= tone * (1 - 0.3 * Math.max(0, weather - 0.45)) * (1 - 0.22 * Math.max(0, grime - 0.5)) * (1 - 0.6 * arris)
+  shade *= tone * (1 - .2 * Math.max(0, weather - .45)) * (1 + .38 * arris)
   const grey = 0.45 * Math.max(0, weather - 0.4)
   let rgb = WOOD.map((c, i) => {
     const v = c * shade * (1 + (i === 0 ? hueShift : i === 2 ? -hueShift : 0))
     return v * (1 - grey) + 120 * shade * grey
   })
-  r = Math.min(0.95, r + 0.1 * grey)
+  r = Math.min(.95, r + .1 * grey - .38 * arris)
 
-  const nail = nailAt(p, n)
-  if (nail > 0) {
-    rgb = rgb.map((v, i) => v * (1 - nail) + NAIL[i] * nail)
-    h = h * (1 - nail) + 0.9 * nail
-    r = r * (1 - nail) + 0.45 * nail
+  ao[k] = 1 - .88 * occlusion(p, n)
+  const depth = nailAt(p, n)
+  if (depth > 0) {
+    const nail = unit((depth - .002) / .0015)
+    const recess = unit(depth / .002) * (1 - nail)
+    rgb = rgb.map((v, i) => v * (1 - nail) * (1 - .7 * recess) + NAIL[i] * nail)
+    h = h * (1 - nail) + .6 * nail - .45 * recess
+    r = r * (1 - nail) + .42 * nail
+    metal[k] = nail
   }
-
-  const ao = 1 - 0.75 * occlusion(p, n)
-  rgb = rgb.map((v) => v * ao)
 
   albedo[k * 3] = rgb[0]
   albedo[k * 3 + 1] = rgb[1]
@@ -274,6 +285,8 @@ for (let k = 0; k < N; k++) {
         albedo[j * 3] = albedo[k * 3]; albedo[j * 3 + 1] = albedo[k * 3 + 1]; albedo[j * 3 + 2] = albedo[k * 3 + 2]
         height[j] = height[k]
         rough[j] = rough[k]
+        ao[j] = ao[k]
+        metal[j] = metal[k]
         next.push(j)
       }
     }
@@ -309,19 +322,22 @@ for (let y = 0; y < SIZE; y++) {
     normalPx[k * 3] = toByte((nx * 0.5 + 0.5) * 255)
     normalPx[k * 3 + 1] = toByte((ny * 0.5 + 0.5) * 255)
     normalPx[k * 3 + 2] = toByte((nz * 0.5 + 0.5) * 255)
-    const rv = toByte(rough[k] * 255)
-    roughPx[k * 3] = rv
-    roughPx[k * 3 + 1] = rv
-    roughPx[k * 3 + 2] = rv
+    roughPx[k * 3] = toByte(ao[k] * 255)
+    roughPx[k * 3 + 1] = toByte(rough[k] * 255)
+    roughPx[k * 3 + 2] = toByte(metal[k] * 255)
   }
 }
 
 // Lossless, like every source texture in public/: the production build re-encodes them (optimize-assets.mjs).
 const raw = (px) => sharp(px, { raw: { width: SIZE, height: SIZE, channels: 3 } })
+// Chroma subsampling averages a two-texel nail into the surrounding pine.
+// Fewer roughness levels let lossless WebP keep the steel mask at full resolution.
+const packed = await raw(roughPx).resize(OUTPUT_SIZE).raw().toBuffer()
+for (let i = 0; i < packed.length; i++) packed[i] = toByte(16 * Math.round(packed[i] / 16))
 const outputs = [
-  ['PalletWood.webp', raw(colorPx)],
-  ['PalletWoodNormal.webp', raw(normalPx).resize(DETAIL_SIZE, DETAIL_SIZE)],
-  ['PalletWoodRoughness.webp', raw(roughPx).resize(DETAIL_SIZE, DETAIL_SIZE)],
+  ['PalletWood.webp', raw(colorPx).resize(OUTPUT_SIZE)],
+  ['PalletWoodNormal.webp', raw(normalPx).resize(OUTPUT_SIZE)],
+  ['PalletWoodRoughness.webp', sharp(packed, { raw: { width: OUTPUT_SIZE, height: OUTPUT_SIZE, channels: 3 } })],
 ]
 for (const [name, img] of outputs) {
   const file = join(TEXTURES, name)

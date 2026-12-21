@@ -1,8 +1,6 @@
-// After changing a first-party part (anything under examples/parts/, its part.js or the _shared/ modules, the pallet
-// dispenser's generator, or a model or texture a part names), this brings every record of the shipped parts up to
-// date in one command, in the order each depends on the last:
+// Refresh the behavior cache, assets, corpus and thumbnails after changing a first-party part.
 //
-//   1. npm run build-parts            build the parts from their sources (their behavior.ts and rig.json are OUTPUT)
+//   1. npm run build-parts            compile the shipped OIP Script sources
 //   2. bake-part-assets.mjs           re-bake a part's model or texture, only when its source or the optimizer changed
 //   3. part-corpus.mjs                add the new part versions to test-corpus/, the record every later build must load
 //   4. gen-thumbnails.mjs --stale     re-render the catalog pictures of the parts whose sources changed

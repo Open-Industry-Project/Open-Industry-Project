@@ -5,7 +5,7 @@
 //   npm run catalog -- <partId...>       # those parts in full (oip.box-spawner, or just box-spawner)
 //   npm run catalog -- --json [<id...>]  # machine-readable: every param with all its metadata
 //   npm run catalog -- <partId...> --params length=6,width=0.8   # the frame facts at those params, not the defaults
-//   npm run catalog -- <part-folder>     # an authored part (a folder with manifest.json + behavior.js)
+//   npm run catalog -- <part-folder>     # an authored part with manifest.json and behavior.oips or behavior.js
 //   npm run catalog -- <project-folder>  # every part in that project's library
 //   npm run catalog -- <partId...> --project <folder>   # find ids in that project's library before the built-ins
 //

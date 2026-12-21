@@ -16,8 +16,11 @@
 //   PLCOPEN_XSD=/path/to/tc6_xml_v201.xsd npm run st-oracle:xml
 //   npm run st-oracle:xml -- --render-only     # write the XML, skip validation
 
+import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import console from 'node:console'
+import process from 'node:process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
@@ -37,16 +40,46 @@ async function schemaPath() {
   if (process.env.PLCOPEN_XSD) return process.env.PLCOPEN_XSD
   const cached = join(WORK, 'tc6_xml_v201.xsd')
   if (existsSync(cached)) return cached
-  const res = await fetch(XSD_URL)
+  const res = await globalThis.fetch(XSD_URL)
   if (!res.ok) throw new Error(`could not fetch the TC6 schema (${res.status}). Set PLCOPEN_XSD to a local copy.`)
   writeFileSync(cached, Buffer.from(await res.arrayBuffer()))
   return cached
 }
 
+/** Windows has a schema validator in .NET. Send paths as data and load the schema once for the batch. */
+function windowsValidation(xsd, files) {
+  const result = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `
+    $ErrorActionPreference = 'Stop'
+    [Console]::InputEncoding = [System.Text.Encoding]::UTF8
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $batch = ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())
+    $schemas = New-Object System.Xml.Schema.XmlSchemaSet
+    $schemas.XmlResolver = $null
+    [void] $schemas.Add('http://www.plcopen.org/xml/tc6_0201', $batch.schema)
+    $schemas.Compile()
+    foreach ($file in $batch.files) {
+      $document = New-Object System.Xml.XmlDocument
+      $document.XmlResolver = $null
+      $document.Schemas = $schemas
+      try {
+        $document.Load($file)
+        $document.Validate($null)
+        Write-Output 'null'
+      } catch {
+        ConvertTo-Json -Compress -InputObject $_.Exception.Message
+      }
+    }
+  `], { encoding: 'utf8', input: JSON.stringify({ schema: resolve(xsd), files: files.map(f => f.file) }) })
+  const results = result.trim().split(/\r?\n/).map(line => JSON.parse(line))
+  if (results.length !== files.length) throw new Error('Incomplete XML validation results')
+  return results
+}
+
 async function main() {
   console.log('PLCopen TC6 schema oracle')
-  rmSync(WORK, { recursive: true, force: true })
-  mkdirSync(WORK, { recursive: true })
+  // Keep the cached schema and any other work in the parent directory. Validate only this run's files.
+  const output = join(WORK, 'exports')
+  mkdirSync(output, { recursive: true })
 
   // The exporter reaches the type checker, so it cannot be loaded by Node's bare TypeScript
   // loader the way exportText.ts can - vite's SSR loader is how the other project scripts
@@ -63,24 +96,27 @@ async function main() {
   }
 
   // `rejects` cases never compile, so there is nothing to export; everything else goes.
-  const exportable = cases.filter((c) => !c.rejects)
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'public', 'st-capabilities.json'), 'utf8'))
+  const examples = manifest.features.filter(f => f.verdict === 'compiles').map(f => ({ name: `Example ${f.id}`, src: f.st }))
+  if (!examples.length || examples.length !== manifest.coverage.executed) throw new Error('Missing published PLC examples')
+  const exportable = [...cases.filter((c) => !c.rejects), ...examples]
   const files = []
   const refused = []
-  for (const c of exportable) {
+  for (const [index, c] of exportable.entries()) {
     try {
       const xml = toPlcopenXml(c.src, { projectName: c.name, timestamp: '2026-01-01T00:00:00' })
-      const file = join(WORK, `${slug(c.name)}.xml`)
+      const file = join(output, `${index}-${slug(c.name)}.xml`)
       writeFileSync(file, xml, 'utf8')
       files.push({ name: c.name, file })
     } catch (e) {
       refused.push({ name: c.name, why: e instanceof Error ? e.message : String(e) })
     }
   }
-  console.log(`  corpus: ${cases.length} cases - ${files.length} exported, ${refused.length} refused by the exporter`)
+  console.log(`  corpus: ${cases.length} cases and ${examples.length} published examples - ${files.length} exported, ${refused.length} refused by the exporter`)
   for (const r of refused) console.log(`  REFUSED   ${r.name}\n            ${r.why}`)
 
   if (renderOnly) {
-    console.log(`\nrendered ${files.length} documents into ${WORK} (no validation)`)
+    console.log(`\nrendered ${files.length} documents into ${output} (no validation)`)
     return refused.length ? 1 : 0
   }
 
@@ -94,9 +130,11 @@ async function main() {
 
   let ok = 0
   const failures = [...refused.map((r) => ({ name: r.name, detail: `exporter refused it: ${r.why}` }))]
-  for (const { name, file } of files) {
+  const windows = process.platform === 'win32' ? windowsValidation(xsd, files) : null
+  for (const [index, { name, file }] of files.entries()) {
     try {
-      execFileSync('xmllint', ['--noout', '--schema', xsd, file], { stdio: 'pipe' })
+      if (!windows) execFileSync('xmllint', ['--noout', '--schema', xsd, file], { stdio: 'pipe' })
+      else if (windows[index] !== null) throw new Error(windows[index])
       ok++
       console.log(`  valid     ${name}`)
     } catch (e) {

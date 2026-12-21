@@ -8,12 +8,9 @@
 // Cell2 is a named controller served over Modbus TCP to OpenPLC, which runs the same program. Same addresses, two
 // PLCs, one scene.
 //
-// What it runs is the app's own Play path, not a copy of it: the link area (editor/controller/plcLinks.ts
-// attachExternalPlc, exchangeLinks) opens Cell2's link from the settings, its table derived from the parts as Cell2
-// sees them; the session is the app's (editor/links/externalPlc.ts) on its per-controller host (links/linkHosts.ts);
-// the socket is the desktop shell's own plcIo.cjs on link 1 (scripts/lib/desktop-plcio.mjs); ownership goes through
-// controller/program.ts; and the sim world holds the program's outputs and the link's in their two layers
-// (sim/behaviorBus.ts). Only the React UI and Electron's IPC are left out.
+// The local program uses the same PlcHost clock as the single line. The editor's link session opens
+// Cell2 on link 1 of the Node socket host (scripts/lib/desktop-plcio.mjs). The simulator keeps the
+// program's outputs and the link's outputs separate (sim/behaviorBus.ts).
 //
 // Both lines are judged against the single line run in-process, by the same checks as openplc-loop.
 //
@@ -107,7 +104,7 @@ async function main() {
 
   const runtime = await openRuntime({ outDir: OUT, keepRunning })
   const shell = desktopPlcIo()
-  const world = new ours.SimWorld(ours.Jolt, { version: ours.SCENE_VERSION, parts: PARTS }, { hz: HZ })
+  const world = new ours.SimWorld(ours.contacts, { version: ours.SCENE_VERSION, parts: PARTS }, { hz: HZ })
   const l = new links.PlcLinkState()
   try {
     const deployed = await deployStopped(runtime, built.zip)
@@ -119,8 +116,7 @@ async function main() {
     const sim = { setDrivenTags: (t) => world.setBehaviorDrivenTags(t), beginStepping: () => {} }
     const p = new program.ProgramState()
     program.setDriven(p, sim, plcLink.outputs)
-    const ctl = new ours.SimController(plcLink)
-    const scheduler = new ours.TaskScheduler(ctl, { periodSec: SCAN_MS / 1000, maxCatchUp: ours.MAX_SCANS_PER_STEP })
+    const plc = new ours.PlcHost(plcLink, SCAN_MS / 1000)
     const ec = {
       store: { getState: () => ({ externalPlc: settings, scene: { parts: PARTS }, timeScale: 1, running: true }) },
       sim,
@@ -139,7 +135,7 @@ async function main() {
       if (performance.now() > until) throw new HarnessError(`${CELL}'s link did not open: ${links.namedStatus(l, CELL).error ?? links.namedStatus(l, CELL).state}`)
     }
     const listened = shell.calls.filter((c) => c.call === 'listen')
-    console.log(`  simulator:   ${CELL} served on 127.0.0.1:${PORT} (shell link ${listened.map((c) => c.link).join(', ')}), the program here on line A, ${SECONDS} s of wall-clock time`)
+    console.log(`  simulator:   ${CELL} served on 127.0.0.1:${PORT} (host link ${listened.map((c) => c.link).join(', ')}), the program here on line A, ${SECONDS} s of wall-clock time`)
     await runtime.client.start()
     await runtime.client.waitStatus('RUNNING')
 
@@ -148,7 +144,6 @@ async function main() {
     const traceB = new Trace(POINTS_B, 'boxB')
     const total = SECONDS * HZ
     let worldTags = flattenTags(world.frame().tags)
-    let plcOut = {}
     let steps = 0
     let worstLagMs = 0
     const t0 = performance.now()
@@ -157,16 +152,14 @@ async function main() {
       const due = Math.min(total, Math.floor(((now - t0) / 1000) * HZ))
       worstLagMs = Math.max(worstLagMs, now - t0 - (steps / HZ) * 1000)
       while (steps < due) {
-        ctl.setExternalInputs(worldTags)
-        if (scheduler.advance(1 / HZ).scans > 0) plcOut = { ...ctl.processImage.outputs }
-        world.setBehaviorInputTags(plcOut)
+        plc.interleave(world, 1 / HZ)
         const out = links.exchangeLinks(l, worldTags)
         if (out) world.setBehaviorLinkTags(out)
         world.step()
         const frame = world.frame()
         worldTags = flattenTags(frame.tags)
         steps++
-        traceA.add(steps / HZ, { ...worldTags, ...plcOut }, frame)
+        traceA.add(steps / HZ, { ...worldTags, ...plc.snapshot({ watch: false }).outputs }, frame)
         traceB.add(steps / HZ, { ...worldTags, ...l.linkOut }, frame)
       }
       await sleep(2) // the socket is served in between
@@ -184,7 +177,7 @@ async function main() {
     const want = [...plcLink.outputs, ...plcLink.outputs.map(onCell)].sort()
 
     const checks = [
-      [`${CELL}'s link opened on its own link of the shell`, listened.length === 1 && listened[0].link === 1 && listened[0].port === PORT, JSON.stringify(listened)],
+      [`${CELL} opened link 1 on the socket host`, listened.length === 1 && listened[0].link === 1 && listened[0].port === PORT, JSON.stringify(listened)],
       [`${CELL} is handed the single line's table, under its own names`, JSON.stringify(cellView.io.points) === JSON.stringify(single.points), `${cellView.io.points.length} points`],
       ["the wiring check does not hold Cell2's tags against the program here", !wiring.problems.some((x) => x.tag.startsWith(`${CELL}::`) && (x.kind === 'undriven' || x.kind === 'unread')), `${wiring.problems.length} problem(s) in all`],
       ['OpenPLC polled the inputs and wrote the coils', (n[2] ?? 0) > 0 && (n[15] ?? 0) + (n[5] ?? 0) > 0, cell.requests],

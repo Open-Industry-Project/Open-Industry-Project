@@ -19,7 +19,7 @@
 //   npm run thumbnails -- --check       no browser: list those pictures and exit 1 if there are any
 //
 // Each part picture written records the hash of its sources (scripts/lib/thumbnail-sources.mjs), and
-// thumbnailSources.test.ts fails when a part changes without a new picture.
+// Run `npm run thumbnails` whenever a shipped part's appearance changes.
 //
 // CI does not run this - it just serves the committed images - so no headless
 // browser is needed in the deploy build.
@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { chromium } from 'playwright'
 import { pkgThumbFile, RECORD_FILE, readRecord, staleThumbnails, thumbnailSources } from './lib/thumbnail-sources.mjs'
+import { readPartBehavior } from './lib/partBehavior.mjs'
 import { runningDevServer } from '../e2e/_viteLock.mjs'
 
 const require = createRequire(import.meta.url)
@@ -76,11 +77,11 @@ async function startVite() {
   // rendered every textured part black and dropped the GLB parts). Refuse instead.
   const taken = await fetch(URL).then(() => true, () => false)
   if (taken) throw new Error(`port ${PORT} is already in use: stop whatever is serving ${URL} and rerun`)
-  // vite runs one dev server per checkout, so with `npm run dev` up our own would exit 1 unexplained
-  const running = runningDevServer()
-  if (running) throw new Error(`a dev server is already running in this checkout at ${running.url} (PID ${running.pid}). Vite runs one per checkout and the pictures are rendered on a server of their own: stop that one and rerun`)
-  const proc = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], {
+  // Give the thumbnail server its own dependency cache when the editor is open.
+  const config = runningDevServer() ? ['--config', 'e2e/_isolated.config.mjs'] : []
+  const proc = spawn('npx', ['vite', ...config, '--port', String(PORT), '--strictPort'], {
     cwd: ROOT,
+    env: { ...process.env, OIP_ISOLATED_GATE: 'thumbnails' },
     shell: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -173,9 +174,11 @@ async function main() {
     for (const lib of existsSync(LIBS) ? readdirSync(LIBS, { withFileTypes: true }).filter((e) => e.isDirectory()) : []) {
       for (const dir of readdirSync(join(LIBS, lib.name), { withFileTypes: true }).filter((e) => e.isDirectory())) {
         const at = join(LIBS, lib.name, dir.name)
-        if (!existsSync(join(at, 'manifest.json')) || !existsSync(join(at, 'behavior.js'))) continue
+        if (!existsSync(join(at, 'manifest.json'))) continue
         if (!wanted(recordKey(join(at, 'thumbnail.webp')))) continue
-        sources.push({ at, manifest: JSON.parse(readFileSync(join(at, 'manifest.json'), 'utf8')), behavior: readFileSync(join(at, 'behavior.js'), 'utf8').replace(/\r\n/g, '\n') })
+        const behavior = readPartBehavior(at)
+        if (behavior.error) throw Error(at + ': ' + behavior.error)
+        sources.push({ at, manifest: JSON.parse(readFileSync(join(at, 'manifest.json'), 'utf8')), behavior: behavior.source.replace(/\r\n/g, '\n') })
       }
     }
     if (sources.length > 0) {

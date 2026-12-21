@@ -1,6 +1,6 @@
 {
   "name": "@oip/test-project",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "private": true,
   "description": "Run an Open Industry Project project's tests headless: its scene's physics and its PLC program or controller module, stepped in simulated time and checked. One file, Node alone, for CI.",
   "license": "MIT",

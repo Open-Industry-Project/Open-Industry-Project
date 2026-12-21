@@ -52,7 +52,9 @@
 //   npm run st-oracle:openplc -- --door xml      # only one door
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import console from 'node:console'
 import { dirname, join } from 'node:path'
+import process from 'node:process'
 import { createServer } from './lib/cliVite.mjs'
 import {
   compileChain,
@@ -74,11 +76,6 @@ import {
  * known only when EVERY problem line in it matches an entry for that door and stage, so a new problem
  * arriving beside a known one still fails the run. An entry that stops matching is reported, because
  * an annotation that outlived its cause is a small lie waiting to be believed. Same bar as STRUCPP_GAPS.
- *
- * Measured at the pinned editor: the XML door passes 77 of 90 cases (the rest are the entries below
- * and STruC++ gaps). The files door stops every case at load on the line layout; a probe with one
- * declaration per line showed what fails next (an array bound written as an expression, and a comment
- * naming its POU's END_ keyword cutting the body there), with 82 of 90 then passing.
  */
 const KNOWN = [
   {
@@ -87,6 +84,20 @@ const KNOWN = [
     stage: 'load',
     match: /^variable "[\w.]+" lost its (array|structured) starting value, without a warning$/,
     why: 'OpenPLC\'s PLCopen reader takes a starting value only from `<simpleValue>` (variable-xml.ts, parseVariableXml). An `<arrayValue>` or `<structValue>`, which is how TC6 writes `[1, 2, 3]` or `(x := 1)`, is read as no starting value at all, so the variable starts at zero. Its own text reader keeps the same value, so the files door does not lose it.',
+  },
+  {
+    id: 'xml-constant',
+    door: 'xml',
+    stage: 'load',
+    match: /^variable "[\w.]+" lost its CONSTANT qualifier, without a warning$/,
+    why: "OpenPLC's XML reader copies the variable class into each declaration but skips the group's constant attribute. A constant expression that depends on another constant becomes a mutable initializer.",
+  },
+  {
+    id: 'xml-repeated-locals',
+    door: 'xml',
+    stage: 'load',
+    match: /^POU "\w+" lost every variable in its repeated localVars groups, without a warning$/,
+    why: "OpenPLC's parseInterfaceXml expects one localVars object. TC6 puts constant and mutable locals in separate groups, which the reader receives as an array and skips.",
   },
   {
     id: 'xml-taskless-instance',
@@ -185,7 +196,6 @@ async function loadOurs() {
       ...(await m('/src/plc/exchange/importXml.ts')),
       ...(await m('/src/plc/compile.ts')),
       ...(await m('/src/plc/scanEngine.ts')),
-      ...(await m('/src/plc/checker.ts')),
     }
   } finally {
     await vite.close()
@@ -210,7 +220,7 @@ function baselineBuild(editor, text) {
 function replay(ours, source, c) {
   const p = ours.compile(source)
   const scheduled = p.tasks.length > 0
-  const sched = new ours.TaskScheduler({ tasks: p.tasks, tick: (dt) => p.scan(dt), tickTask: (i, dt) => p.scanTask(i, dt) }, { maxCatchUp: 64 })
+  const sched = new ours.TaskScheduler({ tasks: p.tasks, tick: (dt) => p.scan(dt), tickTask: (i, dt, release) => p.scanTask(i, dt, release), taskRan: p.taskRan }, { maxCatchUp: 64 })
   const run = (dt) => void (scheduled ? sched.advance(dt) : p.scan(dt))
   const wrong = []
   for (const [n, step] of c.steps.entries()) {
@@ -238,20 +248,13 @@ function replay(ours, source, c) {
   return wrong
 }
 
-/**
- * What the XML reader loses without a warning, measured against our own document so the verdict
- * says WHERE the program changed rather than only that its replay went wrong. Two shapes, both legal
- * TC6 and both first seen here: a starting value given as an `arrayValue` or
- * `structValue` (the reader takes only `simpleValue`), and a `pouInstance` placed directly on the
- * resource, which is how TC6 spells an instance with no task (the reader takes only instances
- * nested in a task). And a block's METHODs: TC6 has no element for
- * them, so they travel in `<addData>`, TC6's extension point, and the reader reads no `addData`
- * at all. A block whose code is all in its methods then also arrives with an empty body, which is
- * only reported when OUR body was not empty, so the verdict names the member that was lost.
- */
+// Compare declarations at load time. A change can otherwise go unnoticed when the
+// example never assigns to a constant or the dropped variable starts at zero.
 function xmlSilences(ours, xml, data) {
   const problems = []
   const initials = []
+  const constants = []
+  const repeatedLocals = []
   const taskless = []
   const members = new Map() // pou -> ['METHOD Area', ...]
   const emptyInExport = new Set()
@@ -268,7 +271,15 @@ function xmlSilences(ours, xml, data) {
         members.set(here, [...(members.get(here) ?? []), `${m.name.toUpperCase()} ${m.attrs.name}`])
       }
     }
+    if (node.name === 'interface' && here) {
+      const groups = node.children.filter((g) => g.name === 'localVars')
+      if (groups.length > 1) {
+        const names = groups.flatMap((g) => g.children.filter((v) => v.name === 'variable').map((v) => v.attrs.name))
+        repeatedLocals.push({ pou: here, names })
+      }
+    }
     if (node.name === 'variable') {
+      if (parent?.attrs.constant === 'true') constants.push({ pou: here, name: node.attrs.name })
       const init = node.children.find((k) => k.name === 'initialValue')
       const shape = init?.children.find((k) => k.name === 'arrayValue' || k.name === 'structValue')
       if (shape) initials.push({ pou: here, name: node.attrs.name, shape: shape.name })
@@ -278,9 +289,24 @@ function xmlSilences(ours, xml, data) {
   }
   walk(ours.parseXml(xml), undefined, undefined)
   const same = (a, b) => String(a).toUpperCase() === String(b).toUpperCase()
+  const variables = (pou) => pou === undefined
+    ? data.configurations?.resource?.globalVariables
+    : data.pous.find((p) => same(p.name, pou))?.interface?.variables
+  const variable = (pou, name) => variables(pou)?.find((x) => same(x.name, name))
+  for (const { pou, names } of repeatedLocals) {
+    const vars = variables(pou)
+    if (vars && names.length && !names.some((name) => variable(pou, name)) && !vars.some((x) => x.class === 'local')) {
+      problems.push(`POU "${pou}" lost every variable in its repeated localVars groups, without a warning`)
+    }
+  }
+  for (const { pou, name } of constants) {
+    const v = variable(pou, name)
+    if (v && v.flag !== 'constant') {
+      problems.push(`variable "${pou ? `${pou}.` : ''}${name}" lost its CONSTANT qualifier, without a warning`)
+    }
+  }
   for (const { pou, name, shape } of initials) {
-    const vars = pou === undefined ? data.configurations?.resource?.globalVariables : data.pous.find((p) => same(p.name, pou))?.interface?.variables
-    const v = (vars ?? []).find((x) => same(x.name, name))
+    const v = variable(pou, name)
     if (v && (v.initialValue === null || v.initialValue === undefined || v.initialValue === '')) {
       problems.push(`variable "${pou ? `${pou}.` : ''}${name}" lost its ${shape === 'arrayValue' ? 'array' : 'structured'} starting value, without a warning`)
     }

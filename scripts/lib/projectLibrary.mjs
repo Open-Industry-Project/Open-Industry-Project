@@ -14,7 +14,9 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildPart, hasPartSource } from './buildPart.mjs'
-import { readProjectFolder } from './projectFolderFiles.mjs'
+import { behaviorConflict, readPartBehavior } from './partBehavior.mjs'
+import { behaviorFileName } from '../../src/core/parts/oipSource.ts'
+import { deviceFileWriter, readProjectFolder } from './projectFolderFiles.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -34,23 +36,25 @@ export async function bakeBundled(vite) {
   for (const dir of readdirSync(partsRoot, { withFileTypes: true }).filter((e) => e.isDirectory())) {
     const at = join(partsRoot, dir.name)
     const m = pick(at, ['rig.json', 'manifest.json'])
-    const b = pick(at, ['behavior.ts', 'behavior.js'])
-    if (!m || !b) continue
+    if (!m) continue
+    const behavior = readPartBehavior(at)
+    if (behavior.error) continue
     // a folder keeps its models and textures as assets/<sha256>.<ext> files the manifest names (core/parts/partAssets.ts)
     const joined = joinAssetFiles(readFileSync(m, 'utf8'), (p) => (isPartAssetPath(p) && existsSync(join(at, p)) ? new Uint8Array(readFileSync(join(at, p))) : undefined))
     if (joined.error !== undefined) continue // like a part that does not bake: left out of the catalog
-    const r = validatePart(JSON.parse(joined.manifestJson), readFileSync(b, 'utf8'))
+    const r = validatePart(JSON.parse(joined.manifestJson), behavior.source.replace(/\r\n/g, '\n'))
     if (r.ok && r.package) bundled.set(r.package.id, r.package)
   }
   return bundled
 }
 
-/** Bake an authored part folder: { pkg, manifestPath, behaviorPath } or { error, exit }. */
+/** Bake an authored part folder: { pkg, manifestPath, behaviorPath, projectFile } or { error, exit }. */
 export async function bakeFolder(vite, arg) {
   const { validatePart, formatPartDiagnostics } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
   const m = pick(arg, ['manifest.json', 'rig.json'])
-  const b = pick(arg, ['behavior.js', 'behavior.ts'])
-  if (!m || !b) return { error: `${arg}: needs manifest.json (or rig.json) + behavior.js (or behavior.ts)`, exit: 2 }
+  if (!m) return { error: `${arg}: needs manifest.json (or rig.json)`, exit: 2 }
+  const behavior = readPartBehavior(arg)
+  if (behavior.error) return { error: `${arg}: ${behavior.error}`, exit: behavior.exit }
   // a part written as one part.js: what gets copied is its built files, so they must be what it builds now, or an
   // edit to part.js that was never built goes nowhere with no word why
   if (hasPartSource(arg)) {
@@ -70,9 +74,9 @@ export async function bakeFolder(vite, arg) {
   const { joinAssetFiles, isPartAssetPath } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
   const joined = joinAssetFiles(readFileSync(m, 'utf8'), (p) => (isPartAssetPath(p) && existsSync(join(arg, p)) ? new Uint8Array(readFileSync(join(arg, p))) : undefined))
   if (joined.error !== undefined) return { error: `${arg}: ${joined.error}`, exit: 1 }
-  const r = validatePart(JSON.parse(joined.manifestJson), readFileSync(b, 'utf8'))
+  const r = validatePart(JSON.parse(joined.manifestJson), behavior.source)
   if (!r.ok || !r.package) return { error: `${arg} does not bake - fix it first (npm run check-part -- ${arg}):\n${formatPartDiagnostics(r.diagnostics)}`, exit: 1 }
-  return { pkg: r.package, manifestPath: m, behaviorPath: b }
+  return { pkg: r.package, manifestPath: m, behaviorPath: join(arg, behavior.name), projectFile: behavior.projectFile }
 }
 
 export const isFolder = (arg) => existsSync(arg) && statSync(arg).isDirectory()
@@ -96,7 +100,7 @@ export function freshParams(pkg, units) {
  *  with `exit: 2` for a folder it cannot write into. */
 export async function projectLibrary(vite, folder, { create = true, log = console.log } = {}) {
   const { emptyScene } = await vite.ssrLoadModule('/src/core/scene/scene.ts')
-  const { PROJECT_VERSION, PROGRAMS_FROM_ONE_VERSION, programRowsMovedUp } = await vite.ssrLoadModule('/src/core/project/project.ts')
+  const { projectFormat, PROJECT_VERSION, PROGRAMS_FROM_ONE_VERSION, programRowsMovedUp } = await vite.ssrLoadModule('/src/core/project/project.ts')
   const { manifestOfPackage, packageDependencies, productRefsOf } = await vite.ssrLoadModule('/src/core/parts/partPackage.ts')
   const { partFingerprint, withOrigin } = await vite.ssrLoadModule('/src/core/parts/partOrigin.ts')
   const { partFolderPaths } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
@@ -149,8 +153,11 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
     if (!listed(pkg.id)) {
       const copy = withOrigin(pkg, 'app', partFingerprint(pkg))
       const dest = join(folder, 'parts', pkg.id)
+      const file = behaviorFileName(pkg.behavior)
+      const conflict = behaviorConflict(dest, file)
+      if (conflict) throw new Error(`${dest}: ${conflict}`)
       writeJson(join(dest, 'manifest.json'), manifestOfPackage(copy))
-      writeFileSync(join(dest, 'behavior.js'), pkg.behavior)
+      writeFileSync(join(dest, file), pkg.behavior)
       project.packages.push(`parts/${pkg.id}`)
       log(`+ ${pkg.id}: built-in part${why} → parts/${pkg.id}/ (this project's own copy, listed in project.json "packages")`)
     } else if (!why) {
@@ -210,6 +217,11 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
       return { error: `${dir}: id "${pkg.id}" is a BUILT-IN id - an authored part under it would shadow the bundled part. Give your part its own id (e.g. "acme.${pkg.id.replace(/^oip\./, '')}").`, exit: 1 }
     }
     const home = join(folder, homeOf(pkg.id))
+    const conflict = behaviorConflict(home, baked.projectFile)
+    if (conflict) return { error: `${home}: ${conflict}`, exit: 1 }
+    if (resolve(dir) !== resolve(home) && existsSync(join(home, 'behavior.oips')) && !existsSync(join(home, 'manifest.json'))) {
+      return { error: `${home}: a behavior.oips without a manifest would be overwritten`, exit: 1 }
+    }
     if (inParts(dir) && resolve(dir) !== resolve(home) && existsSync(home)) {
       return { error: `${refOf(dir)}/ and ${homeOf(pkg.id)}/ both hold "${pkg.id}". Keep one: the app reads ${homeOf(pkg.id)}/.`, exit: 1 }
     }
@@ -240,15 +252,16 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
         project.packages = project.packages.filter((p) => p !== old)
         log(`  ${pkg.id}: moved ${old}/ to ${ref}/, the folder the app keeps it in`)
       } else {
+        const name = from.baked.projectFile
         if (existsSync(join(dest, 'manifest.json'))) {
           // a part changed in its own folder reaches the project this way: say whether the copy changed
           const differs = (name, from) => !existsSync(join(dest, name)) || !readFileSync(join(dest, name)).equals(readFileSync(from))
-          const changed = [['manifest.json', from.baked.manifestPath], ['behavior.js', from.baked.behaviorPath]].filter(([n, f]) => differs(n, f)).map(([n]) => n)
+          const changed = [['manifest.json', from.baked.manifestPath], [name, from.baked.behaviorPath]].filter(([n, f]) => differs(n, f)).map(([n]) => n)
           copy = changed.length ? `, its ${changed.join(' and ')} replaced from the folder given` : ', the same as the folder given'
         }
         mkdirSync(dest, { recursive: true })
         copyFileSync(from.baked.manifestPath, join(dest, 'manifest.json'))
-        copyFileSync(from.baked.behaviorPath, join(dest, 'behavior.js'))
+        copyFileSync(from.baked.behaviorPath, join(dest, name))
         // the models and textures its manifest names as assets/<sha256>.<ext>
         if (existsSync(join(from.dir, 'assets'))) cpSync(join(from.dir, 'assets'), join(dest, 'assets'), { recursive: true })
       }
@@ -285,7 +298,7 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
     const out = { ...project }
     if (out.packages.length === 0) delete out.packages
     // written in the current format: a folder this wrote copies into is format 5's (an older one is read and completed)
-    out.version = PROJECT_VERSION
+    out.version = projectFormat(out.controller)
     writeJson(scenePath, scene)
     writeJson(manifestPath, out)
   }
@@ -352,5 +365,18 @@ export async function openProjectForEdit(vite, folder, { log = console.log } = {
   await declareBuiltIns(vite)
   const loaded = await loadProject(vite, folder)
   if (loaded.errors) throw Object.assign(new Error(`${folder} does not load:\n  ${loaded.errors.join('\n  ')}`), { exit: 1 })
+  // Duplication and removal edit the PLC's local bindings as well as the machine instances in project.json.
+  if (loaded.project.controller?.devices?.length) {
+    const writeDevices = await deviceFileWriter(vite, folder, lib.project, loaded.project)
+    const save = lib.save
+    lib.project.controller = loaded.project.controller
+    lib.save = () => {
+      const current = lib.project.controller
+      writeDevices(current, controller => {
+        lib.project.controller = controller
+        try { save() } finally { lib.project.controller = current }
+      })
+    }
+  }
   return lib
 }

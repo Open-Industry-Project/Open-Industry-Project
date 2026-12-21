@@ -1,6 +1,6 @@
 // Headless WIRING check - does a project's tag plumbing actually connect?
 //
-//   npm run check-wiring -- <project-folder | project.json | scene.json> [--strict] [--json]
+//   npm run check-wiring -- <project-folder | project.oip | project.json | scene.json> [--strict] [--json]
 //
 // `validate-project` proves a document LOADS and `test-project` proves its logic BEHAVES. This sits
 // between them: every part declares which way each tag flows and what it carries (ParamSpec
@@ -23,23 +23,24 @@
 // snapshots is the whole universe - and a packageId that still doesn't resolve is reported rather
 // than skipped, since a part whose signals are unknown is a hole in the check, not a clean result.
 
-import { readFileSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
 import { lockDownForParts } from './lib/cliLockdown.mjs'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { collectTests, listedTestPaths, readTestSpecs, testLabel } from './lib/projectTests.mjs'
-import { readProjectFolder } from './lib/projectFolderFiles.mjs'
+import { readProjectForCheck } from './lib/projectFolderFiles.mjs'
 import { cliArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = cliArgs({ flags: ['--json', '--strict'] }, 'usage: npm run check-wiring -- <project-folder | project.json | scene.json> [--strict] [--json]')
+const usage = 'usage: npm run check-wiring -- <project-folder | project.oip | project.json | scene.json> [--strict] [--json]'
+const argv = cliArgs({ flags: ['--json', '--strict'] }, usage)
 const asJson = argv.includes('--json')
 const strict = argv.includes('--strict')
 const target = argv.find((a) => !a.startsWith('--'))
 if (!target) {
-  console.error('usage: npm run check-wiring -- <project-folder | project.json | scene.json> [--strict] [--json]')
+  console.error(usage)
   process.exit(2)
 }
 let stats
@@ -62,72 +63,27 @@ await lockDownForParts(vite)
 try {
   // the app's built-in parts: a format-3 project names them by id and keeps no copy (scripts/lib/builtIns.mjs)
   await declareBuiltIns(vite)
-  const { folderFilesToProject } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
-  const { validateProject } = await vite.ssrLoadModule('/src/core/project/project.ts')
-  const { validateScene } = await vite.ssrLoadModule('/src/core/scene/scene.ts')
-  const { validatePart, formatPartDiagnostics } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
   const { registerPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
   const { checkWiring, wiredBindings } = await vite.ssrLoadModule('/src/plc/wiring.ts')
+  const { machineAssemblyIssues } = await vite.ssrLoadModule('/src/plc/machineInterfaces.ts')
   const { LocalPlcLink } = await vite.ssrLoadModule('/src/plc/link/plcLink.ts')
-  const { controllerFor, runnableSource } = await vite.ssrLoadModule('/src/plc/controller.ts')
+  const { controllerFor, controllerRuns, runnableSource } = await vite.ssrLoadModule('/src/plc/controller.ts')
+  const { bindMachines, lineSurface } = await vite.ssrLoadModule('/src/plc/machineControllers.ts')
   const { wrappedProgramWarning } = await vite.ssrLoadModule('/src/plc/sceneProgram.ts')
   const { dialectRefusal, isKnownDialect } = await vite.ssrLoadModule('/src/core/dialect.ts')
   const { validateTestSpec } = await vite.ssrLoadModule('/src/core/project/projectTest.ts')
   const { coverByTests } = await vite.ssrLoadModule('/src/core/project/projectTestTags.ts')
 
-  const bakePart = (manifestJson, behaviorJs) => {
-    let manifest
-    try {
-      manifest = JSON.parse(manifestJson)
-    } catch {
-      return { error: 'manifest.json is not valid JSON' }
-    }
-    const result = validatePart(manifest, behaviorJs)
-    return result.ok && result.package ? { package: result.package } : { error: formatPartDiagnostics(result.diagnostics) }
+  const result = await readProjectForCheck(vite, target, stats.isDirectory())
+  if (!result.ok) {
+    console.error(`✗ ${target} does not load - run validate-project for the details\n  ${result.errors.join('\n  ')}`)
+    process.exit(1)
   }
-
-  let project
-  let entries = []
-  // each project's tests, as { project, label, spec }: a folder's are found as test-project finds them, a single
-  // document's are the ones it carries
-  let tests = []
-  if (stats.isDirectory()) {
-    const result = folderFilesToProject(readProjectFolder(target), { bakePart })
-    if (!result.ok) {
-      console.error(`✗ ${target} does not load - run validate-project for the details`)
-      process.exit(1)
-    }
-    project = result.project
-    entries = [result.project, ...(result.splitOff ?? [])]
-    tests = collectTests(result, listedTestPaths(target), readTestSpecs(target), validateTestSpec).all.map((t) => ({ project: t.project, label: testLabel(t), spec: t.spec }))
-  } else {
-    let data
-    try {
-      data = JSON.parse(readFileSync(target, 'utf8'))
-    } catch {
-      console.error(`✗ ${target} is not valid JSON`)
-      process.exit(1)
-    }
-    if (data && typeof data === 'object' && Array.isArray(data.parts) && !data.scenes && data.scene === undefined) {
-      const scene = validateScene(data)
-      if (!scene.ok) {
-        console.error(`✗ ${target} is not a valid scene - run validate-project for the details`)
-        process.exit(1)
-      }
-      // the program is not read here, but its dialect is: a scene whose program cannot run is refused, not checked
-      project = { name: '(standalone scene)', scene: scene.scene, ...(scene.stDialect !== undefined ? { stDialect: scene.stDialect } : {}), packages: [] }
-      entries = [project]
-    } else {
-      const result = validateProject(data)
-      if (!result.ok) {
-        console.error(`✗ ${target} does not load - run validate-project for the details`)
-        process.exit(1)
-      }
-      project = result.project
-      entries = [result.project, ...(result.splitOff ?? [])]
-      tests = entries.flatMap((p) => (p.tests ?? []).map((spec, i) => ({ project: p, label: `test "${spec.name ?? `test-${i + 1}`}"`, spec })))
-    }
-  }
+  const project = result.project
+  const entries = [project, ...(result.splitOff ?? [])]
+  const tests = stats.isDirectory()
+    ? collectTests(result, listedTestPaths(target), readTestSpecs(target), validateTestSpec).all.map(t => ({ project: t.project, label: testLabel(t), spec: t.spec }))
+    : entries.flatMap(p => (p.tests ?? []).map((spec, i) => ({ project: p, label: `test "${spec.name ?? `test-${i + 1}`}"`, spec })))
 
   for (const p of project.packages ?? []) registerPackage(p, true)
 
@@ -144,26 +100,38 @@ try {
     }
     for (const p of entry.scene.packages ?? []) registerPackage(p)
     let link
+    let linkError
     let programNote = null
-    if (entry.stProgram) {
+    if (entry.stProgram || entry.controller?.devices?.length) {
       try {
-        // with the table the scene runs from: a PROGRAM instance's tags are `Instance.Name`, while the code outside
-        // every PROGRAM keeps its bare names
-        // (a program in a dialect this build does not have was refused above)
-        link = new LocalPlcLink(runnableSource(entry.stProgram, controllerFor(entry.stProgram, entry.controller, entry.stScanMs ?? 100)))
-        // and with the scene's bindings by wiring, as Play attaches it: a program tag a part is wired to is connected
-        link = link.withBindings(wiredBindings(entry.scene.parts ?? [], link))
+        const parts = entry.scene.parts ?? []
+        const scanMs = entry.stScanMs ?? 100
+        if (entry.controller?.devices?.length) {
+          // The line's public machine interfaces omit local I/O such as Cell::Unit.Ready.
+          const [main] = controllerRuns(entry.stProgram, entry.controller, scanMs, { defaultName: entry.scene.plcs?.[0]?.name, simulated: [] })
+          link = lineSurface(bindMachines(main, entry.controller, parts).bound)
+        } else {
+          link = new LocalPlcLink(runnableSource(entry.stProgram, controllerFor(entry.stProgram, entry.controller, scanMs)))
+          link = link.withBindings(wiredBindings(parts, link, entry.controller?.links))
+        }
       } catch (e) {
-        programNote = `ST program did not compile (${e instanceof Error ? e.message : String(e)}) - run check-st; part-side checks only`
+        const message = e instanceof Error ? e.message : String(e)
+        if (entry.controller?.devices?.length || (link && entry.controller?.links?.length)) linkError = message
+        else programNote = `ST program did not compile (${message}) - run check-st; part-side checks only`
       }
     } else {
       programNote = 'no ST program in this project - part-side checks only'
+      if (entry.controller?.links?.length) linkError = 'PLC connections require an ST program.'
     }
-    const report = checkWiring(entry.scene.parts ?? [], link)
+    const report = checkWiring(entry.scene.parts ?? [], link, entry.controller?.devices?.map(d => d.name))
+    for (const message of machineAssemblyIssues(entry.scene.parts ?? [], entry.controller, link ?? null)) {
+      report.problems.push({ severity: 'error', kind: 'machine-port', tag: '', message, parts: [] })
+    }
+    if (linkError) report.problems.push({ severity: 'error', kind: 'controller-link', tag: '', message: linkError, parts: [] })
     // a program wholly inside two or more PROGRAMs has only `Main.X` tags (one PROGRAM answers to bare names too,
     // plc/link/plcLink.ts soleInstanceAliases), so every bare tag above reads as undriven-by-nothing-in-particular: say why
     const partTagRefs = (entry.scene.parts ?? []).flatMap((p) => Object.values(p.params ?? {}).filter((v) => typeof v === 'string'))
-    const wrapped = entry.stProgram ? wrappedProgramWarning(entry.name, entry.stProgram, [...report.tags.map((t) => t.name), ...partTagRefs]) : null
+    const wrapped = entry.stProgram ? wrappedProgramWarning(entry.name, entry.stProgram, [...report.tags.map((t) => t.name), ...partTagRefs], entry.controller) : null
     if (wrapped) report.problems.push({ severity: 'warning', kind: 'wrapped-program', tag: '', message: wrapped, parts: [] })
     // what the project's tests read and drive answers an `unread` / `undriven` warning
     const { problems, covered } = coverByTests(report.problems, tests.filter((t) => t.project === entry))

@@ -10,7 +10,9 @@
 // on another build may not replay the same: `sameBuild: false` says so. The replay runs locked down, like the sim
 // worker, since the file carries part code (scripts/replay-recording/).
 /* global process, console */
-import { spawnSync, execFileSync } from 'node:child_process'
+import { buildId } from './lib/build-id.mjs'
+import { RECORDING_BYTES, recordingJson } from './lib/recordingFile.mjs'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -37,7 +39,7 @@ const unknown = args.filter((a) => a.startsWith('--') && !valued.has(a))
 if (unknown.length) fail(`unknown option ${unknown[0]}\n${USAGE}`)
 const file = resolve(target)
 if (!existsSync(file)) fail(`no such file: ${target}`)
-if (statSync(file).size > 512 * 1024 * 1024) fail('the recording is larger than 512 MiB')
+if (statSync(file).size > RECORDING_BYTES) fail('Recording exceeds 128 MiB')
 
 let probe = null
 const at = listOf('--at')
@@ -62,17 +64,6 @@ if (at) {
   }
 }
 
-// this checkout's build id, as vite.config.ts stamps the app
-function buildId() {
-  try {
-    const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim()
-    const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).trim().length > 0
-    return dirty ? sha + '+dirty' : sha
-  } catch {
-    return 'unknown'
-  }
-}
-
 const dir = mkdtempSync(join(tmpdir(), 'oip-replay-'))
 const out = join(dir, 'answer.json')
 try {
@@ -85,13 +76,14 @@ try {
   })
   if (!existsSync(out)) {
     console.error(r.stdout + r.stderr)
-    process.exit(1)
+    process.exitCode = 1
+  } else {
+    const answer = JSON.parse(readFileSync(out, 'utf8'))
+    const matched = !answer.error && (probe ? answer.divergedBy === undefined : answer.verified === true)
+    if (!matched && answer.sameBuild === false) answer.note = 'the file was saved on another build, which can change the run: replay it on the build it names'
+    console.log(recordingJson(answer, 2))
+    process.exitCode = matched ? 0 : 1
   }
-  const answer = JSON.parse(readFileSync(out, 'utf8'))
-  const matched = !answer.error && (probe ? answer.divergedBy === undefined : answer.verified === true)
-  if (!matched && answer.sameBuild === false) answer.note = 'the file was saved on another build, which can change the run: replay it on the build it names'
-  console.log(JSON.stringify(answer, null, 2))
-  process.exit(matched ? 0 : 1)
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

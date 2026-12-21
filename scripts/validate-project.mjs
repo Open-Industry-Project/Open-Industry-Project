@@ -5,7 +5,7 @@
 //   npm run validate-project -- <path> [--strict] [--write]
 //
 // <path> is one of:
-//   • a project FOLDER   (project.json + scene.json + plc/ + parts/ - the Electron "Save Project to Folder" layout)
+//   • a project FOLDER   (project.json + scene.json + plc/ + parts/ - the "Save Project to Folder" layout)
 //   • a project DOCUMENT (.oip / .json - the single-file form)
 //   • a standalone scene.json
 //
@@ -75,9 +75,8 @@ try {
   const { wrappedProgramWarning } = await vite.ssrLoadModule('/src/plc/sceneProgram.ts')
   const { builtInPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
   const { summarizeLibrary, describeLibraryEntry } = await vite.ssrLoadModule('/src/core/parts/partLibrarySummary.ts')
-  // The part baker: rebuilds each parts/<id>/ folder by RUNNING its behavior.js (under the core
-  // determinism sandbox) through the canonical validator - so an edited script's syntax/determinism/
-  // param errors fail validation here instead of surfacing at sim time in the app.
+  // Use the editor's validator for OIP Script and sandboxed JavaScript so
+  // edits to a project's part files fail at validation time.
   const { validatePart, formatPartDiagnostics } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
   const bakePart = (manifestJson, behaviorJs) => {
     let manifest
@@ -120,9 +119,7 @@ try {
             ok: true,
             project: {
               name: '(standalone scene)',
-              scene: scene.scene,
-              ...(scene.stProgram ? { stProgram: scene.stProgram } : {}),
-              ...(scene.stDialect !== undefined ? { stDialect: scene.stDialect } : {}),
+              ...scene,
               packages: [],
             },
             repairs: scene.repairs,
@@ -145,7 +142,11 @@ try {
   if (kind === 'scene') {
     console.log(`✓ valid scene - ${p.scene.parts.length} part(s)`)
   } else {
-    const program = (m) => (!m.stProgram ? '' : m.stDialect !== undefined ? `, program in the "${m.stDialect}" dialect` : ', ST program')
+    const program = (m) => {
+      const line = !m.stProgram ? '' : m.stDialect !== undefined ? `, program in the "${m.stDialect}" dialect` : ', ST program'
+      const count = m.controller?.devices?.length
+      return count ? `${line}, ${count} PLC device(s)` : line
+    }
     // the library holds a copy of every part the project uses, built-ins included (stamped `origin.app`,
     // docs/part-sources.md): those are named as copies with the version they were copied at, apart from authored parts
     const library = summarizeLibrary(p.packages ?? [], builtInPackage)
@@ -198,7 +199,7 @@ try {
   // costliest silent failure an author can write, so it is named here, where every edit gets checked.
   const programWarnings = machines
     .filter((m) => m.stProgram && (m.stDialect === undefined || isKnownDialect(m.stDialect)))
-    .map((m) => wrappedProgramWarning(m.name, m.stProgram, (m.scene.parts ?? []).flatMap((part) => Object.values(part.params ?? {}).filter((v) => typeof v === 'string'))))
+    .map((m) => wrappedProgramWarning(m.name, m.stProgram, (m.scene.parts ?? []).flatMap((part) => Object.values(part.params ?? {}).filter((v) => typeof v === 'string')), m.controller))
     .filter(Boolean)
   for (const w of programWarnings) console.log(`  warning: ${w}`)
   if (strict && programWarnings.length > 0) {

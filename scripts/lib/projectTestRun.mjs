@@ -34,6 +34,25 @@ export function moduleFromFiles(kit, { wasm, manifest }) {
   return { module: checked.module }
 }
 
+export function readTestFolder(kit, target) {
+  if (!kit.lockdownRealm()) throw new Error('could not lock the realm down; refusing to run part code unsandboxed')
+  const { validatePart, formatPartDiagnostics } = kit
+  // the app's built-in parts: a format-3 project names them by id and keeps no copy
+  kit.declareBuiltInParts()
+
+  const bakePart = (manifestJson, behaviorJs) => {
+    let manifest
+    try {
+      manifest = JSON.parse(manifestJson)
+    } catch {
+      return { error: 'manifest.json is not valid JSON' }
+    }
+    const r = validatePart(manifest, behaviorJs)
+    return r.ok && r.package ? { package: r.package } : { error: formatPartDiagnostics(r.diagnostics) }
+  }
+  return kit.folderFilesToProject(readProjectFolder(target), { bakePart })
+}
+
 /**
  * Open the tests of the project folder `target`.
  *
@@ -45,33 +64,18 @@ export function moduleFromFiles(kit, { wasm, manifest }) {
  * Part code runs sandboxed, as in the app: the realm is locked down before any of it is built (docs/part-sandbox.md).
  *
  * Answers `{ loadErrors, close }` for a folder that does not load, or a module that does not conform. Otherwise the
- * folder's projects and tests as scripts/lib/projectTests.mjs sorts them, `runOne(i)` and `close()`. `runOne(i)` runs
- * `specs[i]` and answers its record: `report`, the test's entry in `--json`, and `cargoMissed`, the asked-for cargo
- * times the run ended before. A record is plain data, so a worker can post it.
+ * folder's projects and tests as scripts/lib/projectTests.mjs sorts them, `runOne(i)` and `close()`. Awaiting `runOne(i)`
+ * runs test `i` and returns the plain record the worker sends to the main thread.
+ * It contains the JSON report and the requested cargo times the run ended before.
  */
 export async function openProjectTests({ target, only, traceTags, cargoTimes, context, module: moduleFiles = null, kit: given }) {
   const { kit, close } = given
   try {
-    if (!kit.lockdownRealm()) throw new Error('could not lock the realm down; refusing to run part code unsandboxed')
-    const { folderFilesToProject, validateTestSpec, TraceRecorder, formatTrace, CargoSnapshots, moduleOf, runProjectTest, formatFlowFact, summarizeFlowFacts, validatePart, formatPartDiagnostics, junitReport, initJolt } = kit
-    // the app's built-in parts: a format-3 project names them by id and keeps no copy
-    kit.declareBuiltInParts()
-
-    const bakePart = (manifestJson, behaviorJs) => {
-      let manifest
-      try {
-        manifest = JSON.parse(manifestJson)
-      } catch {
-        return { error: 'manifest.json is not valid JSON' }
-      }
-      const r = validatePart(manifest, behaviorJs)
-      return r.ok && r.package ? { package: r.package } : { error: formatPartDiagnostics(r.diagnostics) }
-    }
-
+    const { validateTestSpec, TraceRecorder, formatTrace, CargoSnapshots, moduleOf, formatFlowFact, summarizeFlowFacts, junitReport } = kit
+    const loaded = readTestFolder(kit, target)
     const swapped = moduleFiles ? moduleFromFiles(kit, moduleFiles) : null
     if (swapped?.error) return { loadErrors: [`--module: ${swapped.error}`], close }
 
-    const loaded = folderFilesToProject(readProjectFolder(target), { bakePart })
     if (!loaded.ok) return { loadErrors: loaded.errors, close }
 
     // Where the specs come from. A project whose manifest CARRIES its tests is the source of truth -
@@ -92,21 +96,32 @@ export async function openProjectTests({ target, only, traceTags, cargoTimes, co
     // (controls/x.test.json) runs that one file, wherever it is
     const { all, bad, specs, unreadable, ambiguous } = pickFolderTests(loaded, target, only, validateTestSpec)
 
-    const Jolt = specs.length > 0 ? await initJolt() : null
+    const linked = new Map()
+    for (const project of projects) {
+      const selected = specs.filter(row => row.project === project).map(row => row.spec)
+      const trials = await kit.linkedProjectTrials(project, selected)
+      if (trials) linked.set(project, trials)
+    }
+    const run = kit.scriptTestRunner()
 
-    const runOne = (i) => {
+    const runOne = async (i) => {
       const { name, spec, project } = specs[i]
-      const trace = traceTags !== null ? new TraceRecorder(traceTags) : null
-      // --cargo: the live cargo at the first step reaching each asked-for time
-      const snaps = cargoTimes ? new CargoSnapshots(cargoTimes) : null
-      const onFrame = snaps?.onFrame
+      let trace, snaps
       // where the run's wall time went (projectTestRunner.ts RunTiming)
       const timing = { setupMs: 0, simMs: 0, checkMs: 0 }
-      let result
+      let result, shared = false
       try {
         // (a compiled program that never returns is ended with the command)
         const module = project.module ? { module: moduleOf(project.module) } : {}
-        result = runProjectTest(Jolt, project, spec, { timing, ...module, ...(trace ? { trace } : {}), ...(onFrame ? { onFrame } : {}) })
+        result = linked.get(project)?.(spec, timing, {
+          ...(traceTags && { trace: traceTags }), ...(cargoTimes && { cargo: cargoTimes }),
+        })
+        shared = !!result
+        if (!shared) {
+          if (traceTags) trace = new TraceRecorder(traceTags)
+          if (cargoTimes) snaps = new CargoSnapshots(cargoTimes)
+          result = await run(project, spec, { timing, ...module, ...(trace && { trace }), ...(snaps && { cargo: snaps }) })
+        }
       } catch (e) {
         // the test could not run (a fault the scene cannot apply, a jam that caught nothing): not a verdict on the program
         return { report: { name, ok: false, error: e instanceof Error ? e.message : String(e) }, cargoMissed: [] }
@@ -116,9 +131,15 @@ export async function openProjectTests({ target, only, traceTags, cargoTimes, co
       const failedChecks = result.checks.filter((c) => !c.ok && c.failedAt !== undefined)
       let lead = null
       if (context > 0 && failedChecks.length > 0) {
-        lead = new TraceRecorder('all', failedChecks.map((c) => ({ from: Math.max(0, c.failedAt - context), to: c.failedAt })))
+        const windows = failedChecks.map((c) => ({ from: Math.max(0, c.failedAt - context), to: c.failedAt }))
         try {
-          runProjectTest(Jolt, project, spec, { trace: lead, ...(project.module ? { module: moduleOf(project.module) } : {}) })
+          const captured = shared && linked.get(project)(spec, undefined, { trace: 'all', windows })
+          if (captured) lead = captured.traces
+          else {
+            const recorder = new TraceRecorder('all', windows)
+            await run(project, spec, { trace: recorder, ...(project.module ? { module: moduleOf(project.module) } : {}) })
+            lead = windows.map((_, k) => recorder.result(k))
+          }
         } catch {
           lead = null // it ran once; a second run failing to is no reason to lose the verdict
         }
@@ -127,7 +148,7 @@ export async function openProjectTests({ target, only, traceTags, cargoTimes, co
         const k = failedChecks.indexOf(c)
         if (!lead || k < 0) return null
         // what changed, and the checked tag itself whether it changed or not: it is what the check was about
-        const all = lead.result(k)
+        const all = lead[k]
         return all.filter((t) => t.changes.length > 0 || (c.check.tag !== undefined && t.tag === c.check.tag))
       }
       return {
@@ -139,16 +160,20 @@ export async function openProjectTests({ target, only, traceTags, cargoTimes, co
           ok: result.ok,
           project: project.name,
           duration: spec.duration,
-          checks: result.checks.map((c) => ({ ok: c.ok, detail: c.detail, ...(c.warning ? { warning: c.warning } : {}), ...(c.failedAt !== undefined ? { failedAt: c.failedAt } : {}), ...(leadOf(c) ? { leadUp: leadOf(c) } : {}) })),
+          checks: result.checks.map((c) => {
+            const leadUp = leadOf(c)
+            return { ok: c.ok, detail: c.detail, ...(c.warning && { warning: c.warning }),
+              ...(c.failedAt !== undefined && { failedAt: c.failedAt }), ...(leadUp && { leadUp }) }
+          }),
           facts: result.facts,
           // the project's event ignore rules: the summary counts their facts apart and the listing marks them
           ...(project.scene.ignoredEvents?.length ? { ignoredEvents: project.scene.ignoredEvents } : {}),
           ...(result.factsOverflow > 0 ? { factsOverflow: result.factsOverflow } : {}),
-          ...(trace ? { trace: trace.result() } : {}),
-          ...(snaps ? { cargo: snaps.snapshots } : {}),
-          timing: { setupMs: Math.round(timing.setupMs), simMs: Math.round(timing.simMs), checkMs: Math.round(timing.checkMs) },
+          ...(traceTags && { trace: result.traces?.[0] ?? trace.result() }),
+          ...(cargoTimes && { cargo: result.cargo ?? snaps.snapshots }),
+          timing: { ...(shared ? { linked: true } : {}), setupMs: Math.round(timing.setupMs), simMs: Math.round(timing.simMs), checkMs: Math.round(timing.checkMs) },
         },
-        cargoMissed: snaps ? snaps.missed() : [],
+        cargoMissed: result.cargoMissed ?? snaps?.missed() ?? [],
       }
     }
 

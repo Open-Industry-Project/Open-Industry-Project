@@ -57,10 +57,11 @@ try {
     exit = 2
     throw new Error('unknown id')
   }
-  const { subtreeIds } = await vite.ssrLoadModule('/src/core/scene/hierarchy.ts')
-  const gone = new Set(subtreeIds(scene.parts, ids))
+  const { removeEquipment } = await vite.ssrLoadModule('/src/core/api/removeEquipment.ts')
+  const { removed: gone, scene: next, controller } = removeEquipment(scene, ids, lib.project.controller)
   const removed = scene.parts.filter((p) => gone.has(p.id))
-  scene.parts = scene.parts.filter((p) => !gone.has(p.id))
+  if (controller) lib.project.controller = controller
+  scene.parts = next.parts
   lib.save()
   await lib.writeGuide()
   for (const p of removed) console.log(`- ${p.id} (${p.packageId ?? p.type})${ids.includes(p.id) ? '' : `  (under ${p.parent})`}`)

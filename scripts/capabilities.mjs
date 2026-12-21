@@ -12,7 +12,7 @@
 //
 // It cannot drift, because nothing here is transcribed. The supported surface is enumerated
 // from the engine's own tables (SCALAR_TYPES, FB_TYPES, BUILTIN_FUNCTIONS, KEYWORDS), and every
-// feature below is probed through the real `compile()`, recording whatever came back, including
+// feature below is probed through `compile()`, recording whatever came back, including
 // the rejection message. The questions are authored here; every answer comes from the engine.
 //
 // A verdict that contradicts a probe's `intent` is a hard error, not a quiet diff, so a feature
@@ -21,11 +21,14 @@
 // Exit 0 = manifest emitted / artifacts current, 1 = a probe contradicted its intent or an
 // artifact is stale, 2 = usage/IO error.
 
+import console from 'node:console'
+import process from 'node:process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
 
+import { coverage, verifyExample } from './lib/iec-coverage.mjs'
 import { renderPlcPage } from './lib/plc-page.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
@@ -81,6 +84,8 @@ const PROBES = [
     st: 'FUNCTION_BLOCK TON\nVAR_INPUT IN : BOOL; END_VAR\nVAR_OUTPUT Q : BOOL; END_VAR\nQ := IN;\nEND_FUNCTION_BLOCK\n\nVAR t : TON; q : BOOL; END_VAR\nt(IN := TRUE, Q => q);' },
   { id: 'positional-fb-args', category: 'POUs', intent: 'supported', title: 'Positional arguments, in the block’s own declaration order',
     st: 'VAR t : TON; END_VAR\nt(TRUE, T#1s);' },
+  { id: 'function-inout', category: 'POUs', intent: 'supported', title: 'A function updates an in-out argument and returns a value',
+    st: 'FUNCTION Increment : INT\nVAR_IN_OUT n : INT; END_VAR\nn := n + 1; Increment := n * 2;\nEND_FUNCTION\nVAR n, result : INT; END_VAR\nresult := Increment(n);' },
   { id: 'var-in-out', category: 'POUs', intent: 'supported', title: 'VAR_IN_OUT binds a place, so the block writes the caller’s array',
     st: 'FUNCTION_BLOCK Fill\nVAR_IN_OUT buf : ARRAY [1..4] OF INT; END_VAR\nVAR i : INT; END_VAR\nFOR i := 1 TO 4 DO buf[i] := i; END_FOR;\nEND_FUNCTION_BLOCK\n\nVAR f : Fill; data : ARRAY [1..4] OF INT; END_VAR\nf(buf := data);' },
   { id: 'fb-array', category: 'POUs', intent: 'supported', title: 'An array of function-block instances, called by index',
@@ -171,9 +176,24 @@ const PROBES = [
   { id: 'string-library', category: 'Library', intent: 'supported', title: 'The nine IEC string functions, 1-based',
     st: "VAR s : STRING := 'hello world'; part : STRING; at : INT; END_VAR\npart := MID(s, 5, 1);\nat := FIND(s, 'world');\npart := REPLACE(s, 'X', 1, 1);" },
 
-  // ---- the subset boundary: types the standard has and this engine does not ----
-  { id: 'ldt', category: 'Types the subset lacks', intent: 'unsupported', title: 'LDATE, LTOD, LDT (64-bit calendar types)', st: 'VAR x : LDT; END_VAR' },
-  { id: 'ltime', category: 'Types the subset lacks', intent: 'unsupported', title: 'LTIME (64-bit duration)', st: 'VAR t : LTIME; END_VAR' },
+  { id: 'ldt', category: 'Types', intent: 'supported', title: 'Long date, time of day and timestamp',
+    st: 'VAR d : LDATE := LDATE#2024-02-29; t : LTOD := LTOD#12:00:00.000000001; x : LDT; gap : LTIME; END_VAR\nx := CONCAT_LDATE_LTOD(d, t);\ngap := x - LDT#2024-02-29-12:00:00;' },
+  { id: 'ltime', category: 'Types', intent: 'supported', title: 'Nanosecond durations',
+    st: 'VAR t : LTIME := LT#500us; END_VAR\nt := t + LTIME#1ns;' },
+  { id: 'characters', category: 'Types', intent: 'supported', title: 'Single characters and their numeric codes',
+    st: `VAR a : CHAR := CHAR#'A'; b : WCHAR := WCHAR#"$03A9"; x : BYTE; y : WORD; END_VAR
+x := CHAR_TO_BYTE(a); y := WCHAR_TO_WORD(b);` },
+  { id: 'unicode', category: 'Types', intent: 'supported', title: 'UCHAR, USTRING and Unicode text operations',
+    st: "VAR c : UCHAR := UCHAR#'$01F600'; s : USTRING[6]; n : INT; END_VAR\ns := CONCAT(UCHAR_TO_USTRING(c), USTRING#'éx');\nn := LEN(s);",
+    note: 'The simulator bounds USTRING capacity in UTF-8 bytes and counts Unicode scalar values for positions and lengths.' },
+  { id: 'partial-access', category: 'Types', intent: 'supported', title: 'Read and write parts of a bit string',
+    st: 'VAR reg : LWORD; hi : DWORD; END_VAR\nreg.%W3 := WORD#16#1234; reg.%B4 := BYTE#16#FE; reg.%X33 := TRUE;\nhi := reg.%D1;' },
+  { id: 'pragma', category: 'Declarations', intent: 'supported', title: 'Pragmas between declarations',
+    st: 'VAR {note} n : INT := 2; END_VAR', note: 'The lexer preserves the text. The simulator assigns no behavior to pragmas.' },
+  { id: 'bad-uchar', category: 'Refused for portability', intent: 'strict', title: 'A surrogate as a Unicode scalar',
+    st: "VAR c : UCHAR := UCHAR#'$00D800'; END_VAR", note: 'An isolated surrogate is not a Unicode scalar value.' },
+  { id: 'bad-part', category: 'Refused for portability', intent: 'strict', title: 'A field outside the containing word',
+    st: 'VAR a : DWORD; END_VAR a.%W2 := 0;', note: 'A DWORD holds two words, numbered 0 and 1.' },
 
   // ---- the subset boundary: declarations and configuration ----
   { id: 'var-external', category: 'Declarations', intent: 'supported', title: 'VAR_EXTERNAL, checked against the VAR_GLOBAL it names',
@@ -181,6 +201,10 @@ const PROBES = [
   { id: 'located', category: 'Declarations', intent: 'supported', title: 'Located variables at inputs and outputs (AT %IX0.0, AT %QW4)',
     st: 'VAR\n  Eye AT %IX100.0 : BOOL;\n  Run AT %QX100.0 : BOOL;\n  Count AT %IW2 : INT;\nEND_VAR\nRun := NOT Eye;',
     note: 'The address is how the variable meets the world: a scene part whose PLC tag is %IX100.0 feeds it, and an external controller reaches it at that address. Declared in VAR (or VAR_GLOBAL), one variable per address, and the type has to fit the size (a bit holds BOOL, a word INT, UINT or WORD). A function block or function cannot locate a variable.' },
+  { id: 'direct-address', category: 'Declarations', intent: 'supported', title: 'Read and write I/O points by address',
+    st: '%QX0.1 := %IX0.0;' },
+  { id: 'wide-address', category: 'Declarations', intent: 'supported', title: 'Long-word memory location',
+    st: 'VAR x AT %ML0 : LWORD; top : DWORD; END_VAR\nx := LWORD#16#FEDCBA9876543210; top := x.%D1;' },
   { id: 'located-memory', category: 'Declarations', intent: 'supported', title: 'Located variables in memory (AT %MW0, %MD1, %MX8.0)',
     st: 'VAR\n  Count AT %MW0 : INT;\n  Total AT %MD1 : DINT;\n  Flag AT %MX8.0 : BOOL;\nEND_VAR\nCount := Count + 1;\nFlag := Count > 3;',
     note: 'Storage the program keeps, read and written by name: OpenPLC keeps a SCADA\u2019s values at %MW and %MD, so its programs carry these. No scene part binds a memory address; the OPC UA server publishes the variable by name.' },
@@ -197,12 +221,66 @@ const PROBES = [
   { id: 'configuration-body', category: 'Tasks and programs', intent: 'supported', title: 'Code outside every POU beside a CONFIGURATION, run by an instance that names no type',
     st: 'VAR n : INT; END_VAR\nn := n + 1;\n\nCONFIGURATION Cfg\n  RESOURCE Res ON PLC\n    TASK Fast(INTERVAL := T#10ms, PRIORITY := 1);\n    PROGRAM Main WITH Fast;\n  END_RESOURCE\nEND_CONFIGURATION',
     note: "An extension: the variables are the program's top-level variables, seen by every POU under their bare names, and the statements run from the program instance with no type. Export writes that code as a PROGRAM of its own." },
-  { id: 'event-task', category: 'Tasks and programs the subset lacks', intent: 'unsupported', title: 'An event task (SINGLE)',
-    st: 'VAR_GLOBAL go : BOOL; END_VAR\nPROGRAM Main\nVAR n : INT; END_VAR\nn := 1;\nEND_PROGRAM\n\nCONFIGURATION Cfg\n  RESOURCE Res ON PLC\n    TASK OnEdge(SINGLE := go, PRIORITY := 1);\n    PROGRAM A WITH OnEdge : Main;\n  END_RESOURCE\nEND_CONFIGURATION' },
-  { id: 'program-wiring', category: 'Tasks and programs the subset lacks', intent: 'unsupported', title: "Wiring a PROGRAM instance's inputs and outputs in the CONFIGURATION",
-    st: 'VAR_GLOBAL go : BOOL; END_VAR\nPROGRAM Main\nVAR_INPUT start : BOOL; END_VAR\nVAR n : INT; END_VAR\nn := 1;\nEND_PROGRAM\n\nCONFIGURATION Cfg\n  RESOURCE Res ON PLC\n    TASK Fast(INTERVAL := T#10ms, PRIORITY := 1);\n    PROGRAM A WITH Fast : Main (start := go);\n  END_RESOURCE\nEND_CONFIGURATION' },
-  { id: 'multiple-resources', category: 'Tasks and programs the subset lacks', intent: 'unsupported', title: 'More than one RESOURCE in a CONFIGURATION',
+  { id: 'event-task', category: 'Tasks and programs', intent: 'supported', title: 'An event task (SINGLE)',
+    st: 'VAR_GLOBAL go : BOOL; END_VAR\nPROGRAM Main\nVAR n : INT; END_VAR\nn := n + 1;\nEND_PROGRAM\n\nCONFIGURATION Cfg\n  RESOURCE Res ON PLC\n    TASK OnEdge(SINGLE := go, PRIORITY := 1);\n    PROGRAM A WITH OnEdge : Main;\n  END_RESOURCE\nEND_CONFIGURATION' },
+  { id: 'config-subrange', category: 'Tasks and programs', intent: 'supported', title: 'Configure a bounded value and share it through two access names',
+    st: "TYPE Percent : INT (0..100); END_TYPE\nPROGRAM Control\nVAR rate : Percent; END_VAR\nVAR_OUTPUT result : INT; END_VAR\nresult := rate;\nEND_PROGRAM\nCONFIGURATION Plant\nRESOURCE CPU ON PLC\nPROGRAM Feeder : Control;\nEND_RESOURCE\nVAR_ACCESS\n  Speed : CPU.Feeder.rate : Percent READ_WRITE;\n  Current : CPU.Feeder.rate : Percent READ_ONLY;\nEND_VAR\nVAR_CONFIG\n  CPU.Feeder.rate : Percent := 70;\nEND_VAR\nEND_CONFIGURATION" },
+  { id: 'program-subrange', category: 'Tasks and programs', intent: 'supported', title: 'Subranges on both sides of a program connection',
+    st: "TYPE Percent : INT (0..100); END_TYPE\nVAR_GLOBAL request : INT := 63; actual : Percent; END_VAR\nPROGRAM Adjust\nVAR_INPUT setting : Percent; END_VAR\nVAR_OUTPUT applied : INT; END_VAR\napplied := setting + 1;\nEND_PROGRAM\nCONFIGURATION Cell\nRESOURCE CPU ON PLC\nPROGRAM Mixer : Adjust(setting := request, applied => actual);\nEND_RESOURCE\nEND_CONFIGURATION",
+    note: 'A value outside the receiving range stops the scan before the copy.' },
+  { id: 'generic-function', category: 'POUs', intent: 'supported', title: 'Use one generic function with UINT and LREAL readings',
+    st: readFileSync(join(repo, 'examples', 'plc', 'generic-functions.st'), 'utf8').replaceAll('\r\n', '\n').trim(),
+    note: 'OIP chooses a type for each family at each call. ST and PLCopen XML exports contain the concrete functions.' },
+  { id: 'generic-derived', category: 'POUs', intent: 'supported', title: 'Preserve named types through nested generic calls',
+    st: `TYPE
+  Sample : STRUCT count : INT; END_STRUCT;
+  Row : ARRAY[1..2] OF INT;
+  Mode : (Off, On);
+  Level : INT (0..10);
+END_TYPE
+FUNCTION CopyValue : ANY_DERIVED
+VAR_INPUT x : ANY_DERIVED; END_VAR
+CopyValue := x;
+END_FUNCTION
+FUNCTION Echo : ANY
+VAR_INPUT x : ANY; END_VAR
+Echo := x;
+END_FUNCTION
+VAR
+  recordIn : Sample := (count := 3); recordOut : Sample;
+  rowIn : Row := [4, 5]; rowOut : Row;
+  modeOut : Mode; levelIn : Level := 6; levelOut : Level;
+  active : BOOL;
+END_VAR
+recordOut := Echo(CopyValue(recordIn));
+rowOut := CopyValue(rowIn);
+modeOut := CopyValue(Mode#On);
+levelOut := CopyValue(Echo(levelIn));
+active := Echo(TRUE);` },
+  { id: 'generic-ladder', category: 'Ladder Diagram', language: 'ladder', intent: 'supported', title: 'Use one generic box with a WORD output and a BOOL rung condition',
+    st: `FUNCTION Invert : ANY_BIT
+VAR_INPUT bits : ANY_BIT; END_VAR
+Invert := NOT bits;
+END_FUNCTION
+VAR Flag, Lamp : BOOL; Mask : WORD; END_VAR
+LADDER
+  Invert(bits := WORD#16#FF00, OUT => Mask);
+  Invert(bits := Flag, OUT) (Lamp);
+END_LADDER` },
+  { id: 'parcel-route', category: 'Mixed languages', intent: 'supported', title: 'Route and count parcels with ST, FBD, LD and SFC',
+    st: readFileSync(join(repo, 'examples', 'plc', 'parcel-route.st'), 'utf8').replaceAll('\r\n', '\n').trim(),
+    note: 'Each block has its own language. PLCopen XML keeps the diagrams. IEC text contains their executable ST.' },
+  { id: 'parcel-check', category: 'Tasks and programs', intent: 'supported', title: 'Check a parcel batch on a periodic task',
+    st: readFileSync(join(repo, 'examples', 'plc', 'parcel-check.st'), 'utf8').replaceAll('\r\n', '\n').trim(),
+    note: 'Two parcels weigh more than 800 g. Set ExtraGrams to -100 to bring one down to the threshold.' },
+  { id: 'program-wiring', category: 'Tasks and programs', intent: 'supported', title: "Wiring a PROGRAM instance's inputs and outputs in the CONFIGURATION",
+    st: 'VAR_GLOBAL go, lamp : BOOL; END_VAR\nPROGRAM Main\nVAR_INPUT start : BOOL; END_VAR\nVAR_OUTPUT light : BOOL; END_VAR\nlight := start;\nEND_PROGRAM\n\nCONFIGURATION Cfg\n  RESOURCE Res ON PLC\n    TASK Fast(INTERVAL := T#10ms, PRIORITY := 1);\n    PROGRAM A WITH Fast : Main (start := go, light => lamp);\n  END_RESOURCE\nEND_CONFIGURATION' },
+  { id: 'multiple-resources', category: 'Tasks and programs', intent: 'supported', title: 'More than one RESOURCE in a CONFIGURATION',
     st: 'PROGRAM Main\nVAR n : INT; END_VAR\nn := 1;\nEND_PROGRAM\n\nCONFIGURATION Cfg\n  RESOURCE A ON PLC\n    TASK T1(INTERVAL := T#10ms, PRIORITY := 1);\n    PROGRAM P1 WITH T1 : Main;\n  END_RESOURCE\n  RESOURCE B ON PLC\n    TASK T2(INTERVAL := T#10ms, PRIORITY := 1);\n    PROGRAM P2 WITH T2 : Main;\n  END_RESOURCE\nEND_CONFIGURATION' },
+  { id: 'type-defaults', category: 'Declarations', intent: 'supported', title: 'Inherited type defaults and array initial values',
+    st: 'TYPE Qty : INT := 5; Row : ARRAY [1..2] OF Qty := [8,9]; END_TYPE\nVAR r : Row; n : Qty; total : INT; END_VAR\ntotal := r[1] + r[2] + n;' },
+  { id: 'enum-default', category: 'Declarations', intent: 'supported', title: 'An explicit initial enumeration member',
+    st: 'TYPE Mode : (Idle, Running := 10) := Running; END_TYPE\nVAR m : Mode; active : BOOL; END_VAR\nactive := m = Mode#Running;' },
   { id: 'type-alias', category: 'Declarations', intent: 'supported', title: 'A plain type alias (TYPE Count : INT)',
     st: 'TYPE Count : INT; END_TYPE\nVAR n : Count; END_VAR' },
   { id: 'named-array-type', category: 'Declarations', intent: 'supported', title: 'A named array type, one type under its name',
@@ -212,17 +290,116 @@ const PROBES = [
   { id: 'struct-init', category: 'Declarations', intent: 'supported', title: 'Structured initial values: (field := value), and arrays of them',
     st: 'TYPE Pkg : STRUCT id : DINT; dest : INT; END_STRUCT; END_TYPE\nVAR p : Pkg := (id := 7, dest := 3); lane : ARRAY [1..2] OF Pkg := [(id := 1), (id := 2)]; END_VAR\np.dest := 4;' },
 
+  { id: 'variable-array', category: 'Declarations', intent: 'supported', title: 'An array parameter with caller-supplied bounds',
+    st: 'FUNCTION SumAndBump : DINT\nVAR_IN_OUT values : ARRAY[*] OF DINT; END_VAR\nVAR i : DINT; END_VAR\nFOR i := LOWER_BOUND(values, 1) TO UPPER_BOUND(values, 1) DO\n  SumAndBump := SumAndBump + values[i];\n  values[i] := values[i] + 1;\nEND_FOR;\nEND_FUNCTION\nVAR a : ARRAY[-2..0] OF DINT := [2,3,4]; b : ARRAY[4..5] OF DINT := [5,6]; x,y : DINT; END_VAR\nx := SumAndBump(a); y := SumAndBump(b);' },
+  { id: 'variable-grid', category: 'Declarations', intent: 'supported', title: 'Two-dimensional arrays with different origins bound to one block',
+    st: 'FUNCTION_BLOCK Fill\nVAR_IN_OUT data : ARRAY[*,*] OF DINT; END_VAR\nVAR_OUTPUT result : DINT; END_VAR\nVAR x, y : DINT; END_VAR\nx := UPPER_BOUND(data, 1); y := LOWER_BOUND(ARR := data, DIM := 2);\ndata[x, y] := data[x, y] + 17;\nresult := data[x, y];\nEND_FUNCTION_BLOCK\nVAR f : Fill; a : ARRAY[1..2, -3..-1] OF DINT; b : ARRAY[0..0,8..9] OF DINT; x, y : DINT; END_VAR\nf(data := a, result => x); f(data := b, result => y);' },
+  { id: 'variable-method', category: 'Declarations', intent: 'supported', title: 'Passing a named array from a method to a function',
+    st: 'TYPE Row : ARRAY[-3..-1] OF INT; END_TYPE\nFUNCTION SetLast : DINT\nVAR_IN_OUT data : ARRAY[*] OF INT; END_VAR\ndata[UPPER_BOUND(data,1)] := data[LOWER_BOUND(data,1)] + 2;\nSetLast := UPPER_BOUND(data,1);\nEND_FUNCTION\nCLASS Worker\nMETHOD PUBLIC Offset : DINT\nVAR_IN_OUT items : ARRAY[*] OF INT; END_VAR\nOffset := SetLast(data := items);\nEND_METHOD\nEND_CLASS\nVAR w : Worker; a : Row := [8,9,0]; x,y : DINT; END_VAR\nx := w.Offset(a); y := a[-1];' },
+  { id: 'reference-field', category: 'Object orientation', intent: 'supported', title: 'A recursive structure with a reference field',
+    st: 'TYPE Link : STRUCT next : REF_TO Link; n : INT; END_STRUCT; END_TYPE\nVAR a, b : Link; x : INT; END_VAR\na.next := REF(b); a.next^.n := 7; x := b.n;' },
+  { id: 'interface-field', category: 'Object orientation', intent: 'supported', title: 'Calling an interface stored in a structure',
+    st: 'INTERFACE IFeed METHOD Value : INT END_METHOD END_INTERFACE\nCLASS Feed IMPLEMENTS IFeed\nMETHOD PUBLIC Value : INT Value := 42; END_METHOD\nEND_CLASS\nTYPE Cell : STRUCT source : IFeed; END_STRUCT; END_TYPE\nVAR f : Feed; c : Cell; x : INT; END_VAR\nc.source := f; x := c.source.Value();' },
+  { id: 'method-reference', category: 'Object orientation', intent: 'supported', title: 'A reference returned by a method',
+    st: 'CLASS Box\nVAR n : INT; END_VAR\nMETHOD Addr : REF_TO INT Addr := REF(THIS.n); END_METHOD\nMETHOD ReadValue : INT ReadValue := n; END_METHOD\nEND_CLASS\nVAR b : Box; p : REF_TO INT; x : INT; END_VAR\np := b.Addr(); p^ := 6; x := b.ReadValue();' },
+  { id: 'method-interface', category: 'Object orientation', intent: 'supported', title: 'An interface returned by a method',
+    st: 'INTERFACE I METHOD V : INT END_METHOD END_INTERFACE\nCLASS C IMPLEMENTS I\nMETHOD Get : I Get := THIS; END_METHOD\nMETHOD V : INT V := 9; END_METHOD\nEND_CLASS\nVAR c : C; it : I; x : INT; END_VAR\nit := c.Get(); x := it.V();' },
+  { id: 'mixed-task', category: 'Tasks and programs', intent: 'supported', title: "A periodic task also triggered by a rising edge",
+    st: "PROGRAM Track\nVAR n : DINT; elapsed : TIME; delay : TON; END_VAR\nn := n + 1;\ndelay(IN := TRUE, PT := T#1s, ET => elapsed);\nEND_PROGRAM\nCONFIGURATION Cell\nVAR_GLOBAL go : BOOL; END_VAR\nRESOURCE CPU ON PLC\nTASK Sample(SINGLE := go, INTERVAL := T#20ms, PRIORITY := 1);\nPROGRAM A WITH Sample : Track;\nEND_RESOURCE\nEND_CONFIGURATION",
+    note: "Here a rise at 10 ms adds a scan. A rise at the 40 ms deadline shares the periodic scan." },
+  { id: 'block-task', category: 'Tasks and programs', intent: 'supported', title: "Run a block on a faster task than its containing program",
+    st: "FUNCTION_BLOCK Count\nVAR_OUTPUT n : INT; END_VAR\nn := n + 1;\nEND_FUNCTION_BLOCK\nPROGRAM Worker\nVAR counter : Count; END_VAR\nVAR_OUTPUT seen : INT; END_VAR\nseen := counter.n;\nEND_PROGRAM\nCONFIGURATION Cell\nRESOURCE Cpu ON PLC\nTASK Fast(INTERVAL := T#10ms, PRIORITY := 0);\nTASK Slow(INTERVAL := T#30ms, PRIORITY := 1);\nPROGRAM Line WITH Slow : Worker(counter WITH Fast);\nEND_RESOURCE\nEND_CONFIGURATION" },
+  { id: 'access-group', category: 'Tasks and programs', intent: 'supported', title: "Reach individual fields through an access name",
+    st: "TYPE Pair : STRUCT n : INT; END_STRUCT; END_TYPE\nPROGRAM Worker\nVAR data : ARRAY [1..2] OF Pair; END_VAR\ndata[2].n := 42;\nEND_PROGRAM\nCONFIGURATION Cell\nPROGRAM Line : Worker;\nVAR_ACCESS\n  View : Line.data : ARRAY [1..2] OF Pair READ_WRITE;\n  Last : Line.data[2] : Pair READ_ONLY;\nEND_VAR\nEND_CONFIGURATION",
+    note: "Aggregate access names group individual scalar places. Other systems may require separate scalar paths." },
+  { id: 'assert', category: 'Library', intent: 'supported', title: "Check a condition during simulation",
+    st: "FUNCTION CheckCount : BOOL\nVAR_INPUT items : INT; END_VAR\nCheckCount := (items >= 0) AND (items <= 12);\nEND_FUNCTION\nVAR count : INT; valid : BOOL; END_VAR\ncount := count + 1;\nASSERT(IN := CheckCount(count));\nvalid := TRUE;",
+    note: "A false condition stops the scan at ASSERT in this simulator." },
+  { id: 'omitted-standard', category: 'Library', intent: 'supported', title: "Omitted named inputs of standard functions",
+    st: "VAR n, m : INT; END_VAR\nn := LIMIT(IN := -4, MX := 9);\nm := ADD(IN1 := 5, IN3 := 2);" },
+  { id: 'mutex', category: 'Standard blocks', intent: 'supported', title: "Task ownership and repeated locking",
+    st: "VAR gate : MUTEX; first, nested, owner : UDINT; ok : BOOL; END_VAR\ngate.LOCK();\nfirst := gate.LOCK_COUNT;\nowner := gate.OWNER;\nok := MUTEX_TRYLOCK(gate);\nnested := gate.LOCK_COUNT;\nMUTEX_UNLOCK(gate);\ngate.UNLOCK();" },
+  { id: 'mutex-shared', category: 'Standard blocks', intent: 'supported', title: "Check who currently holds a shared mutex",
+    st: "VAR_GLOBAL gate : MUTEX; releaseNow : BOOL; END_VAR\nPROGRAM OwnerTask\nVAR locked : BOOL; END_VAR\nIF releaseNow THEN\n  IF locked THEN gate.UNLOCK(); locked := FALSE; END_IF;\nELSIF NOT locked THEN\n  MUTEX_LOCK(gate); locked := TRUE;\nEND_IF;\nEND_PROGRAM\nPROGRAM OtherTask\nVAR_OUTPUT got : BOOL; who : UDINT; END_VAR\ngot := gate.TRYLOCK();\nwho := gate.OWNER;\nIF got THEN MUTEX_UNLOCK(gate); END_IF;\nEND_PROGRAM\nCONFIGURATION Plant\nRESOURCE Cpu ON PLC\nTASK First(INTERVAL := T#10ms, PRIORITY := 0);\nTASK Second(INTERVAL := T#10ms, PRIORITY := 1);\nPROGRAM A WITH First : OwnerTask;\nPROGRAM B WITH Second : OtherTask;\nEND_RESOURCE\nEND_CONFIGURATION" },
+  { id: 'semaphore-methods', category: 'Standard blocks', intent: 'supported', title: "Share a binary permit between methods and functions",
+    st: "VAR token : SEMA; ok, busy, again : BOOL; END_VAR\nok := token.TRY_ACQUIRE();\nbusy := token.BUSY;\nagain := SEMA_TRY_ACQUIRE(token);\nSEMA_RELEASE(token);\ntoken.ACQUIRE();\ntoken.RELEASE();" },
+  { id: 'nested-reference', category: 'Object orientation', intent: 'supported', title: "Rebind a reference through another reference",
+    st: "VAR x : INT; p : REF_TO INT; pp : REF_TO REF_TO INT; END_VAR\npp := REF(p);\npp^ := REF(x);\npp^^ := 42;" },
+  { id: 'ref-pins', category: 'Object orientation', intent: 'supported', title: "Return and clear a reference through output and in-out pins",
+    st: "FUNCTION Pick : BOOL\nVAR_IN_OUT p : REF_TO INT; END_VAR\nVAR_OUTPUT old : REF_TO INT; END_VAR\nold := p; p := NULL; Pick := TRUE;\nEND_FUNCTION\nVAR p,q : REF_TO INT; x : INT; ok, cleared : BOOL; END_VAR\np := REF(x);\nok := Pick(p := p, old => q);\nq^ := 7;\ncleared := p = NULL;" },
+  { id: 'reference-array-result', category: 'Object orientation', intent: 'supported', title: "Return an array of references",
+    st: "TYPE Row : ARRAY[1..2] OF REF_TO INT; END_TYPE\nFUNCTION Slots : Row\nVAR_INPUT a,b : REF_TO INT; END_VAR\nSlots[1] := a;\nSlots[2] := b;\nEND_FUNCTION\nVAR x,y : INT; data : Row; END_VAR\ndata := Slots(REF(x),REF(y));\ndata[2]^ := 4;" },
+  { id: 'rtc', category: 'Standard blocks', intent: 'supported', title: "Set a real-time clock on a rising edge",
+    st: "VAR_INPUT Enabled : BOOL; Preset : DT; END_VAR\nVAR clk : RTC; Stamp : DT; Valid : BOOL; END_VAR\nclk(IN := Enabled, PDT := Preset, Q => Valid, CDT => Stamp);",
+    note: "The clock uses simulation time. Values are milliseconds from 1970." },
+  { id: 'length-units', category: 'Library', intent: 'supported', title: "Measure characters, code units and declared capacity",
+    st: "VAR text : USTRING[10] := USTRING#'é😀';\n    chars, units, capacity : INT; END_VAR\nchars := LEN(text);\nunits := LEN_CODE_UNIT(IN := text);\ncapacity := LEN_MAX(text);" },
+  { id: 'program-inout', category: 'Configuration', intent: 'supported', title: "A program and its external declaration share one writable global",
+    st: "PROGRAM Accumulate\nVAR_IN_OUT amount : INT; END_VAR\nVAR_EXTERNAL total : INT; END_VAR\nVAR_OUTPUT seen : INT; END_VAR\namount := amount + 1;\nseen := total;\nEND_PROGRAM\nCONFIGURATION Cell\nVAR_GLOBAL total : INT := 41; END_VAR\nPROGRAM Line : Accumulate(amount := total);\nEND_CONFIGURATION" },
+  { id: 'reference-output', category: 'POUs', intent: 'supported', title: "Receive a reference from a second function output",
+    st: "FUNCTION Choose : BOOL\nVAR_INPUT source : REF_TO INT; END_VAR\nVAR_OUTPUT selected : REF_TO INT; END_VAR\nselected := source;\nChoose := TRUE;\nEND_FUNCTION\nVAR x : INT; p : REF_TO INT; ok : BOOL; END_VAR\nok := Choose(source := REF(x), selected => p);\np^ := 8;" },
+  { id: 'string-bytes', category: 'Library', intent: 'supported', title: "Round-trip three string encodings through byte arrays",
+    st: "VAR a : ARRAY[3..5] OF BYTE; b : ARRAY[-2..1] OF BYTE;\n    c : ARRAY[1..6] OF BYTE;\n    plain : STRING; wide : WSTRING; utf : USTRING; END_VAR\na := STRING_TO_ARRAY_OF_BYTE(IN := 'A$E9');\nb := WSTRING_TO_ARRAY_OF_BYTE(\"A$03A9\");\nc := USTRING_TO_ARRAY_OF_BYTE(USTRING#'é😀');\nplain := ARRAY_OF_BYTE_TO_STRING(a);\nwide := ARRAY_OF_BYTE_TO_WSTRING(IN := b);\nutf := ARRAY_OF_BYTE_TO_USTRING(c);",
+    note: "This simulator uses Latin-1, little-endian UTF-16 and UTF-8 respectively." },
+  { id: 'wide-case', category: 'Control flow', intent: 'supported', title: "Exact CASE labels and ranges through the unsigned maximum",
+    st: "VAR key : ULINT := 9007199254740993; hi : ULINT := ULINT#16#FFFF_FFFF_FFFF_FFFF;\n    lo : LINT := LINT#-9223372036854775808; a, b, c : INT; END_VAR\nCASE key OF\n  9007199254740992: a := 1;\n  9007199254740993..9007199254740994: a := 2;\nEND_CASE;\nCASE hi OF\n  -1: b := 1;\n  ULINT#18446744073709551615: b := 2;\nEND_CASE;\nCASE lo OF\n  ULINT#9223372036854775808: c := 1;\n  -9223372036854775808..-9223372036854775807: c := 2;\nEND_CASE;" },
+  { id: 'program-field', category: 'Configuration', intent: 'supported', title: "A writable global record field shared with a program",
+    st: "TYPE Counts : STRUCT total : INT; END_STRUCT; END_TYPE\nPROGRAM Worker\nVAR_IN_OUT value : INT; END_VAR\nvalue := value + 1;\nEND_PROGRAM\nCONFIGURATION Cell\nRESOURCE Cpu ON PLC\nVAR_GLOBAL stats : Counts; END_VAR\nPROGRAM Line : Worker(value := Cpu.stats.total);\nEND_RESOURCE\nEND_CONFIGURATION" },
+  { id: 'ld-function-outputs', language: 'ladder', category: 'Ladder Diagram', intent: 'supported', title: "Connect a function result and two extra outputs in a rung",
+    st: "FUNCTION Score : INT\nVAR_INPUT a : INT; END_VAR\nVAR_OUTPUT next : INT; positive : BOOL; END_VAR\nScore := a * 2;\nnext := a + 1;\npositive := a > 0;\nEND_FUNCTION\nVAR x, y : INT; ok : BOOL; END_VAR\nLADDER\n  Score(next => y, a := 3, positive => ok, OUT => x);\nEND_LADDER" },
+  { id: 'fbd-function-outputs', language: 'fbd', category: 'Function Block Diagram', intent: 'supported', title: "Connect a function result and two extra outputs on a box",
+    st: "FUNCTION Score : INT\nVAR_INPUT a : INT; END_VAR\nVAR_OUTPUT next : INT; positive : BOOL; END_VAR\nScore := a * 2;\nnext := a + 1;\npositive := a > 0;\nEND_FUNCTION\nVAR x, y : INT; ok : BOOL; END_VAR\nFBD\n  x := Score(next => y, a := 3, positive => ok);\nEND_FBD" },
+  { id: 'property-accessors', category: 'Object orientation', intent: 'supported', title: "Set a bounded reading through an interface and read it from a class",
+    st: "INTERFACE IReading\n  PROPERTY_GET Reading : INT END_PROPERTY\n  PROPERTY_SET Reading : INT END_PROPERTY\nEND_INTERFACE\nCLASS Gauge IMPLEMENTS IReading\n  VAR PRIVATE raw : INT; END_VAR\n  PROPERTY_GET PUBLIC Reading : INT\n    Reading := raw;\n  END_PROPERTY\n  PROPERTY_SET PUBLIC Reading : INT\n    raw := LIMIT(0, Reading, 100);\n  END_PROPERTY\nEND_CLASS\nVAR meter : Gauge; dial : IReading; result : INT; END_VAR\ndial := meter;\ndial.Reading := 105;\nresult := meter.Reading;" },
+  { id: 'wide-subrange', category: 'Types', intent: 'supported', title: "Signed and unsigned subranges with exact 64-bit bounds",
+    st: "TYPE Window64 : LINT (9007199254740993..9007199254740994);\n     Peak : ULINT(18446744073709551614..18446744073709551615) := ULINT#18446744073709551615;\nEND_TYPE\nVAR n : Window64; x : Peak; ok : BOOL; END_VAR\nn := n + 1;\nok := n = LINT#9007199254740994 AND x = ULINT#18446744073709551615;" },
+  { id: 'block-accessors', category: 'Object orientation', intent: 'supported', title: "Clamp writes and protect a block’s backing field",
+    st: "FUNCTION_BLOCK Gauge\nVAR PRIVATE stored : INT; END_VAR\nPROPERTY_SET PUBLIC Reading : INT\n  stored := LIMIT(0, Reading, 100);\nEND_PROPERTY\nPROPERTY_GET PUBLIC Reading : INT\n  Reading := stored;\nEND_PROPERTY\nEND_FUNCTION_BLOCK\nVAR meter : Gauge; measured : INT; END_VAR\nmeter.Reading := 105;\nmeasured := meter.Reading;" },
+  { id: 'wide-text-store', category: 'Types', intent: 'supported', title: "Widen narrow text on assignment and parameter input",
+    st: "FUNCTION WideCopy : WSTRING\nVAR_INPUT text : WSTRING; END_VAR\nWideCopy := text;\nEND_FUNCTION\nVAR s : STRING := 'café'; w : WSTRING[3] := 'ok'; whole : WSTRING;\n    c : CHAR := CHAR#'$E9'; wc : WCHAR; END_VAR\nw := s;\nwhole := WideCopy(s);\nwc := c;" },
+  { id: 'semaphore', category: 'Standard blocks', intent: 'supported', title: 'SEMA retains its busy flag until release',
+    st: 'VAR_INPUT Take, Drop : BOOL; END_VAR\nVAR lock : SEMA; held : BOOL; END_VAR\nlock(CLAIM := Take, RELEASE := Drop, BUSY => held);' },
+  { id: 'validation', category: 'Library', intent: 'supported', title: 'Validity of real numbers and packed decimal digits',
+    st: 'VAR good, bad, decimalOk, badDigit : BOOL; END_VAR\ngood := IS_VALID(REAL#1.5); bad := IS_VALID(0.0 / 0.0);\ndecimalOk := IS_VALID_BCD(WORD#16#1234);\nbadDigit := IS_VALID_BCD(LWORD#16#A000000000000000);' },
+  { id: 'packed-decimal', category: 'Library', intent: 'supported', title: 'Packed decimal conversions, rounding and truncation',
+    st: 'VAR packed : WORD; decoded : UINT; truncated, rounded : INT; END_VAR\npacked := UINT_TO_BCD(4567); decoded := BCD_TO_UINT(packed);\ntruncated := TRUNC_INT(-3.9); rounded := TO_INT(-3.9);' },
+  { id: 'calendar-extra', category: 'Library', intent: 'supported', title: 'Day of week and joining a date to a long time of day',
+    st: 'VAR weekday : SINT; stamp : LDT; END_VAR\nweekday := DAY_OF_WEEK(D#2024-02-29);\nstamp := CONCAT_DATE_LTOD(D#2024-02-29, LTOD#00:00:00.000000001);' },
+  { id: 'program-record', category: 'Tasks and programs', intent: 'supported', title: 'A structured program output connected to a global and a second program',
+    st: 'TYPE Shipment : STRUCT id : DINT; sizes : ARRAY[1..2] OF INT; END_STRUCT; END_TYPE\nVAR_GLOBAL latest : Shipment; END_VAR\nPROGRAM Producer\nVAR_OUTPUT packet : Shipment; END_VAR\npacket.id := packet.id + 1;\npacket.sizes[1] := 6;\npacket.sizes[2] := 8;\nEND_PROGRAM\nPROGRAM Consumer\nVAR_INPUT data : Shipment; END_VAR\nVAR_OUTPUT total : DINT; END_VAR\ntotal := data.id + data.sizes[1] + data.sizes[2];\nEND_PROGRAM\nCONFIGURATION Cell\nRESOURCE CPU ON PLC\nTASK Cycle(INTERVAL := T#10ms, PRIORITY := 1);\nPROGRAM A WITH Cycle : Producer(packet => latest);\nPROGRAM B WITH Cycle : Consumer(data := A.packet);\nEND_RESOURCE\nEND_CONFIGURATION' },
+  { id: 'program-array', category: 'Tasks and programs', intent: 'supported', title: 'Configured program pins with arrays and enumerated values',
+    st: 'TYPE Mode : (Idle, Active); Row : ARRAY[-1..1] OF INT; END_TYPE\nVAR_GLOBAL source : Row := [1,2,3]; dest : Row; state : Mode := Active; result : Mode; END_VAR\nPROGRAM CopyRow\nVAR_INPUT items : Row; requested : Mode; END_VAR\nVAR_OUTPUT outputRow : Row; actual : Mode; END_VAR\noutputRow := items;\noutputRow[0] := outputRow[0] + 4;\nactual := requested;\nEND_PROGRAM\nCONFIGURATION Cell RESOURCE R ON PLC\nPROGRAM Copier : CopyRow(items := source, outputRow => dest, requested := state, actual => result);\nEND_RESOURCE END_CONFIGURATION' },
+  { id: 'access-path', category: 'Tasks and programs', intent: 'supported', title: 'Read-only access to an initialized instance variable',
+    st: 'PROGRAM Worker VAR n : INT; END_VAR n := n + 1; END_PROGRAM\nCONFIGURATION Cell\n  RESOURCE CPU ON PLC PROGRAM Line : Worker; END_RESOURCE\n  VAR_ACCESS Count : CPU.Line.n : INT READ_ONLY; END_VAR\n  VAR_CONFIG CPU.Line.n : INT := 41; END_VAR\nEND_CONFIGURATION' },
+  { id: 'config-address', category: 'Tasks and programs', intent: 'supported', title: 'Connecting incomplete addresses on a program instance',
+    st: 'PROGRAM Relay\nVAR eye AT %I* : BOOL; lamp AT %Q* : BOOL; END_VAR\nlamp := eye;\nEND_PROGRAM\nCONFIGURATION Cell\n  RESOURCE CPU ON PLC PROGRAM Unit1 : Relay; END_RESOURCE\n  VAR_CONFIG\n    CPU.Unit1.eye AT %IX0.0 : BOOL;\n    CPU.Unit1.lamp AT %QX0.1 : BOOL;\n  END_VAR\nEND_CONFIGURATION' },
+
   // ---- the subset boundary: statements and library ----
   { id: 'fb-call-expression', category: 'Statements the subset lacks', intent: 'unsupported', title: 'A function-block call used as an expression',
     st: 'VAR t : TON; q : BOOL; END_VAR\nq := t(IN := TRUE, PT := T#1s);' },
   { id: 'string-case-extension', category: 'Statements the subset lacks', intent: 'unsupported', title: 'Vendor string extensions (TO_UPPER, TRIM, ...)',
     st: "VAR s : STRING := 'abc'; END_VAR\ns := TO_UPPER(s);" },
 
-  // ---- the subset boundary: the other IEC languages ----
-  { id: 'sfc-step', category: 'Other IEC languages', intent: 'unsupported', title: 'Sequential Function Chart (STEP / TRANSITION / ACTION)',
-    st: 'INITIAL_STEP Idle:\nEND_STEP\nTRANSITION FROM Idle TO Running := start;\nEND_TRANSITION' },
+  // ---- whole diagram bodies ----
+  { id: 'sfc-step', language: 'sfc', category: 'Sequential Function Chart', intent: 'supported', title: 'Ordered transitions and non-stored actions',
+    st: 'VAR_INPUT Start : BOOL; END_VAR\nVAR_OUTPUT Motor : BOOL; END_VAR\nINITIAL_STEP Idle : END_STEP\nSTEP Running : Drive(N); END_STEP\nTRANSITION FROM Idle TO Running := Start; END_TRANSITION\nACTION Drive : Motor := TRUE; END_ACTION' },
+  { id: 'sfc-qualifier', language: 'sfc', category: 'Sequential Function Chart', intent: 'supported', title: 'Stored, reset, pulse and timed actions',
+    st: 'VAR running, alert : BOOL; pulses : INT; END_VAR\nINITIAL_STEP Ready : StartDrive(S); Register(P1); END_STEP\nSTEP Active : StartDrive(R); Signal(D, T#1s); END_STEP\nTRANSITION FROM Ready TO Active := Ready.T >= T#100ms; END_TRANSITION\nACTION StartDrive : running := TRUE; END_ACTION\nACTION Signal : alert := TRUE; END_ACTION\nACTION Register : pulses := pulses + 1; END_ACTION' },
+  { id: 'sfc-parallel', language: 'sfc', category: 'Sequential Function Chart', intent: 'supported', title: 'Parallel branches, synchronized joins and step properties',
+    st: 'VAR joined : INT; END_VAR\nINITIAL_STEP Idle : CountJoin(P1); END_STEP\nSTEP Feed : END_STEP\nSTEP Lift : END_STEP\nTRANSITION FROM Idle TO (Feed, Lift) := TRUE; END_TRANSITION\nTRANSITION FROM (Feed, Lift) TO Idle := Lift.X AND Feed.T >= T#500ms; END_TRANSITION\nACTION CountJoin : joined := joined + 1; END_ACTION' },
+  { id: 'sfc-duration-variable', language: 'sfc', category: 'Sequential Function Chart', intent: 'supported', title: 'Variable action durations and multiple initial steps',
+    st: 'VAR DelayTime : TIME := T#1s; done : BOOL; END_VAR\nINITIAL_STEP Waiting : Signal(D, DelayTime); END_STEP\nINITIAL_STEP Holding : END_STEP\nACTION Signal : done := TRUE; END_ACTION' },
+  { id: 'ld-function-inout', language: 'ladder', category: 'Ladder', intent: 'supported', title: 'A function box with a writable pin',
+    st: 'FUNCTION OffsetBy : INT\nVAR_IN_OUT n : INT; END_VAR\nVAR_INPUT amount : INT; END_VAR\nn := n + amount; OffsetBy := n * 2;\nEND_FUNCTION\nVAR n, result : INT; go : BOOL := TRUE; END_VAR\nLADDER\n  |go| OffsetBy(n := n, amount := 4, OUT => result);\nEND_LADDER' },
+  { id: 'fbd-function-inout', language: 'fbd', category: 'Function Block Diagram', intent: 'supported', title: 'A function updates an in-out pin and returns a separate result',
+    st: 'FUNCTION OffsetBy : INT\nVAR_IN_OUT n : INT; END_VAR\nVAR_INPUT amount : INT; END_VAR\nn := n + amount; OffsetBy := n * 2;\nEND_FUNCTION\nVAR n, result : INT; END_VAR\nFBD\n  result := OffsetBy(n, 4);\nEND_FBD' },
+  { id: 'fbd-network', language: 'fbd', category: 'Function Block Diagram', intent: 'supported', title: 'A typed wire, timer and output',
+    st: 'VAR_INPUT Eye, Run : BOOL; END_VAR\nVAR_OUTPUT Jam : BOOL; END_VAR\nVAR Blocked : BOOL; Delay : TON; END_VAR\nFBD\n  Blocked := Eye AND Run;\n  Delay(IN := Blocked, PT := T#2s);\n  Jam := Delay.Q;\nEND_FBD' },
 
-  // ---- 3rd-edition object orientation, on function blocks ----
+  { id: 'fbd-feedback', language: 'fbd', category: 'Function Block Diagram', intent: 'supported', title: 'Feedback reads the preceding result',
+    st: 'VAR n : DINT; END_VAR\nFBD\n  n := ADD(n, 1);\nEND_FBD' },
+
+  // ---- object orientation ----
   { id: 'method', category: 'Object orientation', intent: 'supported', title: 'METHOD on a function block: a result, outputs, in-outs, temporaries that start over each call',
     st: 'FUNCTION_BLOCK Acc\nVAR n : INT; END_VAR\nMETHOD Put : INT\n  VAR_INPUT v : INT; END_VAR\n  n := n + v;\n  Put := n;\nEND_METHOD\nEND_FUNCTION_BLOCK\n\nVAR a : Acc; r1 : INT; END_VAR\nr1 := a.Put(v := 3) + a.Put(4);' },
   { id: 'extends', category: 'Object orientation', intent: 'supported', title: 'EXTENDS, overrides, SUPER^.M() and SUPER^(), ABSTRACT, FINAL, OVERRIDE',
@@ -233,9 +410,11 @@ const PROBES = [
     note: 'An interface variable that refers to no instance is NULL (compared with NULL, or 0); a call through it faults the scan. STruC++ 0.6.2, OpenPLC\'s compiler, has no interface variables yet, so a program that uses them does not build for OpenPLC.' },
   { id: 'ref-to', category: 'Object orientation', intent: 'supported', title: 'REF_TO, REF(), ^ and NULL: IEC references',
     st: 'TYPE Pkg : STRUCT id : INT; END_STRUCT; END_TYPE\nVAR zones : ARRAY [1..3] OF Pkg; z : REF_TO Pkg; z2 : REF_TO Pkg; ok : BOOL; END_VAR\nz := REF(zones[2]);\nz^.id := 9;\nz2 := z;\nok := z2 <> NULL;',
-    note: 'A reference is a variable of a POU (or a block\'s or method\'s input, given by the call), never a struct field or an array element here. It is given REF(place), another REF_TO or NULL, compared with NULL, and dereferenced with ^; dereferencing one that is NULL faults the scan.' },
-  { id: 'class', category: 'Object orientation the subset lacks', intent: 'unsupported', title: 'CLASS', st: 'CLASS Tank\nVAR level : INT; END_VAR\nEND_CLASS' },
-  { id: 'namespace', category: 'Object orientation the subset lacks', intent: 'unsupported', title: 'NAMESPACE', st: 'NAMESPACE Plant\nEND_NAMESPACE' },
+    note: 'References can be variables, fields, array elements, block or method inputs and method results. It is given REF(place), another REF_TO or NULL, compared with NULL, and dereferenced with ^; dereferencing one that is NULL faults the scan.' },
+  { id: 'class', category: 'Object orientation', intent: 'supported', title: 'State held by a class instance',
+    st: 'CLASS Bucket\nVAR n : INT; END_VAR\nMETHOD PUBLIC NextValue : INT\n  n := n + 1; NextValue := n;\nEND_METHOD\nEND_CLASS\nVAR x : Bucket; v : INT; END_VAR\nv := x.NextValue();' },
+  { id: 'namespace', category: 'Object orientation', intent: 'supported', title: 'Qualified declarations and USING',
+    st: 'NAMESPACE Plant\nTYPE Count : DINT; END_TYPE\nFUNCTION Twice : Count\nVAR_INPUT n : Count; END_VAR\nTwice := n * 2;\nEND_FUNCTION\nEND_NAMESPACE\nPROGRAM Main\nUSING Plant;\nVAR answer : Count; END_VAR\nanswer := Twice(21);\nEND_PROGRAM\nCONFIGURATION Cell\n  PROGRAM Task1 : Main;\nEND_CONFIGURATION' },
   { id: 'pointer', category: 'Vendor extensions, refused by name', intent: 'unsupported', title: 'POINTER TO', st: 'VAR p : POINTER TO INT; END_VAR',
     note: 'Not IEC 61131-3. Declare REF_TO, take a reference with REF() and dereference it with ^.' },
   { id: 'property', category: 'Vendor extensions, refused by name', intent: 'unsupported', title: 'PROPERTY with GET and SET',
@@ -260,9 +439,16 @@ const PROBES = [
     st: 'TYPE Pkg : STRUCT id : INT; END_STRUCT; END_TYPE\nFUNCTION_BLOCK Sorter\nMETHOD Make : Pkg\n  VAR_INPUT id : INT; END_VAR\n  Make.id := id;\nEND_METHOD\nEND_FUNCTION_BLOCK\n\nVAR s1 : Sorter; box : Pkg; END_VAR\nbox := s1.Make(id := 7);' },
   { id: 'interface-array', category: 'Object orientation', intent: 'supported', title: 'An ARRAY OF an interface, each element pointed at an instance',
     st: 'INTERFACE IDrive\n  METHOD Travel : INT\n    VAR_INPUT dist : INT; END_VAR\n  END_METHOD\nEND_INTERFACE\n\nVAR drives : ARRAY [1..4] OF IDrive; i : INT; x : INT; END_VAR\nFOR i := 1 TO 4 DO\n  IF drives[i] <> NULL THEN x := x + drives[i].Travel(dist := 1); END_IF;\nEND_FOR;' },
-  { id: 'reference-array', category: 'Object orientation the subset lacks', intent: 'unsupported', title: 'An ARRAY OF REF_TO',
-    st: 'VAR refs : ARRAY [1..3] OF REF_TO INT; END_VAR',
-    note: 'IEC allows it; this engine does not implement it yet. Keep the references as variables of their own.' },
+  { id: 'reference-array', category: 'Object orientation', intent: 'supported', title: 'Indexed references and identity comparison',
+    st: 'VAR refs : ARRAY [1..3] OF REF_TO INT; n : INT; same : BOOL; END_VAR\nrefs[1] := REF(n); refs[2] := refs[1];\nrefs[2]^ := 7; same := refs[1] = refs[2];' },
+  { id: 'function-ref-result', category: 'Object orientation', intent: 'supported', title: 'Select and update caller storage using reference inputs and results',
+    st: "FUNCTION SelectItem : REF_TO INT\nVAR_INPUT leftItem, rightItem : REF_TO INT; useLeft : BOOL; END_VAR\nIF useLeft THEN SelectItem := leftItem; ELSE SelectItem := rightItem; END_IF;\nEND_FUNCTION\nFUNCTION Increment : INT\nVAR_INPUT item : REF_TO INT; END_VAR\nIF item <> NULL THEN item^ := item^ + 1; Increment := item^; END_IF;\nEND_FUNCTION\nVAR a : INT := 2; b : INT := 8; p, q : REF_TO INT; first, second : INT; same, empty : BOOL; END_VAR\np := REF(a);\nq := SelectItem(rightItem := REF(b), useLeft := FALSE, leftItem := p);\nfirst := Increment(q);\nsecond := Increment(SelectItem(p, q, TRUE));\nsame := p = SelectItem(p, q, TRUE);\nempty := SelectItem(NULL, q, TRUE) = NULL;" },
+  { id: 'function-iface-result', category: 'Object orientation', intent: 'supported', title: 'Use a returned interface as a function argument',
+    st: "INTERFACE IScale METHOD Weight : INT END_METHOD END_INTERFACE\nCLASS Scale IMPLEMENTS IScale\n  METHOD Weight : INT Weight := 53; END_METHOD\nEND_CLASS\nFUNCTION GetScale : IScale\nVAR_INPUT source : IScale; END_VAR\nGetScale := source;\nEND_FUNCTION\nFUNCTION Weigh : INT\nVAR_INPUT station : IScale; END_VAR\nIF station <> NULL THEN Weigh := station.Weight(); END_IF;\nEND_FUNCTION\nVAR s : Scale; chosen : IScale; a, b : INT; empty : BOOL; END_VAR\nchosen := GetScale(s);\na := Weigh(chosen); b := Weigh(GetScale(s)); empty := GetScale(NULL) = NULL;" },
+  { id: 'function-reference', category: 'Object orientation', intent: 'supported', title: 'Local references in a function',
+    st: 'FUNCTION F : INT\nVAR n : INT := 2; r : REF_TO INT; END_VAR\nr := REF(n); r^ := 3; F := n;\nEND_FUNCTION\nVAR v : INT; END_VAR\nv := F();' },
+  { id: 'calendar-parts', category: 'Library', intent: 'supported', title: 'Build a calendar value from numeric components',
+    st: 'VAR instant : LDT; gap : LTIME; END_VAR\ninstant := CONCAT_LDT(2024, 2, 29, 12, 30, 45, 123);\ngap := instant - LDT#2024-02-29-12:30:45;' },
 
   // ---- strictness: refused here because a real compiler refuses it ----
   { id: 'bitstring-arithmetic', category: 'Refused for portability', intent: 'strict', title: 'Arithmetic on a bit string',
@@ -283,9 +469,9 @@ const PROBES = [
   { id: 'narrowing-store', category: 'Refused for portability', intent: 'strict', title: 'A narrowing store without the conversion',
     st: 'VAR r : REAL := 1.5; i : INT; END_VAR\ni := r;',
     note: 'Only IEC’s safe widenings are implicit. The error names the conversion to write.' },
-  { id: 'wstring-mix', category: 'Refused for portability', intent: 'strict', title: 'A STRING and a WSTRING mixed without a conversion',
-    st: 'VAR w : WSTRING; s : STRING; END_VAR\nw := s;',
-    note: 'The two are different types in IEC. An assignment, a comparison or a string function takes one kind, and the error names WSTRING_TO_STRING or STRING_TO_WSTRING.' },
+  { id: 'wstring-mix', category: 'Refused for portability', intent: 'strict', title: 'Narrowing a WSTRING to STRING without a conversion',
+    st: 'VAR w : WSTRING; s : STRING; END_VAR\ns := w;',
+    note: 'Widening STRING to WSTRING is implicit. The reverse assignment needs WSTRING_TO_STRING.' },
   { id: 'string-members', category: 'Refused for portability', intent: 'strict', title: 'A STRING taken apart by members (S.LEN, S.DATA[i])',
     st: 'VAR s : STRING; n : DINT; END_VAR\nn := s.LEN;',
     note: 'IEC gives a STRING no members: LEN() and MID() read it, and the error says so.' },
@@ -313,14 +499,14 @@ const PROBES = [
     note: 'The two reference compilers build it and disagree on the number: MATIEC counts every calendar type in seconds, while STruC++ counts a DATE in days and a TOD or DT in milliseconds. No number is portable, TIME_TO_DINT included (MATIEC counts it in whole seconds), so keep the value in its own type: compare a DATE or TOD with a literal of its kind, and subtract two DTs for a TIME to compare with a TIME literal.' },
 
   // ---- accepted here, with a caveat on the target ----
-  { id: 'retain', category: 'Accepted here, with a caveat on the target', intent: 'permissive', title: 'RETAIN / NON_RETAIN',
-    st: 'VAR RETAIN count : INT; END_VAR',
-    note: 'The qualifier is consumed and does not change what the simulator does: RETAIN asks a variable to survive a warm restart, and there is no restart here: every run starts from the declared initial value, which is what a retentive variable is given on a cold start. A real target does have a restart, so the word still matters there.' },
+  { id: 'retain', category: 'Declarations', intent: 'supported', title: 'RETAIN and NON_RETAIN across a warm restart',
+    st: 'VAR RETAIN count : INT; END_VAR\nVAR NON_RETAIN step : INT; END_VAR\ncount := count + 1; step := step + 1;',
+    note: 'The typed controller can restart warm. A new simulation run always starts cold.' },
   { id: 'il-operator-name', category: 'Accepted here, with a caveat on the target', intent: 'permissive', title: 'A variable named after a standard function (ADD, GT, LT, ...)',
     st: 'VAR ADD : INT; lt : BOOL; END_VAR\nADD := 1;',
     note: 'IEC does not reserve these, so refusing them would invent a rule the standard lacks. But they are Instruction List OPERATORS, and a compiler sharing one lexer between the languages treats them as keywords in ST too. MATIEC refused VAR_OUTPUT lt : BOOL. Export warns about it.' },
   { id: 'implicit-global-read', category: 'Accepted here, with a caveat on the target', intent: 'permissive', title: 'A POU touching a VAR_GLOBAL without declaring VAR_EXTERNAL',
-    st: 'VAR_GLOBAL Shared : INT; END_VAR\nFUNCTION_BLOCK Reader\nVAR_OUTPUT v : INT; END_VAR\nv := Shared;\nEND_FUNCTION_BLOCK\n\nVAR r : Reader; n : INT; END_VAR\nr(v => n);',
+    st: 'VAR_GLOBAL Shared : INT; END_VAR\nFUNCTION_BLOCK Reader\nVAR_OUTPUT v : INT; END_VAR\nv := Shared;\nEND_FUNCTION_BLOCK\n\nVAR r : Reader; n : INT; END_VAR\nShared := 6; r(v => n);',
     note: 'Semantically identical (the global resolves to the same image either way), but a block that touches a global without the declaration will not build on the target. Export warns about it.' },
 
   // ---- input forms strict IEC does not have: read (our rule for each), and exported in IEC form ----
@@ -334,25 +520,25 @@ const PROBES = [
     st: 'VAR t : TON; et : TIME; END_VAR\nt(IN := TRUE, PT := T#1s, Q => , ET => et);',
     note: 'What generated call templates leave behind. It reads as not there at all: an input keeps its value, an output goes nowhere. An export drops it.' },
   { id: 'interface-boilerplate', category: 'Tolerated input forms, exported in IEC form', intent: 'permissive', title: 'An interface base in the __SYSTEM namespace, and PUBLIC on an interface\'s method',
-    st: 'INTERFACE IDrive EXTENDS __SYSTEM.IRoot\n  METHOD PUBLIC Travel : INT\n    VAR_INPUT dist : INT; END_VAR\n  END_METHOD\nEND_INTERFACE',
+    st: 'INTERFACE IDrive EXTENDS __SYSTEM.IRoot\n  METHOD PUBLIC Travel : INT\n    VAR_INPUT dist : INT; END_VAR\n  END_METHOD\nEND_INTERFACE\nVAR d : IDrive; empty : BOOL; END_VAR\nempty := d = NULL;',
     note: 'A base named in the __SYSTEM namespace is a runtime\'s own root interface, which no program declares. Neither it nor PUBLIC asks anything of an implementation (every method of an interface is public), so both are read as saying nothing, and an export leaves them out.' },
   { id: 'library-type', category: 'Tolerated input forms, exported in IEC form', intent: 'permissive', title: 'Any library\'s namespace on a TYPE: JsonLib.Parser, EXTENDS MyLib.Base',
-    st: 'FUNCTION_BLOCK Parser\nEND_FUNCTION_BLOCK\n\nVAR p : JsonLib.Parser; many : ARRAY [1..2] OF JsonLib.Parser; END_VAR',
-    note: 'Where only a type can stand (a declaration, EXTENDS, IMPLEMENTS, ARRAY OF, REF_TO, a result), a dotted name is a library\'s type, so its namespace is read as saying nothing, whatever the library. An export keeps it: the name exists where the library does. Anywhere else a namespace is no namespace: the engine knows no library by name.' },
+    st: 'FUNCTION_BLOCK Parser\nVAR_OUTPUT count : INT; END_VAR\ncount := count + 1;\nEND_FUNCTION_BLOCK\n\nVAR p : JsonLib.Parser; many : ARRAY [1..2] OF JsonLib.Parser; first, second : INT; END_VAR\np(); many[2]();\nfirst := many[1].count; second := many[2].count;',
+    note: 'A program with its own namespace declarations resolves qualified names. For imports without those declarations, an external type qualifier can be omitted during lookup.' },
   { id: 'enum-base-type', category: 'Tolerated input forms, exported in IEC form', intent: 'permissive', title: 'An enumeration with a base type: (Idle, Run) UINT',
-    st: 'TYPE Mode :\n(\n  Idle := 0,\n  Run := 10\n) UINT;\nEND_TYPE\n\nVAR m : Mode; END_VAR',
+    st: 'TYPE Mode :\n(\n  Idle := 0,\n  Run := 10\n) UINT;\nEND_TYPE\n\nVAR m : Mode; END_VAR\nm := Run;',
     note: 'A type for an enumeration\'s values. The values are held as INT here whatever it says, so a value INT cannot hold is refused; an export leaves the word out, since IEC\'s 2nd edition has no place for it.' },
   { id: 'inline-enum', category: 'Tolerated input forms, exported in IEC form', intent: 'supported', title: 'An enumeration in a declaration: m : (Idle, Run, Stop)',
     st: 'VAR m : (Idle, Run, Stop) := Run; n : INT; END_VAR\nIF m = Run THEN n := 1; END_IF;',
     note: 'IEC. It is an enumeration of the variable\'s own, its members named bare; PLCopen carries it as the variable\'s type. MATIEC parses it but cannot generate it ("C code generator does not currently support anonymous enumerated data types").' },
   { id: 'persistent', category: 'Tolerated input forms, exported in IEC form', intent: 'permissive', title: 'VAR PERSISTENT',
-    st: 'VAR PERSISTENT count : INT := 7; END_VAR',
-    note: 'A value that survives a restart and a download; not an IEC word. Read here as retention: a run here has no restart, so it starts at its initial value. PLCopen carries persistent="true"; IEC text writes RETAIN, the nearest word.' },
+    st: 'VAR PERSISTENT count : INT := 7; END_VAR\ncount := count + 1;',
+    note: 'This input spelling maps to RETAIN for warm restarts and compatible warm downloads. Reload starts cold. PLCopen carries persistent="true". IEC text writes RETAIN.' },
   { id: 'string-capacity-constant', category: 'Tolerated input forms, exported in IEC form', intent: 'permissive', title: 'A STRING capacity written as a constant: STRING(MAX_LEN)',
-    st: 'VAR_GLOBAL CONSTANT MAX_LEN : INT := 20; END_VAR\nVAR s : STRING(MAX_LEN); t : STRING[MAX_LEN * 2]; END_VAR',
+    st: 'VAR_GLOBAL CONSTANT MAX_LEN : INT := 20; END_VAR\nVAR s : STRING(MAX_LEN); t : STRING[MAX_LEN * 2]; END_VAR\nt := \'12345678901234567890abc\'; s := t;',
     note: 'IEC writes a capacity as an integer. Folded here against the global integer CONSTANTs, the same rule as an array bound, wherever a capacity can be written, and an export writes the integer it folds to, in brackets (STRING(n) goes out as STRING[n] too).' },
   { id: 'incomplete-address', category: 'Tolerated input forms, exported in IEC form', intent: 'permissive', title: 'A variable linked in the I/O configuration: AT %I*, AT %Q*',
-    st: 'TYPE Io : STRUCT bIn AT %I* : BOOL; END_STRUCT END_TYPE\nFUNCTION_BLOCK Cyl\nVAR bExtended AT %I* : BOOL; bValve AT %Q* : BOOL; END_VAR\nbValve := NOT bExtended;\nEND_FUNCTION_BLOCK\n\nVAR start AT %I* : BOOL; END_VAR',
+    st: 'TYPE Io : STRUCT bIn AT %I* : BOOL; END_STRUCT END_TYPE\nFUNCTION_BLOCK Cyl\nVAR bExtended AT %I* : BOOL; bValve AT %Q* : BOOL; END_VAR\nVAR_OUTPUT command : BOOL; END_VAR\nbValve := NOT bExtended; command := bValve;\nEND_FUNCTION_BLOCK\n\nVAR start AT %I* : BOOL; cyl1 : Cyl; END_VAR\ncyl1();',
     note: 'A PLC project completes the address in its I/O configuration, which here is the scene\'s wiring: the variable is a plain one, in a program, a global, a block or a struct field alike, and a part wired to it by name drives or reads it. IEC completes one in a VAR_CONFIG, which no target here reads, so an export writes the variable plain.' },
   { id: 'struct-field-default', category: 'Tolerated input forms, exported in IEC form', intent: 'supported', title: 'A STRUCT field with a default value',
     st: 'TYPE Axis :\nSTRUCT\n  Speed : REAL := 1.5;\n  Mode : INT := 2;\nEND_STRUCT\nEND_TYPE\n\nVAR a : Axis; b : Axis := (Speed := 3.0); s : REAL; END_VAR\ns := a.Speed + b.Speed;',
@@ -378,9 +564,9 @@ const PROBES = [
     st: 'VAR_INPUT Skip : BOOL; Halt : BOOL; A : BOOL; END_VAR\nVAR_OUTPUT B : BOOL; C : BOOL; END_VAR\nLADDER\n  |Skip| >>Done;\n  |A| (B);\n  Done: |A| (C);\n  |Halt| RETURN;\nEND_LADDER' },
   { id: 'ld-program', language: 'ladder', category: 'Ladder Diagram', intent: 'supported', title: 'A ladder PROGRAM, with a rung comment',
     st: 'PROGRAM Main\nVAR Start : BOOL; Motor : BOOL; END_VAR\nLADDER\n  (* run while Start is held *)\n  |Start| (Motor);\nEND_LADDER\nEND_PROGRAM' },
-  { id: 'ld-backward-jump', language: 'ladder', category: 'Ladder the engine lacks', intent: 'unsupported', title: 'A jump back up the section (a loop)',
-    st: 'VAR A : BOOL; B : BOOL; END_VAR\nLADDER\n  Top: |A| (B);\n  |B| >>Top;\nEND_LADDER' },
-  { id: 'ld-compare-in-series', language: 'ladder', category: 'Ladder the engine lacks', intent: 'unsupported', title: 'A comparison in series after a contact',
+  { id: 'ld-backward-jump', language: 'ladder', category: 'Ladder Diagram', intent: 'supported', title: 'A jump back up the section (a loop)',
+    st: 'VAR A : BOOL := TRUE; n : INT; END_VAR\nLADDER\n  Top: |A| ADD(IN1 := n, IN2 := 1, OUT => n);\n  LT(IN1 := n, IN2 := 3, OUT) >>Top;\nEND_LADDER' },
+  { id: 'ld-compare-in-series', language: 'ladder', category: 'Ladder Diagram', intent: 'supported', title: 'A comparison in series after a contact',
     st: 'VAR A : BOOL; n : INT; Q : BOOL; END_VAR\nLADDER\n  |A| GT(IN1 := n, IN2 := 5, OUT) (Q);\nEND_LADDER' },
   { id: 'ld-edge-coil', language: 'ladder', category: 'Ladder: valid IEC, with an export caveat', intent: 'permissive', title: 'A transition-sensing coil (P / N coil)',
     st: 'VAR A : BOOL; Q : BOOL; END_VAR\nLADDER\n  |A| (P Q);\nEND_LADDER',
@@ -420,7 +606,7 @@ const ORACLE_DEFS = [
     id: 'plcopen',
     name: 'PLCopen TC6 schema',
     edition: 'PLCopen XML interchange',
-    proves: 'Every exported PLCopen document is validated against PLCopen’s own published schema.',
+    proves: 'Validates the XML exports of the corpus and all accepted examples on this page against the published PLCopen TC6 2.01 schema.',
     script: 'scripts/oracle-plcopen.mjs',
     run: 'npm run st-oracle:xml',
     where: 'ci',
@@ -449,7 +635,7 @@ const ORACLE_DEFS = [
 /** The headless seams an agent (or a pre-commit hook) drives instead of the app. */
 const SEAMS = [
   { run: 'npm run catalog', what: 'what parts exist, their parameters, and the PLC signals each expects' },
-  { run: 'npm run capabilities', what: 'this manifest: what the engine accepts and refuses, in Structured Text and ladder' },
+  { run: 'npm run capabilities', what: 'this manifest: what the engine accepts and refuses, in ST, LD, SFC and FBD' },
   { run: 'npm run check-st -- <path...>', what: 'an ST file compiles' },
   { run: 'npm run validate-project -- <path>', what: 'a project document loads' },
   { run: 'npm run check-wiring -- <path>', what: 'every scene tag connects to a program variable' },
@@ -471,10 +657,15 @@ try {
   // Narrow module loads: the ST engine is the subject, and pulling in
   // src/plc/index.ts would drag the link/scan-engine graph in for nothing.
   const { compile } = await vite.ssrLoadModule('/src/plc/compile.ts')
+  const { TaskScheduler } = await vite.ssrLoadModule('/src/plc/scanEngine.ts')
+  const { aliasesOfProgram } = await vite.ssrLoadModule('/src/plc/link/plcLink.ts')
   // the blocks a person writes: AXIS_KERNEL is the motion blocks' kernel, not one of them
+  const { GENERIC_FAMILIES, genericMembers } = await vite.ssrLoadModule('/src/plc/genericTypes.ts')
   const { SCALAR_TYPES, USER_FB_TYPES: FB_TYPES } = await vite.ssrLoadModule('/src/plc/types.ts')
-  const { BUILTIN_FUNCTIONS, isBuiltinFunc } = await vite.ssrLoadModule('/src/plc/builtins.ts')
-  const { KEYWORDS, valueRefs } = await vite.ssrLoadModule('/src/plc/lexer.ts')
+  const { ST_FUNCTIONS: BUILTIN_FUNCTIONS } = await vite.ssrLoadModule('/src/plc/builtins.ts')
+  const { conversionCases } = await vite.ssrLoadModule('/src/plc/conversionCases.ts')
+  const { KEYWORDS } = await vite.ssrLoadModule('/src/plc/keywords.ts')
+  const { valueRefs } = await vite.ssrLoadModule('/src/plc/sourceFacts.ts')
   const { exportProgram } = await vite.ssrLoadModule('/src/plc/exchange/export.ts')
   const { importIecText } = await vite.ssrLoadModule('/src/plc/exchange/importText.ts')
   const { importPlcopenXml } = await vite.ssrLoadModule('/src/plc/exchange/importXml.ts')
@@ -483,10 +674,26 @@ try {
   // --- the probes. The engine answers; a contradiction is fatal. ---
   const contradictions = []
   const features = []
-  for (const p of PROBES) {
-    let verdict, message
+  const { specializeFunctions } = await vite.ssrLoadModule('/src/plc/rustCompilerWasm.ts')
+  const inBand = readFileSync(join(repo, 'examples', 'plc', 'in-band.st'), 'utf8').replaceAll('\r\n', '\n')
+  const specialized = {
+    id: 'specialized-library', category: 'POUs', intent: 'supported', title: 'Generate concrete functions from one library',
+    st: specializeFunctions(inBand, ['INT', 'REAL']) + `\n\nVAR valid, near : BOOL; END_VAR
+valid := InBand_INT(25, 20, 30);
+near := InBand_REAL(1.25, 1.3, 1.5);`,
+    note: 'The specialize-st tool generates ordinary ST. Each function has a concrete type and its own name.',
+    steps: [{ expect: { valid: true, near: false } }],
+  }
+  const matrix = conversionCases()
+  const conversions = matrix.map(({ source, st, checks }) => ({
+    id: `convert-${source.toLowerCase()}`, category: 'Scalar conversions', intent: 'supported',
+    title: `Conversions from ${source}`, st,
+    steps: [{ expect: Object.fromEntries(checks.map(c => [c.key, c.expected])) }],
+  }))
+  for (const p of [...PROBES, specialized, ...conversions]) {
+    let verdict, message, program
     try {
-      compile(p.st)
+      program = compile(p.st)
       verdict = 'compiles'
     } catch (e) {
       verdict = 'refused'
@@ -497,6 +704,24 @@ try {
       contradictions.push({ id: p.id, intent: p.intent, verdict, message, st: p.st })
     }
     const entry = { id: p.id, category: p.category, intent: p.intent, title: p.title, st: p.st, verdict }
+    if (program) {
+      let phase = 'original'
+      try {
+        entry.runtime = verifyExample(program, p.id, aliasesOfProgram(program), TaskScheduler, p.steps)
+        phase = 'PLCopen XML round trip'
+        const xml = exportProgram(p.st, 'plcopen-xml').content
+        const imported = compile(importPlcopenXml(xml).source)
+        verifyExample(imported, p.id, aliasesOfProgram(imported), TaskScheduler, p.steps)
+        entry.runtime.plcopenRoundTrip = true
+        phase = 'ST round trip'
+        const text = exportProgram(p.st, 'iec-text').content
+        const fromText = compile(importIecText(text).source)
+        verifyExample(fromText, p.id, aliasesOfProgram(fromText), TaskScheduler, p.steps)
+        entry.runtime.stRoundTrip = true
+      } catch (e) {
+        contradictions.push({ id: p.id, intent: p.intent, verdict: 'runtime check failed', message: `${phase} failed: ${e.message}`, st: p.st })
+      }
+    }
     if (p.language !== undefined) entry.language = p.language
     if (message !== undefined) entry.message = message
     if (p.note !== undefined) entry.note = p.note
@@ -706,12 +931,13 @@ END_PROGRAM
     generatedBy: 'npm run capabilities -- --write',
     generatedFrom: 'the engine itself: every verdict below is the engine in src/plc (checker.ts and compile.ts) answering, not prose transcribed from a doc',
     language: {
-      name: 'IEC 61131-3 Structured Text and Ladder Diagram',
-      status: 'a subset, deliberately',
-      claim: 'Within the subset, a program is meant to behave the way a real IEC runtime would, so code written here carries over to a physical PLC; where it knowingly behaves differently, the difference is listed. There is no compliance statement and no PLCopen certification.',
-      ladder: 'Ladder is a second front end on the same engine: each rung is translated to the Structured Text that means it. A feature with language "ladder" is a LADDER section.',
+      name: 'IEC 61131-3 Structured Text, Ladder Diagram, Sequential Function Chart and Function Block Diagram',
+      status: 'a subset of IEC 61131-3, not certified',
+      claim: 'This simulator implements a subset of IEC 61131-3. It is not certified. Check the documented limits and test the program on its intended target.',
+      ladder: 'Ladder shares the ST engine. Each rung is translated to Structured Text. A feature with language "ladder" is a LADDER section.',
       ledger: 'docs/st-conformance.md',
       ladderDoc: 'docs/ladder.md',
+      diagramsDoc: 'docs/plc-diagrams.md',
       page: 'https://www.openindustryproject.org/plc/',
     },
     types: {
@@ -726,14 +952,18 @@ END_PROGRAM
     functionBlocks: [...FB_TYPES],
     functions: {
       named: [...BUILTIN_FUNCTIONS],
+      genericFamilies: GENERIC_FAMILIES.map(name => ({
+        name, elementary: genericMembers(name), namedTypes: name === 'ANY' || name === 'ANY_DERIVED',
+      })),
       conversions: {
         pattern: '<SRC>_TO_<DST>',
         over: scalars,
-        verified: ['INT_TO_REAL', 'REAL_TO_INT', 'STRING_TO_TIME', 'TIME_TO_DINT'].filter((n) => isBuiltinFunc(n)),
+        verified: matrix.flatMap(sample => sample.checks.map(c => c.name)),
       },
     },
     keywords: [...KEYWORDS].sort(),
     features,
+    coverage: coverage(features, conversions.map(c => c.id)),
     divergences: {
       rule: 'Each is exercised by a corpus case carrying a divergence note, and reported by the external oracle as known rather than failed.',
       entries: divergences,
@@ -789,6 +1019,7 @@ if (check) {
   const features = manifest.features
   const byIntent = (i) => features.filter((f) => f.intent === i)
   console.log(`\n${manifest.language.name} - ${manifest.language.status}`)
+  console.log(`  examples   ${manifest.coverage.executed} ran, ${manifest.coverage.checkedValues} checked values before and after ST and XML exchange, ${manifest.coverage.refused} refused`)
   console.log(`  types      ${manifest.types.supported.join(' ')}`)
   console.log(`  blocks     ${manifest.functionBlocks.join(' ')}`)
   console.log(`  functions  ${manifest.functions.named.length} named, plus the ${manifest.functions.conversions.pattern} family`)

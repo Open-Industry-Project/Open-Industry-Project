@@ -9,6 +9,9 @@
 //   --id-suffix S      each copy's id is <id>S (an id that is taken is an error); default <id>-2, or the next free
 //   --strict           a clash (below) fails the run, and nothing is written
 //
+// A machine root gets an independent PLC instance. Its ports and equipment wiring follow the
+// copy automatically. Omit --rename and --tag-suffix when copying machines.
+//
 // What follows the copies and what does not (core/parts/partDuplicate.ts): a part's soft-parented subtree comes along;
 // `parent` links and `partRef` params (a spawner's conveyorId) that point INSIDE the group are moved onto the
 // copies, and ones pointing outside are kept. A copied tag the part WRITES that another part already writes is a
@@ -27,7 +30,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
 import { lockDownForParts } from './lib/cliLockdown.mjs'
-import { openProjectForEdit } from './lib/projectLibrary.mjs'
+import { loadProject, openProjectForEdit } from './lib/projectLibrary.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -86,7 +89,8 @@ try {
     throw e
   }
   const { scene } = lib
-  const { duplicateParts, parseRenameMap } = await vite.ssrLoadModule('/src/core/parts/partDuplicate.ts')
+  const { parseRenameMap } = await vite.ssrLoadModule('/src/core/parts/partDuplicate.ts')
+  const { planPartCopies } = await vite.ssrLoadModule('/src/editor/store/storeMachines.ts')
   let rename
   try {
     rename = o.rename ? parseRenameMap(o.rename) : undefined
@@ -94,9 +98,22 @@ try {
     exit = 2
     throw e
   }
-  let r
+  let plan
   try {
-    r = duplicateParts(scene.parts, ids, { offset: o.offset, rename, tagSuffix: o.tagSuffix, idSuffix: o.idSuffix })
+    plan = await planPartCopies(scene.parts, lib.project.controller ?? null, ids,
+      { offset: o.offset, rename, tagSuffix: o.tagSuffix, idSuffix: o.idSuffix }, async tags => {
+        const { project, errors } = await loadProject(vite, folder)
+        if (errors) throw new Error(errors.join('\n'))
+        const { controllerRuns, runnableSource } = await vite.ssrLoadModule('/src/plc/controller.ts')
+        const { machineAliases } = await vite.ssrLoadModule('/src/plc/programSurface.ts')
+        if (project.controller?.devices?.length) {
+          const { bindMachines, lineSurface } = await vite.ssrLoadModule('/src/plc/machineControllers.ts')
+          const [main] = controllerRuns(project.stProgram, project.controller, project.stScanMs ?? 100, { defaultName: project.scene.plcs?.[0]?.name, simulated: [] })
+          return machineAliases(lineSurface(bindMachines(main, project.controller, project.scene.parts).bound), tags)
+        }
+        const { LocalPlcLink } = await vite.ssrLoadModule('/src/plc/link/plcLink.ts')
+        return machineAliases(new LocalPlcLink(runnableSource(project.stProgram ?? '', project.controller)), tags)
+      }, scene.plcs?.map(c => c.name))
   } catch (e) {
     exit = 2
     if (e.unknownIds) {
@@ -106,6 +123,7 @@ try {
     }
     throw e
   }
+  const r = plan.result
   for (const c of r.copies) c.position = c.position.map(r6)
 
   const label = (u) => `${u.partId}.${u.key}`
@@ -141,12 +159,15 @@ try {
     exit = 1
     throw Object.assign(new Error(`${r.clashes.length} tag clash(es) under --strict: nothing written`), { reported: false })
   }
-  scene.parts.push(...r.copies)
+  scene.parts = [...plan.originals, ...r.copies]
+  const added = plan.controller?.programs.slice(lib.project.controller?.programs.length) ?? []
+  if (added.length) lib.project.controller = plan.controller
   lib.save()
   await lib.writeGuide()
   const newTags = [...new Set(r.tags.filter((t) => t.tag !== t.from).map((t) => t.tag))]
   console.log(`+ ${r.copies.length} part(s) written: ${r.copies.map((c) => c.id).join(', ')}`)
-  if (newTags.length) console.log(`  new tags (declare them in the program to use them): ${newTags.join(', ')}`)
+  for (const p of added) console.log(`  ${p.machineRoot} runs ${p.type} as ${p.name}`)
+  if (newTags.length) console.log(`  new tags: ${newTags.join(', ')}`)
   console.log(`
 next: npm run check-layout -- ${folder}   then   npm run check-wiring -- ${folder}`)
 } catch (e) {

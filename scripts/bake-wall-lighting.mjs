@@ -2,7 +2,7 @@
 //
 // The walls are static, so their light is computed here once rather than by a live rig (a key + fill per
 // facing-half, each half drawn in its own pass so the halves couldn't shadow each other), and drawn with a
-// lightmap material in the main pass (src/render/parts/wallLightmaps.ts).
+// lightmap material in the main pass (src/render/scene/warehouse.ts).
 // This script is where the wall lights are DEFINED: change one below and re-bake.
 //
 // What it writes, all checked in:
@@ -14,18 +14,17 @@
 //       exit-door overlay drawn over a Wall_D cell, generated into assets/building-bake/ by
 //       scripts/build-personnel-door.mjs.
 //   public/models/building/lightmaps/walls-<facing>.webp
-//       one atlas per WORLD facing (nz = a run facing world -Z, and so on): every piece shares ONE uv layout,
-//       so the four atlases differ only in content. The light is world-fixed like the sun, so building.ts
-//       picks a run's atlas by where it faces in the world (litSide), not by which side of the building it is.
+//       one atlas per world facing. Each primitive fits a single texture layer. The integer part of
+//       TEXCOORD_1 selects its tile on the sheet. The repeat sampler reads the fractional part.
 //   assets/building-bake/stamp.json
 //       a hash of every input and output; `--check` recomputes it, so a changed light, model or script
 //       without a re-bake fails CI instead of shipping walls lit by the old rig.
 //
-// How a texel is lit, with three's own formulas for the lights the old live rig used:
+// How a texel is lit, in linear colour space
 //   E = hemi(n) * AO + fill * max(0, n.l_fill) + key * max(0, n.l_key) * V
-// V is the fraction of shadow rays toward the key that miss the casters, jittered over a 12.5 cm disk
-// across the light: that is the old shadow filter's width (PCF radius 4 x the 3.1 cm texel of a 2048 map
-// over 64 m), so the shadows keep their softness. AO is the fraction of cosine-weighted rays from the
+// V is the fraction of rays from the receiver that miss the casters across the key's angular disk.
+// This keeps contact shadows tight and softens them as the framing stands further from the panel.
+// AO is the fraction of cosine-weighted rays from the
 // surface that travel AO_RANGE without hitting anything: the sky light dims behind braces, under girts and
 // where panels meet columns, which the live rig could not do and the walls read flat without. The runtime
 // draws albedo * (1 - metalness) * E / PI, which is the standard material's diffuse term for the same E.
@@ -51,8 +50,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Document, NodeIO } from '@gltf-transform/core'
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, Matrix3, Matrix4, Ray, Vector3 } from 'three'
-import { MeshBVH } from 'three-mesh-bvh'
+import { mat3, quat, vec3 as V } from 'gl-matrix'
+import { occluders } from './lib/occluders.mjs'
 import sharp from 'sharp'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -62,17 +61,17 @@ const OUT_DIR = 'public/models/building'
 const LM_DIR = 'public/models/building/lightmaps'
 const STAMP = join(SRC_DIR, 'stamp.json')
 
-/** atlas size in texels; one atlas per side, ATLAS_W x ATLAS_H x 4 bytes x 4/3 (mips) resident each */
-const ATLAS_W = Number(process.env.WALL_ATLAS_W ?? 2048)
-const ATLAS_H = Number(process.env.WALL_ATLAS_H ?? 1024)
+/** One square per standard texture layer in render/wgpu/atlas.ts. */
+const TILE = 256
+const COLUMNS = 4
 /** gutter around each chart, in texels: keeps bilinear taps and the first mips inside their chart */
 const PAD = 2
-/** irradiance that encodes as 1.0. Mirrored by WALL_LIGHTMAP_RANGE (src/render/parts/wallLightmaps.ts) */
+/** irradiance that encodes as 1.0. Decoded by the renderer's lightmap shader */
 const RANGE = 4
-const SAMPLES = 32
-const PCF_DISK = 0.125
-const RAY_OFFSET = 0.01
-const AO_SAMPLES = 48
+const SAMPLES = 64
+const KEY_RADIUS = 0.06 // metres per metre of travel
+const RAY_OFFSET = 0.002
+const AO_SAMPLES = 96
 /** occlusion reach, m: framing and the cell's own corners, not the far side of the building */
 const AO_RANGE = 1.5
 /**
@@ -87,7 +86,7 @@ const EDGE_STRIP = 1.0
 const CELL = 10
 const NORMAL_FOLD_DEG = 30
 
-// ---- the wall lights (their only definition; src/render/env.ts just scales the baked brightness) ----
+// ---- the wall lights (the renderer scales the baked brightness) ----
 // Both halves use the two corner directions of the main sun and fill. A half is keyed from the corner on
 // its own side, so the inside faces of every wall read as lit: half A (the -Z and +X runs) from the sun
 // corner, half B (+Z and -X) from the mirror corner. The hemisphere is the scene sky's colours plus a
@@ -98,11 +97,15 @@ const WALL_KEY_BASE = 1.7
 const WALL_FILL_BASE = 1.1
 const SUN_CORNER = [-8.1, 16.4, 8.1]
 const MIRROR_CORNER = [10, 14, -10]
-const lin = (hex) => new Color(hex) // ColorManagement converts the sRGB hex to linear
-const hemiSky = lin(0xc4cfdc).multiplyScalar(HEMI_BASE).add(lin(0xc6d6f2).multiplyScalar(WALL_HEMI_BASE))
-const hemiGround = lin(0x9a948a).multiplyScalar(HEMI_BASE).add(lin(0xaab0b8).multiplyScalar(WALL_HEMI_BASE))
-const keyColor = lin(0xffffff).multiplyScalar(WALL_KEY_BASE)
-const fillColor = lin(0xdde6f2).multiplyScalar(WALL_FILL_BASE)
+const lin = (hex, intensity) => [16, 8, 0].map(shift => {
+  const c = ((hex >> shift) & 255) / 255
+  // Fixed sRGB coefficients keep the encoded lightmaps reproducible.
+  return (c <= 0.04045 ? c * 0.0773993808 : (c * 0.9478672986 + 0.0521327014) ** 2.4) * intensity
+})
+const hemiSky = V.add([], lin(0xc4cfdc, HEMI_BASE), lin(0xc6d6f2, WALL_HEMI_BASE))
+const hemiGround = V.add([], lin(0x9a948a, HEMI_BASE), lin(0xaab0b8, WALL_HEMI_BASE))
+const keyColor = lin(0xffffff, WALL_KEY_BASE)
+const fillColor = lin(0xdde6f2, WALL_FILL_BASE)
 
 /** world facings: the world yaw of a module facing that way, and the corner its half is keyed from */
 const SIDES = {
@@ -144,7 +147,7 @@ const isGlassFace = (pos, uv, tri) =>
   })
 
 const sha = (buf) => createHash('sha256').update(buf).digest('hex')
-const inputFiles = () => [fileURLToPath(import.meta.url), ...new Set(MODULES.map((m) => join(ROOT, m.src)))]
+const inputFiles = () => [fileURLToPath(import.meta.url), join(ROOT, 'scripts/lib/occluders.mjs'), ...new Set(MODULES.map((m) => join(ROOT, m.src)))]
 const outputFiles = () => [
   ...MODULES.map((m) => join(ROOT, OUT_DIR, `${m.out}.glb`)),
   ...Object.keys(SIDES).map((s) => join(ROOT, LM_DIR, `walls-${s}.webp`)),
@@ -186,19 +189,18 @@ for (const mod of MODULES) {
   for (const node of nodes) {
     // building.ts places each mesh by its world matrix inside the module, so bake that matrix into the
     // vertices (Roof_A's node sits 8 mm off the origin) and write the output at identity
-    const world = new Matrix4().fromArray(node.getWorldMatrix())
-    const normalMatrix = new Matrix3().getNormalMatrix(world)
-    const moved = !isIdentity(node.getWorldMatrix())
+    const world = node.getWorldMatrix()
+    const normalMatrix = mat3.normalFromMat4([], world)
+    const moved = !isIdentity(world)
     for (const p of node.getMesh().listPrimitives()) {
       const name = p.getMaterial()?.getName() ?? ''
       if (mod.materials && !mod.materials.includes(name)) continue
       const pos = Float32Array.from(p.getAttribute('POSITION').getArray())
       const nor = Float32Array.from(p.getAttribute('NORMAL').getArray())
       if (moved) {
-        const v = new Vector3()
         for (let i = 0; i < pos.length; i += 3) {
-          v.fromArray(pos, i).applyMatrix4(world).toArray(pos, i)
-          v.fromArray(nor, i).applyMatrix3(normalMatrix).normalize().toArray(nor, i)
+          pos.set(V.transformMat4([], pos.subarray(i, i + 3), world), i)
+          nor.set(V.normalize([], V.transformMat3([], nor.subarray(i, i + 3), normalMatrix)), i)
         }
       }
       const uv = p.getAttribute('TEXCOORD_0').getArray()
@@ -222,8 +224,8 @@ for (const mod of MODULES) {
 }
 
 // ---- charts: one prim's triangles that face one axis, joined across shared edges ----------------
-const v3 = (arr, i) => new Vector3(arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2])
-const qkey = (v) => `${Math.round(v.x * 1e4)},${Math.round(v.y * 1e4)},${Math.round(v.z * 1e4)}`
+const v3 = (arr, i) => [arr[i * 3], arr[i * 3 + 1], arr[i * 3 + 2]]
+const qkey = (v) => `${Math.round(v[0] * 1e4)},${Math.round(v[1] * 1e4)},${Math.round(v[2] * 1e4)}`
 const charts = []
 for (const piece of pieces) {
   for (const prim of piece.prims) {
@@ -232,13 +234,13 @@ for (const piece of pieces) {
     for (let t = 0; t < prim.idx.length; t += 3) {
       const v = [prim.idx[t], prim.idx[t + 1], prim.idx[t + 2]]
       const p = v.map((i) => v3(prim.pos, i))
-      const cross = new Vector3().subVectors(p[1], p[0]).cross(new Vector3().subVectors(p[2], p[0]))
-      const len = cross.length()
+      const cross = V.cross([], V.sub([], p[1], p[0]), V.sub([], p[2], p[0]))
+      const len = Math.sqrt(V.dot(cross, cross))
       if (len < 1e-12) continue // degenerate: covers no surface
-      const fn = cross.divideScalar(len)
-      const a = [Math.abs(fn.x), Math.abs(fn.y), Math.abs(fn.z)]
+      const fn = V.scale([], cross, 1 / len)
+      const a = fn.map(Math.abs)
       const axis = a[0] >= a[1] && a[0] >= a[2] ? 0 : a[1] >= a[2] ? 1 : 2
-      faces.push({ v, p, fn, axis: axis * 2 + (fn.getComponent(axis) >= 0 ? 0 : 1) })
+      faces.push({ v, p, fn, axis: axis * 2 + (fn[axis] >= 0 ? 0 : 1) })
     }
     const parent = faces.map((_, i) => i)
     const find = (i) => {
@@ -270,7 +272,7 @@ for (const piece of pieces) {
 // aligned with an edge of the convex hull): diagonal braces otherwise waste most of their box
 const project = (axis, v) => {
   const a = axis >> 1
-  return a === 0 ? [v.z, v.y] : a === 1 ? [v.x, v.z] : [v.x, v.y]
+  return a === 0 ? [v[2], v[1]] : a === 1 ? [v[0], v[2]] : [v[0], v[1]]
 }
 function hull(points) {
   const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])
@@ -317,24 +319,30 @@ const chartCoord = (c, v) => {
   return [s * c.cos + t * c.sin - c.min[0], -s * c.sin + t * c.cos - c.min[1]]
 }
 
-// ---- pack every chart into one ATLAS_W x ATLAS_H layout, densest that fits -------------------------
+// ---- pack a primitive's charts into a single layer ---------------------------------------------------
 // Skyline bottom-left: each rect (biggest first, either orientation) goes where it rests lowest on the
 // current skyline. Thousands of small framing charts are what this layout is made of, so a shelf packer
 // (rows as tall as their tallest member) wasted most of the atlas.
-function pack(d) {
-  const rects = charts.map((c) => ({ c, w0: Math.ceil(c.size[0] * d) + 1 + 2 * PAD, h0: Math.ceil(c.size[1] * d) + 1 + 2 * PAD }))
+function pack(group, density) {
+  const rects = group.map(c => {
+    // Only the inward face of the cladding receives the shadows of the braces.
+    // Leave a narrow strip for its flat exterior and the folded sheet edges.
+    const d = /^Wall_/.test(c.prim.name) && c.axis !== 4 ? density / 6 : density
+    const span = metres => Math.ceil(metres * d) + 1 + 2 * PAD
+    return { c, d, w0: span(c.size[0]), h0: span(c.size[1]) }
+  })
   rects.sort((a, b) => Math.max(b.w0, b.h0) - Math.max(a.w0, a.h0) || b.w0 * b.h0 - a.w0 * a.h0)
-  const sky = new Int32Array(ATLAS_W) // skyline height per column
+  const sky = new Int32Array(TILE) // skyline height per column
   for (const r of rects) {
     let bestY = Infinity, bestX = -1, bestRot = false
     for (const rot of [false, true]) {
       const w = rot ? r.h0 : r.w0, h = rot ? r.w0 : r.h0
-      if (w > ATLAS_W) continue
+      if (w > TILE) continue
       // sliding-window max of the skyline over [x, x+w)
-      for (let x = 0; x + w <= ATLAS_W; ) {
+      for (let x = 0; x + w <= TILE; ) {
         let top = 0, worst = x
         for (let i = x; i < x + w; i++) if (sky[i] > top) (top = sky[i]), (worst = i)
-        if (top + h <= ATLAS_H && top < bestY) {
+        if (top + h <= TILE && top < bestY) {
           bestY = top
           bestX = x
           bestRot = rot
@@ -354,24 +362,43 @@ function pack(d) {
   }
   return rects
 }
-let lo = 1, hi = 200, best = null
-for (let k = 0; k < 16; k++) {
-  const mid = (lo + hi) / 2
-  const r = pack(mid)
-  if (r) {
-    best = { d: mid, rects: r }
-    lo = mid
-  } else hi = mid
+// The two half-height panels fit together. The personnel door's small fittings
+// share one tile. Every other material on a module gets its own.
+const groups = new Map()
+for (const c of charts) {
+  const name = c.piece.mod.out
+  const group = name === 'Personnel_Door' ? name
+    : (name === 'Wall_C' || name === 'Roof_A_Wall') && c.prim.name === 'Wall_01' ? 'Eaves'
+    : name + '/' + c.prim.name
+  if (!groups.has(group)) groups.set(group, [])
+  groups.get(group).push(c)
 }
-if (!best) throw new Error('the charts do not fit the atlas at any density')
-const D = best.d
-for (const r of best.rects) Object.assign(r.c, { ox: r.x, oy: r.y, rot: r.rot })
+const ATLAS_W = TILE * COLUMNS
+const ATLAS_H = TILE * Math.ceil(groups.size / COLUMNS)
+const densities = {}
+let tile = 0
+for (const [name, group] of groups) {
+  let lo = 0, hi = 200, best = null
+  for (let k = 0; k < 16; k++) {
+    const mid = (lo + hi) / 2
+    const rects = pack(group, mid)
+    if (rects) {
+      best = rects
+      lo = mid
+    } else hi = mid
+  }
+  if (!best) throw new Error(name + ' does not fit a texture layer')
+  const x = tile % COLUMNS * TILE, y = Math.floor(tile / COLUMNS) * TILE
+  for (const r of best) Object.assign(r.c, { ox: x + r.x, oy: y + r.y, rot: r.rot, d: r.d })
+  densities[name] = +lo.toFixed(3)
+  console.log(`  ${name}: tile ${tile}, ${lo.toFixed(1)} texels/m`)
+  tile++
+}
 /** chart-local metres -> atlas pixel coordinates (texel i spans [i, i+1]) */
 const toPixel = (c, [u, v]) => {
   const [a, b] = c.rot ? [v, u] : [u, v]
-  return [a * D + PAD + c.ox + 0.5, b * D + PAD + c.oy + 0.5]
+  return [a * c.d + PAD + c.ox + 0.5, b * c.d + PAD + c.oy + 0.5]
 }
-console.log(`${charts.length} charts at ${D.toFixed(1)} texels/m (${(100 / D).toFixed(2)} cm per texel) in ${ATLAS_W}x${ATLAS_H}`)
 
 // ---- geometry out: vertices split where charts meet, indexed --------------------------------------
 const outPrims = new Map() // prim -> { pos, nor, uv, uv1, idx, map }
@@ -391,7 +418,7 @@ for (let ci = 0; ci < charts.length; ci++) {
         o.pos.push(c.prim.pos[vi * 3], c.prim.pos[vi * 3 + 1], c.prim.pos[vi * 3 + 2])
         o.nor.push(c.prim.nor[vi * 3], c.prim.nor[vi * 3 + 1], c.prim.nor[vi * 3 + 2])
         o.uv.push(c.prim.uv[vi * 2], c.prim.uv[vi * 2 + 1])
-        o.uv1.push(f.px[k][0] / ATLAS_W, f.px[k][1] / ATLAS_H)
+        o.uv1.push(f.px[k][0] / TILE, f.px[k][1] / TILE)
       }
       o.idx.push(ni)
     }
@@ -415,19 +442,13 @@ function neighbourEdges(framing) {
   }
   return out
 }
-const bvhOf = (tris) => {
-  if (tris.length === 0) return null
-  const g = new BufferGeometry()
-  g.setAttribute('position', new BufferAttribute(Float32Array.from(tris), 3))
-  return new MeshBVH(g)
-}
 const shadowBvhs = new Map() // key-light casters: own framing (where it cast under the rig) + the neighbours' edges
 const aoBvhs = new Map() // occluders: everything in the piece + the neighbours' edges
 for (const piece of pieces) {
   const framing = trianglesOf(piece.prims.filter((p) => isCaster(p.name)))
   const edges = neighbourEdges(framing)
-  shadowBvhs.set(piece, bvhOf([...(piece.mod.cast ? framing : []), ...edges]))
-  aoBvhs.set(piece, bvhOf([...trianglesOf(piece.prims.filter((p) => !p.glass)), ...edges]))
+  shadowBvhs.set(piece, occluders([...(piece.mod.cast ? framing : []), ...edges]))
+  aoBvhs.set(piece, occluders([...trianglesOf(piece.prims.filter((p) => !p.glass)), ...edges]))
 }
 // cosine-weighted directions about +z (a Fibonacci spiral), turned onto each texel's normal at random
 const hemisphere = Array.from({ length: AO_SAMPLES }, (_, i) => {
@@ -443,78 +464,82 @@ const aoCache = new Float32Array(ATLAS_W * ATLAS_H).fill(Number.NaN)
 
 // ---- bake one atlas per side ---------------------------------------------------------------------
 const disk = Array.from({ length: SAMPLES }, (_, i) => {
-  const r = Math.sqrt((i + 0.5) / SAMPLES) * PCF_DISK
+  const r = Math.sqrt((i + 0.5) / SAMPLES) * KEY_RADIUS
   const a = i * 2.399963229728653 // golden angle
   return [r * Math.cos(a), r * Math.sin(a)]
 })
-const up = new Vector3(0, 1, 0)
+const up = [0, 1, 0], right = [1, 0, 0]
+const mix3 = (out, a, s, b, t, c, u) => {
+  for (let i = 0; i < 3; i++) out[i] = a[i] * s + b[i] * t + c[i] * u
+}
 
 async function bakeSide(sideName) {
   const side = SIDES[sideName]
-  const toModule = ([x, y, z]) => new Vector3(x, y, z).normalize().applyAxisAngle(up, -side.yaw)
+  const rotation = quat.setAxisAngle([], up, -side.yaw)
+  const toModule = v => V.transformQuat([], V.normalize([], v), rotation)
   const key = toModule(side.key)
   const fill = toModule(side.fill)
-  const kU = new Vector3().crossVectors(key, Math.abs(key.y) < 0.9 ? up : new Vector3(1, 0, 0)).normalize()
-  const kV = new Vector3().crossVectors(key, kU)
+  const kU = V.normalize([], V.cross([], key, Math.abs(key[1]) < 0.9 ? up : right))
+  const kV = V.cross([], key, kU)
   const E = new Float32Array(ATLAS_W * ATLAS_H * 3)
   const owner = new Int32Array(ATLAS_W * ATLAS_H).fill(-1) // chart index that filled the texel
   let seed = 0x9e3779b9
   const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
-  const ray = new Ray()
-  const tU = new Vector3(), tV = new Vector3(), dir = new Vector3()
+  const origin = [0, 0, 0], dir = [0, 0, 0]
+  const tU = [0, 0, 0], tV = [0, 0, 0]
   const occlusion = (aoBvh, p, n, fn) => {
     if (!aoBvh) return 1
-    tU.crossVectors(n, Math.abs(n.y) < 0.9 ? up : new Vector3(1, 0, 0)).normalize()
-    tV.crossVectors(n, tU)
+    V.normalize(tU, V.cross(tU, n, Math.abs(n[1]) < 0.9 ? up : right))
+    V.cross(tV, n, tU)
+    V.scaleAndAdd(origin, p, fn, RAY_OFFSET)
     const rot = rnd() * Math.PI * 2
     const cs = Math.cos(rot), sn = Math.sin(rot)
     let open = 0
     for (const [hx, hy, hz] of hemisphere) {
       const x = hx * cs - hy * sn, y = hx * sn + hy * cs
-      dir.set(0, 0, 0).addScaledVector(tU, x).addScaledVector(tV, y).addScaledVector(n, hz)
+      mix3(dir, tU, x, tV, y, n, hz)
       // a shading normal tilted off the face can aim a ray into the surface: mirror it back out
-      const below = dir.dot(fn)
-      if (below < 0) dir.addScaledVector(fn, -2 * below)
-      ray.origin.copy(p).addScaledVector(fn, RAY_OFFSET)
-      ray.direction.copy(dir).normalize()
-      if (!aoBvh.raycastFirst(ray, DoubleSide, 0, AO_RANGE)) open++
+      const below = V.dot(dir, fn)
+      if (below < 0) V.scaleAndAdd(dir, dir, fn, -2 * below)
+      V.normalize(dir, dir)
+      if (!aoBvh(origin, dir, AO_RANGE)) open++
     }
     return open / AO_SAMPLES
   }
   const shade = (bvh, ao, p, n, fn, out) => {
-    const sky = 0.5 * n.y + 0.5
-    let r = (hemiGround.r + (hemiSky.r - hemiGround.r) * sky) * ao
-    let g = (hemiGround.g + (hemiSky.g - hemiGround.g) * sky) * ao
-    let b = (hemiGround.b + (hemiSky.b - hemiGround.b) * sky) * ao
-    const nlF = Math.max(0, n.dot(fill))
-    r += fillColor.r * nlF
-    g += fillColor.g * nlF
-    b += fillColor.b * nlF
-    const nlK = Math.max(0, n.dot(key))
+    const sky = 0.5 * n[1] + 0.5
+    let r = (hemiGround[0] + (hemiSky[0] - hemiGround[0]) * sky) * ao
+    let g = (hemiGround[1] + (hemiSky[1] - hemiGround[1]) * sky) * ao
+    let b = (hemiGround[2] + (hemiSky[2] - hemiGround[2]) * sky) * ao
+    const nlF = Math.max(0, V.dot(n, fill))
+    r += fillColor[0] * nlF
+    g += fillColor[1] * nlF
+    b += fillColor[2] * nlF
+    const nlK = Math.max(0, V.dot(n, key))
     if (nlK > 0) {
       let vis = 1
       if (bvh) {
         const rot = rnd() * Math.PI * 2
         const cs = Math.cos(rot), sn = Math.sin(rot)
         let lit = 0
+        V.scaleAndAdd(origin, p, fn, RAY_OFFSET)
         for (const [dx, dy] of disk) {
           const u = dx * cs - dy * sn, v = dx * sn + dy * cs
-          ray.origin.copy(p).addScaledVector(fn, RAY_OFFSET).addScaledVector(kU, u).addScaledVector(kV, v)
-          ray.direction.copy(key)
-          if (!bvh.raycastFirst(ray, DoubleSide)) lit++
+          mix3(dir, key, 1, kU, u, kV, v)
+          if (!bvh(origin, dir)) lit++
         }
         vis = lit / SAMPLES
       }
-      r += keyColor.r * nlK * vis
-      g += keyColor.g * nlK * vis
-      b += keyColor.b * nlK * vis
+      r += keyColor[0] * nlK * vis
+      g += keyColor[1] * nlK * vis
+      b += keyColor[2] * nlK * vis
     }
     out[0] = r
     out[1] = g
     out[2] = b
   }
   const col = [0, 0, 0]
-  const p = new Vector3(), n = new Vector3()
+  const p = [0, 0, 0], n = [0, 0, 0]
   charts.forEach((c, ci) => {
     const bvh = shadowBvhs.get(c.piece) ?? null
     const aoBvh = aoBvhs.get(c.piece) ?? null
@@ -523,7 +548,7 @@ async function bakeSide(sideName) {
       // a vertex normal folded round an edge (see the header) gives way to the face's own normal
       const ns = f.v.map((i) => {
         const vn = v3(c.prim.nor, i)
-        return vn.dot(f.fn) < foldCos ? f.fn.clone() : vn
+        return V.dot(vn, f.fn) < foldCos ? f.fn : vn
       })
       const [A, B, C] = f.px
       const den = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1])
@@ -531,8 +556,9 @@ async function bakeSide(sideName) {
       const x0 = Math.max(0, Math.floor(Math.min(A[0], B[0], C[0]))), x1 = Math.min(ATLAS_W - 1, Math.ceil(Math.max(A[0], B[0], C[0])))
       const y0 = Math.max(0, Math.floor(Math.min(A[1], B[1], C[1]))), y1 = Math.min(ATLAS_H - 1, Math.ceil(Math.max(A[1], B[1], C[1])))
       const put = (ti, w0, w1, w2) => {
-        p.set(0, 0, 0).addScaledVector(f.p[0], w0).addScaledVector(f.p[1], w1).addScaledVector(f.p[2], w2)
-        n.set(0, 0, 0).addScaledVector(ns[0], w0).addScaledVector(ns[1], w1).addScaledVector(ns[2], w2).normalize()
+        mix3(p, f.p[0], w0, f.p[1], w1, f.p[2], w2)
+        mix3(n, ns[0], w0, ns[1], w1, ns[2], w2)
+        V.normalize(n, n)
         if (Number.isNaN(aoCache[ti])) aoCache[ti] = occlusion(aoBvh, p, n, f.fn)
         shade(bvh, 1 - aoStrength * (1 - aoCache[ti]), p, n, f.fn, col)
         E[ti * 3] = col[0]
@@ -564,10 +590,7 @@ async function bakeSide(sideName) {
     }
   })
 
-  // Smooth the sampling noise (the occlusion and shadow rays are a few dozen per texel, jittered): one 3x3
-  // average over each texel's own chart only, so no light crosses between charts. It softens edges by at
-  // most a texel (4.6 cm) against a 12.5 cm penumbra, and it keeps the lossy encode from using its bytes on
-  // grain: unsmoothed, each atlas comes out ~75% larger.
+  // Filter jitter within a chart. Weight the centre to preserve thin brace shadows.
   {
     const src = E.slice()
     for (let y = 0; y < ATLAS_H; y++) {
@@ -582,7 +605,8 @@ async function bakeSide(sideName) {
             if (xx < 0 || yy < 0 || xx >= ATLAS_W || yy >= ATLAS_H) continue
             const j = yy * ATLAS_W + xx
             if (owner[j] !== who) continue
-            r += src[j * 3]; g += src[j * 3 + 1]; b += src[j * 3 + 2]; cnt++
+            const w = (2 - Math.abs(dx)) * (2 - Math.abs(dy))
+            r += w * src[j * 3]; g += w * src[j * 3 + 1]; b += w * src[j * 3 + 2]; cnt += w
           }
         }
         E[ti * 3] = r / cnt; E[ti * 3 + 1] = g / cnt; E[ti * 3 + 2] = b / cnt
@@ -647,7 +671,7 @@ async function bakeSide(sideName) {
   }
   mkdirSync(join(ROOT, LM_DIR), { recursive: true })
   await sharp(px, { raw: { width: ATLAS_W, height: ATLAS_H, channels: 3 } })
-    .webp({ quality: 90, smartSubsample: true, effort: 6 })
+    .webp({ quality: 95, smartSubsample: true, effort: 6 })
     .toFile(join(ROOT, LM_DIR, `walls-${sideName}.webp`))
   return clipped / (ATLAS_W * ATLAS_H * 3)
 }
@@ -708,7 +732,8 @@ for (const piece of pieces) {
 const stamp = {
   note: 'written by scripts/bake-wall-lighting.mjs; `npm run bake-walls -- --check` compares against it',
   atlas: [ATLAS_W, ATLAS_H],
-  texelsPerMetre: +D.toFixed(3),
+  tile: TILE,
+  texelsPerMetre: densities,
   range: RANGE,
   clippedFraction: clipped,
   inputs: inputsHash(),

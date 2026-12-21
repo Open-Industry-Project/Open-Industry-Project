@@ -11,8 +11,13 @@ export function createServer(options = {}) {
   if (Object.isFrozen(Array.prototype)) {
     return Promise.reject(new Error('a vite server cannot start once the realm is locked down: create every server before lockDownForParts'))
   }
+  // A headless run never serves browser modules. Optimising them here
+  // can replace an open editor's dependency cache while it loads a tool.
   return createViteServer({
+    configFile: false,
+    appType: 'custom',
     ...options,
+    optimizeDeps: { noDiscovery: true, ...options.optimizeDeps },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   })
 }

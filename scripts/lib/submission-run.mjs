@@ -54,8 +54,8 @@ try {
 
     if (problems.length === 0) {
       const { runPartAlone } = await vite.ssrLoadModule('/src/sim/partBehaviour.ts')
-      const initJolt = (await vite.ssrLoadModule('jolt-physics')).default
-      const Jolt = await initJolt()
+      const initContacts = (await vite.ssrLoadModule('/src/sim/contactModule.ts')).default
+      const contacts = await initContacts()
       const { packages: others } = await declareBuiltIns(vite)
       const settings = [{ setting: 'its defaults', params: {} }]
       for (const [name, spec] of Object.entries(pkg.params ?? {})) {
@@ -70,12 +70,12 @@ try {
       }
       let first = ''
       for (const s of settings) {
-        const r = runPartAlone(Jolt, pkg, { others, params: s.params })
+        const r = runPartAlone(contacts, pkg, { others, params: s.params })
         if (!first) first = r.digest
         for (const p of r.problems) problems.push(`at ${s.setting}: ${p}`)
         settingsRun++
       }
-      if (runPartAlone(Jolt, pkg, { others }).digest !== first) problems.push('it is not deterministic: two runs at its defaults did different things')
+      if (runPartAlone(contacts, pkg, { others }).digest !== first) problems.push('it is not deterministic: two runs at its defaults did different things')
     }
   }
 } catch (e) {

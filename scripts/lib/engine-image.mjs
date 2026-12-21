@@ -13,24 +13,44 @@
 //
 // Usage: node --experimental-transform-types scripts/lib/engine-image.mjs > image.json
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import process from 'node:process'
+import { fileURLToPath, URL } from 'node:url'
 
 registerHooks({
   resolve(spec, ctx, next) {
-    if (spec.startsWith('.') && !/\.[a-z]+$/.test(spec)) {
+    if (spec.endsWith('?raw') || spec.endsWith('?url')) {
+      const q = spec.slice(-4)
+      const target = new URL(spec.slice(0, -4), ctx.parentURL)
+      return { url: target.href + q, shortCircuit: true }
+    }
+    if (spec.startsWith('.') && !/\.(m?[jt]sx?|json|wasm)$/.test(spec)) {
       for (const ext of ['.ts', '/index.ts']) {
         if (existsSync(fileURLToPath(new URL(spec + ext, ctx.parentURL)))) return next(spec + ext, ctx)
       }
     }
     return next(spec, ctx)
   },
+  load(url, ctx, next) {
+    if (url.endsWith('?raw')) {
+      const text = readFileSync(fileURLToPath(url.slice(0, -4)), 'utf8')
+      return { format: 'module', source: `export default ${JSON.stringify(text)}\n`, shortCircuit: true }
+    }
+    if (url.endsWith('?url')) {
+      return { format: 'module', source: `export default ${JSON.stringify(url.slice(0, -4))}\n`, shortCircuit: true }
+    }
+    return next(url, ctx)
+  },
 })
 
 const { CONFORMANCE_CASES } = await import('../../src/plc/conformanceCases.ts')
 const { compile } = await import('../../src/plc/compile.ts')
+const { installCompiler } = await import('../../src/plc/rustCompiler.ts')
+const { wasmCompiler } = await import('../../src/plc/rustCompilerWasm.ts')
 const { TaskScheduler } = await import('../../src/plc/scanEngine.ts')
+
+installCompiler(wasmCompiler())
 
 /** The types a compiler's driver can print and a number or a string here can be held to. An enumeration is held as
  *  its member's number, which is what a compiler's own enumeration prints as. */
@@ -62,7 +82,7 @@ for (const c of CONFORMANCE_CASES) {
   try {
     const p = compile(c.src)
     // as conformance.test.ts runs a case: a CONFIGURATION's tasks under the scheduler the sim uses
-    const sched = p.tasks.length > 0 ? new TaskScheduler({ tasks: p.tasks, tick: (dt) => p.scan(dt), tickTask: (i, dt) => p.scanTask(i, dt) }, { maxCatchUp: 64 }) : null
+    const sched = p.tasks.length > 0 ? new TaskScheduler({ tasks: p.tasks, tick: (dt) => p.scan(dt), tickTask: (i, dt, release) => p.scanTask(i, dt, release), taskRan: p.taskRan }, { maxCatchUp: 64 }) : null
     // A value's type where the engine tells it, and null for what only `deepMemory` lists (a block's own variables
     // and inputs): the oracle reads that one by the type the compiler declares. A type the engine does tell and no
     // driver prints (an enumeration) is left out.

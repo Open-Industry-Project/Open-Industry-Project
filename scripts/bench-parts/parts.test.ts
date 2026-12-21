@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import initJolt from 'jolt-physics/wasm'
+import initContacts from '../../src/sim/contactModule'
 import { expect, it, vi } from 'vitest'
 import { allPartDiagnostics, clearPartDiagnostics } from '../../src/core/parts/partDiagnostics'
 import { clearPackages } from '../../src/core/parts/partRegistry'
@@ -87,7 +87,7 @@ vi.mock('../../src/sim/embeddedBehavior', async importOriginal => {
   }
 })
 
-const Jolt = await initJolt()
+const Contacts = await initContacts()
 const packages = [
   buildPackage({ id: 'bench.belt', name: 'Belt', geometry: {
     kind: 'rig', links: [{ name: 'deck', shape: { kind: 'box', size: [6, 0.1, 1] }, offset: [0, -0.05, 0], conveys: true }],
@@ -135,7 +135,7 @@ function run(scene: SceneJSON, engine: Engine, verify: boolean) {
   compiled = engine === 'wasm' ? kernels() : undefined
   batch = engine.startsWith('batch-') ? rodBatch(scene.parts.length / 3, engine === 'batch-wasm') : undefined
   reactive = engine === 'batch-all' ? new ReactiveBatch(scene.parts.length) : undefined
-  const w = new SimWorld(Jolt, scene, { hz: 60 })
+  const w = new SimWorld(Contacts, scene, { hz: 60 })
   try {
     for (let i = 0; i < scene.parts.length / 3; i++) w.spawnBoxAt(-1, 1.2, i * 3, 0.15, 0.15, 0.15)
     const initMs = performance.now() - start
@@ -197,7 +197,7 @@ it.runIf(!!process.env.PARTS_PROJECT)('checks scheduled batches against a saved 
     clearPartDiagnostics()
     reactive = enabled ? new ReactiveBatch(project.scene.parts.length) : undefined
     try {
-      const result = simulate(Jolt, project, verify)
+      const result = simulate(Contacts, project, verify)
       expect(allPartDiagnostics()).toEqual([])
       if (verify && reactive) {
         console.log('scheduled work', reactive.stats)

@@ -3,7 +3,7 @@
 //   node scripts/shot-part.mjs <part-folder> [--out <dir>] [--pose <joint>=<value>,...] [--sub-pose <link>=<json>]...
 //                              [--params <k>=<v>,...] [--focus <x>,<y>,<z>,<r>]
 //
-// A part folder is manifest.json (or an example's rig.json) + behavior.js (or behavior.ts), as check-part reads.
+// A part folder is manifest.json (or an example's rig.json) + behavior.js, behavior.ts or behavior.oips.
 // Writes front.png / side.png / top.png / iso.png of the part at REST into --out (default <part-folder>/shots/).
 // REST is what the stopped editor shows: the part's own step() settled on its params with no tags or Use.
 // --pose writes a second set *-posed.png with those joint values applied. --sub-pose poses a link the way the behavior's
@@ -16,8 +16,8 @@
 //     ids are authoritative in the registry: otherwise an edited `oip.diverter` would render as the shipped one.
 //   - RENDER: the real editor via e2e/_server.mjs startServer(), a scene holding only this part (no building),
 //     shot with e2e/_shot.mjs cleanShot().
-//   - SETTLE: waits for the part's view entry AND window.__oip.assetsBusy() === false (a positive signal).
-//   - FRAME: world AABB of every visible mesh under the part's view entry (including ones a draw-merge pass hid);
+//   - SETTLE: wait for the scene, models and texture atlas to finish loading.
+//   - FRAME: world bounds of the part's visible geometry, including live instances.
 //     each view is a perspective camera fitted to its bounding sphere. front = from +Z (X right), side = from +X
 //     (-Z right), top = from +Y (X right, -Z up), iso = from (+X, +Y, +Z). The part is lifted so its lowest point
 //     sits on the floor, or, for a legged part (a rest:'surfaceBelow' param), its origin at that height.
@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
 import { lockDownForParts } from './lib/cliLockdown.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
+import { readPartBehavior } from './lib/partBehavior.mjs'
 import { jsonEndsEarly, jsonEndsEarlyMessage } from '../src/core/jsonArgs.ts'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -125,9 +126,12 @@ const posing = pose !== null || subPoseArgs.length > 0
 
 const pick = (names) => names.map((n) => join(folder, n)).find((p) => existsSync(p))
 const manifestPath = pick(['manifest.json', 'rig.json'])
-const behaviorPath = pick(['behavior.js', 'behavior.ts'])
+const behavior = readPartBehavior(folder)
 if (!manifestPath) usage(`no manifest.json (or rig.json) in ${folder}`)
-if (!behaviorPath) usage(`no behavior.js (or behavior.ts) in ${folder}`)
+if (behavior.error) {
+  console.error(`✗ ${folder}: ${behavior.error}`)
+  process.exit(behavior.exit)
+}
 let manifest
 try {
   manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
@@ -161,7 +165,7 @@ let pkg, part, footprint, sceneVersion, standHeight = 0
       process.exit(1)
     }
     manifest = JSON.parse(joined.manifestJson)
-    const result = validatePart(manifest, readFileSync(behaviorPath, 'utf8'))
+    const result = validatePart(manifest, behavior.source)
     if (!result.ok || !result.package) {
       console.error(`✗ ${folder}: the part does not bake`)
       for (const d of result.diagnostics) console.error(`    ✗ [${d.kind}] ${d.line ? `behavior line ${d.line}: ` : ''}${d.message}`)
@@ -213,7 +217,8 @@ part.position = [0, lift, 0]
 // ---- render (browser side) --------------------------------------------------------------------------------
 const { startServer } = await import('../e2e/_server.mjs')
 const { cleanShot } = await import('../e2e/_shot.mjs')
-const { chromium } = await import('playwright')
+const { launchShots, waitForShot, boundsForShot, aimShot } = await import('./lib/shotFrames.mjs')
+const { frames } = await import('../e2e/_viewport.mjs')
 
 const VIEWS = [
   { name: 'front', az: 0, el: 0 },
@@ -222,7 +227,7 @@ const VIEWS = [
   { name: 'iso', az: 45, el: 30 },
 ]
 const errors = []
-const benign = (s) => /GLTFLoader: Couldn't load texture|Download the React DevTools|\[vite\]/.test(s)
+const benign = (s) => /Download the React DevTools|\[vite\]/.test(s)
 const written = []
 let meshCount = 0
 let failed = false
@@ -235,7 +240,7 @@ const { url, vite } = await startServer({ quiet: true }).catch((e) => {
 let browser
 try {
   mkdirSync(outDir, { recursive: true })
-  browser = await chromium.launch({ headless: !headed })
+  browser = await launchShots(headed)
   const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } })
   page.on('pageerror', (e) => !benign(String(e)) && errors.push(`pageerror: ${String(e)}`))
   page.on('console', (m) => m.type() === 'error' && !benign(m.text()) && errors.push(`console: ${m.text()}`))
@@ -244,7 +249,7 @@ try {
   // destroys the context mid-setup. Boot again from the top when that happens (a navigation, not a failure).
   const boot = async () => {
     errors.length = 0 // what a torn-down attempt logged is not this part's problem
-    await page.goto(url)
+    await page.goto(url + (headed ? '?hook' : '?hook&nowebgpu'))
     await page.waitForFunction(() => !!(window.__oip?.store && window.__oip.view && window.__oip.controller), null, { timeout: 60000 })
     // the bundled catalog loads async at boot; let it land so nothing it does races our scene swap
     await page.waitForFunction(() => window.__oip.store.getState().bundledPackages.length > 0, null, { timeout: 30000 }).catch(() => {})
@@ -252,26 +257,12 @@ try {
       ([scene]) => {
         const st = window.__oip.store
         st.loadScene(scene, { persist: false })
+        window.__shotScene = true
         st.setState({ selectedIds: [] })
       },
       [{ version: sceneVersion, parts: [part], packages: [pkg] }],
     )
-    // settle: the entry exists and no asset fetch is in flight - held over a few frames (a POSITIVE signal,
-    // not a timed guess; the short hold only covers the frame the GLB swap lands on)
-    await page.waitForFunction(
-      (id) => {
-        const o = window.__oip
-        if (!o.view.entries.get(id)?.visual.object || (o.assetsBusy?.() ?? false)) {
-          o.__shotQuiet = 0
-          return false
-        }
-        o.__shotQuiet = (o.__shotQuiet ?? 0) + 1
-        return o.__shotQuiet >= 10
-      },
-      PART_ID,
-      { timeout: 60000, polling: 'raf' },
-    )
-    await page.waitForTimeout(600) // idle-pose settle (refreshIdlePoses) + a bundle re-record
+    await waitForShot(page, [PART_ID], 60000)
   }
   for (let attempt = 1; ; attempt++) {
     try {
@@ -283,50 +274,7 @@ try {
     }
   }
 
-  const measure = () =>
-    page.evaluate((id) => {
-      const root = window.__oip.view.entries.get(id)?.visual.object
-      if (!root) return null
-      root.updateMatrixWorld(true)
-      const min = [Infinity, Infinity, Infinity]
-      const max = [-Infinity, -Infinity, -Infinity]
-      const tx = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]]
-      // The draw-merge passes hide a part's own meshes and draw them from elsewhere: the instance pool from
-      // scene-wide banks (poolHidden), the static fold from a merged copy under
-      // this root (staticFoldSource). Those sources are still where they draw, so they count as shown, and the
-      // fold's merged copy (staticFold) is skipped so nothing counts twice. Without this a pooled part (stairs)
-      // measured zero meshes, failed the run and framed an empty box at the origin.
-      const merged = (o) => o.userData.poolHidden || o.userData.staticFoldSource
-      const shown = (o) => {
-        for (let p = o; p; p = p.parent) if (!p.visible && !(p === o && merged(o))) return false
-        return true
-      }
-      let meshes = 0
-      root.traverse((o) => {
-        if (!o.isMesh || !o.geometry || o.userData.staticFold || !shown(o)) return
-        meshes++
-        const g = o.geometry
-        if (!g.boundingBox) g.computeBoundingBox()
-        const b = g.boundingBox
-        if (!b || !Number.isFinite(b.min.x)) return
-        const W = o.matrixWorld.elements
-        const inst = o.isInstancedMesh ? o.count : 1
-        for (let k = 0; k < inst; k++) {
-          const I = o.isInstancedMesh ? o.instanceMatrix.array.slice(k * 16, k * 16 + 16) : null
-          for (let c = 0; c < 8; c++) {
-            let p = [c & 1 ? b.max.x : b.min.x, c & 2 ? b.max.y : b.min.y, c & 4 ? b.max.z : b.min.z]
-            if (I) p = tx(I, ...p)
-            p = tx(W, ...p)
-            for (let a = 0; a < 3; a++) {
-              if (p[a] < min[a]) min[a] = p[a]
-              if (p[a] > max[a]) max[a] = p[a]
-            }
-          }
-        }
-      })
-      return { meshes, box: Number.isFinite(min[0]) ? { min, max } : null }
-    }, PART_ID)
-
+  const measure = () => page.evaluate(boundsForShot, [PART_ID])
   const union = (a, b) => (!a ? b : !b ? a : { min: a.min.map((v, k) => Math.min(v, b.min[k])), max: a.max.map((v, k) => Math.max(v, b.max[k])) })
   const fallbackBox = footprint
     ? { min: [(footprint.cx ?? 0) - footprint.hx, footprint.y0 + lift, -footprint.hz], max: [(footprint.cx ?? 0) + footprint.hx, footprint.y1 + lift, footprint.hz] }
@@ -334,31 +282,8 @@ try {
 
   const shoot = async (box, suffix) => {
     for (const v of VIEWS) {
-      await page.evaluate(
-        ([box, az, el]) => {
-          const view = window.__oip.view
-          const cam = view.camera
-          const c = box.min.map((m, k) => (m + box.max[k]) / 2)
-          const r = Math.max(0.05, Math.hypot(...box.max.map((m, k) => (m - box.min[k]) / 2)))
-          const vfov = (cam.fov * Math.PI) / 180
-          const hfov = 2 * Math.atan(Math.tan(vfov / 2) * cam.aspect)
-          const d = (r / Math.sin(Math.min(vfov, hfov) / 2)) * 1.08
-          const A = (az * Math.PI) / 180
-          const E = (el * Math.PI) / 180
-          const p = [c[0] + d * Math.cos(E) * Math.sin(A), c[1] + d * Math.sin(E), c[2] + d * Math.cos(E) * Math.cos(A)]
-          if (cam.near > r * 0.05) {
-            cam.near = Math.max(0.001, r * 0.05)
-            cam.updateProjectionMatrix()
-          }
-          // the editor's orbit clamp (minDistance 1.5 m) would otherwise push the camera back out, so a small part
-          // - a 16 cm sensor, any --focus close-up - came out a speck in the middle of the floor
-          if (view.controls && view.controls.minDistance > d * 0.5) view.controls.minDistance = d * 0.5
-          view.setCameraPose({ px: p[0], py: p[1], pz: p[2], tx: c[0], ty: c[1], tz: c[2] }, { instant: true })
-        },
-        [box, v.az, v.el],
-      )
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
-      await page.waitForTimeout(150)
+      await page.evaluate(aimShot, [box, v])
+      await frames(page, 2)
       const file = join(outDir, `${v.name}${suffix}.png`)
       await cleanShot(page, file)
       written.push(file)
@@ -369,7 +294,7 @@ try {
   meshCount = rest?.meshes ?? 0
   if (meshCount === 0) {
     failed = true
-    errors.push('the part rendered no meshes (its view entry is empty)')
+    errors.push('the part rendered no meshes (no visible geometry)')
   }
   // a --focus close-up frames its sphere (part-local, so lifted like the part) instead of the measured part
   const focusBox = focus ? { min: [focus[0] - focus[3], focus[1] + lift - focus[3], focus[2] - focus[3]], max: [focus[0] + focus[3], focus[1] + lift + focus[3], focus[2] + focus[3]] } : null
@@ -378,7 +303,7 @@ try {
 
   if (posing) {
     await page.evaluate(([id, joints, subs]) => window.__oip.view.applyIdlePose(id, { ...(joints ? { joints } : {}), ...(Object.keys(subs).length ? { subPoses: subs } : {}) }), [PART_ID, pose, subPoses])
-    await page.waitForTimeout(200)
+    await frames(page, 2)
     const posed = await measure()
     await shoot(focusBox ?? union(restBox, posed?.box ?? null), '-posed')
   }

@@ -16,9 +16,7 @@
 // part's length/width/height then stretch). The demo box is 0.6 x 0.4 x 0.4 m (L x H x W), so decals
 // on the +-Z faces are drawn 1.5x narrower in s to come out square on the default box.
 //
-// The colour map ships at 1024 and the normal and roughness maps at 512: at 512 the label print and
-// corrugation smear in close-ups, while the normal and roughness maps show no difference
-// (32.6 / 35.5 dB PSNR resampled to 512 and back).
+// Render the print and score lines at twice the runtime resolution to filter narrow strokes.
 import sharp from 'sharp'
 import { mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -28,7 +26,7 @@ import { createServer } from './lib/cliVite.mjs'
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const TEXTURES = join(repo, 'public', 'textures')
 const SIZE = 1024
-const DETAIL_SIZE = 512
+const OUTPUT_SIZE = 512
 const previewAt = process.argv.indexOf('--preview')
 const PREVIEW = previewAt > 0 ? process.argv[previewAt + 1] : null
 
@@ -94,27 +92,22 @@ function barcodeBars(x, y, w, h, count) {
 
 function labelSvg() {
   const f = 'font-family="Arial, Helvetica, sans-serif"'
-  const line = (y) => `<line x1="20" y1="${y}" x2="580" y2="${y}" stroke="${INK}" stroke-width="3"/>`
+  const line = (y) => `<path d="M24 ${y} H576" stroke="${INK}" stroke-width="6"/>`
   return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="760">
   <rect x="0" y="0" width="600" height="760" rx="10" fill="#efeae0"/>
-  <text x="30" y="70" ${f} font-weight="bold" font-size="46" fill="${INK}">OIP SAMPLE FREIGHT</text>
-  <text x="30" y="108" ${f} font-size="24" fill="${INK}">DEMONSTRATION CARGO - NOT A SHIPMENT</text>
-  ${line(130)}
-  <text x="30" y="168" ${f} font-size="22" fill="${INK}">SHIP TO</text>
-  <text x="30" y="210" ${f} font-weight="bold" font-size="34" fill="${INK}">LINE 3 - OUTBOUND DOCK</text>
-  <text x="30" y="252" ${f} font-size="22" fill="${INK}">FROM  RECEIVING, BAY 2</text>
-  ${line(276)}
-  ${barcodeBars(40, 300, 520, 150, 34)}
-  <text x="300" y="490" ${f} font-size="26" text-anchor="middle" fill="${INK}">SAMPLE-0410-27</text>
-  ${line(516)}
-  <text x="30" y="560" ${f} font-size="22" fill="${INK}">CARTON</text>
-  <text x="30" y="608" ${f} font-weight="bold" font-size="44" fill="${INK}">3 OF 12</text>
-  <line x1="300" y1="530" x2="300" y2="630" stroke="${INK}" stroke-width="3"/>
-  <text x="320" y="560" ${f} font-size="22" fill="${INK}">WEIGHT</text>
-  <text x="320" y="608" ${f} font-weight="bold" font-size="44" fill="${INK}">9.8 KG</text>
-  ${line(640)}
-  ${barcodeBars(40, 660, 330, 70, 22)}
-  <text x="390" y="705" ${f} font-size="24" fill="${INK}">LOT 27-B</text>
+  <rect x="24" y="24" width="225" height="175" fill="${INK}"/>
+  <g ${f} font-weight="bold" fill="${INK}">
+    <text x="42" y="163" font-size="152" fill="white">C3</text>
+    <text x="280" y="79" font-size="48">OUTBOUND</text>
+    <text x="280" y="162" font-size="66">BAY 02</text>
+    ${line(230)}
+    <text x="28" y="302" font-size="55">SAMPLE FREIGHT</text>
+    <text x="28" y="363" font-size="39">LINE 03 / LOT 27-B</text>
+    ${line(398)}
+    ${barcodeBars(40, 437, 520, 170, 20)}
+    <text x="300" y="673" font-size="44" text-anchor="middle">0410-27-03</text>
+  </g>
+  ${line(709)}
 </svg>`
 }
 
@@ -195,10 +188,16 @@ const nrmBuf = new Float32Array(N * 3)
 
 // ---------------------------------------------------------------- shade each texel in box space
 
-const label = await rasterSvg(labelSvg(), 600, 760)
-const keepDry = await rasterSvg(keepDrySvg, 200, 200)
-const thisWayUp = await rasterSvg(thisWayUpSvg, 200, 200)
-const recycle = await rasterSvg(recycleSvg, 200, 200)
+const label = await rasterSvg(labelSvg(), 121, 154)
+const keepDry = await rasterSvg(keepDrySvg, 70, 70)
+const thisWayUp = await rasterSvg(thisWayUpSvg, 78, 78)
+const recycle = await rasterSvg(recycleSvg, 48, 48)
+const stock = await rasterSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">
+  ${barcodeBars(0, 4, 388, 136, 18)}
+  <text x="0" y="195" font-family="Arial, sans-serif" font-size="48" font-weight="bold" fill="${INK}">0410-27-03</text>
+  <path d="M413 0 V200" stroke="${INK}" stroke-width="8"/>
+  <text x="433" y="149" font-family="Arial, sans-serif" font-size="124" font-weight="bold" fill="${INK}">C3</text>
+</svg>`, 150, 50)
 
 /** Sample a decal's alpha-weighted colour at face coords (s right, t up) inside rect [s0,s1]x[t0,t1]. */
 function decalAt(d, s, t, s0, s1, t0, t1) {
@@ -216,34 +215,15 @@ const DECALS = {
   // beside the tape fold (s ~ 0, |t| > 0.55), never under it
   '+x': [[label, ...[0.16, 0.9, -0.47, 0.47]]],
   '-x': [[keepDry, ...square(0.62, 0.6, 0.2)], [recycle, ...square(-0.68, -0.7, 0.13)]],
-  '+z': [[thisWayUp, ...square(-0.72, 0.6, 0.22, 1.5)], [keepDry, ...square(-0.4, 0.6, 0.22, 1.5)], [recycle, ...square(0.8, -0.72, 0.13, 1.5)]],
+  '+z': [[thisWayUp, ...square(-0.72, 0.6, 0.22, 1.5)], [keepDry, ...square(-0.4, 0.6, 0.22, 1.5)],
+    [stock, -0.87, -0.27, -0.8, -0.5], [recycle, ...square(0.8, -0.72, 0.13, 1.5)]],
   '-z': [[thisWayUp, ...square(0.72, 0.6, 0.22, 1.5)], [recycle, ...square(-0.8, -0.72, 0.13, 1.5)]],
   '+y': [],
   '-y': [],
 }
 
-// Packing tape: a 48 mm strip along X over the flap seam (z ~ 0.03), top and bottom, folding
-// 0.45 down each end face. 48 mm on the default 0.4 m width is 0.24 in box units.
-const TAPE_Z = 0.03, TAPE_HALF = 0.12, TAPE_DROP = 0.45
-function tapeAt(p, axis) {
-  if (Math.abs(p[2] - TAPE_Z) > TAPE_HALF) return 0
-  if (axis === 1) return 1 // top or bottom face
-  if (axis === 0) return Math.abs(p[1]) > 1 - TAPE_DROP ? 1 : 0 // the folds on the end faces
-  return 0
-}
-
-// Seam lines in box units. Each is ~2 texels wide, so `band` blends its edges over SEAM_SOFT
-// instead of stepping, or the line would alias from texel to texel along its length.
-const LID_SEAM_Y0 = 0.945, LID_SEAM_Y1 = 0.956
-const FLAP_GAP_Z0 = 0.023, FLAP_GAP_Z1 = 0.036
-const SEAM_SOFT = 0.004
-const SEAM_INK = 40 // sRGB
-function band(x, lo, hi) {
-  const inside = Math.min(x - lo, hi - x)
-  return Math.max(0, Math.min(1, inside / SEAM_SOFT + 0.5))
-}
-
-const KRAFT = [188, 143, 94] // sRGB
+const KRAFT = [191, 150, 102]
+const unit = (x) => Math.max(0, Math.min(1, x))
 const albedo = new Float32Array(N * 3)
 const height = new Float32Array(N)
 const rough = new Float32Array(N)
@@ -257,11 +237,11 @@ for (let k = 0; k < N; k++) {
   const sign = n[axis] >= 0 ? 1 : -1
   const bevel = 1 - an[axis] // 0 on a flat face, up to ~0.4 on the rounded edges
 
-  // flutes: vertical on the sides, along X on the top and bottom
-  const across = axis === 1 ? p[2] : axis === 0 ? p[2] : p[0]
-  const flute = 0.5 + 0.5 * Math.sin(across * Math.PI * 24)
+  // Corrugation runs across the flaps and down the long faces in one sheet.
+  const across = axis === 0 ? p[2] : p[0] * 1.5
+  const flute = 0.5 + 0.5 * Math.sin(across * Math.PI * 36)
   const fibre = axis === 1
-    ? fbm(p[0] * 5, p[1] * 60, p[2] * 90, 3)
+    ? fbm(p[0] * 90, p[1] * 60, p[2] * 5, 3)
     : fbm(p[0] * 90, p[1] * 5, p[2] * 90, 3)
   const blotch = fbm(p[0] * 1.6 + 3, p[1] * 1.6, p[2] * 1.6 - 2, 4)
   const speck = valueNoise(p[0] * 260, p[1] * 260, p[2] * 260)
@@ -273,31 +253,42 @@ for (let k = 0; k < N; k++) {
   const edge = Math.max(Math.abs(s), Math.abs(t))
   const wear = Math.max(0, (edge - 0.9) / 0.1) * 0.5 + bevel * 0.9
 
-  let shade = 0.93 + 0.1 * fibre + 0.03 * flute - 0.16 * Math.max(0, blotch - 0.55) - 0.12 * wear
+  let shade = 0.93 + 0.1 * fibre + 0.025 * flute - 0.16 * Math.max(0, blotch - 0.55) - 0.12 * wear
+  // The wider and narrower flaps catch the light differently along a slightly wandering cut.
+  const cut = p[2] - .012 - .004 * Math.sin(p[0] * 3)
+  if (axis === 1 && cut > 0) shade *= .955
   if (speck > 0.985) shade -= 0.25
   let rgb = KRAFT.map((c) => c * shade)
-  let h = 0.35 * flute + 0.45 * fibre + 0.2 * blotch
+  let h = 0.06 * flute + 0.29 * fibre + 0.2 * blotch
   let r = 0.8 + 0.12 * fibre
 
-  const tape = tapeAt(p, axis)
+  // A 48 mm seal follows the centre seam over both ends. The cut edges
+  // have a narrow lip and the adhesive flattens the liner underneath.
+  const end = Math.abs(p[1])
+  const edgeOfTape = Math.abs(p[2] - .027 - .012 * p[0])
+  const tape = edgeOfTape < .12 && (axis === 1 || end > .56 + .04 * p[0] + .015 * speck)
   if (tape) {
-    const tapeCol = [214, 182, 124]
-    rgb = rgb.map((c, i) => c * 0.35 + tapeCol[i] * 0.65 * (0.97 + 0.04 * blotch))
-    h = 1.2 + 0.05 * flute
-    r = 0.38
+    const lip = unit((edgeOfTape - .105) / .01)
+    const wrinkle = fbm(p[0] * 14 + end * 12, p[2] * 50, 91, 3) - .5
+    const tapeCol = [222, 183, 111]
+    rgb = rgb.map((c, i) => c * .24 + tapeCol[i] * .76 * (1 + .08 * wrinkle - .13 * lip))
+    h = .65 + .25 * wrinkle + .2 * lip
+    r = .31 + .11 * wrinkle
   }
 
-  // Seams, as grooves: the lid line round the top edge where the flaps fold over, and the gap
-  // between the flaps along X, top and bottom. Dark in the open, a shade under the tape.
-  const seam = Math.max(
-    band(p[1], LID_SEAM_Y0, LID_SEAM_Y1),
-    p[1] > LID_SEAM_Y0 || p[1] < -0.999 ? band(p[2], FLAP_GAP_Z0, FLAP_GAP_Z1) : 0,
-  )
+  // The flap ends are cut through. Along the hinge the board is only scored.
+  const score = unit(1 - Math.abs(end - .957) / .017)
+  const gap = end > .974 ? unit((.015 - Math.abs(cut)) / .009) : 0
+  const seam = Math.max(score * (axis === 0 ? .94 : .38), gap)
   if (seam > 0) {
-    const a = seam * (tape ? 0.8 : 1)
-    rgb = rgb.map((v) => v * (1 - a) + SEAM_INK * a)
-    h -= 0.7 * seam
-    r = r * (1 - a) + 0.5 * a
+    const a = seam * (tape ? .82 : 1)
+    rgb = rgb.map((v) => v * (1 - a) + 44 * a)
+    h -= .5 * seam
+  }
+  if (axis === 0 && sign < 0) {
+    const overlap = unit(1 - Math.abs(p[2] + .87) / .015)
+    rgb = rgb.map(c => c * (1 - .31 * overlap))
+    h -= .28 * overlap
   }
 
   const key = (sign > 0 ? '+' : '-') + 'xyz'[axis]
@@ -393,10 +384,9 @@ for (let y = 0; y < SIZE; y++) {
 // Lossless, like every source texture in public/: the production build re-encodes them (optimize-assets.mjs).
 const raw = (px) => sharp(px, { raw: { width: SIZE, height: SIZE, channels: 3 } })
 const outputs = [
-  ['BoxCardboard.webp', raw(colorPx)],
-  ['BoxCardboardNormal.webp', raw(normalPx).resize(DETAIL_SIZE, DETAIL_SIZE)],
-  // three samples roughness from G
-  ['BoxCardboardRoughness.webp', raw(roughPx).resize(DETAIL_SIZE, DETAIL_SIZE)],
+  ['BoxCardboard.webp', raw(colorPx).resize(OUTPUT_SIZE)],
+  ['BoxCardboardNormal.webp', raw(normalPx).resize(OUTPUT_SIZE)],
+  ['BoxCardboardRoughness.webp', raw(roughPx).resize(OUTPUT_SIZE)],
 ]
 for (const [name, img] of outputs) {
   const file = join(TEXTURES, name)

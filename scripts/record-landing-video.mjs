@@ -9,18 +9,17 @@
 // The still keeps the editor chrome, with the PLC panel open and the palletizer selected: a README reader is
 // deciding whether to use the editor, so the picture shows the editor, not only the scene.
 /* global process, console, fetch, setTimeout */
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FFMPEG_MISSING, ffmpegBinary } from './lib/ffmpeg.mjs'
-import { chromium } from 'playwright'
-import { withGpuArgs } from '../e2e/_gpuArgs.mjs'
+import { startServer } from '../e2e/_server.mjs'
+import { rendered } from '../e2e/_viewport.mjs'
+import { launchWebGpu } from '../e2e/_webgpuBrowser.mjs'
 const ffmpegPath = ffmpegBinary()
 if (!ffmpegPath) throw new Error(FFMPEG_MISSING)
 
-const PORT = 5219
-const URL = `http://localhost:${PORT}/app/`
 const STILL = process.argv.includes('--still')
 // 16:10, matches the hero panel. The still is larger so the docks leave the viewport room.
 const W = STILL ? 1920 : 1440
@@ -33,7 +32,7 @@ const WINDOW = 15 // seconds of sim action to keep
 // and the building shell - and is framed out. See the framing note below for why this is a list of
 // NAMES and not a coordinate window.
 const CELL_GROUPS = ['Layer-forming line', 'Palletizer cell', 'Pallet outfeed']
-// focusOn frames for the EDITOR (viewCamera.ts FOCUS_DISTANCE_FACTOR = 2.2 - when you focus a part you
+// focusOn frames for the EDITOR (scene/framing.ts, 2.2 times the radius - when you focus a part you
 // want context around it). A hero panel wants the opposite: the cell is a ~10 m span inside a 50×40 m
 // shed, so at the editor's distance it reads as a small thing on a lot of empty floor. Give a
 // quarter of the distance back once the focus animation has landed (2.2 → ~1.65). Anything much
@@ -56,77 +55,21 @@ const STILL_AFTER_TURN = 2
 const STILL_AZIMUTH = 3 * Math.PI / 4
 const STILL_DOLLY = 0.2
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const SETTLE_HOLD = 6 // consecutive unchanged samples (x 400 ms) before the scene counts as landed
-
-/**
- * Wait until the scene has finished loading, not until it merely looks quiet.
- *
- * Three signals, because each one alone gives a false "done" here. `assetsBusy()` counts fetches in flight, so
- * immediately after "Load demo" there often are none yet and waiting on it returns instantly. A
- * bare "the count stopped changing" hold samples one plateau of the staircase of arriving parts
- * (the same trap e2e/verify-draw-budget.mjs documents for its budget). And neither sees the
- * renderer's own warm queues, which are the WebGPU pipeline compiles that stutter the first
- * seconds. So: warm queues drained, no fetch outstanding, and the visible drawable count unchanged
- * across a sustained hold. This is a one-off render, so waiting too long is harmless and waiting too
- * little means a re-shoot.
- */
 async function settleScene(page, label) {
-  await page.waitForFunction(() => {
-    const v = window.__oip.view
-    return v.renderer?.backend === undefined || v.incrementalWarmReady === true
-  }, { timeout: 90000 }).catch(() => {})
-  await page.waitForFunction(
-    () => window.__oip.view.warming?.size === 0 && window.__oip.view.warmQueue?.size === 0,
-    { timeout: 60000 },
-  ).catch(() => {})
-  await page.waitForFunction(() => window.__oip.assetsBusy?.() === false, { timeout: 90000 }).catch(() => {})
-  const count = () => page.evaluate(() => {
-    let n = 0
-    window.__oip.view.scene.traverseVisible((o) => {
-      if (o.isMesh || o.isInstancedMesh || o.isBatchedMesh || o.isLine || o.isLineSegments || o.isPoints) n++
-    })
-    return n
+  await rendered(page)
+  const count = await page.evaluate(() => {
+    const { table } = window.__oip.view.session
+    return Array.from(table.visible()).length
   })
-  let last = -1
-  let held = 0
-  for (let i = 0; i < 150; i++) {
-    const n = await count()
-    held = n === last ? held + 1 : 0
-    if (held >= SETTLE_HOLD) { console.log(`${label}: settled at ${n} drawables`); return n }
-    last = n
-    await wait(400)
-  }
-  console.log(`${label}: NEVER settled (last ${last} drawables) - the shot may open on a scene still arriving`)
-  return last
-}
-
-async function startVite() {
-  const root = join(import.meta.dirname, '..')
-  const viteBin = join(root, 'node_modules', 'vite', 'bin', 'vite.js')
-  const proc = spawn(process.execPath, [viteBin, '--port', String(PORT), '--strictPort'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
-  // a failed run exits through main().catch, which never reaches vite.kill(): leave nothing on the port
-  process.on('exit', () => { if (proc.exitCode === null) proc.kill() })
-  proc.stderr.on('data', (d) => process.stderr.write(d))
-  const deadline = Date.now() + 40000
-  for (;;) {
-    if (proc.exitCode !== null) throw new Error(`vite exited ${proc.exitCode}`)
-    try {
-      const res = await fetch(URL)
-      if (res.ok) break
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) { proc.kill(); throw new Error('vite did not start') }
-    await wait(300)
-  }
-  return proc
+  if (!count) throw Error(label + ' rendered no visible instances')
+  console.log(label + ' settled at ' + count + ' visible instances')
+  return count
 }
 
 async function main() {
-  const vite = await startVite()
+  const { url: URL, vite } = await startServer()
   const vidDir = mkdtempSync(join(tmpdir(), 'oip-rec-'))
-  // HEADLESS on the machine's real adapter (withGpuArgs adds --use-angle=d3d11 on Windows): ~50 fps on the demo.
-  // A headed window renders at ~2 fps once the screen is locked or the window covered, whatever the
-  // anti-throttling flags say - so the clip came out a slideshow and the turntable wait timed out.
-  const browser = await chromium.launch(withGpuArgs({ headless: true }))
+  const browser = await launchWebGpu()
   const context = await browser.newContext({
     viewport: { width: W, height: H },
     // 2 is also the desktop preset's pixel-ratio cap (render/quality.ts), so the canvas really renders 2x
@@ -141,21 +84,21 @@ async function main() {
   try {
     const ready = () => page.waitForFunction(
       () => !!(globalThis.__oip && __oip.store && __oip.controller && __oip.view),
-      { timeout: 120000 },
+      null, { timeout: 120000 },
     )
-    await page.goto(URL, { timeout: 120000 }) // a fresh vite transforms the whole graph on this first load
+    await page.goto(URL + '?hook', { timeout: 120000 }) // a fresh vite transforms the whole graph on this first load
     await ready()
     // the onboarding tour stays shut, so its card is never in the still
     await page.evaluate(() => { localStorage.clear(); localStorage.setItem('oip-web/tutorial-done', '1') })
     // load the demo by deep link, the way the gates do (the PLC panel's old "Load demo" button is gone)
-    await page.goto(`${URL}?scene=demo`, { timeout: 120000 })
+    await page.goto(`${URL}?scene=demo&hook`, { timeout: 120000 })
     await ready()
 
     // wait out the building load-cover so the clip never shows the loading screen
     await page.waitForFunction(() => {
       const c = document.querySelector('.viewport-cover')
       return !c || c.classList.contains('ready')
-    }, { timeout: 90000 })
+    }, null, { timeout: 90000 })
     await wait(800)
     // the demo's part GLBs land async, and the framing below measures RENDERED bounds - so framing
     // early frames a scene with whole machines still missing, and the clip opens on them popping in
@@ -238,7 +181,7 @@ async function main() {
         // layer is the exception because a scene's annotation chips are a DOM overlay ('.note-layer',
         // a sibling of the canvas - App.tsx), so "hide every child that isn't the canvas" was quietly
         // throwing away the tag chip the visibility pass above keeps.
-        const canvas = (view.renderer && view.renderer.domElement) || vp.querySelector('canvas')
+        const canvas = view.session.canvas
         const notes = vp.querySelector('.note-layer')
         for (const ch of Array.from(vp.children)) if (ch !== canvas && ch !== notes) ch.style.display = 'none'
       }
@@ -284,20 +227,20 @@ async function main() {
     await page.evaluate(() => __oip.controller.run())
     await wait(600)
     await page.evaluate(({ HERO_DOLLY, STILL, STILL_AZIMUTH, STILL_DOLLY }) => {
-      const c = __oip.view.controls
-      if (c) {
-        c.object.position.lerp(c.target, HERO_DOLLY) // tighten the editor framing to a hero framing
-        c.autoRotate = !STILL
-        c.autoRotateSpeed = 0.55 // gentle orbit for life
-        if (STILL) {
-          // A still holds one fixed view. Where an orbit stops depends on when the turntable fires, and from some
-          // sides the "Pallets" chip over the dispenser covers the arm.
-          const o = c.object.position.clone().sub(c.target).multiplyScalar(1 - STILL_DOLLY)
-          const h = Math.hypot(o.x, o.z)
-          c.object.position.set(c.target.x + h * Math.sin(STILL_AZIMUTH), c.target.y + o.y, c.target.z + h * Math.cos(STILL_AZIMUTH))
-        }
-        c.update()
+      const view = __oip.view
+      const { px, py, pz, tx, ty, tz } = view.cameraPose()
+      const scale = (1 - HERO_DOLLY) * (STILL ? 1 - STILL_DOLLY : 1)
+      const radius = Math.hypot(px - tx, pz - tz) * scale
+      const start = performance.now()
+      const initial = Math.atan2(px - tx, pz - tz)
+      const orbit = now => {
+        const az = STILL ? STILL_AZIMUTH : initial - (now - start) * 2 * Math.PI * 0.55 / 60000
+        view.setCameraPose({
+          tx, ty, tz, px: tx + radius * Math.sin(az), py: ty + (py - ty) * scale, pz: tz + radius * Math.cos(az),
+        }, { instant: true })
+        if (!STILL) requestAnimationFrame(orbit)
       }
+      orbit(start)
     }, { HERO_DOLLY, STILL, STILL_AZIMUTH, STILL_DOLLY })
 
     // Hold the window open until the turntable is actually indexing a load. The deck turns once per

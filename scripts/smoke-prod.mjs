@@ -4,7 +4,7 @@
 // The emulator (e2e/_edge-server.mjs) shows the config is well-formed; only a real deployment shows
 // Cloudflare agrees with it. A host that strips headers on 304 responses kills the Safari sim
 // worker, which is why the app shell is `no-store`. Cross-origin isolation matters most: without
-// COOP/COEP there is no SharedArrayBuffer and so no threaded Jolt, on a page that otherwise looks fine.
+// COOP/COEP there is no SharedArrayBuffer and so no shared PLC memory, on a page that otherwise looks fine.
 //
 // Run: node scripts/smoke-prod.mjs [baseUrl]        (default: the production site)
 // deploy-pages.yml runs it against every deployment, previews included. dist/ must be the build
@@ -172,7 +172,7 @@ async function waitForDeploy() {
  * The .wasm URLs to probe - every one the build emitted.
  *
  * The assertion is that they arrive COMPRESSED, in whatever encoding the edge chose. Cloudflare
- * compresses `application/wasm` itself; the Jolt builds are ~2.4 MB raw each, so an uncompressed
+ * compresses `application/wasm` itself; the physics build alone exceeds 2 MB, so an uncompressed
  * one is a silent 4x regression on time-to-first-Play that nothing local would catch.
  */
 function wasmProbes() {
@@ -237,7 +237,7 @@ async function main() {
   }
   for (const [key, want] of Object.entries(shellExpect)) {
     if (h[key] === want) ok(`/app/ ${key}`, want)
-    else bad(`/app/ ${key}`, `expected "${want}", got "${h[key] ?? '(absent)'}" - SharedArrayBuffer/threaded Jolt needs this`)
+    else bad(`/app/ ${key}`, `expected "${want}", got "${h[key] ?? '(absent)'}" - SharedArrayBuffer/shared PLC memory needs this`)
   }
   if ((h['cache-control'] ?? '').includes('no-store')) ok('/app/ cache-control', h['cache-control'])
   else bad('/app/ cache-control', `expected no-store, got "${h['cache-control'] ?? '(absent)'}" - a cacheable shell risks losing COOP/COEP on revalidation (see public/_headers)`)
@@ -268,7 +268,7 @@ async function main() {
     if (!enc) {
       bad(
         label,
-        'no content-encoding - the edge is not compressing application/wasm. That is ~2.4 MB raw per Jolt build on first Play; check Cloudflare compression settings and the Cache Rule.',
+        'no content-encoding - the edge is not compressing application/wasm. Check Cloudflare compression settings and the Cache Rule.',
       )
       continue
     }

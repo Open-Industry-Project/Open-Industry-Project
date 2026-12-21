@@ -1,11 +1,11 @@
 // The license texts of every third-party package that actually SHIPS, written next to what ships.
 //
-// THIRD_PARTY_NOTICES.md is the human account (what is bundled, the Jolt fork, the GPL boundary), but it
+// THIRD_PARTY_NOTICES.md is the human account (what is bundled, the Rust modules, the GPL boundary), but it
 // pointed at `node_modules/<package>/LICENSE` for the texts themselves - which exist in a checkout and in
 // nothing anybody downloads. MIT and BSD both require the notice to travel WITH the copy, so the texts are
 // generated from the build itself instead of a hand-kept list:
 //   - `bundledLicenses()` is a vite plugin. It reads which node_modules packages ended up in the output
-//     chunks - the page build's and every worker build's (the Jolt wasm glue only exists in the worker) - and
+//     chunks - the page build's and every worker build's - and
 //     emits dist/THIRD_PARTY_LICENSES.txt. Complete by construction: a dependency that starts shipping is in
 //     the file on the next build, and one tree-shaken away drops out.
 //   - `writePackageLicenses()` does the same for a list of installed package folders, which is how the desktop
@@ -16,6 +16,7 @@
 // workbox-build writes after the bundle (read back from sw.js / workbox-*.js in closeBundle).
 
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { rustLicenses } from './rust-licenses.mjs'
 import { join, resolve, sep } from 'node:path'
 
 // LICENSE / COPYING / NOTICE, and the licenses of the code a package bundles, such as
@@ -25,6 +26,9 @@ const LICENSE_FILE = /^(licen[sc]e|copying|notice|thirdpartynotices|third_party_
 /** The package a module id belongs to: its folder under the LAST node_modules, or null for the app's own code. */
 export function packageRootOf(id) {
   const clean = id.replace(/^\0+/, '').split('?')[0].replaceAll('\\', '/')
+  const reader = '/vendor/usd-reader'
+  const vendored = clean.lastIndexOf(reader + '/')
+  if (vendored >= 0) return clean.slice(0, vendored + reader.length)
   const at = clean.lastIndexOf('/node_modules/')
   if (at < 0) return null
   const rest = clean.slice(at + '/node_modules/'.length).split('/')
@@ -127,25 +131,11 @@ export function writePackageLicenses(file, title, roots, extra = []) {
 }
 
 // ── code inside a package that is not the package's own ──────────────────────────────────────────────
-// The per-package list above can't see third-party code NESTED in another package (three carries the meshoptimizer
-// decoder, ses portions of V8), and minification strips those files' own license
+// The per-package list above can't see third-party code inside another package (ses includes portions of V8), and minification strips those files' own license
 // headers out of the bundle. So the plugin reads the leading comment of every shipped source file under
 // node_modules and keeps each copyright header whose holder the package's own license files never name.
 // Known ones get a proper entry (KNOWN_EMBEDDED, with the full license text); any other is still printed
 // verbatim at the end of the file AND warned about at build time, so a new one is noticed, not lost.
-
-const MIT_TEXT = `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
-rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
-persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
-Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
-WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`
 
 const BSD3_TEXT = `Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
 following conditions are met:
@@ -173,16 +163,6 @@ const versionOf = (...p) => readPackageLicense(nm(...p))?.version ?? '?'
  * asset (`asset`: an output file name). Each yields one entry when, and only when, it is in the build.
  */
 const KNOWN_EMBEDDED = [
-  {
-    key: 'meshoptimizer',
-    module: /\/three\/examples\/jsm\/libs\/meshopt_decoder\.module\.js$/,
-    entry: (file) => ({
-      name: 'meshoptimizer decoder (as distributed in three/examples/jsm/libs/meshopt_decoder.module.js)',
-      version: readFileSync(file, 'utf8').slice(0, 2000).match(/Built from meshoptimizer ([\d.]+)/)?.[1] ?? `three ${versionOf('three')}`,
-      license: 'MIT',
-      texts: [{ file: 'MIT', text: `meshoptimizer, https://github.com/zeux/meshoptimizer\n\nCopyright (C) 2016-2026, by Arseny Kapoulkine (arseny.kapoulkine@gmail.com)\n\n${MIT_TEXT}` }],
-    }),
-  },
   {
     key: 'v8',
     module: /\/ses\/src\/make-safe-evaluator\.js$/,
@@ -250,9 +230,10 @@ export function copyrightHolders(header) {
 // reaches its import, so every worker's generateBundle has run before the page's - which emits the file.
 const shipped = new Set()
 // Assets that ship third-party code without being a module of the graph, so no package folder names them.
-// The Draco decoder is Google's Apache-2.0 build that three.js carries in examples/jsm/libs/draco/ with no
-// license file beside it, and DRACOLoader emits it as an asset; Apache-2.0 requires the license text to go along.
+// The draco3dgltf package has no license file. Keep the attribution and Apache text with the emitted decoder.
 let dracoShipped = false
+const rustTargets = new Set()
+let libmShipped = false
 // KNOWN_EMBEDDED keys found -> the file that matched; and the unknown foreign headers, by package + header text
 const embedded = new Map()
 const foreign = new Map()
@@ -261,8 +242,8 @@ const ownTexts = new Map()
 function dracoEntry() {
   const apache = join(process.cwd(), 'node_modules', 'typescript', 'LICENSE.txt') // the standard Apache-2.0 text
   return {
-    name: 'draco (Google Draco 3D decoder, as distributed in three/examples/jsm/libs/draco)',
-    version: readPackageLicense(join(process.cwd(), 'node_modules', 'three'))?.version ?? '?',
+    name: 'draco (Google Draco 3D decoder, draco3dgltf)',
+    version: versionOf('draco3dgltf'),
     license: 'Apache-2.0',
     texts: [
       {
@@ -378,6 +359,15 @@ export function bundledLicenses({ emit = false } = {}) {
         }
         if (out.type !== 'chunk') continue
         for (const id of Object.keys(out.modules)) {
+          const path = id.replaceAll('\\', '/')
+          if (/\/engine\/world\/web\/oipWorld\.wasm/.test(path) || path.endsWith('/src/sim/worldModule.ts')) rustTargets.add('world')
+          if (path.endsWith('/src/core/oipComponents.generated.ts')) rustTargets.add('components')
+          if (path.endsWith('/src/core/oipAxis.generated.ts')) rustTargets.add('axis')
+          if (path.endsWith('/src/plc/oipPlcText.generated.ts')) rustTargets.add('plc-text')
+          if (path.endsWith('/src/core/oipRecording.generated.ts')) rustTargets.add('recording')
+          if (/\/engine\/contact\/web\/oipContact\.wasm/.test(path) || path.endsWith('/src/sim/contactModule.ts')) rustTargets.add('physics')
+          if (/\/engine\/renderer\/web\/oip_(renderer|webgl)\.js/.test(path)) rustTargets.add('renderer')
+          if (/\/src\/(core\/oipMotion|sim\/oipGuided)\.generated\.ts$/.test(id.replaceAll('\\', '/'))) libmShipped = true
           const root = packageRootOf(id)
           if (!root) continue
           shipped.add(root.split('/').join(sep))
@@ -391,6 +381,11 @@ export function bundledLicenses({ emit = false } = {}) {
         if (e) seen.set(`${e.name}@${e.version}`, e)
       }
       if (dracoShipped) seen.set('draco', dracoEntry())
+      for (const e of rustLicenses(rustTargets)) seen.set('rust:' + e.name + '@' + e.version, e)
+      if (libmShipped && !seen.has('rust:libm@0.2.16')) seen.set('libm', {
+        name: 'rust-lang/libm', version: '0.2.16', license: 'MIT',
+        texts: [{ file: 'LICENSE.txt', text: readFileSync(new URL('../../engine/motion/libm-LICENSE.txt', import.meta.url), 'utf8').trim() }],
+      })
       for (const k of KNOWN_EMBEDDED) if (embedded.has(k.key)) seen.set(`embedded:${k.key}`, k.entry(embedded.get(k.key)))
       for (const f of foreign.values()) {
         this.warn(`third-party header inside ${f.pkg} not covered by KNOWN_EMBEDDED (scripts/lib/bundled-licenses.mjs): ${f.holders.join('; ')} in ${f.files[0]}${f.files.length > 1 ? ` (+${f.files.length - 1})` : ''}`)

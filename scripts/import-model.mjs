@@ -32,6 +32,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
+import { behaviorConflict } from './lib/partBehavior.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = splitEqualsArgs()
@@ -171,6 +172,9 @@ async function importSimReady(file) {
   const slug = id.replace(/^user\./, '').replace(/[^A-Za-z0-9._-]+/g, '-')
   const out = resolve(flags.get('--out') ?? slug)
   const update = flags.has('--update')
+  const behaviorName = update && existsSync(join(out, 'behavior.oips')) ? 'behavior.oips' : 'behavior.js'
+  const conflict = behaviorConflict(out, behaviorName)
+  if (conflict) fail(`${out}: ${conflict}`, 1)
   const manifestFile = join(out, 'manifest.json')
   let kept = null
   if (update) {
@@ -259,7 +263,7 @@ async function importSimReady(file) {
   writeFileSync(join(out, assetPath), bytes)
   writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n')
   const behaviorFile = join(out, 'behavior.js')
-  if (!update || !existsSync(behaviorFile)) writeFileSync(behaviorFile, read.behavior(manifest.name))
+  if (behaviorName === 'behavior.js' && (!update || !existsSync(behaviorFile))) writeFileSync(behaviorFile, read.behavior(manifest.name))
 
   const g = geometry
   const report = {
@@ -291,7 +295,7 @@ async function importSimReady(file) {
   } else {
     console.log(`${update ? 'updated' : 'wrote'} ${out} (${manifest.id})`)
     console.log(`  ${g.links.length} links, ${g.joints.length} joints, ${ports.length} ports${materials.length ? `, materials ${materials.map((m) => m.id).join(', ')}` : ''}${part.bed ? `, a straight bed ${part.bed.length} x ${part.bed.width} m` : ''}${part.turntable ? `, a turntable bed: ${part.turntable.deck} turns on ${part.turntable.joint}, its rim at ${part.turntable.radius} m` : ''}`)
-    if (update) console.log(`  behavior.js kept${part.bed ? `: its locked length and width params should read ${part.bed.length} and ${part.bed.width}` : ''}`)
+    if (update) console.log(`  ${behaviorName} kept${part.bed ? `: its locked length and width params should read ${part.bed.length} and ${part.bed.width}` : ''}`)
     if (keptByAuthor) {
       const { links, joints, ports: p, materials: m } = keptByAuthor.kept
       const all = [...links.map((x) => `link ${x}`), ...joints.map((x) => `joint ${x}`), ...p.map((x) => `port ${x}`), ...m.map((x) => `material ${x}`)]

@@ -109,6 +109,11 @@ const STRUCPP_GAPS = [
     why: "STruC++ 0.6.2 binds a STANDARD function's arguments by position and ignores their names (LIMIT(MX := 9, IN := x, MN := 0) compiles to LIMIT(9, X, 0)). The corpus case trips it only where the swap crosses types, MID(P := 2, IN := s, L := 3); where it does not, it compiles and computes something else, which is why export warns about named arguments out of order. User functions bind by name there. MATIEC builds and agrees.",
   },
   {
+    id: 'standard-omitted-input',
+    match: /requires \d+ argument\(s\), got \d+/,
+    why: "STruC++ 0.6.2 requires every argument of a standard function call even when called formally (\"'LIMIT' requires 3 argument(s), got 2\"). IEC gives an omitted input its type default, and MATIEC builds and agrees.",
+  },
+  {
     id: 'sub-date-date',
     match: /Cannot assign DATE to TIME/,
     why: "STruC++ 0.6.2 types SUB(DATE, DATE) as a DATE (\"Cannot assign DATE to TIME\"), as its generic SUB would. IEC's table of time functions makes it a TIME (SUB_DATE_DATE), which STruC++ itself gets right for `-`, and MATIEC builds and agrees with both spellings.",

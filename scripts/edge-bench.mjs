@@ -72,11 +72,11 @@ async function bench(label, urls) {
 console.log(`\nedge benchmark - ${ORIGIN}\n(${PARALLEL} parallel requests over keep-alive, identity encoding)\n`)
 const site = await bench('this origin', ORIGIN_PATHS.map((p) => ORIGIN + p))
 const cf = await bench('cloudflare (baseline)', Array.from({ length: PARALLEL }, (_, i) => `https://speed.cloudflare.com/__down?bytes=400000&n=${i}`))
-const jsd = await bench('jsdelivr (baseline)', [
-  'https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.module.js',
-  'https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.core.js',
-  'https://cdn.jsdelivr.net/npm/react@19.0.0/cjs/react.production.min.js',
-  'https://cdn.jsdelivr.net/npm/react-dom@19.0.0/cjs/react-dom.production.min.js',
+await bench('jsdelivr (baseline)', [
+  'https://cdn.jsdelivr.net/npm/@codemirror/view@6.38.0/dist/index.js',
+  'https://cdn.jsdelivr.net/npm/@codemirror/state@6.5.2/dist/index.js',
+  'https://cdn.jsdelivr.net/npm/react@19.0.0/cjs/react.production.js',
+  'https://cdn.jsdelivr.net/npm/react-dom@19.0.0/cjs/react-dom.production.js',
   'https://cdn.jsdelivr.net/npm/yjs@13.6.20/dist/yjs.cjs',
   'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.0/package.json',
 ])

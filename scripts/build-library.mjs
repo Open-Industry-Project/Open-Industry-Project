@@ -4,7 +4,7 @@
 //                            [--listed --namespaces <file>] [--published YYYY-MM-DD] [--dry]
 //
 // The parts are a folder of part sources (`--from libraries/<library>`: one part folder each, manifest.json +
-// behavior.js, the layout a project's parts/ uses; its picture beside it as thumbnail.webp, npm run thumbnails --
+// behavior.oips or behavior.js and its picture beside it as thumbnail.webp, npm run thumbnails --
 // --libraries), or the app's built-ins (scripts/lib/builtIns.mjs), chosen by catalog category or by id. Each part is
 // packed as a .oippart with its models and textures inside it as files, read from public/part-assets/ by hash, and its
 // catalog picture (public/thumbnails/pkg/) goes beside it as <id>/<sha256>.webp.
@@ -104,10 +104,10 @@ try {
   let behaviourOf = null
   if (listed) {
     const { runPartAlone } = await vite.ssrLoadModule('/src/sim/partBehaviour.ts')
-    const initJolt = (await vite.ssrLoadModule('jolt-physics')).default
-    const Jolt = await initJolt()
+    const initContacts = (await vite.ssrLoadModule('/src/sim/contactModule.ts')).default
+    const contacts = await initContacts()
     const { packages: builtIns } = await declareBuiltIns(vite)
-    behaviourOf = (pkg) => runPartAlone(Jolt, pkg, { others: builtIns })
+    behaviourOf = (pkg) => runPartAlone(contacts, pkg, { others: builtIns })
   }
 
   // what to pack, each with where its picture is

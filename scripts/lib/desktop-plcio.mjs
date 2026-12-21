@@ -1,13 +1,11 @@
-// The desktop shell's socket host (apps/desktop/plcIo.cjs) in plain Node, for a headless script: the main-process
-// code the app's links run on, behind a stand-in for Electron's IPC, so a script drives the app's link code
+// Node socket host (scripts/lib/plcIo.cjs) for headless scripts driving the app's link code
 // (src/editor/controller/plcLinks.ts and the sessions under it) over real sockets. `calls` records every listen and
-// connect with the link number it named (apps/desktop/linkKeys.cjs), which is what a check of several controllers
-// reads.
+// connect with the link number it named (scripts/lib/linkKeys.cjs).
 
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { registerPlcIo } = require('../../apps/desktop/plcIo.cjs')
+const { registerPlcIo } = require('./plcIo.cjs')
 
 export function desktopPlcIo() {
   const handlers = new Map()

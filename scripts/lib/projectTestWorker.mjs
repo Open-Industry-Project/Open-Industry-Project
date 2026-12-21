@@ -14,13 +14,13 @@ export async function serveTests(asked, loadKit) {
   const opened = await openProjectTests({ ...asked, kit: await loadKit() })
   const end = async () => {
     await opened.close()
-    process.exit(0)
+    parentPort.close()
   }
-  if (opened.loadErrors) await end()
+  if (opened.loadErrors) return end()
 
-  parentPort.on('message', (m) => {
-    if (m.close) void end()
-    else parentPort.postMessage({ i: m.i, record: opened.runOne(m.i) })
+  parentPort.on('message', async (m) => {
+    if (m.close) await end()
+    else parentPort.postMessage({ i: m.i, record: await opened.runOne(m.i) })
   })
   parentPort.postMessage({ ready: true, names: opened.specs.map((s) => s.name) })
 }

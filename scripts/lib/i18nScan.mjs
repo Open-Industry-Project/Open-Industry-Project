@@ -1,6 +1,6 @@
 // Finds English text in editor components that bypasses core/i18n: JSX text, text-bearing attributes (title,
 // aria-label, placeholder, ...), and string literals rendered from a JSX expression or passed to
-// alert/confirm/prompt. The coverage test (src/editor/i18nCoverage.test.ts) runs it over every component.
+// alert/confirm/prompt. Run `node scripts/i18n-scan.mjs <file>` to audit a component.
 //
 // It reads value positions only: a literal that is the rendered value (`{on ? 'Hide' : 'Show'}`), not one that
 // is compared, indexed or handed to a function, so class names and ids pass. A line carrying `i18n-ok` (or the

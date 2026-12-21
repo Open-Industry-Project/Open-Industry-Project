@@ -1,4 +1,4 @@
-import { Bytes, F64, I32 } from '../../src/plc/scanWasmBase'
+import { Bytes, F64, I32 } from './wasm'
 
 // run(dt, count) advances one Float64 position per row. The byte column of
 // Extend commands follows the positions. Both views stay valid for the run.

@@ -112,7 +112,7 @@ END_IF;
 // ---- loading our side ----
 
 /**
- * This repo's modules, loaded through vite (they are TypeScript), with the bundled parts registered and Jolt up.
+ * This repo's modules, loaded through vite (they are TypeScript), with the bundled parts registered and contacts up.
  * `more` names further modules by key; each comes back as its own namespace under `ours.more`, loaded in the same
  * module graph, so it sees the same registered parts.
  */
@@ -134,11 +134,8 @@ export async function loadOurs(more = {}) {
       ...(await m('/src/editor/links/adsLink.ts')),
       ...(await m('/src/plc/exchange/exportText.ts')),
       ...(await m('/src/plc/exchange/export.ts')),
-      ...(await m('/src/plc/checker.ts')),
       ...(await m('/src/plc/controller.ts')),
       ...(await m('/src/plc/link/plcLink.ts')),
-      ...(await m('/src/plc/simController.ts')),
-      ...(await m('/src/plc/scanEngine.ts')),
       ...(await m('/src/sim/plcHost.ts')),
       ...(await m('/src/sim/world.ts')),
       ...(await m('/src/core/parts/partRegistry.ts')),
@@ -147,9 +144,9 @@ export async function loadOurs(more = {}) {
     }
     ours.more = {}
     for (const [key, path] of Object.entries(more)) ours.more[key] = await m(path)
-    const initJolt = (await m('jolt-physics')).default
+    const initContacts = (await m('/src/sim/contactModule.ts')).default
     for (const pkg of ours.bundledPackagesFromData()) ours.registerPackage(pkg, true)
-    ours.Jolt = await initJolt()
+    ours.contacts = await initContacts()
     return ours
   } finally {
     await vite.close()
@@ -228,28 +225,21 @@ export class Trace {
 }
 
 function newWorld(ours, kase) {
-  return new ours.SimWorld(ours.Jolt, { version: ours.SCENE_VERSION, parts: kase.parts }, { hz: HZ })
+  return new ours.SimWorld(ours.contacts, { version: ours.SCENE_VERSION, parts: kase.parts }, { hz: HZ })
 }
 
-/** The program attached the normal way: in-process, simulated time, the project-test runner's interleave. */
+/** Use Play's local clock so the first scan sees the parts' first samples. */
 export function runLocal(ours, kase) {
   const world = newWorld(ours, kase)
-  const plc = boundLink(ours, kase, runnable(ours, kase))
-  world.setBehaviorDrivenTags(plc.outputs)
-  const ctl = new ours.SimController(plc)
-  const scheduler = new ours.TaskScheduler(ctl, { periodSec: SCAN_MS / 1000, maxCatchUp: ours.MAX_SCANS_PER_STEP })
   const trace = new Trace(kase.points)
-  let worldTags = flattenTags(world.frame().tags)
-  let plcOut = {}
   try {
+    const plc = new ours.PlcHost(boundLink(ours, kase, runnable(ours, kase)), SCAN_MS / 1000)
+    world.setBehaviorDrivenTags(plc.outputNames)
     for (let i = 0; i < SECONDS * HZ; i++) {
-      ctl.setExternalInputs(worldTags)
-      if (scheduler.advance(1 / HZ).scans > 0) plcOut = { ...ctl.processImage.outputs }
-      world.setBehaviorInputTags(plcOut)
+      plc.interleave(world, 1 / HZ)
       world.step()
       const frame = world.frame()
-      worldTags = flattenTags(frame.tags)
-      trace.add((i + 1) / HZ, { ...worldTags, ...plcOut }, frame)
+      trace.add((i + 1) / HZ, { ...flattenTags(frame.tags), ...plc.snapshot({ watch: false }).outputs }, frame)
     }
   } finally {
     world.dispose()

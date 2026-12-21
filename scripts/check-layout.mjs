@@ -1,7 +1,7 @@
 // Headless LAYOUT check: does every part that seats onto something sit on something, and does any stand in a
 // building column?
 //
-//   npm run check-layout -- <project-folder | project.json | scene.json> [--strict] [--graph] [--json]
+//   npm run check-layout -- <project-folder | project.oip | project.json | scene.json> [--strict] [--graph] [--json]
 //
 // The check itself is src/core/checkLayout.ts (its header says why it reports DISCONNECTION, not collision); this is
 // its CLI. Errors fail the run (exit 1). Warnings are reported and do not, unless --strict: a conveyor end placed
@@ -20,23 +20,24 @@
 // --graph also prints the line as a graph (src/core/flow/lineGraph.ts): which conveying part hands cargo to which, by
 // what kind of join, with each feed and each sink on the part it serves, and the parts nothing feeds or that feed nothing. --json always carries it, as `graph`.
 
-import { readFileSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
 import { lockDownForParts } from './lib/cliLockdown.mjs'
 import { declareBuiltIns } from './lib/builtIns.mjs'
-import { readProjectFolder } from './lib/projectFolderFiles.mjs'
+import { readProjectForCheck } from './lib/projectFolderFiles.mjs'
 import { cliArgs } from './lib/cliArgs.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const argv = cliArgs({ flags: ['--json', '--strict', '--graph'] }, 'usage: npm run check-layout -- <project-folder | project.json | scene.json> [--strict] [--graph] [--json]')
+const usage = 'usage: npm run check-layout -- <project-folder | project.oip | project.json | scene.json> [--strict] [--graph] [--json]'
+const argv = cliArgs({ flags: ['--json', '--strict', '--graph'] }, usage)
 const asJson = argv.includes('--json')
 const strict = argv.includes('--strict')
 const showGraph = argv.includes('--graph')
 const target = argv.find((a) => !a.startsWith('--'))
 if (!target) {
-  console.error('usage: npm run check-layout -- <project-folder | project.json | scene.json> [--strict] [--graph] [--json]')
+  console.error(usage)
   process.exit(2)
 }
 let stats
@@ -59,17 +60,14 @@ await lockDownForParts(vite)
 try {
   // the app's built-in parts: a format-3 project names them by id and keeps no copy (scripts/lib/builtIns.mjs)
   await declareBuiltIns(vite)
-  const { folderFilesToProject } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
-  const { validateProject } = await vite.ssrLoadModule('/src/core/project/project.ts')
-  const { validateScene } = await vite.ssrLoadModule('/src/core/scene/scene.ts')
-  const { validatePart, formatPartDiagnostics } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
   const { registerPackage } = await vite.ssrLoadModule('/src/core/parts/partRegistry.ts')
   const { checkLayout, exerciseProgram, formatLayoutFinding } = await vite.ssrLoadModule('/src/core/checkLayout.ts')
   const { lineGraph, formatLineGraph } = await vite.ssrLoadModule('/src/core/flow/lineGraph.ts')
   const { productFindings } = await vite.ssrLoadModule('/src/core/parts/productCheck.ts')
   const { checkWiring, wiredBindings } = await vite.ssrLoadModule('/src/plc/wiring.ts')
   const { LocalPlcLink } = await vite.ssrLoadModule('/src/plc/link/plcLink.ts')
-  const { controllerFor, runnableSource } = await vite.ssrLoadModule('/src/plc/controller.ts')
+  const { controllerFor, controllerRuns, runnableSource } = await vite.ssrLoadModule('/src/plc/controller.ts')
+  const { bindMachines, lineSurface } = await vite.ssrLoadModule('/src/plc/machineControllers.ts')
   const { isKnownDialect } = await vite.ssrLoadModule('/src/core/dialect.ts')
 
   // The tags something drives (the program's outputs, a part's `out` tag), as check-wiring reads them: what the box
@@ -77,66 +75,36 @@ try {
   const drivenTagsOf = (entry) => {
     const parts = entry.scene.parts ?? []
     let link
-    if (entry.stProgram) {
+    let programs = []
+    if (entry.stProgram || entry.controller?.devices?.length) {
       if (entry.stDialect !== undefined && !isKnownDialect(entry.stDialect)) return { tags: null, note: 'program in an unknown dialect: box feeds not checked' }
       try {
-        link = new LocalPlcLink(runnableSource(entry.stProgram, controllerFor(entry.stProgram, entry.controller, entry.stScanMs ?? 100)))
-        link = link.withBindings(wiredBindings(parts, link))
+        const scanMs = entry.stScanMs ?? 100
+        if (entry.controller?.devices?.length) {
+          const [main] = controllerRuns(entry.stProgram, entry.controller, scanMs, { defaultName: entry.scene.plcs?.[0]?.name, simulated: [] })
+          const { bound, runs } = bindMachines(main, entry.controller, parts)
+          link = lineSurface(bound)
+          programs = bound.map((plc, i) => ({ plc, period: runs[i].periodSec ?? scanMs / 1000 }))
+        } else {
+          link = new LocalPlcLink(runnableSource(entry.stProgram, controllerFor(entry.stProgram, entry.controller, scanMs)))
+          link = link.withBindings(wiredBindings(parts, link, entry.controller?.links))
+          programs = [{ plc: link, period: scanMs / 1000 }]
+        }
       } catch {
         return { tags: null, note: 'ST program did not compile (run check-st): box feeds not checked' }
       }
     }
-    const report = checkWiring(parts, link)
-    return { tags: new Set(report.tags.filter((t) => t.programWrites || t.writers.length > 0).map((t) => t.name)), note: null, link }
+    const report = checkWiring(parts, link, entry.controller?.devices?.map(d => d.name))
+    return { tags: new Set(report.tags.filter((t) => t.programWrites || t.writers.length > 0).map((t) => t.name)), note: null, programs }
   }
 
-  const bakePart = (manifestJson, behaviorJs) => {
-    let manifest
-    try {
-      manifest = JSON.parse(manifestJson)
-    } catch {
-      return { error: 'manifest.json is not valid JSON' }
-    }
-    const result = validatePart(manifest, behaviorJs)
-    return result.ok && result.package ? { package: result.package } : { error: formatPartDiagnostics(result.diagnostics) }
+  const result = await readProjectForCheck(vite, target, stats.isDirectory())
+  if (!result.ok) {
+    console.error(`✗ ${target} does not load - run validate-project for the details\n  ${result.errors.join('\n  ')}`)
+    process.exit(1)
   }
-
-  let project
-  let entries = []
-  if (stats.isDirectory()) {
-    const result = folderFilesToProject(readProjectFolder(target), { bakePart })
-    if (!result.ok) {
-      console.error(`✗ ${target} does not load - run validate-project for the details`)
-      process.exit(1)
-    }
-    project = result.project
-    entries = [result.project, ...(result.splitOff ?? [])]
-  } else {
-    let data
-    try {
-      data = JSON.parse(readFileSync(target, 'utf8'))
-    } catch {
-      console.error(`✗ ${target} is not valid JSON`)
-      process.exit(1)
-    }
-    if (data && typeof data === 'object' && Array.isArray(data.parts) && !data.scenes && data.scene === undefined) {
-      const scene = validateScene(data)
-      if (!scene.ok) {
-        console.error(`✗ ${target} is not a valid scene - run validate-project for the details`)
-        process.exit(1)
-      }
-      project = { name: '(standalone scene)', scene: scene.scene, packages: [] }
-      entries = [project]
-    } else {
-      const result = validateProject(data)
-      if (!result.ok) {
-        console.error(`✗ ${target} does not load - run validate-project for the details`)
-        process.exit(1)
-      }
-      project = result.project
-      entries = [result.project, ...(result.splitOff ?? [])]
-    }
-  }
+  const project = result.project
+  const entries = [project, ...(result.splitOff ?? [])]
 
   for (const p of project.packages ?? []) registerPackage(p, true)
 
@@ -150,16 +118,17 @@ try {
     const parts = entry.scene.parts ?? []
     const driven = drivenTagsOf(entry)
     let feedRunsWithoutBelt
-    if (driven.link) {
-      let probe = null
-      // only built if a feed asks: most projects have none
+    if (driven.programs?.length) {
+      // A single-program probe can compare only outputs on the same PLC.
       feedRunsWithoutBelt = (a, b) => {
+        const owner = driven.programs.find(({ plc }) => plc.outputs.includes(a) && plc.outputs.includes(b))
+        if (!owner) return undefined
         try {
-          probe ??= exerciseProgram(driven.link, (entry.stScanMs ?? 100) / 1000, driven.tags)
+          owner.probe ??= exerciseProgram(owner.plc, owner.period, driven.tags)
         } catch {
           return undefined
         }
-        return probe(a, b)
+        return owner.probe(a, b)
       }
     }
     const findings = checkLayout(parts, driven.tags ? { drivenTags: driven.tags, feedRunsWithoutBelt } : {})

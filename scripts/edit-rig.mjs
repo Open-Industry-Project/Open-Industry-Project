@@ -10,9 +10,9 @@
 //
 //   npm run edit-rig -- parts/wrapper --links '[{"name":"COL_Body_64","shape":{"kind":"box","size":[6.01,0.27,0.14]},"offset":[0,-0.13,0.52]}]'
 //
-// `--materials` merges into the manifest's materials the same way, by `id`. `--defaults` sets the default of params the
-// behavior declares (a robot's taught `waypoints` and `jobs`, a tag param's signal), as add-part's --params reads its
-// values; only the text of each `default:` in definePart's params changes (scripts/lib/paramDefaults.mjs).
+// `--materials` merges into the manifest's materials by id. In JavaScript,
+// `--defaults` edits the literal defaults in definePart's params (scripts/lib/paramDefaults.mjs).
+// Edit OIP Script defaults and generated links directly in behavior.oips.
 //
 // The bounds follow the model: after an edit to the links, any side of `geometry.bounds` the model now passes (as
 // check-part measures it at rest) is moved out to it, and the rest are kept, so a margin the author gave stays.
@@ -47,6 +47,7 @@ const USAGE = 'usage: npm run edit-rig -- <part-folder...> [--links <json | @fil
 const usage = (why) => {
   if (why) console.error(`✗ ${why}`)
   console.error(USAGE)
+  console.error('For OIP Script, edit defaults and generated links directly in behavior.oips. Use --defaults only with behavior.js.')
   process.exit(2)
 }
 
@@ -133,9 +134,20 @@ try {
     let behavior
     const changes = []
     try {
-      if (edits.links !== undefined || edits.joints !== undefined) geometry = mergeRigEdits(manifest.geometry ?? { kind: 'code' }, edits)
+      if (edits.links !== undefined || edits.joints !== undefined) {
+        let scriptLinks
+        const script = join(folder, 'behavior.oips')
+        if (edits.links !== undefined && existsSync(script)) {
+          const { compilePartScript } = await vite.ssrLoadModule('/src/core/parts/partScript.ts')
+          const result = compilePartScript(readFileSync(script, 'utf8'))
+          if (result.error) throw new RigMergeError(result.error)
+          scriptLinks = result.geometry?.links.map(link => link.name)
+        }
+        geometry = mergeRigEdits(manifest.geometry ?? { kind: 'code' }, edits, scriptLinks)
+      }
       if (edits.materials !== undefined) materials = mergeMaterialEdits(manifest.materials, edits.materials)
       if (defaults !== undefined) {
+        if (existsSync(join(folder, 'behavior.oips'))) throw new RigMergeError('Edit the input, output or param defaults in behavior.oips directly')
         if (!existsSync(behaviorFile)) throw new RigMergeError('no behavior.js, so there are no params to set defaults on')
         const r = setParamDefaults(readFileSync(behaviorFile, 'utf8'), defaults)
         behavior = r.text

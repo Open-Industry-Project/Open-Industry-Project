@@ -46,11 +46,11 @@ const vite = await createServer({
 let exit = 0
 try {
   const { projectModule, moduleFolderFiles, validateProjectModule } = await vite.ssrLoadModule('/src/core/project/projectModule.ts')
-  const { PROJECT_VERSION } = await vite.ssrLoadModule('/src/core/project/project.ts')
+  const { PROJECT_VERSION, DEVICE_PROJECT_VERSION, PARAMETER_PROJECT_VERSION } = await vite.ssrLoadModule('/src/core/project/project.ts')
   const { moduleOf } = await vite.ssrLoadModule('/src/plc/moduleProgram.ts')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   // the layout this writes into: an older folder is converted by opening it in the app
-  if (manifest.version !== PROJECT_VERSION) throw new Error(`${folder} is project format ${manifest.version}: open it in the app once, which brings it up to date`)
+  if (![PROJECT_VERSION, DEVICE_PROJECT_VERSION, PARAMETER_PROJECT_VERSION].includes(manifest.version)) throw new Error(`${folder} is project format ${manifest.version}: open it in the app once, which brings it up to date`)
   await declareBuiltIns(vite)
   const loaded = await loadProject(vite, folder)
   if (loaded.errors && !remove) throw new Error(`${folder} does not load:\n  ${loaded.errors.join('\n  ')}`)
@@ -72,7 +72,7 @@ try {
     mkdirSync(dirname(at), { recursive: true })
     writeFileSync(at, f.contents)
   }
-  writeFileSync(manifestPath, JSON.stringify({ ...rest, version: PROJECT_VERSION, ...(next ? { module: next.entry } : {}) }, null, 2) + '\n')
+  writeFileSync(manifestPath, JSON.stringify({ ...rest, ...(next ? { module: next.entry } : {}) }, null, 2) + '\n')
   // the old module's own files, and only those: a path a hand-edited manifest names elsewhere is left alone
   const keep = new Set((next?.files ?? []).map((f) => f.path))
   for (const path of [before?.file, before?.manifest]) {

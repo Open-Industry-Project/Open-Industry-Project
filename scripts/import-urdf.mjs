@@ -15,7 +15,7 @@
 //
 // Same code as the app (editor/urdfImport.ts), run in a headless browser on the editor's dev server, since COLLADA
 // meshes and their images need the browser's XML and image decoders. The folder written is what a project's
-// parts/<slug>/ holds: manifest.json, behavior.js and the model under assets/. A robot arm gets the host's robot
+// parts/<slug>/ holds: manifest.json, one behavior file and the model under assets/. A robot arm gets the host's robot
 // behavior, anything else New part's empty one. `npm run check-part -- <part-folder>` checks it, and `add-part`
 // places it.
 //
@@ -25,6 +25,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
+import { behaviorConflict } from './lib/partBehavior.mjs'
+import { behaviorFileName, EMPTY_OIP_PART } from '../src/core/parts/oipSource.ts'
 
 const USAGE = 'usage: npm run import-urdf -- <robot-folder> [--root <description>] [--arg <name>=<value>]... [--out <part-folder>] [--id <part-id>] [--name <text>] [--description <text>] [--attribution <text>] [--tool-axis <+z|-z|+y|-y|+x|-x>] [--force] [--json]'
 function fail(msg, code = 2) {
@@ -106,7 +108,6 @@ try {
       const imp = await import('/src/editor/urdfImport.ts')
       const { XacroError, xacroArgChoices } = await import('/src/core/xacro.ts')
       const { splitAssetFiles, bytesToBase64 } = await import('/src/core/parts/partAssets.ts')
-      const { blankPartBehavior } = await import('/src/editor/controller/partAuthoring.ts')
       const files = new Map()
       for (const k of keys) files.set(k, await (await fetch(prefix + encodeURIComponent(k))).blob())
       const roots = root ? [root] : await imp.urdfCandidates(files)
@@ -133,7 +134,7 @@ try {
         root: roots[0],
         manifest: split.manifest,
         assetFiles: split.files.map((f) => ({ path: f.path, data: bytesToBase64(f.bytes) })),
-        behavior: r.behavior ?? blankPartBehavior(r.name),
+        behavior: r.behavior,
         robot: r.behavior !== undefined,
         stats: r.stats,
         missing: r.missing,
@@ -161,12 +162,17 @@ if (result.ok) {
   }
   const slug = result.manifest.id.replace(/^user\./, '').replace(/[^A-Za-z0-9._-]+/g, '-')
   const out = resolve(flags.get('--out') ?? slug)
-  if (existsSync(out) && readdirSync(out).length > 0 && !flags.has('--force')) {
+  const behavior = result.behavior ?? EMPTY_OIP_PART
+  const file = behaviorFileName(behavior)
+  const conflict = behaviorConflict(out, file)
+  if (conflict) {
+    result = { ok: false, error: `${out}: ${conflict}` }
+  } else if (existsSync(out) && readdirSync(out).length > 0 && !flags.has('--force')) {
     result = { ok: false, error: `${out} is not empty; give another --out, or --force to write over it` }
   } else {
     mkdirSync(out, { recursive: true })
     writeFileSync(join(out, 'manifest.json'), JSON.stringify(result.manifest, null, 2) + '\n')
-    writeFileSync(join(out, 'behavior.js'), result.behavior)
+    writeFileSync(join(out, file), behavior)
     for (const f of result.assetFiles) {
       mkdirSync(join(out, f.path, '..'), { recursive: true })
       writeFileSync(join(out, f.path), Buffer.from(f.data, 'base64'))

@@ -58,7 +58,7 @@ try {
   if (!isKnownDialect(p.stDialect)) throw Object.assign(new Error(`the program is in a dialect this version does not run ("${p.stDialect}"), so its tags cannot be renamed`), { exit: 1 })
   const plan = planTagRename(p.scene, p.stProgram, p.controller ?? null, p.stScanMs ?? DEFAULT_SCAN_MS, pou, from, to)
   if (plan.error !== null) throw Object.assign(new Error(plan.error), { exit: 1 })
-  const written = proj.write({ ...p, stProgram: plan.source, ...(plan.scene ? { scene: plan.scene } : {}) })
+  const written = proj.write({ ...p, stProgram: plan.source, ...(plan.controller ? { controller: plan.controller } : {}), ...(plan.scene ? { scene: plan.scene } : {}) })
   console.log(`${from} is now ${to.trim()}${pou ? ` in ${pou}` : ''}`)
   console.log(plan.parts.length ? `  rewired: ${plan.parts.join(', ')}` : '  no part was wired to it')
   for (const w of written) console.log(`  wrote ${w}`)

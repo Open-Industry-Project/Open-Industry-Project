@@ -2,8 +2,8 @@
 // frame, attributed to the source modules that own it.
 //
 // Why: when the eager-JS checks (scripts/lib/eager-js.mjs) fail they can only name a chunk, and most
-// of the graph is two chunks, so that says nothing about what to do. This is draw-census.mjs for
-// bytes. It also shows modules that reached the eager graph by STATIC REACHABILITY ACCIDENT rather
+// of the graph is two chunks, so that says nothing about what to do. This attributes bytes per
+// source module and shows modules that reached the eager graph by static reachability accident rather
 // than need (a barrel re-export once pulled four lazy-only PLCopen modules into the first frame).
 //
 // Method: build with sourcemaps into a scratch dir (never dist/), then attribute each generated

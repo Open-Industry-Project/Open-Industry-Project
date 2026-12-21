@@ -38,14 +38,14 @@ function cards(list, heads = true) {
   return byCategory(list)
     .map(
       ([category, items]) => `
-          <div class="cat">
-            ${heads ? `<h3>${esc(category)}</h3>` : ''}
+          <div class="cat">${heads ? `\n            <h3>${esc(category)}</h3>` : ''}
             <div class="cards">
               ${items
                 .map(
-                  (f) => `<div class="card">
+                  (f) => `<div class="card" id="example-${esc(f.id)}">
                 <div class="card-head">${esc(f.title)}</div>
-                ${code(f.st)}${f.note ? `\n                <p class="note">${esc(f.note)}</p>` : ''}
+                ${code(f.st)}
+                <p class="note">Values checked before and after ST and PLCopen XML exchange.</p>${f.note ? `\n                <p class="note">${esc(f.note)}</p>` : ''}
               </div>`,
                 )
                 .join('\n              ')}
@@ -60,8 +60,7 @@ function refusals(list, heads = true) {
   return byCategory(list)
     .map(
       ([category, items]) => `
-          <div class="cat">
-            ${heads ? `<h3>${esc(category)}</h3>` : ''}
+          <div class="cat">${heads ? `\n            <h3>${esc(category)}</h3>` : ''}
             <table class="ledger">
               <thead><tr><th>Written</th><th>The engine's message</th></tr></thead>
               <tbody>
@@ -88,7 +87,7 @@ function caveats(list) {
               <tbody>
                 ${list
                   .map(
-                    (f) => `<tr>
+                    (f) => `<tr id="example-${esc(f.id)}">
                   <td><div class="what">${esc(f.title)}</div>${code(f.st)}</td>
                   <td><p class="note">${esc(f.note ?? '')}</p></td>
                 </tr>`,
@@ -139,15 +138,24 @@ export function renderPlcPage(m) {
   // 3rd-edition compiler and refused by the 2nd-edition one by design, so nothing ever ran it.
   const compiledOnly = (cov.compiledOnly ?? []).join(', ')
 
-  const iec = m.features.filter((f) => f.language === undefined)
+  const matrix = m.features.filter(f => f.category === 'Scalar conversions')
+  const iec = m.features.filter((f) => f.language === undefined && f.category !== 'Scalar conversions')
   const ladder = m.features.filter((f) => f.language === 'ladder')
+  const diagrams = m.features.filter((f) => f.language === 'sfc' || f.language === 'fbd')
   const pick = (list, intent) => list.filter((f) => f.intent === intent)
 
+  const subjects = m.coverage.areas.map(({ subject, ids, checkedValues, limits }) => {
+    const links = ids.map((id, index) => {
+      const title = esc(m.features.find(f => f.id === id).title)
+      return `<a href="#example-${esc(id)}" title="${title}" aria-label="${title}">${index + 1}</a>`
+    })
+    return `<tr><td>${esc(subject)}</td><td>${links.join(' · ') || 'None'}</td><td>${checkedValues}</td><td>${esc(limits)}</td></tr>`
+  })
   const ci = m.externalChecks.oracles
 
-  const title = 'PLC language reference: Structured Text and ladder | Open Industry Project'
+  const title = 'PLC language reference: ST, LD, SFC and FBD | Open Industry Project'
   const description =
-    'What the Open Industry Project PLC engine accepts in IEC 61131-3 Structured Text and Ladder Diagram, generated from the engine, and the outside tools that check it.'
+    'What the Open Industry Project PLC engine accepts in IEC 61131-3 ST, LD, SFC and FBD, generated from the engine, and the outside tools that check it.'
 
   const site = 'https://www.openindustryproject.org'
   const structuredData = {
@@ -342,8 +350,8 @@ ${ldJson}
       <section class="hero">
         <h1>PLC language reference</h1>
         <p class="lede">
-          The simulator's built-in PLC runs IEC&nbsp;61131-3 Structured Text and Ladder Diagram. Ladder is a second way to write the same programs: each rung is translated to
-          the Structured Text that means it, so both run on one engine.
+          The simulator runs a subset of IEC&nbsp;61131-3. Write each program or function block in Structured Text,
+          Ladder Diagram, Sequential Function Chart or Function Block Diagram. All four share a compiler and runtime.
         </p>
         <p class="lede">
           This page lists what the engine accepts, what it refuses, where it differs from the standard, and which
@@ -353,8 +361,10 @@ ${ldJson}
         <p class="lede">${esc(m.language.claim)}</p>
         <ul class="toc">
           <li><a href="#claims">1. What is claimed</a></li>
+          <li><a href="#coverage">Coverage by subject</a></li>
           <li><a href="#st">2. Structured Text</a></li>
           <li><a href="#ladder">3. Ladder Diagram</a></li>
+          <li><a href="#diagrams">3a. SFC and FBD</a></li>
           <li><a href="#missing">4. Not supported</a></li>
           <li><a href="#strict">5. Refused for portability</a></li>
           <li><a href="#caveats">6. Accepted with a caveat</a></li>
@@ -373,9 +383,9 @@ ${ldJson}
           <div class="panel">
             <h3>Claimed</h3>
             <ul>
-              <li>Within the subset, a program behaves the way a real IEC runtime would, scan for scan. For ladder, where IEC leaves a choice open, this page states the engine's own rule (section 3).</li>
-              <li>A program can leave the simulator as a spec-legal <span class="fmt" translate="no">.st</span> file, or as PLCopen TC6 XML, the IEC exchange format, with ladder as an LD body.</li>
-              <li>Anything the engine does not accept is refused by name, with the conversion or substitute to write.</li>
+              <li>The examples below run on the simulator’s typed controller. Section 3 describes how it evaluates ladder rungs.</li>
+              <li>Programs export to <span class="fmt" translate="no">.st</span> or PLCopen TC6 XML. Some declarations require additional metadata in XML.</li>
+              <li>The examples in sections 4 and 5 include the compiler’s diagnostics.</li>
               <li>The deliberate differences we know of are listed in section 7.</li>
             </ul>
           </div>
@@ -383,12 +393,35 @@ ${ldJson}
             <h3>Not claimed</h3>
             <ul>
               <li>Compliance. There is no statement against the standard's feature tables and no PLCopen certification.</li>
-              <li>Completeness. Event tasks, the 64-bit time and date types and the other gaps in section 4 are missing.</li>
-              <li>Function Block Diagram, Sequential Function Chart and Instruction List. Only Structured Text and Ladder Diagram are read.</li>
-              <li>Vendor extensions. IEC text is read as written, and vendor extensions are not translated.</li>
-              <li>All of 3rd-edition object orientation: function blocks take METHOD, EXTENDS and INTERFACE, and variables take REF_TO, but there is no CLASS or NAMESPACE.</li>
+              <li>Complete language coverage, identical timing on physical controllers, or compatibility with every exchange tool.</li>
+              <li>Instruction List and vendor-specific languages.</li>
             </ul>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="coverage">
+      <div class="wrap">
+        <h2>Coverage by subject</h2>
+        <p class="sub">
+          These examples cover selected subjects from <a href="${esc(m.coverage.publication)}">${esc(m.coverage.edition)}</a>.
+          The <a href="${esc(m.coverage.preview)}">public preview</a> identifies the subjects.
+          The numbers count simulator examples. They cannot establish a percentage of the standard.
+        </p>
+        <p class="sub">
+          All ${m.coverage.executed} accepted examples produced the expected values in the original program
+          and after separate ST and PLCopen XML round trips. The compiler rejected ${m.coverage.refused} other examples,
+          including invalid programs and vendor extensions. The <a href="/st-capabilities.json">test data</a>
+          includes inputs, scan durations, expected values and restart modes.
+        </p>
+        <div class="scroll-x">
+          <table class="elements">
+            <thead><tr><th>Subject</th><th>Examples</th><th>Values checked</th><th>Scope and limits</th></tr></thead>
+            <tbody>
+              ${subjects.join('\n              ')}
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -407,10 +440,17 @@ ${ldJson}
           <dt>Function blocks</dt>
           <dd>${chips(m.functionBlocks)}</dd>
           <dt>Functions</dt>
-          <dd>${chips(m.functions.named)}<p class="sub" style="margin:0">Plus the ${esc(m.functions.conversions.pattern)} conversion family over those types.</p></dd>
+          <dd>${chips(m.functions.named)}<p class="sub" style="margin:0">The ${esc(m.functions.conversions.pattern)} family has ${m.functions.conversions.verified.length} <a href="#conversions">checked pairs</a>.</p></dd>
           <dt>Reserved words</dt>
           <dd>${chips(m.keywords)}</dd>
         </dl>
+        <h3 id="conversions">Scalar conversions</h3>
+        <p class="sub">Open a source type to see the program that checks each destination and the expected results.</p>
+        ${matrix.map(f => {
+          const values = f.runtime.steps[0].expect
+          const results = Object.entries(values).map(([key, value]) => `${key.slice(4)} = ${JSON.stringify(value)}`).join('\n')
+          return `<details id="example-${esc(f.id)}"><summary>${esc(f.title)} (${Object.keys(values).length})</summary>${code(f.st)}<h4>Expected results</h4>${code(results)}</details>`
+        }).join('\n        ')}
         ${cards(pick(iec, 'supported'))}
       </div>
     </section>
@@ -436,14 +476,13 @@ ${ldJson}
         ${cards(pick(ladder, 'supported'), false)}
         <h3>How rungs run</h3>
         <ul class="plain">
-          <li>A rung runs left to right, each element once, and each element sees what the elements before it wrote. Rungs run top to bottom.</li>
+          <li>A rung runs left to right. Each element sees earlier writes. Rungs run top to bottom until a jump or return changes the order.</li>
           <li>IEC leaves the order of a branch's paths open. Paths that hold a contact or a block run first, then paths that hold only coils, each group top to bottom. So a contact on one path of a branch reads a variable as it was before a coil-only path of the same branch writes it.</li>
           <li>An edge contact passes power for one evaluation after its variable rose or fell. Its memory is updated every evaluation, even while the rung is off, and starts FALSE.</li>
           <li>A box behind EN is not called while the rung is off. Its outputs hold their values and ENO is off.</li>
-          <li>While a jump's rung is on, the rungs between it and its label are not evaluated, so their coils hold what they last wrote. Jumps go down the section only.</li>
+          <li>A forward jump skips rungs and their coils hold their values. A backward jump repeats rungs. The scan watchdog stops an endless loop.</li>
         </ul>
-        <h3>Not supported</h3>
-        ${refusals(pick(ladder, 'unsupported'), false)}
+${pick(ladder, 'unsupported').length ? '<h3>Not supported</h3>' + refusals(pick(ladder, 'unsupported'), false) : ''}
         <h3>Valid IEC, with an export caveat</h3>
         <p class="sub">
           These are valid IEC ladder and run here. Some targets' importers may not accept them, so the PLCopen export
@@ -453,14 +492,26 @@ ${ldJson}
       </div>
     </section>
 
+    <section class="section" id="diagrams">
+      <div class="wrap">
+        <h2>3a. Sequential Function Chart and Function Block Diagram</h2>
+        <p class="sub">
+          All initial steps start together. Parallel branches can advance independently and a join waits for all its sources.
+          The chart shows active steps, elapsed times, tested conditions and which actions ran.
+          An FBD runs boxes from top to bottom. Connect pins with declared variables or block outputs.
+          A read before a write sees the value from before that write.
+        </p>
+        ${[cards(pick(diagrams, 'supported')), refusals(pick(diagrams, 'unsupported'))].map(s => s.trimStart()).filter(Boolean).join('\n        ')}
+      </div>
+    </section>
+
     <section class="section" id="missing">
       <div class="wrap">
         <h2>4. Not supported</h2>
         <p class="sub">
-          These are all valid Structured Text in some edition or tool. The engine refuses each one by name rather than
-          reporting a syntax error. The right-hand column is the compiler's message, captured when this page was built.
+          These examples include unsupported features and vendor extensions. Each row shows the compiler’s message.
         </p>
-        ${refusals(pick(iec, 'unsupported'))}
+        ${refusals(pick(iec, 'unsupported')).trimStart()}
       </div>
     </section>
 
@@ -471,7 +522,7 @@ ${ldJson}
           These would not build on a real target, so the engine refuses them too. Most were found by the outside checks
           in section 8, and the test corpus asserts each refusal.
         </p>
-        ${refusals(pick(iec, 'strict'))}
+        ${refusals(pick(iec, 'strict')).trimStart()}
       </div>
     </section>
 
@@ -539,7 +590,7 @@ ${ldJson}
                 .map((t) => `<li><span class="fmt" translate="no">${esc(t.extension)}</span> ${esc(t.name)}. Read by ${esc(t.takenBy)}.</li>`)
                 .join('\n              ')}
               <li>The CONFIGURATION, RESOURCE and TASK this simulator does not author are generated on the way out, so one program body can be wrapped for several targets. Beyond that wrapper, Structured Text is written as you wrote it.</li>
-              <li>A ladder POU goes into PLCopen XML as an LD body. In a <span class="fmt" translate="no">.st</span> file it is written as the Structured Text it runs as, because IEC gives ladder no text form.</li>
+              <li>Each diagram goes into PLCopen XML as an LD, SFC or FBD body. In a <span class="fmt" translate="no">.st</span> file it is written as the Structured Text it runs as.</li>
               <li>A program that does not compile is not exported.</li>
             </ul>
           </div>
@@ -547,8 +598,8 @@ ${ldJson}
             <h3>Import</h3>
             <ul>
               <li>A spec-legal <span class="fmt" translate="no">.st</span> file. The CONFIGURATION, RESOURCE and PROGRAM wrappers are removed, and the TASK interval becomes the scan time (this page's test file came in at ${esc(String(m.portability.import[0].scanMsFromSample))} ms).</li>
-              <li>A PLCopen TC6 project, as IEC tools export it. A ladder body comes in as ladder, rung for rung.</li>
-              <li>Anything the subset cannot hold is named in a note, never dropped. An incomplete address such as AT %I*, which a target completes in its I/O configuration, comes in as a plain variable with a note saying so: wire a part to it by name. A memory address such as AT %MW0 crosses as written. A rung the engine cannot draw (a bridge, for example), or a body in FBD, SFC or IL, leaves that POU out with a note saying why.</li>
+              <li>A PLCopen TC6 project, as IEC tools export it. Supported LD, SFC and FBD bodies open as editable diagrams.</li>
+              <li>Anything the subset cannot hold is named in a note, never dropped. An incomplete address such as AT %I*, which a target completes in its I/O configuration, comes in as a plain variable with a note saying so: wire a part to it by name. A memory address such as AT %MW0 crosses as written. A rung the engine cannot draw (a bridge, for example), an unsupported network, or an IL body, leaves that POU out with a note saying why.</li>
             </ul>
           </div>
         </div>
@@ -581,6 +632,7 @@ ${ldJson}
           <div>
             <h4>This page</h4>
             <ul>
+              <li><a href="https://github.com/Open-Industry-Project/Open-Industry-Project/blob/main/${esc(m.language.diagramsDoc)}" target="_blank" rel="noopener noreferrer">SFC and FBD examples and limits</a></li>
               <li><a href="/st-capabilities.json">The manifest, as JSON</a></li>
               <li><a href="https://github.com/Open-Industry-Project/Open-Industry-Project/blob/main/${esc(m.language.ledger)}" target="_blank" rel="noopener noreferrer">The Structured Text ledger (${esc(m.language.ledger)})</a></li>
               <li><a href="https://github.com/Open-Industry-Project/Open-Industry-Project/blob/main/${esc(m.language.ladderDoc)}" target="_blank" rel="noopener noreferrer">How ladder works (${esc(m.language.ladderDoc)})</a></li>

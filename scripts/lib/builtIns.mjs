@@ -1,6 +1,6 @@
 // The app's built-in parts, declared in a CLI's module graph the way the editor declares them at boot
 // (src/editor/parts/bundledExamples.ts registerBundledPackages): built from the same committed folders by the same loader
-// (src/editor/parts/bundledPackageData.ts, examples/parts/<dir>/{rig.json, behavior.ts}), registered as the live copy of
+// (src/editor/parts/bundledPackageData.ts, rig.json with behavior.oips), registered as the live copy of
 // their ids, and declared as built-ins (core/parts/partRegistry.ts setBuiltInPackages).
 //
 // A project saved in format 3 (core/project/project.ts) names a built-in by id and keeps no copy, so a tool that reads one

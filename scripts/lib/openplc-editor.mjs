@@ -332,7 +332,8 @@ export function projectFolder(ours, editor, text) {
         dataTypeFiles.push({ relativePath: `datatypes/${name}.dt`, content: `TYPE\n  ${decl}\nEND_TYPE\n` })
       }
     } else if (block.kind === 'configuration') {
-      const config = ours.parseAndCheck(text).ast.configuration
+      // The export is already checked. Read its wrapper for the task and instance metadata.
+      const config = ours.readConfiguration(text)
       if (!config) throw new HarnessError('a CONFIGURATION block the checker did not read as one')
       for (const t of config.tasks) {
         if (t.periodMs === undefined) throw new HarnessError(`task ${t.name} has no INTERVAL; OpenPLC has only cyclic tasks`)

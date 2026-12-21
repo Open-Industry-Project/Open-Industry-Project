@@ -1,8 +1,9 @@
 // Check one part folder, headless - the inner loop of authoring a part:
 //
-//   npm run check-part -- <part-folder...> [--json] [--no-trial] [--load <length>x<width>x<height>]
+//   npm run check-part -- <part-folder...> [--json] [--no-trial | --trial-input <name>] [--test <sequence.json> [--checks-only]] [--load <length>x<width>x<height>]
+//   npm run check-part -- --capabilities
 //
-// A part folder is manifest.json (or an example's rig.json) + behavior.js (or behavior.ts). A folder that also holds
+// A part folder is manifest.json (or an example's rig.json) + behavior.js, behavior.ts or behavior.oips. A folder that holds
 // a part.js (a part written as one file, docs/part-authoring-guide.md "Writing a part as one `part.js`") is built in
 // memory the way build-parts builds it (scripts/lib/buildPart.mjs). The checks below run on that build, and a
 // manifest or behavior beside it that differs from the build is a `stale` problem: either part.js changed and was not
@@ -38,9 +39,9 @@
 // notes of kind `trial`. They are facts, never problems. `--no-trial` skips it. `--load 0.16x0.22x0.12` tries a box
 // of that size (m) in their place: the product the part is made for, when the case does not fit its lane.
 //
-// Before this existed a part could only be checked by building a whole project folder around it and running
-// validate-project (in two agent trials, both routed through a project just to see a bake error).
-// Proving the part BEHAVES is still test-project's job: docs/part-authoring-guide.md "Verify it headless".
+// --test checks a declarative part against a sequence of inputs and expected outputs.
+// --checks-only keeps just the readings in each expect and bounds the lists of signals and parameters.
+// test-project covers the interaction between parts and controllers.
 //
 // Exit 0 = every part checks, 1 = a part has problems, 2 = usage/IO error.
 
@@ -50,6 +51,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
 import { lockDownForParts } from './lib/cliLockdown.mjs'
 import { buildPart, hasPartSource } from './lib/buildPart.mjs'
+import { readPartBehavior } from './lib/partBehavior.mjs'
 import { declareBuiltIns } from './lib/builtIns.mjs'
 import { checkManifestSchema } from './lib/manifestSchema.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
@@ -58,12 +60,16 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = splitEqualsArgs()
 const asJson = argv.includes('--json')
 const noTrial = argv.includes('--no-trial')
-const USAGE = 'usage: npm run check-part -- <part-folder...> [--json] [--no-trial] [--load <length>x<width>x<height>]   (a folder holding manifest.json + behavior.js, or a part.js)'
+const checksOnly = argv.includes('--checks-only')
+const capabilities = argv.includes('--capabilities')
+const USAGE = 'usage: npm run check-part -- <part-folder...> [--json] [--no-trial | --trial-input <name>] [--test <sequence.json> [--checks-only]] [--load <length>x<width>x<height>]   (a folder holding manifest.json + behavior.oips or behavior.js, or a part.js)\n       npm run check-part -- --capabilities   (OIP Script syntax, limits, diagnostics and examples as JSON)'
 const usage = (why) => {
   if (why) console.error(why)
   console.error(USAGE)
   process.exit(2)
 }
+let sequence, trialInput
+if (capabilities && argv.some(a => a !== '--capabilities' && a !== '--json')) usage('--capabilities takes no folders or test options')
 const targets = []
 /** the boxes to try in place of the case and the pallet, as [length, width, height] in m */
 const loads = []
@@ -72,13 +78,22 @@ for (let i = 0; i < argv.length; i++) {
   if (a === '--load' || a.startsWith('--load=')) {
     const v = a === '--load' ? argv[++i] : a.slice('--load='.length)
     const size = (v ?? '').split('x').map(Number)
-    if (size.length !== 3 || size.some((n) => !(n > 0))) usage(`--load takes a size in metres, <length>x<width>x<height> (got ${v ?? 'nothing'})`)
+    if (size.length !== 3 || size.some((n) => !Number.isFinite(n) || n <= 0)) usage(`--load takes a size in metres, <length>x<width>x<height> (got ${v ?? 'nothing'})`)
     loads.push(size)
-  } else if (a === '--json' || a === '--no-trial') continue
+  } else if (a === '--trial-input') {
+    if (noTrial || trialInput !== undefined) usage('Use --trial-input once and omit --no-trial')
+    trialInput = argv[++i]
+    if (!trialInput || trialInput.startsWith('--')) usage('Expected a BOOL input parameter or element after --trial-input')
+  } else if (a === '--test') {
+    const file = argv[++i]
+    if (!file) usage('expected a checkpoint file after --test')
+    try { sequence = JSON.parse(readFileSync(file, 'utf8')) } catch (error) { usage(error.message) }
+  } else if (a === '--json' || a === '--no-trial' || a === '--checks-only' || a === '--capabilities') continue
   else if (a.startsWith('--')) usage(`unknown option ${a}`)
   else targets.push(a)
 }
-if (targets.length === 0) usage()
+if (checksOnly && sequence === undefined) usage('--checks-only requires --test <sequence.json>')
+if (!capabilities && targets.length === 0) usage()
 
 const pick = (dir, names) => names.map((n) => join(dir, n)).find((p) => existsSync(p))
 
@@ -89,10 +104,19 @@ const vite = await createServer({
   appType: 'custom',
   optimizeDeps: { noDiscovery: true },
 })
-await lockDownForParts(vite)
-
 const reports = []
+let guide
 try {
+  await lockDownForParts(vite)
+  if (capabilities) {
+    const { oipScriptGuide } = await vite.ssrLoadModule('/src/editor/agent/oipScriptGuide.ts')
+    guide = await oipScriptGuide()
+  } else await checkFolders()
+} finally {
+  await vite.close()
+}
+
+async function checkFolders() {
   const { validatePart } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
   const { instantiatePartScript, resolvePartParams } = await vite.ssrLoadModule('/src/core/parts/partScript.ts')
   const { rigLinkEmitsBody } = await vite.ssrLoadModule('/src/core/rig/rigLinkBody.ts')
@@ -103,19 +127,16 @@ try {
   // the categories a part's could be a misspelling of: the standard four, and those the folders checked before it name
   const knownCategories = [...PART_CATEGORIES]
   // the solo trial's engine and loads, made when the first conveying part asks
-  let trial
+  let library, trial
   const trialOf = async () => {
     if (trial) return trial
-    const { packages } = await declareBuiltIns(vite)
+    library ??= await declareBuiltIns(vite)
+    const { packages } = library
     const { trialPart } = await vite.ssrLoadModule('/src/editor/project/partTrial.ts')
-    const Jolt = await (await vite.ssrLoadModule('jolt-physics')).default()
     const box = packages.find((p) => p.id === 'oip.box')
-    // a box of a given size is the app's case with other defaults, under an id of its own
-    const sized = ([length, width, height], i) => {
-      const params = { ...box.params }
-      for (const [k, v] of Object.entries({ length, width, height })) params[k] = { ...params[k], default: v }
-      return { name: `${length} x ${width} x ${height} m box`, pkg: { ...box, id: `__trial.load${i}`, params } }
-    }
+    const sized = ([length, width, height]) => ({
+      name: `${length} x ${width} x ${height} m box`, pkg: box, size: { length, width, height },
+    })
     const cargo =
       loads.length > 0 && box
         ? loads.map(sized)
@@ -123,13 +144,13 @@ try {
             const pkg = packages.find((p) => p.id === id)
             return pkg ? [{ name, pkg }] : []
           })
-    return (trial = (pkg) => trialPart(Jolt, pkg, cargo))
+    return (trial = (pkg) => trialPart(pkg, cargo, trialInput))
   }
 
   for (const target of targets) {
     const report = { folder: target, ok: false, problems: [] }
     reports.push(report)
-    const problem = (kind, message, where) => report.problems.push({ kind, message, ...(where ? { where } : {}) })
+    const problem = (kind, message, where, line, column, code) => report.problems.push({ kind, message, ...(where ? { where } : {}), line, column, code })
     if (!existsSync(target) || !statSync(target).isDirectory()) {
       problem('io', 'not a folder')
       continue
@@ -162,13 +183,15 @@ try {
       report.source = 'part.js'
     } else {
       const manifestPath = pick(target, ['manifest.json', 'rig.json'])
-      const behaviorPath = pick(target, ['behavior.js', 'behavior.ts'])
+      const behavior = readPartBehavior(target)
+      report.source = behavior.name
       if (!manifestPath) problem('io', 'no manifest.json (or rig.json) in the folder')
-      if (!behaviorPath) problem('io', 'no behavior.js (or behavior.ts) in the folder')
-      if (!manifestPath || !behaviorPath) continue
+      if (behavior.error) problem(behavior.exit === 2 ? 'io' : 'load', behavior.error)
+      if (!manifestPath || behavior.error) continue
       manifestText = readFileSync(manifestPath, 'utf8')
       manifestLabel = manifestPath
-      behaviorSource = readFileSync(behaviorPath, 'utf8')
+      behaviorSource = behavior.source
+      behaviorLabel = behavior.name
     }
     // a folder that keeps its models as files (assets/<sha256>.<ext>) is checked as the app reads it: joined. A part.js
     // build names the same files, so its manifest is joined from the folder too.
@@ -190,15 +213,32 @@ try {
     for (const e of checkManifestSchema(manifest)) problem('schema', e.message, e.path)
 
     const result = validatePart(manifest, behaviorSource)
-    for (const d of result.diagnostics) problem(d.kind, d.message, d.line ? `${behaviorLabel} line ${d.line}${d.column ? `:${d.column}` : ''}` : undefined)
+    for (const d of result.diagnostics) {
+      const where = d.line ? `${behaviorLabel} line ${d.line}${d.column ? `:${d.column}` : ''}` : undefined
+      problem(d.kind, d.message, where, d.line, d.column, d.code)
+    }
     if (!result.ok || !result.package) continue
     const pkg = result.package
 
     // What the baked part is: the questions an author checks a model against.
     const geo = pkg.geometry
-    const params = Object.entries(pkg.params ?? {}).map(([key, s]) => ({ key, type: s.type, default: s.default, ...(s.dir ? { dir: s.dir } : {}), ...(s.stType ? { stType: s.stType } : {}) }))
-    const signals = params.filter((p) => p.type === 'tag').map((p) => ({ name: p.key, dir: p.dir ?? null, type: p.stType ?? null, tag: p.default }))
+    const limit = checksOnly ? 200 : Infinity
+    const params = [], signals = []
+    let paramsOmitted = 0, signalsOmitted = 0
+    for (const [key, s] of Object.entries(pkg.params ?? {})) {
+      if (params.length >= limit) paramsOmitted++
+      else params.push({
+        key, type: s.type, default: s.default, ...(s.dir ? { dir: s.dir } : {}), ...(s.stType ? { stType: s.stType } : {}),
+        ...(s.type === 'tag' && s.length ? { length: s.length } : {}),
+      })
+      if (s.type !== 'tag') continue
+      if (signals.length >= limit) signalsOmitted++
+      else signals.push({
+        name: key, dir: s.dir ?? null, type: s.stType ?? null, tag: s.default, ...(s.length ? { length: s.length } : {}),
+      })
+    }
     const links = geo.kind === 'rig' ? geo.links : []
+    const defaults = resolvePartParams(pkg.params, {})
     // Where the part sits and what is probably a mistake in it: core's partAdvice, which the app's agent tools read too.
     // A model is read from the manifest when it is embedded, else from the app's served files.
     const advice = partAdvice(pkg, (a) => {
@@ -212,11 +252,13 @@ try {
       footprintFrom: advice.footprintFrom ?? null,
       params,
       signals,
+      ...(paramsOmitted ? { paramsOmitted } : {}),
+      ...(signalsOmitted ? { signalsOmitted } : {}),
       joints: geo.kind === 'rig' ? geo.joints.map((j) => ({ name: j.name, type: j.type, link: j.link, range: [j.min, j.max], ...(j.servo ? { servo: j.servo } : {}) })) : [],
       beams: links.filter((l) => l.beam).map((l) => l.name),
       zones: links.filter((l) => l.zone).map((l) => l.name),
       loadCells: links.filter((l) => l.loadCell).map((l) => l.name),
-      colliders: links.filter((l) => rigLinkEmitsBody(l, resolvePartParams(pkg.params, {}))).map((l) => l.name),
+      colliders: links.filter((l) => rigLinkEmitsBody(l, defaults)).map((l) => l.name),
       conveys: links.filter((l) => l.conveys).map((l) => l.name).concat('conveys' in geo && geo.conveys ? ['(whole part)'] : []),
       snap: pkg.snap ? Object.keys(pkg.snap).filter((k) => pkg.snap[k] !== undefined) : [],
       ports: (pkg.ports ?? []).map((p) => p.name),
@@ -229,11 +271,30 @@ try {
     report.warnings = advice.warnings
     report.notes = advice.notes
     // A part that bakes and has a fixed deck is tried alone: a case and a pallet set on it, and what they did
-    if (!noTrial && report.problems.length === 0 && links.some((l) => l.conveys)) {
+    if (sequence !== undefined && !report.problems.length) {
       try {
-        report.notes = [...report.notes, ...(await trialOf())(pkg)]
+        library ??= await declareBuiltIns(vite)
+        const { sequencePackages } = await vite.ssrLoadModule('/src/core/parts/sequencePackages.ts')
+        const { checkComponentSequence } = await vite.ssrLoadModule('/src/sim/componentTrial.ts')
+        report.test = await checkComponentSequence(pkg, sequence, checksOnly ? 'checks-only' : 'full', sequencePackages(pkg, sequence))
+        for (const message of report.test.failures) problem('test', message)
+        if (report.test.omitted) problem('test', `${report.test.omitted} more failed checks omitted`)
       } catch (e) {
-        report.notes = [...report.notes, { kind: 'trial', text: `the solo trial could not run: ${e instanceof Error ? e.message : String(e)}` }]
+        problem('test', e instanceof Error ? e.message : String(e))
+      }
+    }
+    const conveys = links.some((l) => l.conveys)
+    if (trialInput && !conveys && report.problems.length === 0) problem('io', '--trial-input requires a conveying link')
+    if (!noTrial && report.problems.length === 0 && conveys) {
+      try {
+        const run = await trialOf()
+        const notes = await run(pkg)
+        if (trialInput && !notes.length) problem('io', 'No conveying deck for --trial-input')
+        report.notes = [...report.notes, ...notes]
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e)
+        if (trialInput) problem('io', message)
+        else report.notes = [...report.notes, { kind: 'trial', text: `the solo trial could not run: ${message}` }]
       }
     }
     // any category name is a catalog tab of its own, so one a letter or two off a known one ("Device") is probably a typo
@@ -244,12 +305,10 @@ try {
     }
     report.ok = report.problems.length === 0
   }
-} finally {
-  await vite.close()
 }
 
-if (asJson) {
-  console.log(JSON.stringify(reports, null, 2))
+if (asJson || capabilities) {
+  console.log(JSON.stringify(guide ?? reports, null, 2))
 } else {
   for (const r of reports) {
     const s = r.summary
@@ -261,7 +320,10 @@ if (asJson) {
     if (s.footprint) console.log(`    footprint at default params (m, part-local): ${box(s.footprint)}${s.footprintFrom ? `   ← ${s.footprintFrom}` : ''}`)
     if (s.measured?.model) console.log(`    measured model at rest:                     ${box(s.measured.model)}${s.posableRows ? `  (without the posable rows ${s.posableRows.join(', ')}, which stand where step() puts them)` : ''}`)
     if (s.measured?.colliders) console.log(`    measured colliders at rest:                 ${box(s.measured.colliders)}`)
-    for (const g of s.signals) console.log(`    signal  ${(g.dir ?? '?').padEnd(3)} ${(g.type ?? '?').padEnd(4)} ${g.name}${g.fixed ? ' (fixed name)' : ` = "${g.tag}"`}`)
+    for (const g of s.signals) {
+      const type = g.length ? `[${g.type}; ${g.length}]` : g.type ?? '?'
+      console.log(`    signal  ${(g.dir ?? '?').padEnd(3)} ${type.padEnd(4)} ${g.name}${g.fixed ? ' (fixed name)' : ` = "${g.tag}"`}`)
+    }
     for (const j of s.joints) console.log(`    joint   ${j.name} (${j.type} on ${j.link}, ${j.range.join('..')})${j.servo ? `  servo: ${j.servo.maxVelocity}/s, ${j.servo.maxAccel}/s²${j.servo.modulo ? `, wraps at ${j.servo.modulo}` : ''}` : ''}`)
     const note = (kind) => r.notes?.find((n) => n.kind === kind)
     if (note('oneTurnJoint')) console.log(`            (${note('oneTurnJoint').text})`)
@@ -278,8 +340,12 @@ if (asJson) {
     list('snap', s.snap)
     list('ports', s.ports)
     console.log(`    params  ${s.params.map((p) => p.key).join(', ') || '(none)'}`)
+    if (s.paramsOmitted) console.log(`            ${s.paramsOmitted} more parameters and ${s.signalsOmitted ?? 0} more signals omitted`)
+    if (r.test) console.log('    engine  ' + r.test.backend + ' (' + r.test.hz + ' Hz)')
+    for (const sample of r.test?.samples ?? []) console.log('    step ' + sample.step, JSON.stringify(sample.actual))
     for (const n of r.notes ?? []) if (n.kind === 'trial') console.log(`    trial   ${n.text}`)
   }
-  if (reports.some((r) => r.ok)) console.log('\nnext: prove it behaves - docs/part-authoring-guide.md "Verify it headless" (npm run add-part + test-project)')
+  if (sequence === undefined && reports.some((r) => r.ok)) console.log('\nnext: prove it behaves - docs/part-authoring-guide.md "Verify it headless" (npm run add-part + test-project)')
 }
-process.exit(reports.every((r) => r.ok) ? 0 : reports.some((r) => r.problems.some((p) => p.kind === 'io')) && reports.length === 1 ? 2 : 1)
+// Let a long JSON report finish writing to a pipe on Windows.
+process.exitCode = reports.every((r) => r.ok) ? 0 : reports.some((r) => r.problems.some((p) => p.kind === 'io')) && reports.length === 1 ? 2 : 1

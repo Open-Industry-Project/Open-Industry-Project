@@ -1,5 +1,5 @@
 // Splits the AGV model's fork assembly so each blade is a node of its own, which the AGV part moves to its fork spread
-// (examples/parts/agv/part.js, `forkSpread`).
+// (examples/parts/agv/behavior.oips, `forkSpread`).
 //
 // Run: node scripts/split-agv-forks.mjs   (idempotent: a model already split is left as it is)
 //

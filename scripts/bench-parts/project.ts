@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
 import { watchKeysOf } from '../../src/core/watchTable'
-import type { JoltModule } from '../../src/sim/world'
+import type { ContactModule } from '../../src/sim/world'
 import { projectEngine } from '../bench-sim/projectEngine'
 import { loadProject } from '../bench-sim/loadProject'
 
 export const prepare = loadProject
 
-export function simulate(jolt: JoltModule, project: Awaited<ReturnType<typeof prepare>>, verify: boolean) {
-  const engine = projectEngine(jolt, project)
+export function simulate(contacts: ContactModule, project: Awaited<ReturnType<typeof prepare>>, verify: boolean) {
+  const engine = projectEngine(contacts, project)
   const { world: w, controller: host } = engine
   const simHz = w.hz
   try {

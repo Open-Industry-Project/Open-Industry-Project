@@ -1,6 +1,6 @@
 // Generates the warning label on the diverter (examples/parts/diverter):
 //
-//   public/textures/DiverterLabel.webp   on the bearing block's back face
+//   public/textures/DiverterLabel.webp   on the drive cover's back face
 //
 // Run: node scripts/build-diverter-textures.mjs [--preview <dir>]
 //

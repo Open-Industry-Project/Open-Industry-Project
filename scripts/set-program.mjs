@@ -57,13 +57,14 @@ await lockDownForParts(vite)
 
 let exit = 0
 try {
-  const { compile, diagnostics } = await vite.ssrLoadModule('/src/plc/index.ts')
+  const { controllerDiagnostics } = await vite.ssrLoadModule('/src/plc/controller.ts')
+  const { compile } = await vite.ssrLoadModule('/src/plc/compile.ts')
   const { StError } = await vite.ssrLoadModule('/src/plc/types.ts')
   const { isKnownDialect } = await vite.ssrLoadModule('/src/core/dialect.ts')
   const { joinProgramFiles, programFileOffset } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
   const source = joinProgramFiles(texts)
 
-  // the same two passes as check-st: the recovering checker, then the compile Play runs
+  // Report the same diagnostics and bind the same controller as check-st.
   const errors = []
   const at = (offset, message) => {
     const place = programFileOffset(texts, offset)
@@ -71,7 +72,7 @@ try {
     const line = before.split('\n').length
     errors.push(`${paths[place.file]}:${line}:${place.offset - before.lastIndexOf('\n')}: ${message}`)
   }
-  const found = diagnostics(source)
+  const found = controllerDiagnostics(source, null).source
   for (const d of found) if (d.severity !== 'warning') at(d.pos.offset, d.message)
   if (errors.length === 0) {
     try {

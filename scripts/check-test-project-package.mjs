@@ -25,6 +25,11 @@ const check = (name, ok, info = '') => {
 }
 const node = (args, cwd = repo) => {
   const r = spawnSync(process.execPath, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  if (r.error) throw r.error
+  // A killed runner did not report a verdict, even for a test expected to fail.
+  if (r.signal || r.status === null || r.status < 0 || r.status > 3) {
+    throw Error(`${args[0]} stopped with ${r.signal ?? r.status}\n${r.stderr.slice(-2000)}`)
+  }
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
 // a record with what is timed taken out: the rest is the same run wherever it ran
@@ -40,8 +45,10 @@ try {
   const alone = join(work, 'alone')
   cpSync(join(work, 'built'), alone, { recursive: true })
   const runner = join(alone, 'oip-test-project.mjs')
-  check('...into one file, with the license texts of what is in it', existsSync(runner) && /jolt-physics/.test(readFileSync(join(alone, 'THIRD_PARTY_LICENSES.txt'), 'utf8')))
+  const licenses = readFileSync(join(alone, 'THIRD_PARTY_LICENSES.txt'), 'utf8')
+  check('...into one file, with the license texts of what is in it', existsSync(runner) && /parry3d@/.test(licenses) && !/rapier3d@|wgpu@|jolt-physics/i.test(licenses))
 
+  check('includes the Rust math notices', /rust-lang\/libm/.test(readFileSync(join(alone, 'THIRD_PARTY_LICENSES.txt'), 'utf8')))
   const examples = join(repo, 'examples', 'projects')
   for (const name of readdirSync(examples)) {
     const folder = join(examples, name)
@@ -50,6 +57,19 @@ try {
     const theirs = node([runner, folder, '--json'], alone)
     check(`${name}: the same records as npm run test-project`, ours.code === theirs.code && untimed(ours.out) === untimed(theirs.out), `exit ${ours.code} / ${theirs.code}`)
   }
+
+  const lineArgs = [join(examples, 'jam-detect'), '--trace', 'Eye,JamAlarm,BeltRun,Infeed', '--cargo', '3,6,11', '--json']
+  const line = node(['scripts/test-project.mjs', ...lineArgs, '--jobs', '1'])
+  const parallel = node([runner, ...lineArgs, '--jobs', '2'], alone)
+  check('line tests agree across single-thread and standalone workers', line.code === 0 && parallel.code === 0 &&
+    untimed(line.out) === untimed(parallel.out), line.err.trim() || parallel.err.trim())
+  check('both runners keep the line, traces and cargo checks on the linked Rust engine', [line, parallel].every(run => {
+    if (run.code !== 0) return false
+    const { tests } = JSON.parse(run.out)
+    return tests.length >= 2 && tests.every(test => test.timing?.linked)
+  }))
+  const motor = node([runner, join(examples, 'start-stop-motor'), '--json'], alone)
+  check('a program without a transport line runs automatically', motor.code === 0 && JSON.parse(motor.out).ok)
 
   // a module, as a compiler's CI hands one over: the fixture's (src/plc/moduleFixture.ts) counts its scans
   const vite = await createServer({ configFile: false, root: repo, logLevel: 'error', appType: 'custom', optimizeDeps: { noDiscovery: true } })
@@ -67,9 +87,11 @@ try {
   writeFileSync(join(project, 'tests', 'module.test.json'), JSON.stringify({ name: 'The module given runs', duration: 1, checks: [{ eventually: true, tag: 'L1.Count', min: 50 }] }))
   const junit = join(work, 'module.xml')
   const ran = node([runner, project, '--only', 'module.test.json', '--module', join(work, 'line.wasm'), '--junit', junit], alone)
-  check('a module given with --module runs in place of the program', ran.code === 0 && /✓ all 1 test/.test(ran.out), ran.out.trim().split('\n').at(-1))
+  check('a module given with --module runs in place of the program', ran.code === 0 && /✓ all 1 test/.test(ran.out),
+    `exit ${ran.code}: ${ran.err.trim() || ran.out.trim().split('\n').at(-1)}`)
   const without = node([runner, project, '--only', 'module.test.json'], alone)
-  check('...which it does not without it', without.code !== 0)
+  check('...which it does not without it', without.code === 1 && without.out.includes('tag "L1.Count" never appeared'),
+    `exit ${without.code}: ${without.err.trim() || without.out.trim().split('\n').at(-1)}`)
   const refused = node([runner, project, '--module', join(work, 'line.wasm'), '--manifest', join(work, 'other.json')], alone)
   check('a module that does not conform is refused, with exit 3', refused.code === 3 && /--module: /.test(refused.err), refused.err.trim().split('\n').at(-1))
   const xml = existsSync(junit) ? readFileSync(junit, 'utf8') : ''

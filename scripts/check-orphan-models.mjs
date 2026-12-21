@@ -1,7 +1,7 @@
 // Orphaned-model guard: fails the build if a GLB ships that no code loads.
 //
 // Why this exists: part visuals can go fully procedural (e.g. the stack light -
-// examples/parts/stack-light/part.js builds it from cylinders), which leaves the old
+// examples/parts/stack-light/rig.json builds it from cylinders), which leaves the old
 // authored GLB in public/models with nothing fetching it. It then gets copied to
 // dist, run through the optimize pass every build, and shipped to users - pure
 // dead weight (an orphaned StackLight.glb was 17.7 MB). This catches it the moment

@@ -85,6 +85,7 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
   const formatTiming = (duration, t) => {
     const s = (ms) => (ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`)
     const wall = t.setupMs + t.simMs + t.checkMs
+    if (t.linked) return `ran ${duration}s in ${s(wall)}, ${wall > 0 ? ((duration * 1000) / wall).toFixed(1) : '-'}x real time (Rust simulation and checks ${s(t.simMs)}, formatting ${s(t.checkMs)})`
     return `ran ${duration}s in ${s(wall)}, ${wall > 0 ? ((duration * 1000) / wall).toFixed(1) : '-'}x real time (sim ${s(t.simMs)}, checks ${s(t.checkMs)}, setup ${s(t.setupMs)})`
   }
   if (
@@ -98,7 +99,8 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
     (manifestArg !== null && moduleArg === null)
   ) {
     console.error(USAGE)
-    process.exit(EXIT_USAGE)
+    process.exitCode = EXIT_USAGE
+    return
   }
 
   let stats
@@ -106,11 +108,13 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
     stats = statSync(target)
   } catch {
     console.error(`✗ no such folder: ${target}`)
-    process.exit(EXIT_USAGE)
+    process.exitCode = EXIT_USAGE
+    return
   }
   if (!stats.isDirectory()) {
     console.error('✗ test-project takes a project FOLDER (tests live in its tests/ subfolder)')
-    process.exit(EXIT_USAGE)
+    process.exitCode = EXIT_USAGE
+    return
   }
 
   // a note is not part of the report: with --json it goes to stderr, so stdout is the JSON alone
@@ -125,7 +129,8 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
   try {
     if (opened.loadErrors) {
       console.error(`✗ project failed to load:\n${opened.loadErrors.map((e) => `  - ${e}`).join('\n')}`)
-      process.exit(EXIT_UNRUNNABLE)
+      process.exitCode = EXIT_UNRUNNABLE
+      return
     }
     const { projects, all, bad, specs, unreadable, ambiguous } = opened
     const { formatTrace, formatFlowFact, summarizeFlowFacts, junitReport } = opened.format
@@ -136,7 +141,7 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
     // A project with no program runs with every tag undriven: a spawner released by a tag runs free, a machine waits.
     // The usual cause is a program file that project.json does not list, which no other output of the run shows.
     for (const p of projects) {
-      if (!(p.stProgram ?? '').trim() && !p.module) note(`note: "${p.name}" has no program (project.json lists none under "program"), so no tag is driven in these runs${inRepo ? ' (npm run set-program -- <folder> <file.st...> sets it)' : ''}`)
+      if (!(p.stProgram ?? '').trim() && !p.controller?.devices?.length && !p.module) note(`note: "${p.name}" has no program (project.json lists none under "program"), so no tag is driven in these runs${inRepo ? ' (npm run set-program -- <folder> <file.st...> sets it)' : ''}`)
     }
     if (ambiguous.length > 0) {
       console.error(`note: no test is named exactly "${only}", and ${ambiguous.length} contain it; running all of them:`)
@@ -150,11 +155,12 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
         console.error(`✗ no test matches --only "${only}" (it matches a test's file name, with or without .test.json, or its "name"; failing an exact match, a part of either; a path such as controls/x.test.json runs that file, from the project folder or the working directory). The tests here:`)
         for (const s of all) console.error(`  - ${s.file ?? s.name}${s.spec.name && s.spec.name !== s.file ? ` - "${s.spec.name}"` : ''}`)
         for (const b of bad) console.error(`  - ${b.file} (cannot run)`)
-        process.exit(EXIT_USAGE)
+        process.exitCode = EXIT_USAGE
+        return
       }
       if (json) console.log(JSON.stringify({ ok: true, exitCode: 0, tests: [] }, null, 2))
       else console.log(`no tests found in ${target} (add a tests/<name>.test.json, and list it in project.json's "tests")`)
-      process.exit(0)
+      return
     }
     if (list) {
       const manifest = JSON.parse(readFileSync(join(target, 'project.json'), 'utf8'))
@@ -240,7 +246,9 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
         for (const snap of r.cargo) {
           console.log(`    cargo at t=${snap.t.toFixed(3)}s (${snap.bodies.length} bod${snap.bodies.length === 1 ? 'y' : 'ies'}): id  part  kind  colour  [x, y, z]  tilt  yaw  velocity m/s  touching`)
           for (const b of snap.bodies) {
-            console.log(`        ${b.id}  ${b.part ?? '-'}  ${b.kind}  ${b.color}${b.colorName ? ` (${b.colorName})` : ''}  [${b.pos.join(', ')}]  ${b.tiltDeg}°  ${b.yawDeg}°  ${b.vel ? `[${b.vel.join(', ')}]` : '-'}  ${b.touching?.length ? b.touching.join(', ') : '-'}`)
+            const shell = b.shellBounds
+            const bounds = shell ? `  shellBounds [${shell.min.join(', ')}] to [${shell.max.join(', ')}]` : ''
+            console.log(`        ${b.id}  ${b.part ?? '-'}  ${b.kind}  ${b.color}${b.colorName ? ` (${b.colorName})` : ''}  [${b.pos.join(', ')}]  ${b.tiltDeg}°  ${b.yawDeg}°  ${b.vel ? `[${b.vel.join(', ')}]` : '-'}  ${b.touching?.length ? b.touching.join(', ') : '-'}${bounds}`)
           }
         }
         if (cargoMissed.length > 0) console.log(`    cargo: the run ended (${r.duration}s) before t=${cargoMissed.join(', ')}`)
@@ -291,7 +299,7 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
           })
         }
       })
-      for (const i of queue) done(i, opened.runOne(i))
+      for (const i of queue) done(i, await opened.runOne(i))
     }
 
     // How many tests run at a time. A worker opens the folder again, which takes about as long as this thread took to
@@ -307,7 +315,7 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
       }
     } else if (specs.length > 2 && most > 1) {
       const t0 = performance.now()
-      done(0, opened.runOne(0))
+      done(0, await opened.runOne(0))
       next = 1
       const perSimSecond = (performance.now() - t0) / Math.max(specs[0].spec.duration, 1e-3)
       const left = specs.slice(1).reduce((sum, s) => sum + s.spec.duration * perSimSecond, 0)
@@ -316,7 +324,7 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
         next = specs.length
       }
     }
-    for (let i = next; i < specs.length; i++) done(i, opened.runOne(i))
+    for (let i = next; i < specs.length; i++) done(i, await opened.runOne(i))
 
     const exitCode = errored > 0 ? EXIT_UNRUNNABLE : failures > 0 ? EXIT_FAILED : 0
     if (json) console.log(JSON.stringify({ ok: exitCode === 0, exitCode, tests: report }, null, 2))
@@ -336,5 +344,4 @@ export async function testProjectCli({ loadKit, newWorker, command, inRepo }) {
   } finally {
     await opened.close()
   }
-  process.exit(process.exitCode ?? 0)
 }

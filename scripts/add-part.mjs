@@ -7,8 +7,8 @@
 //     `parts/<id>/` as this project's own copy at the app's current version, stamped `origin.app` with that
 //     version's fingerprint, and listed in project.json `packages` (project format 5: every part a project uses is
 //     its own, docs/part-sources.md). A project that already has its own copy keeps it.
-//   • a PART FOLDER (manifest.json|rig.json + behavior.js|ts - your own part): baked to prove it loads, copied
-//     to `parts/<id>/` as manifest.json + behavior.js, and listed in project.json `packages`, which is how a
+//   • a PART FOLDER (manifest.json|rig.json + behavior.js|ts|oips): baked to prove it loads, copied
+//     to `parts/<id>/` as manifest.json + behavior.js or behavior.oips, and listed in project.json `packages`, which is how a
 //     project carries an authored part. A folder already in the project's `parts/` is not copied: it is listed, and
 //     moved to `parts/<id>/` (with its part.js) when it has another name, so no unlisted duplicate is left.
 //   • the ID of a part in the project's `parts/` (listed, or just authored there): placed, and listed if it was not.
@@ -68,6 +68,8 @@ import { declareBuiltIns } from './lib/builtIns.mjs'
 import { readParamsFile } from './lib/paramsFile.mjs'
 import { bakeBundled, bakeFolder, freshParams, isFolder, loadProject, projectLibrary } from './lib/projectLibrary.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
+import { behaviorFileName } from '../src/core/parts/oipSource.ts'
+import { behaviorConflict } from './lib/partBehavior.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = splitEqualsArgs()
@@ -194,6 +196,8 @@ try {
     if (o.id !== undefined) idsTaken.add(o.id)
   }
   const plan = [] // in argument order: { arg, pkg, part? }
+  const sourceFiles = new Map()
+  const { partFolderPaths } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
   const buildingEdit = await vite.ssrLoadModule('/src/core/building/buildingEdit.ts')
   const { defaultBuilding } = await vite.ssrLoadModule('/src/core/scene/scene.ts')
   for (const [index, arg] of parts.entries()) {
@@ -229,6 +233,23 @@ try {
       continue
     }
     const pkg = resolved.pkg
+    const sourceFile = behaviorFileName(pkg.behavior)
+    const ref = partFolderPaths([pkg]).get(pkg.id)
+    const other = sourceFiles.get(ref)
+    if (other && other !== sourceFile) {
+      fail(`${pkg.id}: cannot add both ${other} and ${sourceFile} to the same part`)
+      continue
+    }
+    sourceFiles.set(ref, sourceFile)
+    // A folder can contain hand-authored files before its first project.json.
+    if (!lib || (bundled.has(pkg.id) && !lib.project.packages.includes(ref))) {
+      const home = join(folder, ref)
+      const conflict = behaviorConflict(home, sourceFile)
+      if (conflict) fail(`${home}: ${conflict}`)
+      else if (existsSync(join(home, 'behavior.oips')) && resolve(arg) !== resolve(home)) {
+        fail(`${home}: an unlisted behavior.oips would be overwritten`)
+      }
+    }
     registerPackage(pkg)
     const step = { arg, pkg }
     plan.push(step)

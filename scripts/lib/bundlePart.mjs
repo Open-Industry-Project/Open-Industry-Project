@@ -1,6 +1,5 @@
-// Bundle a part's source (a part.js: examples/parts/<dir>/part.js here, or any author's part folder) and the shared
-// modules it imports into the one self-contained behavior script the app ships.
-//
+// Bundle a project?s part.js and the shared modules it imports into one behavior script.
+
 // A shipped part carries all of its own code: a project's copy is complete and never changed by the app
 // (docs/part-sources.md), so code shared between parts is shared in the source and copied at build time.
 // esbuild would bundle this too, but it drops comments, and a shipped behavior is read by whoever opens the part.

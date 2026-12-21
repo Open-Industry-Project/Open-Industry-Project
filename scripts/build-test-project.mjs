@@ -3,12 +3,13 @@
 //
 //   npm run build-test-project [-- --out <folder>]
 //
-// The built-in parts and Jolt's wasm are inside the file, so a run needs no other file of this repository.
+// The built-in parts and the Rust physics module are inside the file, so a run needs no other file of this repository.
 
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
+import { buildVersion } from './lib/build-id.mjs'
 import { bundledLicenses } from './lib/bundled-licenses.mjs'
 import { cliArgs } from './lib/cliArgs.mjs'
 
@@ -18,12 +19,22 @@ const at = args.indexOf('--out')
 const outDir = resolve(at >= 0 ? args[at + 1] : join(repo, 'packages', 'test-project', 'dist'))
 const FILE = 'oip-test-project.mjs'
 
+const inlineWasmUrls = {
+  name: 'inline-wasm-urls',
+  enforce: 'pre',
+  load(id) {
+    if (!id.endsWith('.wasm?url')) return null
+    const data = readFileSync(id.slice(0, -'?url'.length)).toString('base64')
+    return `export default "data:application/wasm;base64,${data}"`
+  },
+}
+
 await build({
   configFile: false,
   root: repo,
   publicDir: false,
   logLevel: 'warn',
-  plugins: [bundledLicenses({ emit: true })],
+  plugins: [inlineWasmUrls, bundledLicenses({ emit: true })],
   build: {
     ssr: 'packages/test-project/main.mjs',
     outDir,
@@ -36,8 +47,8 @@ await build({
   ssr: { noExternal: true },
 })
 
-// the version is the app's: a project the app of that version opens is one this runs
-const version = JSON.parse(readFileSync(join(repo, 'apps', 'desktop', 'package.json'), 'utf8')).version
+// Stamp the rolling CalVer build identity so a standalone CI runner identifies the checkout that built it.
+const version = buildVersion()
 const out = join(outDir, FILE)
 writeFileSync(out, readFileSync(out, 'utf8').replace('#!/usr/bin/env node', `#!/usr/bin/env node\n// oip-test-project ${version}`))
 chmodSync(out, 0o755)

@@ -206,10 +206,11 @@ if (framed.length === 0 && !focus) usage('the scene has no parts to frame')
 // ---- render (browser side) --------------------------------------------------------------------------------
 const { startServer } = await import('../e2e/_server.mjs')
 const { cleanShot } = await import('../e2e/_shot.mjs')
-const { chromium } = await import('playwright')
+const { launchShots, waitForShot, boundsForShot, aimShot } = await import('./lib/shotFrames.mjs')
+const { frames } = await import('../e2e/_viewport.mjs')
 
 const errors = []
-const benign = (s) => /GLTFLoader: Couldn't load texture|Download the React DevTools|\[vite\]/.test(s)
+const benign = (s) => /Download the React DevTools|\[vite\]/.test(s)
 const written = []
 // the files this run writes over: a second run into the same folder replaces the first one's pictures
 const replaced = new Set()
@@ -235,7 +236,7 @@ let browser
 if (clip) clip.dir = mkdtempSync(join(tmpdir(), 'oip-clip-'))
 try {
   mkdirSync(outDir, { recursive: true })
-  browser = await chromium.launch({ headless: !headed })
+  browser = await launchShots(headed)
   const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } })
   page.on('pageerror', (e) => !benign(String(e)) && errors.push(`pageerror: ${String(e)}`))
   page.on('console', (m) => m.type() === 'error' && !benign(m.text()) && errors.push(`console: ${m.text()}`))
@@ -251,7 +252,7 @@ try {
   // a cold dev server reloads the page once, and a src/ save elsewhere fires HMR: boot again when that happens
   const boot = async () => {
     errors.length = 0
-    await page.goto(url)
+    await page.goto(url + (headed ? '?hook' : '?hook&nowebgpu'))
     await page.waitForFunction(() => !!(window.__oip?.store && window.__oip.view && window.__oip.controller && window.__oip.loadSceneText), null, { timeout: 60000 })
     await page.waitForFunction(() => window.__oip.store.getState().bundledPackages.length > 0, null, { timeout: 30000 }).catch(() => {})
     const loadError = await page.evaluate((text) => {
@@ -261,22 +262,7 @@ try {
       return err
     }, sceneText)
     if (loadError) throw new Error(`the editor refused the scene: ${loadError}`)
-    await page.waitForFunction(
-      (ids) => {
-        // a page that reloaded has lost the scene: say so as a navigation, which boots again
-        if (!window.__shotScene) throw new Error('navigation: the page reloaded while the scene loaded')
-        const o = window.__oip
-        if (ids.some((id) => !o.view.entries.get(id)?.visual.object) || (o.assetsBusy?.() ?? false)) {
-          o.__shotQuiet = 0
-          return false
-        }
-        o.__shotQuiet = (o.__shotQuiet ?? 0) + 1
-        return o.__shotQuiet >= 10
-      },
-      framed,
-      { timeout: 120000, polling: 'raf' },
-    )
-    await page.waitForTimeout(600) // idle-pose settle + a bundle re-record
+    await waitForShot(page, framed, 120000)
   }
   for (let attempt = 1; ; attempt++) {
     try {
@@ -294,85 +280,19 @@ try {
     reloaded = true
   })
 
-  // the world box of every visible mesh of the framed parts (shot-part's measure, over several roots)
-  const measure = () =>
-    page.evaluate((ids) => {
-      const min = [Infinity, Infinity, Infinity]
-      const max = [-Infinity, -Infinity, -Infinity]
-      const tx = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]]
-      // meshes a draw-merge pass hid are still where they draw, and the fold's merged copy is skipped
-      const merged = (o) => o.userData.poolHidden || o.userData.staticFoldSource
-      const shown = (o) => {
-        for (let p = o; p; p = p.parent) if (!p.visible && !(p === o && merged(o))) return false
-        return true
-      }
-      for (const id of ids) {
-        const root = window.__oip.view.entries.get(id)?.visual.object
-        if (!root) continue
-        root.updateMatrixWorld(true)
-        root.traverse((o) => {
-          if (!o.isMesh || !o.geometry || o.userData.staticFold || !shown(o)) return
-          const g = o.geometry
-          if (!g.boundingBox) g.computeBoundingBox()
-          const b = g.boundingBox
-          if (!b || !Number.isFinite(b.min.x)) return
-          const W = o.matrixWorld.elements
-          const inst = o.isInstancedMesh ? o.count : 1
-          for (let k = 0; k < inst; k++) {
-            const I = o.isInstancedMesh ? o.instanceMatrix.array.slice(k * 16, k * 16 + 16) : null
-            for (let c = 0; c < 8; c++) {
-              let p = [c & 1 ? b.max.x : b.min.x, c & 2 ? b.max.y : b.min.y, c & 4 ? b.max.z : b.min.z]
-              if (I) p = tx(I, ...p)
-              p = tx(W, ...p)
-              for (let a = 0; a < 3; a++) {
-                if (p[a] < min[a]) min[a] = p[a]
-                if (p[a] > max[a]) max[a] = p[a]
-              }
-            }
-          }
-        })
-      }
-      return Number.isFinite(min[0]) ? { min, max } : null
-    }, framed)
+  const measure = async () => (await page.evaluate(boundsForShot, framed)).box
 
   // the view the camera last stood at, so the frames of a clip aim it only after a still moved it
   let aimedAt = null
   const aim = async (box, name) => {
     const v = ALL_VIEWS[name]
     aimedAt = name
-    await page.evaluate(
-      ([box, az, el, ids]) => {
-        const view = window.__oip.view
-        const cam = view.camera
-        const c = box.min.map((m, k) => (m + box.max[k]) / 2)
-        const r = Math.max(0.05, Math.hypot(...box.max.map((m, k) => (m - box.min[k]) / 2)))
-        const vfov = (cam.fov * Math.PI) / 180
-        const hfov = 2 * Math.atan(Math.tan(vfov / 2) * cam.aspect)
-        const d = (r / Math.sin(Math.min(vfov, hfov) / 2)) * 1.08
-        const A = (az * Math.PI) / 180
-        const E = (el * Math.PI) / 180
-        const dir = [Math.cos(E) * Math.sin(A), Math.sin(E), Math.cos(E) * Math.cos(A)]
-        if (cam.near > r * 0.05) {
-          cam.near = Math.max(0.001, r * 0.05)
-          cam.updateProjectionMatrix()
-        }
-        if (view.controls && view.controls.minDistance > d * 0.5) view.controls.minDistance = d * 0.5
-        // A roof hides itself only from a camera looking down steeper than 80 deg, so a lower view frames the parts
-        // as the app does, from under the roof of the hall they stand in
-        if (ids && el < 80) {
-          view.focusOn(ids, { instant: true, from: dir })
-          return
-        }
-        view.setCameraPose({ px: c[0] + d * dir[0], py: c[1] + d * dir[1], pz: c[2] + d * dir[2], tx: c[0], ty: c[1], tz: c[2] }, { instant: true })
-      },
-      [box, v.az, v.el, focus ? null : framed],
-    )
+    await page.evaluate(aimShot, [box, v, focus ? null : framed])
   }
   const shoot = async (box, suffix) => {
     for (const name of viewNames) {
       await aim(box, name)
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
-      await page.waitForTimeout(150)
+      await frames(page, 2)
       const file = replacing(join(outDir, `${name}${suffix}.png`))
       await cleanShot(page, file)
       written.push(file)
@@ -405,12 +325,7 @@ try {
     const held = await page.evaluate(() => window.__oip.controller.stepBy({ steps: 0 }).then((d) => d?.simTime ?? null))
     if (held === null) {
       const said = dialogs.at(-1)
-      // the engine's JavaScript glue served from vite's dependency cache is older than its .wasm (a jolt-physics
-      // install whose bindings changed), and the first call across them fails with this message
-      const glue = said && /null function/.test(said)
-        ? ' The physics engine\'s JavaScript and its .wasm do not match: after installing a jolt-physics build, delete node_modules/.vite and restart the dev server.'
-        : ''
-      throw new Error(`the run stopped before it could be held${said ? ` (${said})` : ''}.${glue}`)
+      throw new Error(`the run stopped before it could be held${said ? ` (${said})` : ''}.`)
     }
     // the program's values as the held run has them, by the names a test uses
     const readTags = (names) =>
@@ -446,7 +361,7 @@ try {
         [conds, until],
       )
     const picture = async (simTime, why) => {
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      await frames(page, 2)
       const t = Number(simTime.toFixed(3))
       await shoot(box, `-t${t}`)
       const values = tagNames ? (await readTags(tagNames)).map(([k, v]) => `${k}=${v === undefined ? '(no such tag)' : v}`).join(', ') : ''
@@ -460,7 +375,7 @@ try {
     for (let i = 0; clip && i < clip.frames; i++) targets.push({ t: clip.from + i / clip.fps, frame: i })
     const frame = async (i) => {
       if (aimedAt !== viewNames[0]) await aim(box, viewNames[0])
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      await frames(page, 2)
       await cleanShot(page, join(clip.dir, `frame-${String(i).padStart(5, '0')}.png`), { deselect: false })
     }
     let pending = [...conditions]
@@ -493,6 +408,7 @@ try {
               case 'setForces': return sim.setForces(a.forces)
               case 'forceTag': return sim.forceTag(a.name, a.value)
               case 'writePlcVars': return sim.writePlcVars(a.values)
+              case 'controlMachinePlc': return sim.controlMachinePlc(a.name, a.action)
               case 'moveBody': return sim.moveBody(a.partId, a.position, a.rotation)
               case 'holdBody': return sim.holdBody(a.partId, a.held)
               case 'freezeBody': return sim.freezeBody(a.partId, a.frozen)

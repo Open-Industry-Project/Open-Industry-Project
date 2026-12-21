@@ -13,16 +13,11 @@
 // Exit 0 = it ran (whatever the facts), 2 = usage, 3 = the project does not load or cannot run.
 
 import { statSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { createServer } from './lib/cliVite.mjs'
-import { lockDownForParts } from './lib/cliLockdown.mjs'
-import { declareBuiltIns } from './lib/builtIns.mjs'
-import { readProjectFolder } from './lib/projectFolderFiles.mjs'
+import { viteKit } from './lib/projectTestVite.mjs'
+import { readTestFolder } from './lib/projectTestRun.mjs'
 import { pickFolderTests } from './lib/projectTests.mjs'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = splitEqualsArgs()
 const USAGE = 'usage: npm run check-flow -- <project-folder> [--test <name-or-path>] [--seconds 30] [--input <tag>=<value>[@<t>]]... [--json]'
 const EXIT_USAGE = 2
@@ -54,11 +49,12 @@ for (let i = 0; i < args.length; i++) {
   const m = /^([^=@]+)=([^@]+)(?:@([0-9.]+))?$/.exec(args[i + 1] ?? '')
   const raw = m?.[2]?.trim()
   const value = raw === 'true' ? true : raw === 'false' ? false : Number(raw)
-  if (!m || (typeof value === 'number' && !Number.isFinite(value))) {
+  const at = m?.[3] === undefined ? 0 : Number(m[3])
+  if (!m?.[1].trim() || !raw || !Number.isFinite(at) || (typeof value === 'number' && !Number.isFinite(value))) {
     console.error(`✗ --input ${args[i + 1] ?? ''}: expected <tag>=<true|false|number>[@<seconds>]`)
     process.exit(EXIT_USAGE)
   }
-  inputs.push({ at: m[3] === undefined ? 0 : Number(m[3]), tag: m[1].trim(), value })
+  inputs.push({ at, tag: m[1].trim(), value })
 }
 if (!target || (givenSeconds !== null && (!Number.isFinite(givenSeconds) || givenSeconds <= 0)) || (args.includes('--test') && !testName)) {
   console.error(USAGE)
@@ -71,38 +67,12 @@ try {
   process.exit(EXIT_USAGE)
 }
 
-const vite = await createServer({
-  configFile: false,
-  root: repo,
-  logLevel: 'error',
-  appType: 'custom',
-  optimizeDeps: { noDiscovery: true },
-})
-await lockDownForParts(vite)
-
-try {
-  await declareBuiltIns(vite)
-  const { folderFilesToProject } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
-  const { runProjectTest } = await vite.ssrLoadModule('/src/editor/project/projectTestRunner.ts')
-  const { FLOW_FACT_KINDS, summarizeFlowFacts } = await vite.ssrLoadModule('/src/core/flow/flowFacts.ts')
-  const { ignoredEvent } = await vite.ssrLoadModule('/src/core/flow/eventRules.ts')
-  const { validatePart, formatPartDiagnostics } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
-  const { validateTestSpec } = await vite.ssrLoadModule('/src/core/project/projectTest.ts')
-  const initJolt = (await vite.ssrLoadModule('jolt-physics')).default
-  const bakePart = (manifestJson, behaviorJs) => {
-    let manifest
-    try {
-      manifest = JSON.parse(manifestJson)
-    } catch {
-      return { error: 'manifest.json is not valid JSON' }
-    }
-    const r = validatePart(manifest, behaviorJs)
-    return r.ok && r.package ? { package: r.package } : { error: formatPartDiagnostics(r.diagnostics) }
-  }
-  const loaded = folderFilesToProject(readProjectFolder(target), { bakePart })
+async function checkFlow(kit) {
+  const { FLOW_FACT_KINDS, summarizeFlowFacts, ignoredEvent, validateTestSpec } = kit
+  const loaded = readTestFolder(kit, target)
   if (!loaded.ok) {
     console.error(`✗ project failed to load:\n${loaded.errors.map((e) => `  - ${e}`).join('\n')}`)
-    process.exit(EXIT_UNRUNNABLE)
+    return EXIT_UNRUNNABLE
   }
   // a folder from before a project held one scene splits on read; this runs the project it opens as
   let project = loaded.project
@@ -113,7 +83,7 @@ try {
     for (const b of unreadable) console.error(b.lines.join('\n'))
     if (specs.length !== 1) {
       console.error(`✗ --test "${testName}": ${specs.length === 0 ? 'no such test (test-project -- <folder> lists them)' : `matches ${specs.length} tests`}${ambiguous.length ? ` (${ambiguous.join(', ')})` : ''}`)
-      process.exit(EXIT_USAGE)
+      return EXIT_USAGE
     }
     const { checks: _checks, ...rest } = specs[0].spec
     timeline = rest
@@ -123,15 +93,13 @@ try {
   const allInputs = [...(timeline.inputs ?? []), ...inputs].sort((a, b) => a.at - b.at)
   if (loaded.splitOff?.length) console.error(`note: this folder holds ${loaded.splitOff.length + 1} scenes, from before a project held one; running "${project.name}"`)
 
-  const Jolt = await initJolt()
   let result
   try {
-    // a run with no checks: the scene, its program, the given inputs, for `seconds` - the runner a test uses, so the
-    // line runs exactly as `test-project` and Play run it
-    result = runProjectTest(Jolt, project, { ...timeline, duration: seconds, inputs: allInputs, checks: [] })
+    const spec = { ...timeline, duration: seconds, inputs: allInputs, checks: [] }
+    result = await kit.flowTrial(project, spec)
   } catch (e) {
     console.error(`✗ the project cannot run: ${e instanceof Error ? e.message : String(e)}`)
-    process.exit(EXIT_UNRUNNABLE)
+    return EXIT_UNRUNNABLE
   }
   const facts = [...result.facts].sort((a, b) => a.t - b.t || a.id - b.id)
   // the project's event ignore rules: their facts are counted apart and marked, as the Events dock hides but keeps them
@@ -150,7 +118,12 @@ try {
       for (const f of of) console.log(`  t=${f.t.toFixed(3)}s  ${f.message}  [${f.at.join(', ')}]${ignoredEvent(ignored, f) ? '  (ignored)' : ''}`)
     }
   }
-} finally {
-  await vite.close()
+  return 0
 }
-process.exit(0)
+
+const { kit, close } = await viteKit()
+try {
+  process.exitCode = await checkFlow(kit)
+} finally {
+  await close()
+}

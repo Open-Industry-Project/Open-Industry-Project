@@ -7,9 +7,11 @@
 //   - packages/part-sdk/manifest.schema.json  the manifest: every property path, shape/geometry kind, string enum value
 //   - packages/part-sdk/index.d.ts            the behavior: definePart options, param specs, ctx, the geometry builder
 //                                             `g`, and the submesh (MeshPart) fields geometry() returns
-// Usage is read from every folder in examples/parts/ (rig.json | manifest.json, behavior.ts | behavior.js):
+// Usage is read from every folder in examples/parts/ (rig.json | manifest.json, behavior.ts | behavior.js | behavior.oips):
 //   - manifest usage is EXACT: the JSON is walked against the schema.
 //   - definePart's object literal is EXACT: parsed, then walked against PartDefinition.
+//   - OIP Script is compiled. Its parameter and component declarations are walked against PartDefinition, and the
+//     meshes of its `draw` block against MeshPart.
 //   - ctx / g / geometry-context members are property chains on the function parameters (step/init/dispose/geometry)
 //     or on an identifier named `ctx` / `g`: a member reached through destructuring or another alias is MISSED.
 //   - submesh fields: any object literal with a `desc` key inside the script, plus `<x>.<field> =` assignments whose
@@ -32,6 +34,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { splitEqualsArgs } from './lib/cliArgs.mjs'
+import { createServer } from './lib/cliVite.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const sdkDir = join(repo, 'packages/part-sdk')
@@ -449,10 +452,16 @@ const parts = readdirSync(partsDir, { withFileTypes: true })
   .map((d) => d.name)
   .sort()
 let scanned = 0
+const oipScripts = []
 for (const part of parts) {
   const dir = join(partsDir, part)
   const manifest = ['manifest.json', 'rig.json'].map((f) => join(dir, f)).find(existsSync)
   const behavior = ['behavior.ts', 'behavior.js'].map((f) => join(dir, f)).find(existsSync)
+  const oip = join(dir, 'behavior.oips')
+  if (existsSync(oip)) {
+    if (behavior) fail(`${dir}: found both JavaScript and OIP Script`)
+    oipScripts.push({ part, oip })
+  }
   if (!manifest && !behavior) continue
   scanned++
   if (manifest) {
@@ -471,6 +480,20 @@ for (const part of parts) {
       fail(`${behavior}: ${err.message}`)
     }
   }
+}
+
+if (oipScripts.length) {
+  const vite = await createServer({ root: repo, logLevel: 'error' })
+  try {
+    const { compileScript } = await vite.ssrLoadModule('/src/core/parts/oipBackend.ts')
+    for (const { part, oip } of oipScripts) {
+      const { params, components, geometry, draw, error } = JSON.parse(compileScript(readFileSync(oip, 'utf8')))
+      if (error) fail(`${oip}: ${error}`)
+      walk(part, roots.definePart.tree, components ? { params, components } : { params }, 'definePart')
+      if (geometry) walk(part, manifestRoot, { geometry: { kind: 'rig', links: geometry.links } }, '')
+      for (const { instanced, omitEmpty: _, ...mesh } of draw?.meshes ?? []) walk(part, roots.submesh.tree, instanced ? { ...mesh, instances: [] } : mesh, 'submesh')
+    }
+  } finally { await vite.close() }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

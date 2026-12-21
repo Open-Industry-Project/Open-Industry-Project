@@ -1,15 +1,17 @@
 # @oip/test-project
 
-Runs the tests of an [Open Industry Project](https://www.openindustryproject.org/) project without the app: the
-scene's physics and its PLC program, stepped in simulated time, with each test's checks read from the program's
-variables. It is one JavaScript file that needs Node 22 or later and nothing else, so a CI job can run it.
+Run [Open Industry Project](https://www.openindustryproject.org/) tests in CI with Node.js 22 or later.
+The standalone JavaScript file steps physics and PLC logic in simulated time and checks tags and
+physical outcomes. It includes the simulation engine and its dependencies.
 
 ```
 node oip-test-project.mjs <project-folder> [--only <test>] [--module <file.wasm> [--manifest <file.json>]] [--json] [--junit <file.xml>]
 ```
 
-- `<project-folder>` is a project saved from the app, with its tests in `tests/*.test.json`. How a test is written:
-  [docs/project-tests.md](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/main/docs/project-tests.md).
+- Pass a project folder saved from the app. The runner checks tests listed in `project.json` and
+  additional `tests/*.test.json` files. See the [test format](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/main/docs/project-tests.md).
+- The runner and Play share an [automatic physics plan](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/main/docs/guided-physics.md).
+  A project can include both standard machinery and custom parts.
 - `--module` runs a [controller module](https://github.com/Open-Industry-Project/Open-Industry-Project/blob/main/docs/controller-module.md)
   in place of the project's own program: a program another compiler built for WebAssembly, with its manifest beside it
   (`program.wasm`, `program.json`) or named by `--manifest`. The project folder is not changed.
@@ -18,16 +20,15 @@ node oip-test-project.mjs <project-folder> [--only <test>] [--module <file.wasm>
 
 | exit | meaning |
 |---|---|
-| 0 | every check passed |
-| 1 | a check failed |
-| 2 | the arguments are wrong, or there is no such folder |
-| 3 | the project, the module or a test could not be run at all |
+| 0 | Every check passed or the project contained no tests. |
+| 1 | A check failed. |
+| 2 | Invalid arguments, missing folder or no test matched `--only`. |
+| 3 | The project, module or a test could not run. This takes precedence over a failed check. |
 
 Part code in the project runs sandboxed, as it does in the app.
 
 ## Building it
 
-From a checkout of the repository: `npm run build-test-project` writes `dist/oip-test-project.mjs`, and beside it
-`dist/THIRD_PARTY_LICENSES.txt`, the license texts of the third-party code inside it (Jolt Physics, SES).
-
-The package is not published to npm yet.
+From the repository root, run `npm run build-test-project` with Node.js 24 or later. The build
+writes `dist/oip-test-project.mjs` and the bundled dependencies' license texts in
+`dist/THIRD_PARTY_LICENSES.txt` under this package.

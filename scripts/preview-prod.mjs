@@ -22,7 +22,7 @@ const LATENCY_MS = Number(process.env.OIP_PREVIEW_LATENCY_MS ?? 60)
 const slow = process.argv.includes('--slow')
 // --host binds every interface so a phone on the same wifi can reach it. The point is the ASSETS:
 // `npm run dev` serves public/ unresized, so a device run against it holds roughly twice the
-// decoded texture memory of the shipped build (e2e/probes/texture-residency.mjs) - which is exactly
+// decoded texture memory of the shipped build (e2e/verify-texture-residency.mjs) - which is exactly
 // the resource an iPhone ran out of. Measure the build people actually get.
 const lan = process.argv.includes('--host')
 const path = process.argv.find((a) => a.startsWith('/')) ?? '/app/?scene=demo'

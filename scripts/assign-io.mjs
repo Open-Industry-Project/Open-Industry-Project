@@ -3,15 +3,15 @@
 //   npm run assign-io -- <project-folder> [--list <io-list.csv>] [--poll <inputBase>,<outputBase>]
 //   npm run assign-io -- <project-folder> --export [<file.csv>]
 //
-//   (no option)     every tag a part is wired to by name gets an address, declared AT it in the program
-//                   (`Eye AT %IX100.0 : BOOL`), and its parts are rewired to the address
+//   (no option)     assign eligible scalar tags and rewire their parts to the declared addresses.
+//                   Array ports and indexed paths stay wired by name.
 //   --list <csv>    the addresses come from an I/O list (at least Tag and Address columns; --export's format)
 //   --poll <i>,<o>  address for a PLC the simulator polls, packed from those first registers (the external PLC
 //                   link's "the simulator polls the PLC" mode); default: the simulator serves the I/O
 //   --export        print the I/O list as CSV (or write it to <file.csv>); changes nothing
 //
 // The same edit as the PLC panel's "Assign I/O" / "Import I/O list" and the agent door's assign_io
-// (src/editor/program/ioAssign.ts).
+// (src/plc/sceneIo.ts).
 //
 // Exit 0 = done, 1 = the project does not load or has no program to assign, 2 = usage/IO error.
 
@@ -64,11 +64,12 @@ try {
   const proj = await openProgramProject(vite, folder)
   const p = proj.project
   const { isKnownDialect } = await vite.ssrLoadModule('/src/core/dialect.ts')
-  const { assignIo, importIoList, ioListCsv, ioTargetFor, reportSummary } = await vite.ssrLoadModule('/src/editor/program/ioAssign.ts')
-  const { DEFAULT_EXTERNAL_PLC } = await vite.ssrLoadModule('/src/editor/store/storePrefs.ts')
-  const settings = { ...DEFAULT_EXTERNAL_PLC, ...(o.poll ? { mode: 'poll', inputBase: o.poll[0], outputBase: o.poll[1] } : {}) }
+  const { assignIo, importIoList, ioTargetFor, reportSummary } = await vite.ssrLoadModule('/src/plc/sceneIo.ts')
+  const poll = o.poll && { mode: 'poll', inputBase: o.poll[0], outputBase: o.poll[1] }
   if (o.export) {
-    const csv = ioListCsv(p.scene, p.stProgram ?? '', p.name, settings)
+    const { ioListCsv } = await vite.ssrLoadModule('/src/editor/program/ioAssign.ts')
+    const { DEFAULT_EXTERNAL_PLC } = await vite.ssrLoadModule('/src/editor/store/storePrefs.ts')
+    const csv = ioListCsv(p.scene, p.stProgram ?? '', p.name, { ...DEFAULT_EXTERNAL_PLC, ...poll })
     if (o.exportTo) {
       writeFileSync(o.exportTo, csv)
       console.log(`wrote ${o.exportTo}`)
@@ -84,7 +85,7 @@ try {
         throw Object.assign(new Error(`cannot read ${o.list}: ${e.message}`), { exit: 2 })
       }
     }
-    const target = ioTargetFor(settings)
+    const target = poll && ioTargetFor(poll)
     const edit = text === undefined ? assignIo(p.scene, p.stProgram, target) : importIoList(p.scene, p.stProgram, text, target)
     const written = proj.write({ ...p, stProgram: edit.source, ...(edit.scene ? { scene: edit.scene } : {}) })
     const r = edit.report

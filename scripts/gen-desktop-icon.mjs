@@ -1,4 +1,4 @@
-// Generates the Electron desktop icon: apps/desktop/oip-logo.ico
+// Generates the Windows desktop icon: apps/native/oip-logo.ico
 //
 // One-off authoring tool like gen-pwa-icons.mjs - the output is committed. Re-run with
 // `npm run desktop-icon` if the mark changes.
@@ -20,7 +20,7 @@ import { renderIcon, vectorMaster } from './lib/icon-render.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SRC = process.argv[2] || join(ROOT, 'public', 'oip-icon.svg')
-const OUT = join(ROOT, 'apps', 'desktop', 'oip-logo.ico')
+const OUT = join(ROOT, 'apps', 'native', 'oip-logo.ico')
 
 // Windows picks the nearest entry per surface: 16 title bar, 24 taskbar @100%, 32 alt-tab and
 // taskbar @125-150%, 48 Explorer large, 256 extra-large + whatever a packaged .exe embeds.

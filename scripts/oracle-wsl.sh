@@ -20,13 +20,9 @@
 # read out of .github/workflows/st-oracle.yml, because an oracle built differently from CI's
 # does not predict CI's result. Move a pin there and the next run rebuilds.
 #
-# The other two oracle jobs are not here. `st-oracle:xml` (PLCopen TC6 schema)
-# and `st-oracle:import` both load vite, so they need a Linux
-# node_modules - which on /mnt/c is the WINDOWS one, with win32 esbuild/rollup binaries that
-# will not load. Supporting them means a second checkout inside WSL that silently drifts from
-# the one being edited, and a stale copy answering a conformance question is worse than no
-# local answer. They stay in CI. (`st-oracle:xml` does run natively on Windows right up to the
-# validation step, and reports what it would have checked, if you want its export half.)
+# Run npm run st-oracle:xml in Windows for the PLCopen TC6 schema check. It uses .NET there.
+# Both XML and import checks use Vite. WSL cannot load the Windows esbuild and rollup binaries
+# in this checkout, so the import check runs in CI.
 set -euo pipefail
 
 case "$(uname -s)" in
