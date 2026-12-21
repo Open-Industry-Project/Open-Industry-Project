@@ -95,7 +95,7 @@ fn polished(p: Surface, @builtin(front_facing) front: bool) -> ViewPixel {
     var sun = .94;
     if (camera.shadows != 0u && (p.layers.z & 16u) != 0u) { sun *= visibility(p.world,n); }
     let base = finish.rgb * lighting(n,sun).diffuse * (.31831*camera.environment.x);
-    if (camera.environment.z < .5 || camera.eye.y <= p.world.y) { return view_pixel(display(base,1.),p.pos); }
+    if (camera.environment.z < .5 || camera.eye.y <= p.world.y) { return view_pixel(display_dithered(base,1.,p.pos.xy),p.pos); }
     let direction = safe_unit(p.world-camera.eye.xyz);
     let ray = direction*vec3f(1,-1,1);
     let roughness = select(.35,f32((p.layers.z >> 18u) & 255u)/255.,(p.layers.z & 0x04000000u) != 0u);
@@ -122,7 +122,7 @@ fn polished(p: Surface, @builtin(front_facing) front: bool) -> ViewPixel {
     // top of alpha for contact filtering, then recover its coverage.
     let coverage = saturate(equipment.a * 1.25);
     let light = shell * (1.-coverage) + equipment.rgb * 3. - base*(.52*equipment.a);
-    return view_pixel(display(base + light * (fresnel * finish.a),1.),p.pos);
+    return view_pixel(display_dithered(base + light * (fresnel * finish.a),1.,p.pos.xy),p.pos);
 }
 
 // Reflecting vertex positions keeps near contacts depth tested. The

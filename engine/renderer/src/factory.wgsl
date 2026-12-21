@@ -341,7 +341,7 @@ fn translucent(p: Surface, @builtin(front_facing) front: bool) -> ViewPixel {
 
 fn shade_material(p: Surface, front: bool, film: bool, mask: bool) -> ViewPixel {
     let c = radiance(p,front,film,mask,false);
-    return view_pixel(display(c.rgb,c.a),p.pos);
+    return view_pixel(display_dithered(c.rgb,c.a,p.pos.xy),p.pos);
 }
 
 // Keep the reflected image linear. It receives exposure once, with the slab.
@@ -470,6 +470,25 @@ fn display(lit:vec3f,alpha:f32) -> vec4f {
     if (camera.manual_srgb == 0u) { return vec4f(linear,alpha); }
     let high = 1.055 * pow(linear,vec3f(1.0/2.4)) - 0.055;
     return vec4f(select(high, 12.92 * linear, linear <= vec3f(0.0031308)),alpha);
+}
+
+// Static screen-space dither breaks 8-bit gradient banding without temporal
+// flicker and keeps pure black and transparent pixels untouched.
+fn dither(pos: vec2f) -> f32 {
+    return fract(52.9829189 * fract(dot(pos, vec2f(.06711056, .00583715)))) - .5;
+}
+
+fn display_dithered(lit: vec3f, alpha: f32, pos: vec2f) -> vec4f {
+    let linear = agx(lit);
+    let noise = select(0., dither(pos) / 255., alpha > .004 && any(linear > vec3f(0.)));
+    if (camera.manual_srgb == 0u) {
+        let s = sqrt(linear);
+        let step = max(vec3f(1. / 12.92), 2.275 * s * (.6 + .4 * s));
+        return vec4f(saturate(linear + step * noise), alpha);
+    }
+    let high = 1.055 * pow(linear,vec3f(1.0/2.4)) - 0.055;
+    let srgb = select(high, 12.92 * linear, linear <= vec3f(0.0031308));
+    return vec4f(saturate(srgb + vec3f(noise)), alpha);
 }
 
 struct Plain {
