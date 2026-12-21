@@ -30,6 +30,7 @@ impl Slot {
     fn fork(&self) -> Self {
         let mut copy = Self::new(self.factory.fork());
         copy.cargo = self.cargo.clone();
+        copy.sensors = self.sensors.clone();
         copy.driven = self.driven.clone();
         copy
     }
@@ -143,6 +144,15 @@ pub extern "C" fn fork_world(world: usize) -> usize {
 pub extern "C" fn restore_world(world: usize, source: usize) {
     let copy = with(source, |s| s.fork());
     with(world, |s| *s = copy)
+}
+
+pub fn approx_bytes(world: usize) -> usize {
+    WORLDS.with_borrow(|worlds| {
+        worlds
+            .get(world)
+            .and_then(Option::as_ref)
+            .map_or(0, |s| s.factory.approx_bytes())
+    })
 }
 
 #[cfg_attr(not(feature = "embedded"), unsafe(no_mangle))]

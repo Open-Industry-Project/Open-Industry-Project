@@ -5,6 +5,7 @@ use oip_cargo_geometry::host::{self as geo, Group, Session};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+#[derive(Clone)]
 struct Watch {
     key: String,
     part: String,
@@ -38,7 +39,7 @@ impl Watch {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Zones {
     history: Session,
     rules: Vec<Watch>,

@@ -126,6 +126,57 @@ impl Instance {
     }
 }
 
+impl Instance {
+    /// Run the first `inputs` commands of `source` up to `step`, checking the
+    /// digests it recorded on the way.
+    pub(super) fn follow(
+        mut self,
+        source: &Instance,
+        inputs: usize,
+        step: u64,
+    ) -> Result<Self, String> {
+        let from = self.world.steps();
+        let skip = self.inputs.len();
+        let rows = &source.inputs[..inputs];
+        let times: Vec<_> = rows[skip..]
+            .iter()
+            .filter_map(|row| row["step"].as_f64())
+            .collect();
+        let checks = source.history.checks();
+        let checks = &checks[checks.partition_point(|row| row[0] <= from as f64)
+            ..checks.partition_point(|row| row[0] <= step as f64)];
+        let plan = Plan {
+            inputs: &times,
+            checks,
+            probes: &[],
+            stop: step as f64,
+            // Stop before the inputs given at this step.
+            end: step as f64 + 1.,
+            final_world: 0.,
+        };
+        let mut pos = Position {
+            step: from as f64,
+            next: skip,
+            checked: 0,
+        };
+        let mut playback = Playback {
+            run: &mut self,
+            inputs: rows,
+            error: None,
+            digest: None,
+        };
+        let outcome = plan.run(&mut playback, &mut pos, false);
+        if let Some(error) = playback.error {
+            return Err(error);
+        }
+        if outcome != Outcome::Stopped {
+            return Err(format!("Replay diverged at step {}", pos.step));
+        }
+        self.inputs = Arc::new(rows.to_vec());
+        Ok(self)
+    }
+}
+
 struct Playback<'a> {
     run: &'a mut Instance,
     inputs: &'a [Value],

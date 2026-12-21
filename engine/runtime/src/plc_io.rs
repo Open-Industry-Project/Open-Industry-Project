@@ -17,6 +17,7 @@ const INVALID: &str = "Invalid PLC process image";
 
 /// Smallest contiguous span covering every modified slot. Keeping the two
 /// bounds avoids a second buffer proportional to the number of ports.
+#[derive(Clone, Copy)]
 pub struct Changes {
     first: usize,
     end: usize,
@@ -188,7 +189,7 @@ impl Run {
 
 /// Numeric ports in an immutable PLC layout. Resolve their byte width and
 /// adjacent slots at binding so a large array needs a single transfer.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan(Vec<Run>);
 
 impl Plan {

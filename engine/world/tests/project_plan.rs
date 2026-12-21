@@ -10,6 +10,10 @@ mod devices {
     mod magazines;
     mod zones;
 }
+mod snapshots {
+    mod instances;
+    mod worlds;
+}
 
 const CATALOG: &[u8] = include_bytes!("../web/catalog.json");
 

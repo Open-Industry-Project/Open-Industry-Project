@@ -82,6 +82,7 @@ fn literal(code: &mut Vec<u8>, mut dst: u32, mut data: &[u8]) {
     }
 }
 
+#[derive(Clone)]
 struct Binding {
     dst: u32,
     src: u32,
@@ -98,6 +99,7 @@ struct Binding {
 /// integer bounds, or text capacities measured in code units or UTF-8 bytes.
 /// For a wide integer the argument selects signed (0) or unsigned (1)
 /// comparison and two little-endian bounds follow.
+#[derive(Clone)]
 pub struct PortBindings {
     rows: Vec<Binding>,
     end: u32,

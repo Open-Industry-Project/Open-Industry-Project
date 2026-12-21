@@ -3,7 +3,7 @@ pub(crate) mod columns;
 use crate::{Dressing, Tags, World};
 use serde_json::{Value, json};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Drive {
     speed: Option<f64>,
     time: f64,
@@ -58,6 +58,17 @@ impl Presentation {
         changed
     }
 
+    /// Belt travel at the last tracked step, for a keyframe.
+    pub fn drives(&self) -> ReviewMotion {
+        ReviewMotion(self.drives.clone())
+    }
+
+    /// Continue from an earlier step. The next sample needs a new layout.
+    pub fn rewind(&mut self, drives: ReviewMotion) {
+        self.drives = drives.0;
+        self.editor.drives_changed = true;
+    }
+
     pub fn emit(&mut self, world: &World, layout: u32, header: &mut Value) -> Vec<f32> {
         self.editor.emit(world, layout, &self.drives, header)
     }
@@ -65,7 +76,7 @@ impl Presentation {
 
 /// Review builds one independent sample. It has no access to the running
 /// publisher or its shared motion stream.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ReviewMotion(Vec<Drive>);
 impl ReviewMotion {
     pub fn track(&mut self, world: &World) {

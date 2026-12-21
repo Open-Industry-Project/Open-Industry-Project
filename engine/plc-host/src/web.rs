@@ -11,6 +11,9 @@ unsafe extern "C" {
     fn trap(id: u32, bytes: *mut u8, capacity: usize) -> usize;
     fn forces(id: u32, slot: u32, bytes: *const u8, len: usize) -> bool;
     fn motion(id: u32, source: u32);
+    fn reset_motion(id: u32);
+    fn capture_motion(id: u32, dst: *mut u8, cap: usize) -> i32;
+    fn restore_motion(id: u32, src: *const u8, len: usize) -> bool;
     fn dispose(id: u32);
 }
 
@@ -24,9 +27,6 @@ pub(crate) mod direct {
         fn read_mem(id: u32, offset: u32, dst: *mut u8, len: usize);
         fn write_mem(id: u32, offset: u32, src: *const u8, len: usize);
         fn motion_active(id: u32) -> i32;
-        fn reset_motion(id: u32);
-        fn capture_motion(id: u32, dst: *mut u8, cap: usize) -> i32;
-        fn restore_motion(id: u32, src: *const u8, len: usize) -> bool;
     }
 
     pub fn create_ctrl(bytes: usize, slots: usize, used: usize) -> u32 {
@@ -74,21 +74,21 @@ pub(crate) mod direct {
         unsafe { motion_active(id) != 0 }
     }
     pub fn clear_motion(id: u32) {
-        unsafe { reset_motion(id) }
+        unsafe { super::reset_motion(id) }
     }
     pub fn capture_motion_bytes(id: u32) -> Option<Vec<u8>> {
-        let len = unsafe { capture_motion(id, std::ptr::null_mut(), 0) };
+        let len = unsafe { super::capture_motion(id, std::ptr::null_mut(), 0) };
         if len < 0 {
             return None;
         }
         let mut buf = vec![0u8; len as usize];
         if !buf.is_empty() {
-            unsafe { capture_motion(id, buf.as_mut_ptr(), buf.len()) };
+            unsafe { super::capture_motion(id, buf.as_mut_ptr(), buf.len()) };
         }
         Some(buf)
     }
     pub fn restore_motion_bytes(id: u32, data: &[u8]) -> bool {
-        unsafe { restore_motion(id, data.as_ptr(), data.len()) }
+        unsafe { super::restore_motion(id, data.as_ptr(), data.len()) }
     }
     pub fn dispose_ctrl(id: u32) {
         unsafe { super::dispose(id) }
@@ -149,6 +149,32 @@ impl Program {
 
     pub fn share_motion(&mut self, source: &Self) {
         unsafe { motion(self.id, source.id) }
+    }
+
+    pub fn reset_motion(&mut self) {
+        unsafe { reset_motion(self.id) }
+    }
+
+    pub fn capture_motion(&self) -> Vec<u8> {
+        let len = unsafe { capture_motion(self.id, std::ptr::null_mut(), 0) };
+        if len <= 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![0u8; len as usize];
+        unsafe { capture_motion(self.id, buf.as_mut_ptr(), buf.len()) };
+        buf
+    }
+
+    pub fn restore_motion(&mut self, data: &[u8]) -> Result<()> {
+        if data.is_empty() {
+            self.reset_motion();
+            return Ok(());
+        }
+        if unsafe { restore_motion(self.id, data.as_ptr(), data.len()) } {
+            Ok(())
+        } else {
+            Err(Error::other("Cannot restore PLC motion state"))
+        }
     }
 
     pub fn bind_forces(&mut self, state: &ControllerMemory, slot: u32) -> Result<()> {

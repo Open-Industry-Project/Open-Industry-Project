@@ -15,6 +15,7 @@ type Key = u32;
 const ASSEMBLED: Key = 1;
 const OCCUPIED: Key = 2;
 
+#[derive(Clone)]
 struct Slot {
     name: Key,
     part: Key,
@@ -27,6 +28,7 @@ struct Slot {
     after: Vec<Key>,
 }
 
+#[derive(Clone)]
 struct Recipe {
     loose: bool,
     product: Key,
@@ -57,7 +59,7 @@ impl Row {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Station {
     recipes: BTreeMap<Key, Recipe>,
     bases: BTreeSet<Key>,

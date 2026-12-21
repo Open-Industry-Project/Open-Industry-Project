@@ -10,6 +10,7 @@ enum Mode {
     Every,
 }
 
+#[derive(Clone)]
 struct Check {
     mode: Mode,
     op: u32,
@@ -223,7 +224,7 @@ impl State {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Tests {
     checks: Vec<Check>,
     first: Option<f64>,

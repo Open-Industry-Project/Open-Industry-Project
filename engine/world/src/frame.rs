@@ -31,7 +31,7 @@ pub struct Frame {
 
 /// Small frame maps are sparse and retain insertion order. Bind a slot
 /// when a field first appears, including when two ports name the same tag.
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 #[serde(from = "String")]
 pub(crate) struct Field {
     pub name: String,
@@ -134,6 +134,7 @@ pub(crate) fn fixed_value(n: f64, digits: usize) -> f64 {
 
 /// A transferred outlet keeps its frame. Both solvers must insert the
 /// fields in the same order because recordings hash the ordered rows.
+#[derive(Clone)]
 pub(crate) struct SinkFields {
     tags: [Field; 3],
     displays: [Field; 4],

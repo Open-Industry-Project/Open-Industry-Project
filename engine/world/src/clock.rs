@@ -3,7 +3,7 @@
 pub use std::time::Instant;
 
 #[cfg(target_arch = "wasm32")]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
 pub struct Instant(f64);
 
 #[cfg(target_arch = "wasm32")]

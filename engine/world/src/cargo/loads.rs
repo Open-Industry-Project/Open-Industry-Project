@@ -3,7 +3,7 @@ use serde::Serialize;
 
 const LOAD_BASE: u32 = 4;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(super) struct Unit {
     pub(super) id: Option<String>,
     #[serde(default)]
@@ -23,7 +23,7 @@ struct Material {
     opacity: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(super) struct Wrapper {
     pub(super) id: String,
     color: [f64; 3],

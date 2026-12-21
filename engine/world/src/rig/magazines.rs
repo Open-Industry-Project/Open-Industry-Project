@@ -29,6 +29,7 @@ struct Binding {
     intake: Option<String>,
 }
 
+#[derive(Clone)]
 pub(super) struct Magazine {
     name: String,
     runtime: oip_signals::Magazine,

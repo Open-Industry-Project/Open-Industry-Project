@@ -73,6 +73,7 @@ struct Change {
 struct Pending {
     changes: Vec<Change>,
     bytes: usize,
+    muted: bool,
 }
 
 impl Pending {
@@ -82,6 +83,9 @@ impl Pending {
         part: &Option<Rc<str>>,
         cell: &Cell,
     ) -> Result<(), String> {
+        if self.muted {
+            return Ok(());
+        }
         let text = match &cell.value {
             Sample::Text(s) => s.len(),
             _ => 0,
@@ -299,6 +303,15 @@ pub(super) struct History {
 }
 
 impl History {
+    /// Continue a history that already has the values of the last step.
+    pub(super) fn resume<P: Output>(world: &World, scene: u32) -> Result<Self, String> {
+        let mut history = Self::default();
+        history.pending.muted = true;
+        history.sample::<P>(world, scene, world.steps())?;
+        history.pending.muted = false;
+        Ok(history)
+    }
+
     pub(super) fn command(&mut self, op: &str, msg: &Value) {
         if matches!(
             op,

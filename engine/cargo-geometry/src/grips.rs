@@ -2,6 +2,7 @@
 use super::{assembly::turn, geometry::*, run};
 use std::{cell::RefCell, f64::consts::PI};
 
+#[derive(Clone, Copy)]
 struct Held {
     id: u32,
     offset: Pose,
@@ -10,7 +11,7 @@ struct Held {
 
 // One instance per world. Zero means unbound. A bound empty gripper stays
 // latched after another holder took its load, until the next open command.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Grips {
     slots: Vec<Vec<Held>>,
     free: Vec<usize>,

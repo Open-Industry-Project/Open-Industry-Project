@@ -77,7 +77,7 @@ fn lamp_pattern(test: &mut f64, press: f64, raw: u32, mask: u32, dt: f64) -> (u3
     (value, if *test == 0. { value } else { mask })
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Row {
     kind: u8,
     nc: bool,
@@ -92,7 +92,7 @@ struct Row {
     logic: Option<Box<logic::Logic>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Plan {
     rows: Vec<Row>,
     timers: Vec<usize>,

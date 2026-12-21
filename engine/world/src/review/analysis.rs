@@ -121,7 +121,7 @@ impl Recording {
         variables: &[String],
         catalog: &[u8],
     ) -> Result<Value, String> {
-        let log = &mut self.log;
+        let log = &self.log;
         let end = log["end"].as_u64().ok_or("Invalid replay length")?;
         let probe = analysis.mode == Mode::Probe;
         if probe == analysis.steps.is_empty()
@@ -151,10 +151,8 @@ impl Recording {
                 break;
             }
         }
-        let Value::Array(inputs) = log["inputs"].take() else {
-            return Err("Missing inputs".into());
-        };
-        let times: Vec<_> = inputs
+        let times: Vec<_> = self
+            .inputs
             .iter()
             .map(|row| row["step"].as_f64().unwrap_or(f64::NAN))
             .take_while(|step| stop == end || *step <= stop as f64)
@@ -168,7 +166,7 @@ impl Recording {
             end: end as f64,
             final_world: log["finalWorld"].as_f64().ok_or("Missing final hash")?,
         };
-        let mut cursor = self.fresh_cursor(inputs)?;
+        let mut cursor = self.fresh_cursor()?;
         if !probe {
             cursor.world.collect_flow_facts();
         }
@@ -181,6 +179,7 @@ impl Recording {
         let outcome = plan.run(
             &mut Playback {
                 cursor: &mut cursor,
+                keys: None,
                 scene: &self.scene,
                 catalog,
                 variables,

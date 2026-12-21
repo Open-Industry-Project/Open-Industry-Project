@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 const CHECK_BYTES: usize = 96;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Log {
     bytes: usize,
     steps: Vec<f64>,
@@ -14,7 +14,7 @@ pub struct Log {
 
 /// Command indices for reconstructing the controller on a copied solver.
 /// A new attachment replaces every edit and scan-period override before it.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Checkpoint {
     program: Option<usize>,
     edit: Option<usize>,
@@ -43,7 +43,36 @@ impl Checkpoint {
     }
 }
 
+/// How far a log had come, to drop everything after it.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    bytes: usize,
+    inputs: usize,
+    checks: usize,
+    plan: Checkpoint,
+}
+
 impl Log {
+    pub fn mark(&self) -> Mark {
+        Mark {
+            bytes: self.bytes,
+            inputs: self.steps.len(),
+            checks: self.checks.len(),
+            plan: self.plan,
+        }
+    }
+
+    pub fn checks_after(&self, mark: Mark) -> &[[f64; 3]] {
+        &self.checks[mark.checks..]
+    }
+
+    pub fn rewind(&mut self, mark: Mark) {
+        self.bytes = mark.bytes;
+        self.steps.truncate(mark.inputs);
+        self.checks.truncate(mark.checks);
+        self.plan = mark.plan;
+    }
+
     pub fn checks_fit(count: usize, limit: usize) -> bool {
         count <= limit / CHECK_BYTES
     }
@@ -164,6 +193,22 @@ mod tests {
         input_commit(43.0, 10, 6);
         assert_eq!(input_blocker(true), 9);
         assert_eq!(input_blocker(false), -1);
+    }
+
+    #[test]
+    fn a_rewound_log_has_its_earlier_size_and_controller() {
+        let mut log = Log::default();
+        log.commit(0., 100, 1);
+        log.check(60., 1., 2., 1000);
+        let mark = log.mark();
+        log.commit(70., 300, 3);
+        log.commit(80., 300, 1);
+        log.check(120., 3., 4., 1000);
+        assert_eq!(log.checks_after(mark), [[120., 3., 4.]]);
+        log.rewind(mark);
+        assert_eq!([log.program(0), log.program(1)], [0, -1]);
+        assert_eq!((log.steps(), log.checks().len()), (vec![0.], 1));
+        assert!(log.fits(1000 - 196, 1000) && !log.fits(1001 - 196, 1000));
     }
 
     #[test]

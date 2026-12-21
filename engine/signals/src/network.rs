@@ -50,6 +50,7 @@ impl Value {
     }
 }
 
+#[derive(Clone)]
 struct Channel {
     source: usize,
     target: usize,
@@ -94,7 +95,7 @@ impl Channel {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Network {
     peers: Vec<u8>,
     channels: Vec<Channel>,

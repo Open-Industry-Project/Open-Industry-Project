@@ -5,6 +5,7 @@ use oip_axis::Servo;
 
 const AXES: [&str; 3] = ["x", "y", "z"];
 
+#[derive(Clone)]
 pub(in crate::rig) struct Gantry {
     axes: [Servo; 3],
     joints: [Joint; 3],

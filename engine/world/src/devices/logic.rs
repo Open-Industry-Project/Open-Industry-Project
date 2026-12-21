@@ -95,11 +95,13 @@ impl Template {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Reader {
     Drive(usize),
     Previous(usize),
 }
 
+#[derive(Clone)]
 pub(super) struct Logic {
     layout: Arc<Layout>,
     inputs: Vec<Reader>,

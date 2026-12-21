@@ -4,7 +4,7 @@
 // Twelve twelfths of a pitch need not sum to exactly one.
 const SLACK: f64 = 1e-9;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Counter {
     speed: f64,
     pitch: f64,
@@ -27,7 +27,7 @@ impl Counter {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Travel {
     rows: Vec<Counter>,
     free: Vec<usize>,

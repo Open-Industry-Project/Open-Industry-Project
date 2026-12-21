@@ -56,7 +56,7 @@ pub(crate) enum Physical {
 
 // The sampled text stays in its buffer when a reader goes silent. Only
 // the publication bit changes, so the next reading can reuse its capacity.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct TextInput {
     scalar: usize,
     numeric: bool,
@@ -189,7 +189,7 @@ impl Signal {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Wake {
     run: bool,
     refresh: bool,
@@ -197,7 +197,7 @@ struct Wake {
     republish: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Bus {
     // Trial readers keep frame row indices until a publication changes
     // membership or a new controller/solver binds the process image.

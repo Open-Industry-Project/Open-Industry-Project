@@ -4,6 +4,7 @@ use super::{Value, decode};
 use oip_robot::{Forward, path::offset, plan_into};
 use std::collections::HashMap;
 
+#[derive(Clone)]
 pub(super) struct Solver {
     n: usize,
     links: usize,
@@ -12,6 +13,7 @@ pub(super) struct Solver {
     cache: HashMap<Vec<u64>, Answer>,
 }
 
+#[derive(Clone)]
 struct Answer {
     data: Vec<f64>,
     length: f64,

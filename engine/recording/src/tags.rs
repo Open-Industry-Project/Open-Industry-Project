@@ -180,6 +180,34 @@ impl History {
         self.exact_from = self.exact_from.max(time);
     }
 
+    /// Drop every change at or after `time`. A run that was taken back
+    /// records them again.
+    pub fn forget(&mut self, time: f64) -> usize {
+        self.released.clear();
+        let mut dropped = Vec::new();
+        while self.changes.back().is_some_and(|e| e.change.time >= time) {
+            let entry = self.changes.pop_back().unwrap();
+            self.units -= entry.change.units as usize;
+            dropped.push(entry.change);
+        }
+        // Rows past the time were stored while recording was off. Their
+        // earlier values are not known.
+        if self.base.rows.iter().any(|e| e.change.time >= time) {
+            let rows = std::mem::take(&mut self.base).rows;
+            for entry in rows {
+                if entry.change.time < time {
+                    self.base.set(entry);
+                } else {
+                    dropped.push(entry.change);
+                }
+            }
+        }
+        self.exact_from = self.exact_from.min(time);
+        self.released
+            .extend(dropped.iter().filter(|c| c.writer & 3 == 2).map(|c| c.value));
+        self.released.len()
+    }
+
     fn through(&self, time: f64) -> usize {
         self.changes.partition_point(|e| e.change.time <= time)
     }
@@ -270,6 +298,11 @@ pub extern "C" fn tags_trim(time: f64) -> usize {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn tags_forget(time: f64) -> usize {
+    TAGS.with_borrow_mut(|h| h.forget(time))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn tags_resume(time: f64) {
     TAGS.with_borrow_mut(|h| h.resume(time));
 }
@@ -329,6 +362,26 @@ mod tests {
         assert_eq!(h.batch.len(), 2);
         h.range(1, 1, 0., 6.);
         assert!(h.batch.is_empty());
+    }
+
+    #[test]
+    fn forgetting_restores_the_earlier_value_and_releases_later_strings() {
+        let mut h = History::default();
+        for (time, value) in [(1., 1.), (2., 2.), (3., 3.)] {
+            h.batch.push(Change {
+                time,
+                value,
+                tag: 1,
+                writer: 2,
+                units: 4,
+                ..Change::default()
+            });
+        }
+        h.accept(true, 10, 0);
+        assert_eq!(h.forget(2.), 2);
+        assert_eq!(h.released, [3., 2.]);
+        assert_eq!((h.count(), h.units()), (1, 4));
+        assert_eq!(h.value(1, 9., 0).unwrap().value, 1.);
     }
 
     #[test]

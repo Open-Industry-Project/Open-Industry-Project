@@ -33,7 +33,7 @@ fn channel(value: f64) -> Option<usize> {
     ((0.0..4.0).contains(&value) && value.fract() == 0.).then_some(value as usize)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Finger {
     open: f64,
     closed: f64,
@@ -70,7 +70,7 @@ impl Finger {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Program {
     limits: Vec<[f64; 3]>,
     home: Vec<f64>,
@@ -139,7 +139,7 @@ impl Program {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Scan {
     dt: f64,
     enabled: bool,
@@ -149,7 +149,7 @@ struct Scan {
     end: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum Run {
     #[default]
     Idle,
@@ -157,7 +157,7 @@ enum Run {
     Job(f64),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Controller {
     program: Program,
     motion: Motion,
@@ -645,7 +645,7 @@ impl Controller {
 
 /// A linked host owns one controller per placement. Only the rig request or
 /// finished sample crosses the boundary. A reply resumes the same scan.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct JobController {
     arm: Option<Controller>,
     result: Vec<f64>,

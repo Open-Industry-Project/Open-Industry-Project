@@ -12,7 +12,7 @@ mod updates;
 mod zones;
 pub(super) use events::Body;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Monitors {
     conditions: Conditions,
     zones: zones::Zones,
@@ -33,18 +33,20 @@ impl Monitors {
     }
 }
 
+#[derive(Clone)]
 struct Rule {
     config: Value,
     keys: Vec<usize>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Conditions {
     observer: Observer,
     rules: Vec<Rule>,
     slots: Vec<Slot>,
 }
 
+#[derive(Clone)]
 struct Slot {
     name: String,
     reader: Option<BoundWatch>,

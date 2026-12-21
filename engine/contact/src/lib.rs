@@ -124,6 +124,13 @@ impl Factory {
         self.clone()
     }
 
+    pub fn approx_bytes(&self) -> usize {
+        self.world.bodies.slot_count() * 512
+            + self.world.colliders.len() * 256
+            + self.parcels.approx_bytes()
+            + 16 * 1024
+    }
+
     fn handle(&self, id: u32) -> Option<BodyKey> {
         self.world.bodies.get(BodyKey(id)).map(|b| b.key)
     }

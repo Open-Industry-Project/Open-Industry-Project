@@ -11,6 +11,7 @@ pub fn valid_links(links: &[Link]) -> bool {
 
 /// Drives are in leader order. A source is a joint column, an earlier
 /// drive (-1 - index), or NaN for a joint held at its seed value.
+#[derive(Clone)]
 pub struct Forward<D = Vec<f64>> {
     links: Vec<Link>,
     targets: Vec<Vector>,

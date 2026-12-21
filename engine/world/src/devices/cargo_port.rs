@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct CargoPort {
     kind: u8,
     mark: String,

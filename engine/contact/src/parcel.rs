@@ -49,6 +49,9 @@ impl Parcels {
     pub(crate) fn begin(&mut self) {
         self.impulses.clear();
     }
+    pub(crate) fn approx_bytes(&self) -> usize {
+        self.shells.len() * 12 * 1024
+    }
     pub(crate) fn forces(&self, h: BodyKey) -> impl Iterator<Item = (BodyKey, Vector)> + '_ {
         self.impulses.iter().filter_map(move |&(a, b, imp)| {
             if a == h {

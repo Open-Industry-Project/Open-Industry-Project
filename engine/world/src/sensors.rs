@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct LoadCell {
     body: u32,
     half: [f64; 3],
@@ -35,7 +35,7 @@ pub(crate) struct Measurement<'a> {
     pub marks: Option<&'a Tags>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MachineSensors {
     pub eye: bool,
     pub in_position: bool,
@@ -43,7 +43,7 @@ pub(crate) struct MachineSensors {
     pub dispenser: [f64; 5],
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 enum ZoneRole {
     #[default]
     None,
@@ -52,7 +52,7 @@ enum ZoneRole {
     Stack(usize),
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 enum BeamRole {
     #[default]
     None,
@@ -64,7 +64,7 @@ enum BeamRole {
 
 const STACK_ZONES: [&str; 5] = ["seat", "second", "held", "bay", "magazine"];
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Beam {
     name: String,
     origin: [f64; 3],
@@ -81,7 +81,7 @@ struct Beam {
     #[serde(skip)]
     bank: Option<usize>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Zone {
     name: String,
     cx: f64,
@@ -105,7 +105,7 @@ struct Zone {
     outlet: bool,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 pub struct Sensors {
     #[serde(default, rename = "loadCells")]
     load_cells: Vec<LoadCell>,
@@ -139,7 +139,7 @@ pub struct Sensors {
     pub machine: MachineSensors,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Grid {
     revision: u64,
     rows: Option<u64>,

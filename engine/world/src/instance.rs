@@ -1,16 +1,26 @@
-//! Fixed-step instances have no publication clock. A saved branch retains
-//! the input prefix and verifies both digests when rebuilding the solver.
+//! Fixed-step instances have no publication clock. A saved branch copies the
+//! world and retains the input prefix. Both digests are verified on restore.
+//! A recorded instance also keeps copies as it runs, so an earlier step can
+//! be restored without a checkpoint saved there.
 use crate::{
-    Factory, Plc, World,
+    Factory, Plc, World, WorldSnapshot,
+    clock::Instant,
+    keyframes::Keyframes,
     plc::ControllerImage,
     presentation::ReviewMotion,
     session::{CAPTURE_LIMIT, record_checkpoint, snapshot},
 };
-use oip_recording::inputs::Log;
+use oip_recording::inputs::{Log, Mark};
 mod playback;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+/// A client can hold many runs, so each keeps less than the live session.
+const KEEP_BYTES: usize = 16 * 1024 * 1024;
+/// The largest share of the running time spent on copies. Fixed runs step
+/// far faster than real time, so a smaller share would space them too widely.
+const KEEP_SHARE: f64 = 0.02;
 
 pub(crate) struct Prepared {
     cfg: Factory,
@@ -59,12 +69,28 @@ pub struct Instance {
     history: Log,
     motion: Option<ReviewMotion>,
     failed: bool,
+    /// The last step that completed. The world of a failed run can be past it.
+    end: u64,
+    keys: Keyframes<Keyframe>,
+    next_key: Option<Instant>,
+}
+
+/// The state after a step, before the inputs given at it.
+#[derive(Clone)]
+struct Keyframe {
+    world: Arc<WorldSnapshot>,
+    motion: ReviewMotion,
+    mark: Mark,
+    inputs: usize,
 }
 
 pub struct Checkpoint {
     plan: Arc<Prepared>,
     inputs: Arc<Vec<Value>>,
-    capture: bool,
+    history: Log,
+    motion: Option<ReviewMotion>,
+    /// None when the world cannot be copied. The inputs then rebuild it.
+    copy: Option<Arc<WorldSnapshot>>,
     step: u64,
     check: (i32, Option<i32>),
 }
@@ -78,6 +104,9 @@ impl Instance {
             history: Log::default(),
             motion: capture.then(ReviewMotion::default),
             failed: false,
+            end: 0,
+            keys: Keyframes::new(KEEP_BYTES),
+            next_key: None,
         })
     }
 
@@ -88,7 +117,7 @@ impl Instance {
 
     fn ready(&self) -> Result<(), String> {
         if self.failed {
-            return Err("Instance failed. Start a new run or restore a checkpoint.".into());
+            return Err("Instance failed. Start a new run or restore an earlier state.".into());
         }
         Ok(())
     }
@@ -112,10 +141,39 @@ impl Instance {
                 if !record_checkpoint(&self.world, &mut self.history)? {
                     return Err("Instance recording is full".into());
                 }
+                if step.is_multiple_of(u64::from(self.world.hz())) {
+                    self.keep();
+                }
             }
+            self.end = step;
         }
         self.failed = false;
         Ok(())
+    }
+
+    /// Copy the world now and then. The clock decides only where the copies
+    /// are, and a restore gives the same state from any of them.
+    fn keep(&mut self) {
+        let start = Instant::now();
+        if self.next_key.is_some_and(|t| start < t) {
+            return;
+        }
+        if let Ok(world) = self.world.snapshot() {
+            self.push(self.world.steps(), Arc::new(world));
+        }
+        self.next_key = Some(start + start.elapsed().div_f64(KEEP_SHARE));
+    }
+
+    fn push(&mut self, step: u64, world: Arc<WorldSnapshot>) {
+        if let Some(motion) = &self.motion {
+            let key = Keyframe {
+                motion: motion.clone(),
+                mark: self.history.mark(),
+                inputs: self.inputs.len(),
+                world,
+            };
+            self.keys.push(step, key.world.approx_bytes(), key);
+        }
     }
 
     fn apply(&mut self, input: &Value) -> Result<(), String> {
@@ -169,6 +227,20 @@ impl Instance {
                 self.failed = false;
                 Ok(())
             }
+            Some("applyProgram") => {
+                let source = input["source"].as_str().ok_or("Missing PLC source")?;
+                if self.world.plc.is_none() {
+                    return Err("No attached PLC".into());
+                }
+                // A declined edit changes nothing. A scan that fails while
+                // the edit settles it invalidates this branch.
+                self.failed = true;
+                let accepted = self.world.apply_program(source, input["warm"] == true)?;
+                self.failed = false;
+                accepted.then_some(()).ok_or_else(|| {
+                    "The program does not compile or changes the running controller's layout".into()
+                })
+            }
             Some(
                 "usePart" | "dispense" | "setTags" | "setDrivenTags" | "moveBody" | "freezeBody",
             ) if self.world.control(input)? => Ok(()),
@@ -183,7 +255,13 @@ impl Instance {
             return Err("Instance input history is full".into());
         }
         self.apply(input)?;
-        self.history.commit(self.world.steps() as f64, bytes, 0);
+        let command = if input["type"] == "applyProgram" {
+            3
+        } else {
+            0
+        };
+        self.history
+            .commit(self.world.steps() as f64, bytes, command);
         Ok(())
     }
 
@@ -229,10 +307,63 @@ impl Instance {
         Ok(Checkpoint {
             plan: Arc::clone(&self.plan),
             inputs: Arc::clone(&self.inputs),
-            capture: self.motion.is_some(),
+            history: self.history.clone(),
+            motion: self.motion.clone(),
+            copy: self.world.snapshot().ok().map(Arc::new),
             step: self.world.steps(),
             check: self.world.hashes()?,
         })
+    }
+}
+
+/// Restoring an earlier step.
+impl Instance {
+    /// A new run at `step` of this one, before the inputs given at that step.
+    /// This run stays as it is, and it may have failed after the step.
+    pub fn restore(&self, step: u64) -> Result<Instance, String> {
+        if self.motion.is_none() {
+            return Err("Start a recorded instance to restore an earlier step".into());
+        }
+        if step > self.end {
+            return Err(format!(
+                "Step {step} is after step {}, the last one this run completed",
+                self.end
+            ));
+        }
+        let inputs = self
+            .inputs
+            .partition_point(|row| row["step"].as_u64().is_some_and(|s| s < step));
+        // A restored checkpoint can hold inputs given at its own step.
+        let key = [step, step.saturating_sub(1)]
+            .iter()
+            .filter_map(|&at| self.keys.before(at))
+            .find(|key| key.inputs <= inputs);
+        if let Some(key) = key
+            && let Ok(run) = self.resume(key)
+            && let Ok(run) = run.follow(self, inputs, step)
+        {
+            return Ok(run);
+        }
+        Instance::new(Arc::clone(&self.plan), true)?.follow(self, inputs, step)
+    }
+
+    fn resume(&self, key: &Keyframe) -> Result<Instance, String> {
+        let mut history = self.history.clone();
+        history.rewind(key.mark);
+        let step = key.world.step();
+        let mut run = Instance {
+            plan: Arc::clone(&self.plan),
+            world: key.world.restore()?,
+            inputs: Arc::new(self.inputs[..key.inputs].to_vec()),
+            history,
+            motion: Some(key.motion.clone()),
+            failed: false,
+            end: step,
+            keys: Keyframes::new(KEEP_BYTES),
+            next_key: None,
+        };
+        run.push(step, Arc::clone(&key.world));
+        Ok(run)
     }
 }
 
@@ -241,8 +372,37 @@ impl Checkpoint {
         self.step
     }
 
+    /// False when every restore replays the inputs from step zero.
+    pub fn copied(&self) -> bool {
+        self.copy.is_some()
+    }
+
     pub fn restore(&self) -> Result<Instance, String> {
-        let run = Instance::new(Arc::clone(&self.plan), self.capture)?;
+        if let Some(copy) = &self.copy
+            && let Ok(world) = copy.restore()
+            && world.steps() == self.step
+            && world.hashes().is_ok_and(|check| check == self.check)
+        {
+            let mut run = Instance {
+                plan: Arc::clone(&self.plan),
+                world,
+                inputs: Arc::clone(&self.inputs),
+                history: self.history.clone(),
+                motion: self.motion.clone(),
+                failed: false,
+                end: self.step,
+                keys: Keyframes::new(KEEP_BYTES),
+                next_key: None,
+            };
+            run.push(self.step, Arc::clone(copy));
+            return Ok(run);
+        }
+        self.replay()
+    }
+
+    /// Rebuild from the plan and the input prefix, without the copied world.
+    pub fn replay(&self) -> Result<Instance, String> {
+        let run = Instance::new(Arc::clone(&self.plan), self.motion.is_some())?;
         run.rebuild(Arc::clone(&self.inputs), &[], self.step, self.check)
     }
 }

@@ -6,6 +6,7 @@ const HEIGHT: f64 = 1.8;
 const RADIUS: f64 = 0.3;
 const HALF: f64 = (HEIGHT - 2. * RADIUS) / 2.;
 
+#[derive(Clone)]
 struct Carry {
     part: String,
     id: u32,
@@ -13,12 +14,13 @@ struct Carry {
     yaw: f64,
 }
 
+#[derive(Clone)]
 struct Pilot {
     body: u32,
     target: [f32; 3],
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Holds {
     carried: Vec<Carry>,
     pilot: Option<Pilot>,

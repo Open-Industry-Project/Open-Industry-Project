@@ -2,7 +2,7 @@
 //! I/O names are scoped at attach. Watch paths keep the configured instance.
 //! Distributed machine PLCs share qualified instance names and exchange peer
 //! outputs at step boundaries through the Rust signal network.
-use super::{ControllerImage, Plc, Publication, ScanError, Tags};
+use super::{ControllerImage, Plc, PlcSnapshot, Publication, ScanError, Tags};
 mod rebind;
 mod stream;
 use crate::bus::{Bus, OPEN, Signal};
@@ -13,6 +13,7 @@ use std::{
     borrow::Cow,
     cell::RefCell,
     collections::{HashMap, HashSet},
+    sync::Arc,
 };
 pub(crate) use stream::IoFrames;
 
@@ -20,6 +21,7 @@ const PROJECT_PLC: &str = "$project";
 const MAX_MACHINE_DELAY_MS: u64 = 60_000;
 const ACTIONS: [&str; 5] = ["stop", "start", "restart", "disconnect", "connect"];
 
+#[derive(Clone)]
 struct Machine {
     name: String,
     slot: usize,
@@ -29,6 +31,7 @@ struct Machine {
     resync: bool,
 }
 
+#[derive(Clone, Copy)]
 struct Channel {
     source: usize,
     target: usize,
@@ -42,6 +45,17 @@ struct MachineNet {
     text_outputs: Vec<(usize, usize, usize)>,
 }
 
+impl Clone for MachineNet {
+    fn clone(&self) -> Self {
+        Self {
+            net: RefCell::new(self.net.borrow().clone()),
+            channels: self.channels.clone(),
+            text_outputs: self.text_outputs.clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
 struct PreviousOutputs {
     names: Vec<String>,
     retired: Vec<(usize, usize)>,
@@ -83,7 +97,91 @@ pub(crate) struct Group {
     devices: HashMap<String, usize>,
 }
 
+pub(crate) struct GroupSnapshot {
+    members: Vec<PlcSnapshot>,
+    names: Vec<Option<String>>,
+    roles: Vec<u8>,
+    machines: Vec<Option<Machine>>,
+    network: Option<MachineNet>,
+    dirty: bool,
+    retired_from: Option<usize>,
+    previous_outputs: Vec<Option<PreviousOutputs>>,
+    shared_inputs: bool,
+    main: usize,
+    instances: HashMap<String, usize>,
+    devices: HashMap<String, usize>,
+}
+
+impl GroupSnapshot {
+    pub(crate) fn approx_bytes(&self) -> usize {
+        self.members.iter().map(PlcSnapshot::approx_bytes).sum::<usize>() + 2048
+    }
+
+    pub(crate) fn restore(&self) -> Result<Group, String> {
+        let members = self
+            .members
+            .iter()
+            .map(PlcSnapshot::restore)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Group {
+            members,
+            traces: super::watch::Traces::default(),
+            names: self.names.clone(),
+            roles: self.roles.clone(),
+            machines: self.machines.clone(),
+            network: self.network.clone(),
+            dirty: self.dirty,
+            retired_from: self.retired_from,
+            previous_outputs: self.previous_outputs.clone(),
+            shared_inputs: self.shared_inputs,
+            main: self.main,
+            instances: self.instances.clone(),
+            devices: self.devices.clone(),
+        })
+    }
+
+    pub(crate) fn restore_into(&self, target: &mut Group) -> Result<(), String> {
+        if target.members.len() != self.members.len() {
+            *target = self.restore()?;
+            return Ok(());
+        }
+        for (dst, src) in target.members.iter_mut().zip(&self.members) {
+            src.restore_into(dst)?;
+        }
+        target.traces = super::watch::Traces::default();
+        target.names.clone_from(&self.names);
+        target.roles.clone_from(&self.roles);
+        target.machines.clone_from(&self.machines);
+        target.network.clone_from(&self.network);
+        target.dirty = self.dirty;
+        target.retired_from = self.retired_from;
+        target.previous_outputs.clone_from(&self.previous_outputs);
+        target.shared_inputs = self.shared_inputs;
+        target.main = self.main;
+        target.instances.clone_from(&self.instances);
+        target.devices.clone_from(&self.devices);
+        Ok(())
+    }
+}
+
 impl Group {
+    pub(crate) fn snapshot(&self) -> GroupSnapshot {
+        GroupSnapshot {
+            members: self.members.iter().map(Plc::snapshot).collect(),
+            names: self.names.clone(),
+            roles: self.roles.clone(),
+            machines: self.machines.clone(),
+            network: self.network.clone(),
+            dirty: self.dirty,
+            retired_from: self.retired_from,
+            previous_outputs: self.previous_outputs.clone(),
+            shared_inputs: self.shared_inputs,
+            main: self.main,
+            instances: self.instances.clone(),
+            devices: self.devices.clone(),
+        }
+    }
+
     fn rows(config: &Value) -> Result<&[Value], String> {
         match config.get("members") {
             None => Ok(std::slice::from_ref(config)),
@@ -181,7 +279,7 @@ impl Group {
             let mut plc = match images {
                 Some(images) => {
                     let compiled = images.get(i).ok_or("Missing controller image")?;
-                    Plc::bind(row, compiled.source.clone(), &compiled.image)?
+                    Plc::bind(row, compiled.source.clone(), Arc::clone(&compiled.image))?
                 }
                 None => Plc::new(row)?,
             };

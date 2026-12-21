@@ -4,7 +4,7 @@ use super::{DATA, handling::advance_feed, run, sensing::zone_point};
 use std::cell::RefCell;
 pub(super) mod eyes;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Feed {
     period: f64,
     rearm: bool,
@@ -16,7 +16,7 @@ struct Feed {
     first: Option<usize>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Outlet {
     preceding: usize,
     rate: bool,
@@ -28,6 +28,7 @@ struct Outlet {
     age: f64,
 }
 
+#[derive(Clone)]
 struct Source {
     pos: [f64; 3],
     // Outlet and count filter, bound once in declaration order.
@@ -42,7 +43,7 @@ struct Body {
     slot: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Line {
     eyes: Vec<eyes::Eye>,
     feeds: Vec<Feed>,

@@ -34,6 +34,7 @@ fn decode(v: &Value) -> Result<Vec<f64>, String> {
         .collect())
 }
 
+#[derive(Clone)]
 struct Grip {
     name: String,
     port: GripPort,
@@ -55,6 +56,7 @@ struct Joint {
 #[derive(Clone, Copy, Default)]
 pub(super) struct GripIndex(Option<usize>);
 
+#[derive(Clone)]
 struct Mechanism {
     links: Vec<String>,
     joints: HashMap<String, usize>,
@@ -136,12 +138,14 @@ impl Mechanism {
     }
 }
 
+#[derive(Clone, Copy)]
 struct CopyMount {
     row: usize,
     at: usize,
     magazine: Option<usize>,
 }
 
+#[derive(Clone)]
 struct Targets {
     session: Session,
     data: Vec<f64>,
@@ -262,6 +266,7 @@ impl Targets {
     }
 }
 
+#[derive(Clone)]
 pub struct Rig {
     controller: Controller,
     joint_columns: Vec<usize>,

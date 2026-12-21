@@ -27,7 +27,7 @@ struct Settings {
 const HEADER: usize = 22;
 const STRIDE: usize = 6;
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(from = "Settings")]
 pub(super) struct Variation {
     data: [f64; HEADER + 8 * STRIDE],

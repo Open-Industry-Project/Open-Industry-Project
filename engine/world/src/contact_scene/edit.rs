@@ -7,12 +7,15 @@ use crate::project::rig::structure;
 use crate::{Behavior, Device, Part, World, bridge, read, scratch};
 use oip_cargo_geometry::host::{Group, Session, wake_bounds, wake_contacts};
 use serde::Deserialize;
+use std::sync::Arc;
 
+/// Keyframes hold many copies. Definitions are shared until an edit changes them.
+#[derive(Clone)]
 pub struct SceneEdits {
-    scene: Vec<Value>,
-    signatures: HashMap<String, Value>,
+    scene: Arc<Vec<Value>>,
+    signatures: Arc<HashMap<String, Value>>,
     bodies: HashMap<String, Vec<u32>>,
-    catalog: HashMap<String, Value>,
+    catalog: Arc<HashMap<String, Value>>,
     sources: Value,
     floor: u32,
     slab: Option<[u32; 25]>,
@@ -204,18 +207,22 @@ impl SceneEdits {
             signatures.insert(pkg["id"].as_str()?.to_owned(), pkg["signature"].clone());
         }
         Some(Self {
-            scene: scene["parts"].as_array()?.clone(),
+            scene: Arc::new(scene["parts"].as_array()?.clone()),
             floor: u32::try_from(plan["layout"]["floors"][0].as_u64()?).ok()?,
             slab: None,
             bodies,
-            signatures,
-            catalog: HashMap::new(),
+            signatures: Arc::new(signatures),
+            catalog: Arc::default(),
             sources: if let Some(sources) = scene.get("sources") {
                 serde_json::json!({"sources":sources,"packages":scene["packages"]})
             } else {
                 Value::Null
             },
         })
+    }
+
+    pub(crate) fn rows(&self) -> &Arc<Vec<Value>> {
+        &self.scene
     }
 
     fn lookup<'a>(
@@ -533,7 +540,7 @@ impl SceneEdits {
         if edit["syncPackages"] == true {
             return Ok(None);
         }
-        let mut signatures = self.signatures.clone();
+        let mut signatures = (*self.signatures).clone();
         if let Some(rows) = edit["nativeSignatures"].as_array() {
             for pkg in rows {
                 let Some(key) = pkg["id"].as_str() else {
@@ -552,12 +559,13 @@ impl SceneEdits {
                 &source["binding"]["catalog"]["contact"][0]["layout"]["bodies"][0]["words"],
             )
             .ok();
+            let templates = Arc::make_mut(&mut self.catalog);
             for row in source["binding"]["catalog"]["contact"]
                 .as_array_mut()
                 .ok_or("Missing contact catalog")?
                 .drain(..)
             {
-                self.catalog.insert(
+                templates.insert(
                     row["id"]
                         .as_str()
                         .ok_or("Invalid contact template")?
@@ -922,7 +930,7 @@ impl SceneEdits {
         }
         let changed = !removed.is_empty() || !replacements.is_empty();
         if changed {
-            for prev in &self.scene {
+            for prev in self.scene.iter() {
                 let Some(id) = prev["id"].as_str().filter(|id| removed.contains(*id)) else {
                     continue;
                 };
@@ -1041,19 +1049,21 @@ impl SceneEdits {
                     || row["packageId"] != self.scene[*i]["packageId"]
             });
         if let Some(parts) = full {
-            self.scene = parts
+            self.scene = Arc::new(parts);
         }
         for (i, row) in patch {
-            self.scene[i] = row
+            Arc::make_mut(&mut self.scene)[i] = row;
         }
-        self.catalog.extend(recipes);
+        if !recipes.is_empty() {
+            Arc::make_mut(&mut self.catalog).extend(recipes);
+        }
         if relabel {
             *world.event_names() = crate::scene::part_names(&self.scene, self.catalog.values());
         }
         if let Some(parents) = parents {
             world.parents = parents;
         }
-        self.signatures = signatures;
+        self.signatures = Arc::new(signatures);
         Ok(())
     }
 }
@@ -1360,7 +1370,7 @@ mod tests {
         assert!(!edits.apply(&mut world, &bad, CATALOG).unwrap());
         assert_eq!(world.checkpoint().unwrap(), before);
         assert_eq!(world.motion_layout(), initial);
-        assert_eq!(edits.scene, [parcel.clone()]);
+        assert_eq!(*edits.scene, [parcel.clone()]);
         let valid = change(json!([a, b]));
         world.cargo.pin("parcel", true).unwrap();
         assert!(!edits.apply(&mut world, &valid, CATALOG).unwrap());
@@ -1455,7 +1465,7 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(world.checkpoint().unwrap(), before);
-        assert_eq!(edits.scene, scene["parts"].as_array().unwrap().clone());
+        assert_eq!(*edits.scene, scene["parts"].as_array().unwrap().clone());
         for _ in 0..12 {
             world.step().unwrap();
             control.step().unwrap();

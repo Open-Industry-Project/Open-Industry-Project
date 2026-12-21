@@ -9,7 +9,7 @@ pub(crate) struct GripPort {
     binding: Option<usize>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Hands {
     volumes: Vec<Grip>,
     names: HashMap<String, HashMap<String, usize>>,
@@ -18,12 +18,13 @@ pub(super) struct Hands {
     work: Work,
 }
 
+#[derive(Clone)]
 struct Binding {
     volume: usize,
     slot: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Work {
     data: Vec<f64>,
     candidates: Vec<usize>,
@@ -94,7 +95,7 @@ struct Capture<'a> {
     restitution: f32,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(super) struct Grip {
     id: String,
     name: String,
@@ -106,7 +107,7 @@ pub(super) struct Grip {
     seat: Option<Seat>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Seat {
     part: String,
@@ -117,7 +118,7 @@ struct Seat {
     max_turn: Option<Limit>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 enum Limit {
     Angle(f64),

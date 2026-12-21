@@ -25,6 +25,7 @@ enum Release {
     Sample = 3,
 }
 
+#[derive(Clone)]
 struct Task {
     kind: Kind,
     period: f64,
@@ -40,6 +41,7 @@ impl Task {
     }
 }
 
+#[derive(Clone)]
 pub struct Scheduler {
     period: f64,
     max_catch_up: u32,

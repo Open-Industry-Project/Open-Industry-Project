@@ -7,6 +7,7 @@ use crate::{
     sensing::ray_box,
 };
 
+#[derive(Clone)]
 pub(super) struct Eye {
     origin: V,
     direction: V,

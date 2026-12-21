@@ -1,6 +1,7 @@
 //! The reader and controls bind their field names once per placement.
 use super::*;
 
+#[derive(Clone)]
 pub(super) enum Panel {
     Button(Button),
     Tower(Tower),
@@ -8,6 +9,7 @@ pub(super) enum Panel {
     Camera { tilt: Field, value: f64 },
 }
 
+#[derive(Clone)]
 pub(super) struct Button {
     tag: Field,
     lamp_tag: String,
@@ -18,6 +20,7 @@ pub(super) struct Button {
     state: [f64; 22],
 }
 
+#[derive(Clone)]
 pub(super) struct Tower {
     slot: usize,
     tag: String,
@@ -28,6 +31,7 @@ pub(super) struct Tower {
     lights: [Field; 8],
 }
 
+#[derive(Clone)]
 pub(super) struct Scanner {
     slot: usize,
     label: String,

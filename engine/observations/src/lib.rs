@@ -103,7 +103,7 @@ impl Value {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Observer {
     text: Vec<u16>,
     slots: Vec<Value>,

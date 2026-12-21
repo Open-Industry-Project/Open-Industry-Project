@@ -14,20 +14,20 @@ pub(super) enum Advance {
     Transfer,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 struct Join {
     lane: usize,
     sign: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Feed {
     lane: usize,
     sign: f64,
     joins: Vec<Join>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Placement {
     lane: usize,
     s: f64,
@@ -35,20 +35,20 @@ struct Placement {
     sinks: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 struct StopRow {
     lane: usize,
     index: usize,
     y: f64,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 struct Order {
     poses: Vec<u32>,
     rows: Vec<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Layout {
     initial: Vec<u32>,
@@ -69,6 +69,7 @@ pub(super) struct Layout {
     stop_rows: usize,
 }
 
+#[derive(Clone)]
 pub(super) struct Queues {
     layout: Layout,
     solver: Solver,

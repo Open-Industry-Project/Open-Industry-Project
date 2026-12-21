@@ -5,14 +5,14 @@ mod shells;
 const NONE: u32 = u32::MAX;
 const CACHE_SLOTS: usize = 64;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Query {
     epoch: u64,
     cells: [i32; 4],
     rows: Vec<u32>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Grid {
     pub rows: Vec<u32>,
     stamps: Vec<f64>,
@@ -197,7 +197,7 @@ impl Grid {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Sensors {
     pub grid: Grid,
     pub geometry: Vec<f64>,

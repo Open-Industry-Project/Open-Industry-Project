@@ -7,7 +7,7 @@ struct Edge {
     fired: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Rule {
     edge: Edge,
     kind: u32,
@@ -20,7 +20,7 @@ struct Rule {
     code: Vec<(u32, usize)>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Monitor {
     rules: Vec<Rule>,
     old: Vec<Rule>,

@@ -73,7 +73,7 @@ pub struct Body {
 }
 const _: () = assert!(size_of::<Body>() == 15 * 8 + 3 * 4 + TRAIL * 3 * 4);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FlowTracker {
     bodies: Vec<Body>,
     free: Vec<usize>,
@@ -84,7 +84,7 @@ pub struct FlowTracker {
     breakpoints: breakpoints::Breakpoints,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Rest {
     groups: Vec<(f64, Vec<usize>)>,
     waiting: Vec<(usize, u32)>,

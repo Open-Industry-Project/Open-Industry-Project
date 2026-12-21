@@ -154,10 +154,14 @@ scan periods and body edits. The linked engine rejects an unsupported
 operation. After a failed step or PLC command, restore a prior checkpoint
 or start another instance.
 
-The input history uses the live recording's 64 MiB allowance. A checkpoint
-retains its input prefix and the two state hashes. Restoring builds a new
-world, replays that prefix through the saved step and verifies the hashes.
-Restoration time grows with the step number. `inspect` reads only requested
+A checkpoint holds a [snapshot](../engine/world/src/snapshot.rs) of the world: solver
+bodies and contacts, guided lines, cargo, rigs, devices, sensors, events and PLC memory
+with its task clocks and forces. Scene geometry and compiled programs are shared with
+the run. Restoring builds a new world from the snapshot and checks both hashes without
+running a step. On an 800-part line a snapshot takes about 9 ms and 1.4 MB, and a
+restore about 9 ms. `checkpoint.replay()` builds the same state from the recorded
+inputs. A run that cannot be copied restores that way, and its time grows with
+the step number. The input history uses the live recording's 64 MiB allowance. `inspect` reads only requested
 tags, omits unavailable names and returns both hashes, step, frequency and
 scan count. To skip hashing, native clients can call `world().read_tags`
 or borrow `world().motion()` directly.
@@ -469,6 +473,28 @@ A seek to step `n` shows the state after `n` completed steps, before inputs
 recorded at that boundary. A branch replays only the inputs whose step
 is less than `n`. A branch at zero therefore starts without a controller
 when the recording attaches it with `runProgram` at zero.
+
+The cursor keeps a [keyframe](../engine/world/src/keyframes.rs) of the worlds it passes,
+up to 48 MiB. A backward seek or a new branch restores the nearest one at or before the
+step and runs the inputs from there. A full store thins out the older ones, so recent
+steps keep the closest keyframes and a long run still has some along its whole length.
+
+A recorded live run keeps keyframes too, at most one per simulated second and spaced
+so that copying takes under 1% of the time. `rewind` takes a paused run back to
+an earlier step: it restores a keyframe, runs the inputs up to the step and compares the
+hashes with the ones the replay found. If they differ, the run stays where it was.
+Otherwise the later inputs, checks, events and tag changes are dropped and the
+run records on from there. The reply lists the forces, held cargo and events
+of that step. Bodies held by a pointer or the walking pilot are released.
+An edit of the authored scene after the step is kept and applied again at the step.
+
+A recorded [instance](../engine/world/src/instance.rs) keeps keyframes the same way, up to 16 MiB,
+and `restore(step)` starts a second instance from them. It works on a failed instance for
+every step that completed.
+
+When a fault ends input capture, the log stores the error as `cutoffMessage` beside `cutoff`,
+and the frame's `replayCut` carries it as `message`. The Replay panel and the errors about
+an incomplete recording show it.
 
 Review prepares the initial port map once and uses it at the
 recorded attachment, including after a backward seek. A standalone plan

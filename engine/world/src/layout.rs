@@ -44,6 +44,11 @@ pub struct Layout {
 }
 
 pub struct Contact(pub usize);
+impl Clone for Contact {
+    fn clone(&self) -> Self {
+        Self(bridge::fork_world(self.0))
+    }
+}
 impl Drop for Contact {
     fn drop(&mut self) {
         bridge::free_world(self.0);

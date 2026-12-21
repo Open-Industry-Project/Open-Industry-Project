@@ -51,6 +51,7 @@ mod logic;
 pub(super) use logic::Template as LogicTemplate;
 use logic::{Logic, Script};
 
+#[derive(Clone)]
 struct Component {
     op: Operation,
     code: u8,
@@ -68,6 +69,7 @@ struct Component {
 
 // Only the bindings for the chosen operation survive scene compilation.
 // Keep uncommon, multi-field devices out of the single-eye allocation.
+#[derive(Clone)]
 enum Operation {
     Surface {
         run_from: String,
@@ -96,12 +98,14 @@ enum Operation {
     Position(Box<PositionDrive>),
 }
 
+#[derive(Clone)]
 struct Gripper {
     link: String,
     index: crate::rig::GripIndex,
     holding: Field,
 }
 
+#[derive(Clone)]
 struct PositionDrive {
     axis: Field,
     min: f64,
@@ -112,6 +116,7 @@ struct PositionDrive {
     arrived: Field,
 }
 
+#[derive(Clone)]
 struct Bank {
     initial: f64,
     test: f64,
@@ -120,6 +125,7 @@ struct Bank {
     lamps: Vec<Field>,
 }
 
+#[derive(Clone)]
 struct Actuator {
     joint: Field,
     hand: Field,
@@ -129,6 +135,7 @@ struct Actuator {
     report: ActuatorReport,
 }
 
+#[derive(Clone)]
 enum ActuatorReport {
     Position(Field),
     Ends([Field; 2]),
@@ -143,10 +150,12 @@ mod panel;
 mod transfer;
 use panel::Panel;
 
+#[derive(Clone)]
 struct Presence {
     last: Option<(i32, bool, f64)>,
 }
 
+#[derive(Clone)]
 struct Sink {
     zone: String,
     only: String,
@@ -159,6 +168,7 @@ struct Sink {
     cycle: f64,
 }
 
+#[derive(Clone)]
 pub struct Device {
     presence: Option<Presence>,
     plan: Plan,
@@ -177,7 +187,7 @@ pub struct Device {
     sink: Option<usize>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct LogicIo {
     row: Option<usize>,
     pending: bool,
@@ -197,6 +207,7 @@ struct LogicIo {
 
 // Bind a local sample once. Reading the live frame while devices publish
 // would make feedback depend on declaration order.
+#[derive(Clone)]
 struct LocalPort {
     name: String,
     slot: usize,

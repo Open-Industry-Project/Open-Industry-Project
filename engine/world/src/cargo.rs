@@ -158,7 +158,7 @@ impl Placement {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(super) struct Source {
     id: String,
     pos: [f64; 3],
@@ -171,7 +171,7 @@ fn shared_spec<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Arc<Spec>, D::E
     Spec::deserialize(d).map(Arc::new)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Feed {
     #[serde(flatten)]
@@ -237,6 +237,7 @@ struct Release {
     marks: Option<Arc<Tags>>,
 }
 
+#[derive(Clone)]
 pub struct Product {
     pub id: u32,
     pub body: u32,
@@ -305,7 +306,7 @@ pub(super) struct Completions {
     pub seconds: f64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Cargo {
     pub boxes: Vec<Product>,
     pub(super) completions: Option<Completions>,
@@ -335,6 +336,10 @@ pub struct Cargo {
 }
 
 impl Cargo {
+    pub(crate) fn set_world(&mut self, world: usize) {
+        self.world = world;
+    }
+
     pub(crate) fn has_part_binding(&self, id: &str) -> bool {
         self.feed_rows.contains_key(id)
             || self.dispensers.contains_key(id)

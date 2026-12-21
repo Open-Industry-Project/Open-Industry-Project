@@ -33,6 +33,7 @@ struct Body {
     motion: [f32; 6],
 }
 
+#[derive(Clone)]
 struct Source {
     id: String,
     product: String,
@@ -41,6 +42,7 @@ struct Source {
     color: [f64; 3],
 }
 
+#[derive(Clone)]
 struct Feed {
     release: [f32; 7],
     part: usize,
@@ -50,6 +52,7 @@ struct Feed {
     display: Field,
 }
 
+#[derive(Clone)]
 struct Sink {
     id: String,
     part: usize,
@@ -60,6 +63,7 @@ struct Sink {
     output: SinkFields,
 }
 
+#[derive(Clone)]
 struct Output {
     pin: usize,
     part: usize,
@@ -96,6 +100,40 @@ pub(super) struct Line {
     before: Vec<Body>,
     swapped: bool,
     outputs: Vec<Output>,
+}
+
+impl Clone for Line {
+    fn clone(&self) -> Self {
+        Self {
+            transfer: self.transfer.clone(),
+            solver: self.solver.clone(),
+            devices: self.devices.clone(),
+            colliders: self.colliders.clone(),
+            stops: self.stops.clone(),
+            panels: self.panels.clone(),
+            panel_state: Default::default(),
+            idle: self.idle,
+            rays: self.rays.clone(),
+            eye_tags: self.eye_tags.clone(),
+            curtains: self.curtains.clone(),
+            sources: self.sources.clone(),
+            feeds: self.feeds.clone(),
+            sinks: self.sinks.clone(),
+            refs: self.refs.clone(),
+            bodies: self.bodies.clone(),
+            schedule: self.schedule.clone(),
+            buffer: self.buffer.clone(),
+            packed: self.packed.clone(),
+            flags: self.flags.clone(),
+            revision: self.revision,
+            moved: self.moved,
+            exited: self.exited,
+            last_hash: self.last_hash,
+            before: self.before.clone(),
+            swapped: self.swapped,
+            outputs: self.outputs.clone(),
+        }
+    }
 }
 
 fn list(v: &Value) -> Result<&[Value], String> {

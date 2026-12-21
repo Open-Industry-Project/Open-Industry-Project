@@ -8,6 +8,7 @@ use oip_kernel::Stroke;
 use oip_recording::state::{State, digest};
 use serde_json::Value;
 
+#[derive(Clone)]
 pub(super) struct Panel {
     part: usize,
     pub id: String,
@@ -92,6 +93,7 @@ impl Panel {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Stop {
     part: usize,
     pub id: String,

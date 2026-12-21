@@ -35,6 +35,10 @@ impl Bodies {
         }
     }
 
+    pub fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+
     pub fn moving(&self) -> impl Iterator<Item = (BodyKey, &Solid)> {
         self.mobile.iter().enumerate().flat_map(move |(i, &bits)| {
             let mut left = bits;

@@ -13,7 +13,7 @@ pub fn array_element(field: &Field) -> bool {
 
 /// A part binds an array by its base name. An ordinary global reserves
 /// that name even when the instance has different bounds or record fields.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SharedArrayRoots(HashSet<String>);
 
 impl SharedArrayRoots {

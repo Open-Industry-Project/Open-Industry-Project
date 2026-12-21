@@ -12,6 +12,7 @@ use oip_runtime::{
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 mod device;
 mod fault;
@@ -20,7 +21,7 @@ mod text;
 mod watch;
 mod wiring;
 pub(crate) use device::bind_device;
-pub(crate) use group::{Group, IoFrames};
+pub(crate) use group::{Group, GroupSnapshot, IoFrames};
 pub(crate) use watch::BoundWatch;
 
 #[derive(Debug)]
@@ -45,6 +46,7 @@ enum Publication<'a> {
     Machine(&'a mut Vec<Value>),
 }
 
+#[derive(Clone)]
 struct Ports {
     names: Vec<String>,
     pins: Vec<usize>,
@@ -267,6 +269,7 @@ impl Ports {
 
 pub struct Plc {
     config: Value,
+    image: Arc<Image>,
     layout_key: Vec<u8>,
     program: Program,
     base: u32,
@@ -520,7 +523,7 @@ pub(super) fn compile_controller<'a>(
 
 pub(crate) struct ControllerImage {
     source: Vec<u16>,
-    image: Image,
+    image: Arc<Image>,
 }
 
 impl ControllerImage {
@@ -528,18 +531,138 @@ impl ControllerImage {
         let text = config["source"].as_str().ok_or("Missing PLC source")?;
         let (source, image) =
             compile_controller(text, &config["device"], config, std::iter::empty())?;
-        Ok(Self { source, image })
+        Ok(Self {
+            source,
+            image: Arc::new(image),
+        })
+    }
+}
+
+pub(super) struct PlcSnapshot {
+    image: Arc<Image>,
+    arena: Vec<u8>,
+    motion: Option<Vec<u8>>,
+    config: Value,
+    layout_key: Vec<u8>,
+    base: u32,
+    scheduler: Scheduler,
+    timeline: TaskTimeline,
+    triggers: Vec<Option<usize>>,
+    dt: f64,
+    inputs: Ports,
+    input_kinds: Vec<u8>,
+    outputs: Ports,
+    refresh_outputs: bool,
+    bindings: Option<oip_plc_compiler::PortBindings>,
+    bodies: u64,
+    watch: watch::WatchSnapshot,
+}
+
+impl PlcSnapshot {
+    pub(super) fn approx_bytes(&self) -> usize {
+        self.arena.len() + self.motion.as_ref().map_or(0, Vec::len) + 4096
+    }
+
+    pub(super) fn restore(&self) -> Result<Plc, String> {
+        let mut program = Plc::instantiate(&self.image)?;
+        if program.arena().len() != self.arena.len() {
+            return Err("Restored PLC memory size mismatch".into());
+        }
+        program.arena_mut().copy_from_slice(&self.arena);
+        let mut watch = watch::Watch::from_snapshot(&self.watch);
+        if !self.watch.forces.is_empty() {
+            watch.hold(&mut program, &self.watch.forces)?;
+            program.arena_mut().copy_from_slice(&self.arena);
+        }
+        if let Some(motion) = &self.motion {
+            program.restore_motion(motion).map_err(|e| e.to_string())?;
+        }
+        Ok(Plc {
+            config: self.config.clone(),
+            image: Arc::clone(&self.image),
+            layout_key: self.layout_key.clone(),
+            program,
+            base: self.base,
+            scheduler: self.scheduler.clone(),
+            timeline: self.timeline.clone(),
+            triggers: self.triggers.clone(),
+            dt: self.dt,
+            inputs: self.inputs.clone(),
+            input_kinds: self.input_kinds.clone(),
+            outputs: self.outputs.clone(),
+            refresh_outputs: self.refresh_outputs,
+            bindings: self.bindings.clone(),
+            bodies: self.bodies,
+            watch,
+        })
+    }
+
+    pub(super) fn restore_into(&self, target: &mut Plc) -> Result<(), String> {
+        if !Arc::ptr_eq(&target.image, &self.image) || target.program.arena().len() != self.arena.len() {
+            *target = self.restore()?;
+            return Ok(());
+        }
+        target.watch.restore_fields_from(&self.watch);
+        target.watch.hold(&mut target.program, &self.watch.forces)?;
+        target.program.arena_mut().copy_from_slice(&self.arena);
+        if let Some(motion) = &self.motion {
+            target
+                .program
+                .restore_motion(motion)
+                .map_err(|e| e.to_string())?;
+        } else if target.program.uses_motion() {
+            target.program.reset_motion();
+        }
+        target.config.clone_from(&self.config);
+        target.layout_key.clone_from(&self.layout_key);
+        target.base = self.base;
+        target.scheduler.clone_from(&self.scheduler);
+        target.timeline.clone_from(&self.timeline);
+        target.triggers.clone_from(&self.triggers);
+        target.dt = self.dt;
+        target.inputs.clone_from(&self.inputs);
+        target.input_kinds.clone_from(&self.input_kinds);
+        target.outputs.clone_from(&self.outputs);
+        target.refresh_outputs = self.refresh_outputs;
+        target.bindings.clone_from(&self.bindings);
+        target.bodies = self.bodies;
+        Ok(())
     }
 }
 
 impl Plc {
-    pub fn new(config: &Value) -> Result<Self, String> {
-        let ControllerImage { source, image } = ControllerImage::compile(config)?;
-        Self::bind(config, source, &image)
+    pub(super) fn snapshot(&self) -> PlcSnapshot {
+        PlcSnapshot {
+            image: Arc::clone(&self.image),
+            arena: self.program.arena().to_vec(),
+            motion: self
+                .program
+                .uses_motion()
+                .then(|| self.program.capture_motion()),
+            config: self.config.clone(),
+            layout_key: self.layout_key.clone(),
+            base: self.base,
+            scheduler: self.scheduler.clone(),
+            timeline: self.timeline.clone(),
+            triggers: self.triggers.clone(),
+            dt: self.dt,
+            inputs: self.inputs.clone(),
+            input_kinds: self.input_kinds.clone(),
+            outputs: self.outputs.clone(),
+            refresh_outputs: self.refresh_outputs,
+            bindings: self.bindings.clone(),
+            bodies: self.bodies,
+            watch: self.watch.snapshot(),
+        }
     }
 
-    fn bind(config: &Value, source: Vec<u16>, image: &Image) -> Result<Self, String> {
-        let layout = Layout::new(image)?;
+    pub fn new(config: &Value) -> Result<Self, String> {
+        let ControllerImage { source, image } = ControllerImage::compile(config)?;
+        Self::bind(config, source, image)
+    }
+
+    fn bind(config: &Value, source: Vec<u16>, image: Arc<Image>) -> Result<Self, String> {
+        let layout = Layout::new(&image)?;
         let bindings = layout.wiring(config)?;
         let aliases = &config["aliases"];
         let inputs = layout.bind(&config["inputs"], aliases, &layout.inputs)?;
@@ -577,9 +700,9 @@ impl Plc {
         }
         scheduler.configure(&rows)?;
         let timeline = TaskTimeline::new(&kinds)?;
-        let mut watch = watch::Watch::new(image, source, aliases, inputs.names.len())?;
-        let layout_key = layout_key(image);
-        let program = Self::instantiate(image)?;
+        let mut watch = watch::Watch::new(&image, source, aliases, inputs.names.len())?;
+        let layout_key = layout_key(&image);
+        let program = Self::instantiate(&image)?;
         if let Some(size) = config.get("watchSize")
             && size.as_u64() != Some(program.arena().len() as u64)
         {
@@ -588,9 +711,10 @@ impl Plc {
         watch.set_instance(config["watchInstance"].as_str());
         Ok(Self {
             config: config.clone(),
+            base: image.base,
+            image,
             layout_key,
             program,
-            base: image.base,
             scheduler,
             timeline,
             triggers,
@@ -690,6 +814,7 @@ impl Plc {
             self.bodies = 0;
         }
         self.program = next_program;
+        self.image = Arc::new(image);
         self.bindings = bindings;
         self.config["source"] = source.into();
         Ok(true)

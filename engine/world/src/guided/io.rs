@@ -21,7 +21,7 @@ pub(super) fn row(parts: &PartRows<'_>, v: &Value) -> Result<usize, String> {
         .copied()
         .ok_or_else(|| format!("Missing conveyor part {id}"))
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(from = "String")]
 pub(super) struct Command {
     name: String,
@@ -49,7 +49,7 @@ impl Command {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Encoder {
     pitch: f64,
@@ -59,7 +59,7 @@ struct Encoder {
     slot: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Drive {
     authored: f64,
@@ -82,7 +82,7 @@ struct Drive {
     speed: Option<f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 struct Face {
     x: f64,
     y: f64,
@@ -92,6 +92,7 @@ struct Face {
     s: f64,
 }
 
+#[derive(Clone)]
 pub(super) struct BeltDeck {
     pub part: String,
     pub cx: f64,
@@ -116,6 +117,7 @@ impl BeltDeck {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Devices {
     drives: Vec<(usize, Drive)>,
     pub decks: Vec<BeltDeck>,
@@ -257,6 +259,7 @@ impl Devices {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Ray {
     pub part: usize,
     pub id: String,
@@ -274,6 +277,7 @@ pub(super) struct Ray {
 }
 
 /// A bank exports its individual beams and the closest blocked beam under the link name.
+#[derive(Clone)]
 pub(super) struct Curtain {
     part: usize,
     rows: Vec<usize>,

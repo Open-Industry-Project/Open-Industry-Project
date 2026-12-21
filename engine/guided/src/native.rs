@@ -10,7 +10,7 @@ pub enum Pass<'a> {
 
 /// Only scratch capacity persists here. The line image contains the complete
 /// state needed to restart, branch or transfer to general contact.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Solver(Scratch);
 
 impl Solver {

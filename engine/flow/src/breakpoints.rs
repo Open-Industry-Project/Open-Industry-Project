@@ -2,7 +2,7 @@ const NONE: u32 = 0;
 const PAUSE: u32 = 1;
 const LOG: u32 = 2;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Breakpoints {
     pause_kinds: u32,
     stall_seconds: f64,
@@ -11,6 +11,7 @@ pub(super) struct Breakpoints {
     stopped_stalls: Vec<u32>,
 }
 
+#[derive(Clone, Copy)]
 struct Rule {
     kind: u32,
     part: u32,

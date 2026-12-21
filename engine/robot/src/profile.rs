@@ -25,7 +25,7 @@ pub extern "C" fn land() -> *const f64 {
     crate::run(|data, out| out.extend(data.as_chunks::<5>().0.iter().copied().map(landing)))
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Segment {
     from: Vec<f64>,
     span: Vec<f64>,
@@ -117,7 +117,7 @@ impl Segment {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Motion {
     pub endpoint: Vec<f64>,
     active: Segment,

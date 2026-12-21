@@ -12,6 +12,7 @@ mod drives;
 mod guided;
 mod guided_scene;
 mod instance;
+mod keyframes;
 pub use instance::{Checkpoint, Instance};
 mod layout;
 mod project;
@@ -25,6 +26,8 @@ mod rig;
 mod scene;
 mod sensors;
 pub mod session;
+mod snapshot;
+pub use snapshot::WorldSnapshot;
 #[cfg(test)]
 mod tests;
 pub mod trials;
@@ -112,12 +115,14 @@ impl TryFrom<Value> for PartLayout {
     }
 }
 
+#[derive(Clone)]
 enum Behavior {
     Passive,
     Device(Box<Device>),
     Feed(usize),
     Controller,
 }
+#[derive(Clone)]
 struct Part {
     id: String,
     frame: Frame,
@@ -195,7 +200,7 @@ impl Part {
 
 /// Ordered views into the part table. Scene edits can shift a row but a
 /// step never changes its components.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Components {
     wake: drives::Wake,
     scripts: std::collections::HashMap<String, Vec<usize>>,

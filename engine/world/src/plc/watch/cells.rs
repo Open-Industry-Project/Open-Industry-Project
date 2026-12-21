@@ -234,6 +234,7 @@ enum Entry {
     Indirect(Cell),
 }
 
+#[derive(Clone)]
 struct Column {
     name: String,
     cell: Cell,
@@ -241,7 +242,7 @@ struct Column {
     port: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Cells {
     listed: Vec<(String, Cell)>,
     lookup: HashMap<String, Entry>,

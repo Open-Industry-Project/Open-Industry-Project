@@ -88,6 +88,7 @@ fn run(kind: u32, d: &mut [f64]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone)]
 pub(super) struct Agv {
     data: [f64; 32],
     joints: [Joint; 6],
@@ -95,6 +96,7 @@ pub(super) struct Agv {
     waypoints: Vec<Option<[f64; 4]>>,
 }
 
+#[derive(Clone)]
 pub(super) enum Controller {
     External,
     // Every rig stores this enum, including rigs driven by external actuators.
@@ -279,6 +281,7 @@ impl Controller {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Robot {
     controller: JobController,
     solver: Option<robot::Solver>,

@@ -252,6 +252,18 @@ impl Runtime {
         Ok(())
     }
 
+    /// The host put the world back at `step`. Requested steps belonged to the
+    /// run that was left.
+    pub fn rewind<H: Host>(&mut self, step: u64, host: &mut H) -> Result<(), H::Error> {
+        self.interrupt(host)?;
+        self.step = step;
+        self.credit_ms = 0.;
+        self.last_ms = host.now();
+        self.deferred = None;
+        self.dirty = self.paused;
+        Ok(())
+    }
+
     /// Resume queued requests on another host at a completed step boundary.
     pub fn pending_steps(&self) -> impl ExactSizeIterator<Item = (u64, f64, f64, u64)> + '_ {
         self.requests.iter().map(|r| (r.count.saturating_sub(r.done), r.until, r.seq, r.done))

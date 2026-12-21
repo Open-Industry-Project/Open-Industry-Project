@@ -10,6 +10,7 @@ const BASE_LAYER: f64 = 0.02;
 const SAMPLES: [f64; 4] = [-0.75, -0.25, 0.25, 0.75];
 const G: f64 = 9.81;
 
+#[derive(Clone, Copy)]
 pub(super) struct Reading {
     base: u32,
     vy: f64,

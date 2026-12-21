@@ -1,6 +1,10 @@
 //! Publish complete solver samples to the renderer and lower-rate deltas to the editor.
 use crate::ring::{self, Ring};
-use oip_world::{World, presentation::Presentation, session::Output};
+use oip_world::{
+    World,
+    presentation::{Presentation, ReviewMotion},
+    session::Output,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -83,6 +87,18 @@ impl Output for Publisher {
         if self.presentation.track(world) {
             self.editor_dirty = true;
         }
+    }
+
+    fn drives(&self) -> ReviewMotion {
+        self.presentation.drives()
+    }
+
+    fn rewind(&mut self, drives: ReviewMotion) {
+        // Start another stream and layout, so nothing interpolates across the jump.
+        self.stop();
+        self.layout = 0;
+        self.editor_dirty = true;
+        self.presentation.rewind(drives);
     }
 
     fn sample(&mut self, world: &World, live: bool) -> Result<u32, String> {

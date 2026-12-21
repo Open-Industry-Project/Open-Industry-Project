@@ -2,7 +2,7 @@
 //! changes. The public cargo id, sensor row and authored shape stay fixed.
 use super::*;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Parcels {
     ids: HashMap<u32, u32>,
     constrained: Vec<u32>,

@@ -1,11 +1,13 @@
 //! The live command queue, scheduler and recording state are common to both hosts.
 //! Each platform supplies its own motion channel and packet transport.
-use crate::{World, clock::Instant};
+use crate::{World, clock::Instant, keyframes::Keyframes, presentation::ReviewMotion};
 use oip_recording::inputs::Log;
 use oip_runtime::{Command, Host, Phase, Runtime};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::Duration;
 mod external;
+mod rewind;
 mod tags;
 mod trace;
 
@@ -37,6 +39,12 @@ pub trait Output {
     fn compact_io(&mut self) {}
     fn set_timing(&mut self, _lag_ms: f64, _cadence_ms: f64) {}
     fn track_drives(&mut self, world: &World);
+    /// Belt travel at the last tracked step, to continue from it after a rewind.
+    fn drives(&self) -> ReviewMotion {
+        ReviewMotion::default()
+    }
+    /// The world went back to an earlier step. Send the next sample whole.
+    fn rewind(&mut self, _drives: ReviewMotion) {}
     fn sample(&mut self, world: &World, live: bool) -> Result<u32, String>;
     fn tick(
         &mut self,
@@ -71,7 +79,7 @@ struct Run<P> {
     world: World,
     motion: P,
     edits: Option<crate::SceneEdits>,
-    guided_scene: Option<Value>,
+    guided_scene: Option<Arc<Value>>,
     start: Instant,
     scheduled_ms: f64,
     cadence_ms: f64,
@@ -100,6 +108,22 @@ struct Run<P> {
     transferring: bool,
     queued: Vec<Value>,
     history: Log,
+    keys: Keyframes<rewind::Keyframe>,
+    next_key: Option<Instant>,
+    /// Programs attached, stopped or edited since the startup commands.
+    programs: u32,
+}
+
+/// The recording's name for an input that decides which program runs.
+fn input_code(op: &str) -> u32 {
+    match op {
+        "runProgram" => 1,
+        "stopProgram" => 2,
+        "applyProgram" => 3,
+        "setScanPeriod" => 4,
+        "rebindProgram" => 5,
+        _ => 0,
+    }
 }
 
 fn ms(duration: Duration) -> f64 {
@@ -158,7 +182,7 @@ impl<P: Output> Run<P> {
         let mut world = World::from_plan(plan)?;
         world.collect_flow_facts();
         let guided_scene =
-            (world.is_guided() && msg["scene"].is_object()).then(|| msg["scene"].take());
+            (world.is_guided() && msg["scene"].is_object()).then(|| Arc::new(msg["scene"].take()));
         if world.is_guided() {
             stats.bodies = stats.behaviors;
         }
@@ -195,6 +219,9 @@ impl<P: Output> Run<P> {
             transferring: false,
             queued: Vec::new(),
             history: Default::default(),
+            keys: Default::default(),
+            next_key: None,
+            programs: 0,
         })
     }
 
@@ -213,11 +240,20 @@ impl<P: Output> Run<P> {
     }
 
     fn cut(&mut self, reason: &str) -> Result<(), String> {
+        self.cut_with(reason, None)
+    }
+
+    fn cut_with(&mut self, reason: &str, message: Option<String>) -> Result<(), String> {
         let mut log = self.log()?;
         log["cutoff"] = reason.into();
+        let mut cutoff = json!({"reason":reason,"t":self.time()});
+        if let Some(message) = message {
+            log["cutoffMessage"] = message.clone().into();
+            cutoff["message"] = message.into();
+        }
         self.frozen = Some(log);
         self.recording = false;
-        self.cutoff = Some(json!({"reason":reason,"t":self.time()}));
+        self.cutoff = Some(cutoff);
         Ok(())
     }
 
@@ -236,7 +272,7 @@ impl<P: Output> Run<P> {
         };
         self.stop_traces()?;
         if self.recording {
-            self.cut("fault")?;
+            self.cut_with("fault", Some(fault.to_string()))?;
         }
         self.world.stop_program();
         self.record(json!({"type": "stopProgram"}));
@@ -363,6 +399,9 @@ impl<P: Output> Run<P> {
         {
             row["tagPatch"] = patch;
         }
+        if matches!(input_code(msg["type"].as_str().unwrap_or("")), 1..=3) {
+            self.programs += 1;
+        }
         row["input"] = msg;
         self.inputs.push(row);
     }
@@ -443,17 +482,8 @@ impl<P: Output> Run<P> {
         {
             let bytes = crate::input_bytes(&msg);
             if self.history.fits(bytes, CAPTURE_LIMIT) {
-                self.history.commit(
-                    self.world.steps() as f64,
-                    bytes,
-                    match op {
-                        "runProgram" => 1,
-                        "stopProgram" => 2,
-                        "setScanPeriod" => 4,
-                        "rebindProgram" => 5,
-                        _ => 0,
-                    },
-                );
+                self.history
+                    .commit(self.world.steps() as f64, bytes, input_code(op));
             } else {
                 self.cut("budget")?;
             }
@@ -498,7 +528,7 @@ impl<P: Output> Run<P> {
                 if !self.world.attach_program_scene(
                     &msg,
                     ports.as_ref(),
-                    self.guided_scene.as_ref().unwrap_or(&Value::Null),
+                    self.guided_scene.as_deref().unwrap_or(&Value::Null),
                     self.motion.catalog(),
                     &mut self.edits,
                 )? {
@@ -566,7 +596,7 @@ impl<P: Output> Run<P> {
                     } else {
                         false
                     }
-                } else if let Some(scene) = self.guided_scene.as_ref()
+                } else if let Some(scene) = self.guided_scene.as_deref()
                     && let Some(edit) = self.world.prepare_guided_edit(scene, &msg, catalog)?
                 {
                     self.settle_scans()?;
@@ -616,7 +646,7 @@ impl<P: Output> Run<P> {
                     self.motion.stop();
                 }
                 let guided = self.world.is_guided();
-                let scene = self.guided_scene.as_ref().unwrap_or(&Value::Null);
+                let scene = self.guided_scene.as_deref().unwrap_or(&Value::Null);
                 let handled = if op == "rebindProgram" {
                     let result = self.world.rebind_program(
                         &msg,
@@ -806,7 +836,9 @@ impl<P: Output> Run<P> {
                 P::post(reply)?;
             }
             "endCapture" if self.recording => self.cut("disabled")?,
+            "rewind" => self.rewind(clock, &msg)?,
             "forgetRun" => {
+                self.keys.clear();
                 self.frozen = None;
                 self.recording = false;
             }
@@ -852,7 +884,7 @@ impl<P: Output> Host for Run<P> {
                 self.settle_scans()?;
                 if self.world.is_guided() {
                     self.world.step_scene_after_scan(
-                        self.guided_scene.as_ref().unwrap_or(&Value::Null),
+                        self.guided_scene.as_deref().unwrap_or(&Value::Null),
                         self.motion.catalog(),
                         &mut self.edits,
                     )?;
@@ -879,8 +911,16 @@ impl<P: Output> Host for Run<P> {
                 return Ok(1);
             }
             Phase::Checkpoint => {
-                if self.recording && !record_checkpoint(&self.world, &mut self.history)? {
-                    self.cut("budget")?;
+                if self.recording {
+                    if !record_checkpoint(&self.world, &mut self.history)? {
+                        self.cut("budget")?;
+                    } else if self
+                        .world
+                        .steps()
+                        .is_multiple_of(u64::from(self.world.hz()))
+                    {
+                        self.keep();
+                    }
                 }
             }
             Phase::Breakpoint => {
@@ -945,6 +985,11 @@ impl<P: Output> Session<P> {
             }
         }
         drop(msg);
+        // The startup commands are part of the first keyframe.
+        run.programs = 0;
+        if run.recording {
+            run.keep();
+        }
         run.stats.compiled = compiled;
         let operable: Vec<_> = run.world.operable().collect();
         P::post(

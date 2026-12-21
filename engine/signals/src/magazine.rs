@@ -46,7 +46,7 @@ struct Status {
     dispensed: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Magazine {
     places: Vec<Point>,
     at: Vec<Point>,

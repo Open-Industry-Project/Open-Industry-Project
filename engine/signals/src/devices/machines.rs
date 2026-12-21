@@ -1,5 +1,6 @@
 use super::{FPM, PLAN};
 
+#[derive(Clone)]
 pub(super) enum Machine {
     Tower {
         test: f64,

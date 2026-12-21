@@ -3,7 +3,7 @@
 use super::run;
 use std::{cell::RefCell, collections::BTreeMap};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Lifecycle {
     born: BTreeMap<u32, f64>,
     replacement: Option<f64>,

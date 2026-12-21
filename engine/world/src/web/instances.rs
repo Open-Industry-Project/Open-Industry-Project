@@ -88,6 +88,13 @@ impl Instances {
                 let run = self.runs.get_mut(&id).ok_or("Unknown project instance")?;
                 match op {
                     "input" => run.input(msg["input"].take())?,
+                    "restoreStep" => {
+                        let step = msg["step"].as_u64().ok_or("Expected a step number")?;
+                        let earlier = run.restore(step)?;
+                        let id = self.id()?;
+                        self.runs.insert(id, earlier);
+                        reply["id"] = id.into();
+                    }
                     "recording" => reply["log"] = run.recording()?,
                     "frame" => {
                         let (frame, poses) = run.frame()?;
@@ -118,6 +125,7 @@ impl Instances {
                         let id = self.id()?;
                         reply["id"] = id.into();
                         reply["step"] = saved.step().into();
+                        reply["method"] = if saved.copied() { "copy" } else { "replay" }.into();
                         self.saved.insert(id, saved);
                     }
                     _ => return Err("Unknown instance operation".into()),

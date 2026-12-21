@@ -2,11 +2,13 @@
 //! release order. A timeline records what each task has observed so far.
 use super::Release;
 
+#[derive(Clone, Copy)]
 struct Edge {
     slot: usize,
     periodic: bool,
 }
 
+#[derive(Clone)]
 pub struct TaskTimeline {
     edges: Vec<Option<Edge>>,
     // Existing checkpoints store every clock first, then pairs of

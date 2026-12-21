@@ -29,7 +29,7 @@ use wasm::{Rows, Scratch};
 type Rows<T> = Vec<T>;
 
 #[cfg(not(all(target_arch = "wasm32", not(feature = "embedded"))))]
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Scratch {
     contacts: Vec<contact::Constraint>,
     blocks: Vec<queue::Block>,

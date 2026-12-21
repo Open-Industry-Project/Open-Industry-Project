@@ -3,7 +3,7 @@
 use crate::{frame::Fields, presentation::columns};
 use serde_json::Value;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Images {
     // Compare received images, independent of PLC writes or changes to the bus.
     last: Fields,
@@ -41,33 +41,44 @@ impl Images {
     }
 }
 
+impl Images {
+    /// Read one recorded row back, continuing from the image before it.
+    pub(super) fn complete(&mut self, row: &Value) -> Value {
+        let mut input = row["input"].clone();
+        if input["type"] != "setTags" {
+            return input;
+        }
+        let Some(patch) = row.get("tagPatch") else {
+            self.capture(&mut input["tags"].clone());
+            return input;
+        };
+        if let Some(set) = patch["set"].as_object() {
+            for (key, value) in set {
+                self.last.get_mut(key).unwrap().clone_from(value);
+            }
+        } else if let Some(values) = patch["values"].as_array() {
+            for (dst, src) in self.last.values_mut().zip(values) {
+                dst.clone_from(src);
+            }
+        } else if let Some(bits) = patch["values"].as_str() {
+            for (dst, src) in self.last.values_mut().zip(bits.bytes()) {
+                *dst = Value::Bool(src == b'1');
+            }
+        }
+        input["tags"] = Value::Object(self.last.clone().into_iter().collect());
+        input
+    }
+}
+
 /// Saved inputs have the original complete images. Capture charges their
 /// original size before compression, so the cutoff stays at the same step.
 pub(super) fn expand(log: &mut Value) {
-    let mut previous: Option<&Value> = None;
+    let mut images = Images::default();
     for row in log["inputs"].as_array_mut().unwrap() {
-        if row["input"]["type"] != "setTags" {
-            continue;
+        if row["input"]["type"] == "setTags" {
+            let input = images.complete(row);
+            row["input"] = input;
+            row.as_object_mut().unwrap().remove("tagPatch");
         }
-        let patch = row.as_object_mut().unwrap().remove("tagPatch");
-        let image = &mut row["input"]["tags"];
-        if let Some(patch) = patch {
-            *image = previous.unwrap().clone();
-            let fields = image.as_object_mut().unwrap();
-            if let Some(set) = patch["set"].as_object() {
-                for (key, value) in set {
-                    fields.get_mut(key).unwrap().clone_from(value);
-                }
-            } else if let Some(values) = patch["values"].as_array() {
-                for (dst, src) in fields.values_mut().zip(values) {
-                    dst.clone_from(src);
-                }
-            } else if let Some(bits) = patch["values"].as_str() {
-                for (dst, src) in fields.values_mut().zip(bits.bytes()) {
-                    *dst = Value::Bool(src == b'1');
-                }
-            }
-        }
-        previous = Some(image);
     }
 }

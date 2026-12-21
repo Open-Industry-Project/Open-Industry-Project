@@ -74,6 +74,14 @@ impl History {
         Some(&mut self.packets.back_mut()?.data)
     }
 
+    /// Drop every packet after `time`. The next packet has to be a key.
+    pub fn forget(&mut self, time: f64) {
+        while self.packets.back().is_some_and(|p| p.time > time) {
+            self.used -= self.packets.pop_back().unwrap().data.len() + OVERHEAD;
+        }
+        self.segment_bytes = 0;
+    }
+
     pub fn upper(&self, t: f64) -> usize {
         self.first + self.packets.partition_point(|p| p.time <= t)
     }
@@ -144,6 +152,11 @@ pub extern "C" fn append_packet(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn forget_packets(time: f64) {
+    HISTORY.with_borrow_mut(|h| h.forget(time));
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn first_packet() -> usize {
     HISTORY.with_borrow(|h| h.first)
 }
@@ -210,6 +223,18 @@ mod tests {
         h.append(620., 8, true, true, 1000).unwrap();
         assert_eq!(h.first, 20);
         assert_eq!(h.used, 200);
+    }
+
+    #[test]
+    fn records_again_from_an_earlier_time() {
+        let mut h = History::default();
+        for i in 0..6 {
+            h.append(i as f64, 8, i % 3 == 0, false, 1000).unwrap();
+        }
+        h.forget(4.);
+        assert_eq!((h.count(), h.used()), (2, 400));
+        h.append(4.5, 8, true, false, 1000).unwrap();
+        assert_eq!(h.get(h.upper(9.) - 1).key, h.first + 2);
     }
 
     #[test]

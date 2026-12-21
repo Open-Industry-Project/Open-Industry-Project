@@ -19,7 +19,7 @@ pub use super::{
 };
 use std::{collections::BTreeMap, mem::swap};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Session {
     data: Vec<f64>,
     grips: Grips,

@@ -13,6 +13,7 @@ pub struct Pose {
     pub q: Q,
 }
 
+#[derive(Copy, Clone)]
 pub struct Joint {
     pub link: usize,
     pub axis: V,
@@ -73,6 +74,7 @@ impl Solution {
     }
 }
 
+#[derive(Clone)]
 pub struct Arm<F = fn(usize, &[f64], &mut [Pose])> {
     pub joints: Vec<Joint>,
     pub end: usize,

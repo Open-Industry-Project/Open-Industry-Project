@@ -5,6 +5,7 @@ use super::{
     POWER_OFF, POWER_ON, RESET, State, VecDeque,
 };
 
+#[derive(Clone)]
 pub struct Servo {
     axis: Axis,
     limits: Limits,

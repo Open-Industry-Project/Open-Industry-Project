@@ -2,7 +2,7 @@
 //! command, and let the host copy a reply before returning from publish.
 use crate::{
     Project, ProjectPlan, World, compile_scene,
-    presentation::Presentation,
+    presentation::{Presentation, ReviewMotion},
     review::Review,
     session::{Output, Session},
 };
@@ -67,6 +67,15 @@ impl Output for Browser {
 
     fn track_drives(&mut self, world: &World) {
         self.presentation.track(world);
+    }
+
+    fn drives(&self) -> ReviewMotion {
+        self.presentation.drives()
+    }
+
+    fn rewind(&mut self, drives: ReviewMotion) {
+        self.presentation.rewind(drives);
+        self.revision = None;
     }
 
     fn sample(&mut self, world: &World, _live: bool) -> Result<u32, String> {

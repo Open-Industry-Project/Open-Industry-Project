@@ -392,6 +392,7 @@ mod tests {
             assert_eq!(session.run.world.steps(), 4);
             let log = session.run.frozen.as_ref().unwrap();
             assert_eq!(log["cutoff"], "fault");
+            assert!(log["cutoffMessage"].as_str().unwrap().contains("(line "));
             assert_eq!(log["end"], 1);
             assert_eq!(log["finalWorld"], last_world);
             assert_eq!(log["inputs"].as_array().unwrap().len(), 1);

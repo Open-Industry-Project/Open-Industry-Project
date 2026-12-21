@@ -7,6 +7,7 @@ use crate::{
 };
 use serde_json::Value;
 
+#[derive(Clone)]
 pub(super) struct Commands {
     pub enable: Input,
     pub execute: Input,
@@ -22,6 +23,7 @@ pub(super) struct Commands {
     pub discrete: [Input; 4],
 }
 
+#[derive(Clone)]
 pub(super) struct Ports {
     pub commands: Commands,
     // One result per controller output. Repeated destinations share

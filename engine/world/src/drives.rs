@@ -20,6 +20,7 @@ fn sample(session: &mut Session, mut row: [f64; 4]) -> [f64; 4] {
     row
 }
 
+#[derive(Clone)]
 struct Encoder {
     arena: Travel,
     slot: usize,
@@ -35,6 +36,7 @@ impl Encoder {
     }
 }
 
+#[derive(Clone)]
 struct SpeedReport {
     metric: Field,
     imperial: Field,
@@ -63,6 +65,7 @@ impl SpeedReport {
     }
 }
 
+#[derive(Clone)]
 struct Config {
     mode: Mode,
     run: String,
@@ -77,6 +80,7 @@ struct Config {
     radius: f64,
 }
 
+#[derive(Clone)]
 enum Mode {
     Plain,
     Surface {
@@ -200,6 +204,7 @@ impl Config {
     }
 }
 
+#[derive(Clone)]
 pub struct Drive {
     config: Config,
     pub(super) mixed: bool,
@@ -752,7 +757,7 @@ impl Drive {
 }
 
 /// Moving decks can wake loads even at constant motor speed.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Wake {
     pub started: Vec<u32>,
     table: Vec<f64>,

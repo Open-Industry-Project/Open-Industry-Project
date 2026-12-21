@@ -1,7 +1,10 @@
 //! Replay uses a private solver. Stop at the check following the requested
 //! sample. A failed check never exposes unverified poses to the editor.
 mod analysis;
-use crate::{SceneEdits, World, presentation::ReviewMotion, scene::compile_review_scene};
+use crate::{
+    SceneEdits, World, WorldSnapshot, keyframes::Keyframes, presentation::ReviewMotion,
+    scene::compile_review_scene,
+};
 use analysis::Analysis;
 use oip_recording::plan::{Advance, Host, Outcome, Plan, Position, ScanCheck};
 use serde_json::{Value, json};
@@ -15,11 +18,49 @@ fn initial_program(inputs: &[Value]) -> Option<&Value> {
         .find(|input| input["type"] == "runProgram")
 }
 
+/// Apply one recorded input at the current step. False requires another host.
+pub(crate) fn apply_input(
+    world: &mut World,
+    edits: &mut Option<SceneEdits>,
+    input: &Value,
+    scene: &Value,
+    catalog: &[u8],
+) -> Result<bool, String> {
+    let op = input["type"].as_str().unwrap_or("");
+    if world.inactive_plc_input(op, false) {
+        return Ok(true);
+    }
+    match op {
+        "runProgram" => world.attach_program_scene(input, None, scene, catalog, edits),
+        "reloadPackage" => world.reload_package(&input["pkg"]),
+        "stopProgram" => {
+            world.stop_program();
+            Ok(true)
+        }
+        "applyProgram" => world.apply_program(
+            input["source"].as_str().ok_or("Missing PLC source")?,
+            input["warm"] == true,
+        ),
+        "setForces" | "forceTag" | "writePlcVars" | "setScanPeriod" | "controlMachinePlc" => {
+            world.plc_command(input).map(|_| true)
+        }
+        "update" | "updatePatch" => {
+            if let Some(edits) = edits {
+                edits.apply(world, input, catalog)
+            } else {
+                *edits = world.apply_guided_edit(scene, input, catalog)?;
+                Ok(edits.is_some())
+            }
+        }
+        _ => world.control_scene(input, scene, catalog, edits),
+    }
+}
+
 struct Cursor {
     world: World,
     initial_controller: Option<Arc<Value>>,
     edits: Option<SceneEdits>,
-    inputs: Vec<Value>,
+    inputs: Arc<Vec<Value>>,
     motion: ReviewMotion,
     sample: Option<(Value, Vec<f32>)>,
     failed: bool,
@@ -29,45 +70,37 @@ struct Cursor {
 impl Cursor {
     fn apply(&mut self, i: usize, scene: &Value, catalog: &[u8]) -> Result<bool, String> {
         let input = &self.inputs[i]["input"];
-        let op = input["type"].as_str().unwrap_or("");
-        if self.world.inactive_plc_input(op, false) {
-            return Ok(true);
-        }
-        match op {
-            "runProgram" => {
-                if let Some(config) = self.initial_controller.take() {
-                    self.world
-                        .attach_bound_program(&config, scene, catalog, &mut self.edits)
-                } else {
-                    self.world
-                        .attach_program_scene(input, None, scene, catalog, &mut self.edits)
-                }
-            }
-            "reloadPackage" => self.world.reload_package(&input["pkg"]),
-            "stopProgram" => {
-                self.world.stop_program();
-                Ok(true)
-            }
-            "applyProgram" => self.world.apply_program(
-                input["source"].as_str().ok_or("Missing PLC source")?,
-                input["warm"] == true,
-            ),
-            "setForces" | "forceTag" | "writePlcVars" | "setScanPeriod" | "controlMachinePlc" => {
-                self.world.plc_command(input).map(|_| true)
-            }
-            "update" | "updatePatch" => {
-                if let Some(edits) = &mut self.edits {
-                    edits.apply(&mut self.world, input, catalog)
-                } else {
-                    self.edits = self.world.apply_guided_edit(scene, input, catalog)?;
-                    Ok(self.edits.is_some())
-                }
-            }
-            _ => self
+        if input["type"] == "runProgram"
+            && let Some(config) = self.initial_controller.take()
+        {
+            return self
                 .world
-                .control_scene(input, scene, catalog, &mut self.edits),
+                .attach_bound_program(&config, scene, catalog, &mut self.edits);
         }
+        apply_input(&mut self.world, &mut self.edits, input, scene, catalog)
     }
+
+    fn keyframe(&self, position: Position) -> Result<Keyframe, String> {
+        Ok(Keyframe {
+            position,
+            world: self.world.snapshot()?,
+            initial_controller: self.initial_controller.clone(),
+            edits: self.edits.clone(),
+            motion: self.motion.clone(),
+        })
+    }
+
+    fn restore(&mut self, key: &Keyframe) -> Result<(), String> {
+        self.world.restore_snapshot(&key.world)?;
+        self.initial_controller.clone_from(&key.initial_controller);
+        self.edits.clone_from(&key.edits);
+        self.motion.clone_from(&key.motion);
+        self.sample = None;
+        self.hash = None;
+        self.failed = false;
+        Ok(())
+    }
+
     fn capture(&mut self, variables: &[String]) -> Result<(), String> {
         // Verification can advance beyond this step. Read unlisted cells here.
         let (mut sample, poses) = self.motion.sample(&self.world, variables);
@@ -77,8 +110,18 @@ impl Cursor {
     }
 }
 
+/// The cursor's state right after a verified check, before that step's inputs.
+struct Keyframe {
+    position: Position,
+    world: WorldSnapshot,
+    initial_controller: Option<Arc<Value>>,
+    edits: Option<SceneEdits>,
+    motion: ReviewMotion,
+}
+
 struct Playback<'a> {
     cursor: &'a mut Cursor,
+    keys: Option<&'a mut Keyframes<Keyframe>>,
     scene: &'a Value,
     catalog: &'a [u8],
     variables: &'a [String],
@@ -143,7 +186,16 @@ impl Host for Playback<'_> {
             self.cursor.failed = true
         }
     }
-    fn checkpoint(&mut self, _: Position) {}
+    fn checkpoint(&mut self, position: Position) {
+        let step = position.step as u64;
+        if let Some(keys) = &mut self.keys
+            && !self.cursor.failed
+            && !keys.contains(step)
+            && let Ok(key) = self.cursor.keyframe(position)
+        {
+            keys.push(step, key.world.approx_bytes(), key);
+        }
+    }
     fn difference(&mut self, step: f64, plc: bool) {
         if let Some(analysis) = &mut self.analysis {
             analysis.difference(step as u64, plc);
@@ -155,6 +207,8 @@ impl Host for Playback<'_> {
 
 struct Branch {
     world: World,
+    /// Set once a guided branch enters contact physics.
+    edits: Option<SceneEdits>,
     motion: ReviewMotion,
     variables: Vec<String>,
 }
@@ -164,13 +218,15 @@ struct Recording {
     initial_controller: Option<Arc<Value>>,
     scene: Value,
     log: Value,
+    inputs: Arc<Vec<Value>>,
+    keys: Keyframes<Keyframe>,
     cursor: Option<(Cursor, Position)>,
     verified: Option<(u64, f64, Option<f64>)>,
     branch: Option<Branch>,
 }
 
 impl Recording {
-    fn fresh_cursor(&self, inputs: Vec<Value>) -> Result<Cursor, String> {
+    fn fresh_cursor(&self) -> Result<Cursor, String> {
         let mut plan = self.plan.clone();
         let edits = SceneEdits::new(&mut plan, &self.scene);
         let world = World::from_plan(plan)?;
@@ -184,11 +240,63 @@ impl Recording {
             world,
             edits,
             motion,
-            inputs,
+            inputs: Arc::clone(&self.inputs),
             sample: None,
             failed: false,
             hash: None,
         })
+    }
+
+    /// Put the cursor at or before `step`, from whichever is nearest: where
+    /// it already is, a keyframe, or the start.
+    fn approach(&mut self, step: u64) -> Result<(), String> {
+        let target = step as f64;
+        let end = self.log["end"].as_f64().ok_or("Missing duration")?;
+        // A cursor at the end has applied that step's inputs.
+        let reached = self
+            .cursor
+            .as_ref()
+            .filter(|(c, p)| !c.failed && p.step <= target && p.step != end)
+            .map(|(_, p)| p.step);
+        if let Some(key) = self
+            .keys
+            .before(step)
+            .filter(|key| reached.is_none_or(|at| key.position.step > at))
+        {
+            // An in-place restore keeps the compiled controllers.
+            if let Some((cursor, pos)) = &mut self.cursor
+                && cursor.restore(key).is_ok()
+            {
+                *pos = key.position;
+                return Ok(());
+            }
+            if let Ok(world) = key.world.restore() {
+                self.cursor = Some((
+                    Cursor {
+                        world,
+                        initial_controller: key.initial_controller.clone(),
+                        edits: key.edits.clone(),
+                        inputs: Arc::clone(&self.inputs),
+                        motion: key.motion.clone(),
+                        sample: None,
+                        failed: false,
+                        hash: None,
+                    },
+                    key.position,
+                ));
+                return Ok(());
+            }
+        } else if reached.is_some() {
+            return Ok(());
+        }
+        self.cursor = None;
+        let start = Position {
+            step: 0.,
+            next: 0,
+            checked: 0,
+        };
+        self.cursor = Some((self.fresh_cursor()?, start));
+        Ok(())
     }
 
     fn seek(
@@ -199,25 +307,7 @@ impl Recording {
     ) -> Result<(Value, Vec<f32>), String> {
         let target = step as f64;
         let end = self.log["end"].as_f64().ok_or("Missing duration")?;
-        if self
-            .cursor
-            .as_ref()
-            .is_none_or(|(_, p)| p.step > target || p.step == end)
-        {
-            let inputs = self.log["inputs"]
-                .as_array()
-                .ok_or("Missing inputs")?
-                .clone();
-            let cursor = self.fresh_cursor(inputs)?;
-            self.cursor = Some((
-                cursor,
-                Position {
-                    step: 0.,
-                    next: 0,
-                    checked: 0,
-                },
-            ));
-        }
+        self.approach(step)?;
         let (cursor, pos) = self.cursor.as_mut().unwrap();
         let mut checks = Vec::new();
         let mut stop = end;
@@ -259,6 +349,7 @@ impl Recording {
             plan.run(
                 &mut Playback {
                     cursor,
+                    keys: Some(&mut self.keys),
                     scene: &self.scene,
                     variables,
                     catalog,
@@ -271,6 +362,7 @@ impl Recording {
         ) || cursor.failed
         {
             self.verified = None;
+            self.cursor = None;
             return Err("Review requires the recording host".into());
         }
         let (sample, poses) = cursor
@@ -307,15 +399,15 @@ impl Recording {
         }
         self.branch = None;
         let target = step as f64;
-        let prefix_inputs: Vec<Value> = self.log["inputs"]
-            .as_array()
-            .ok_or("Missing inputs")?
-            .iter()
-            .filter(|row| row["step"].as_f64().is_some_and(|s| s < target))
-            .cloned()
-            .collect();
+        self.approach(step)?;
+        let (mut cursor, mut pos) = self.cursor.take().ok_or("Missing replay cursor")?;
         let mut checks = Vec::new();
-        for c in self.log["checks"].as_array().ok_or("Missing checks")? {
+        for c in self.log["checks"]
+            .as_array()
+            .ok_or("Missing checks")?
+            .iter()
+            .skip(pos.checked)
+        {
             let t = c["step"].as_f64().ok_or("Missing step")?;
             if t <= target {
                 checks.push([
@@ -325,18 +417,16 @@ impl Recording {
                 ]);
             }
         }
-        let input_steps: Vec<f64> = prefix_inputs
+        // Inputs at the fork belong to the recording's own future.
+        let inputs: Vec<f64> = self
+            .inputs
             .iter()
+            .skip(pos.next)
             .map(|row| row["step"].as_f64().unwrap_or(f64::NAN))
+            .take_while(|&s| s < target)
             .collect();
-        let mut cursor = self.fresh_cursor(prefix_inputs)?;
-        let mut pos = Position {
-            step: 0.,
-            next: 0,
-            checked: 0,
-        };
         let plan = Plan {
-            inputs: &input_steps,
+            inputs: &inputs,
             checks: &checks,
             probes: &[],
             stop: target,
@@ -347,6 +437,7 @@ impl Recording {
             plan.run(
                 &mut Playback {
                     cursor: &mut cursor,
+                    keys: Some(&mut self.keys),
                     scene: &self.scene,
                     variables: &[],
                     catalog,
@@ -366,6 +457,7 @@ impl Recording {
         }
         self.branch = Some(Branch {
             world: cursor.world,
+            edits: cursor.edits,
             motion: cursor.motion,
             variables,
         });
@@ -378,7 +470,9 @@ impl Recording {
             return Err("Invalid branch step count".into());
         }
         for _ in 0..steps {
-            branch.world.step_scene(&self.scene, catalog, &mut None)?;
+            branch
+                .world
+                .step_scene(&self.scene, catalog, &mut branch.edits)?;
             if branch.world.guided_exit() {
                 self.branch = None;
                 return Err("Guided branch requires contact host".into());
@@ -515,11 +609,17 @@ impl Review {
         } else {
             None
         };
+        let mut log = pending.log;
+        let Value::Array(inputs) = log["inputs"].take() else {
+            return Err("Missing commands".into());
+        };
         let mut recording = Recording {
             plan,
             initial_controller,
             scene: pending.scene,
-            log: pending.log,
+            log,
+            inputs: Arc::new(inputs),
+            keys: Keyframes::default(),
             cursor: None,
             verified: None,
             branch: None,

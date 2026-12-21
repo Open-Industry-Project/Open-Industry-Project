@@ -8,7 +8,7 @@ struct Slot {
     last: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Link {
     row: usize,
     slot: usize,
@@ -17,7 +17,7 @@ struct Link {
     sibling: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Subscriptions {
     slots: Vec<Slot>,
     rows: Vec<usize>,

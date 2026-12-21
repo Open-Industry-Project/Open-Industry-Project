@@ -6,6 +6,7 @@ use super::{AGAIN, LOGIC, PLAN, Plan, SELECTED};
 use program::{Instruction, Program, SLOTS};
 use std::sync::Arc;
 
+#[derive(Clone)]
 pub(super) struct Logic {
     program: Arc<Program>,
     registers: Box<[f64]>,

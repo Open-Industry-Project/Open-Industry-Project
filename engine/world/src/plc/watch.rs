@@ -41,7 +41,7 @@ pub(crate) enum ScalarAccess {
     Bits(u32),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Tally {
     scans: u64,
     last: f64,
@@ -49,6 +49,7 @@ struct Tally {
     total: f64,
 }
 
+#[derive(Clone)]
 struct Task {
     name: String,
     kind: &'static str,
@@ -83,7 +84,59 @@ pub(super) struct Watch {
     previous_inputs: Option<Tags>,
 }
 
+pub(super) struct WatchSnapshot {
+    pub(super) source: Vec<u16>,
+    slot: u32,
+    pub(super) forces: Tags,
+    cells: Cells,
+    tasks: Vec<Task>,
+    latched: Vec<u8>,
+    texts: Vec<(usize, Value)>,
+    values: Vec<f64>,
+    previous_inputs: Option<Tags>,
+}
+
 impl Watch {
+    pub(super) fn snapshot(&self) -> WatchSnapshot {
+        WatchSnapshot {
+            source: self.source.clone(),
+            slot: self.slot,
+            forces: self.forces.clone(),
+            cells: self.cells.clone(),
+            tasks: self.tasks.clone(),
+            latched: self.latched.clone(),
+            texts: self.texts.clone(),
+            values: self.values.clone(),
+            previous_inputs: self.previous_inputs.clone(),
+        }
+    }
+
+    pub(super) fn from_snapshot(snap: &WatchSnapshot) -> Self {
+        Self {
+            source: snap.source.clone(),
+            slot: snap.slot,
+            variant: None,
+            forces: Tags::new(),
+            cells: snap.cells.clone(),
+            tasks: snap.tasks.clone(),
+            latched: snap.latched.clone(),
+            texts: snap.texts.clone(),
+            values: snap.values.clone(),
+            previous_inputs: snap.previous_inputs.clone(),
+        }
+    }
+
+    pub(super) fn restore_fields_from(&mut self, snap: &WatchSnapshot) {
+        self.source.clone_from(&snap.source);
+        self.slot = snap.slot;
+        self.cells.clone_from(&snap.cells);
+        self.tasks.clone_from(&snap.tasks);
+        self.latched.clone_from(&snap.latched);
+        self.texts.clone_from(&snap.texts);
+        self.values.clone_from(&snap.values);
+        self.previous_inputs.clone_from(&snap.previous_inputs);
+    }
+
     pub(super) fn set_instance(&mut self, prefix: Option<&str>) {
         self.cells.instance = prefix.map(str::to_owned);
     }
@@ -256,7 +309,7 @@ impl Watch {
         Ok(())
     }
 
-    fn hold(&mut self, program: &mut Program, forces: &Tags) -> Result<(), String> {
+    pub(super) fn hold(&mut self, program: &mut Program, forces: &Tags) -> Result<(), String> {
         let words = self.prepare_hold(program, forces)?;
         self.install_hold(program, forces, &words)
     }
@@ -399,6 +452,7 @@ impl Plc {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct BoundWatch(usize, cells::Probe);
 
 pub(super) fn keep_prefix(tags: &mut Tags, count: usize) {

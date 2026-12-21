@@ -1,6 +1,6 @@
 use crate::EPS;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Queue {
     events: Vec<(f64, i32)>,
     cursor: usize,
@@ -19,7 +19,7 @@ impl Queue {
 }
 
 // Independent phases preserve the ordering of uses, scans and paused writes.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Schedule {
     queues: [Queue; 4],
 }

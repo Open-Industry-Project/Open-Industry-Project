@@ -126,13 +126,13 @@ pub extern "C" fn zone_counts(now: f64, labels: usize) -> usize {
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Members {
     sorted: BTreeSet<u32>,
     rows: Vec<u32>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Watch {
     previous: Members,
     current: Members,

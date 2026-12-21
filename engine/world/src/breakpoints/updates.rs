@@ -2,7 +2,7 @@
 //! frame. Keep their indices for the run and queue only the changed records.
 use serde_json::Value;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Updates {
     records: Vec<Value>,
     queued: Vec<bool>,
@@ -27,6 +27,11 @@ impl Updates {
             self.changed.push(index);
         }
         Some(record)
+    }
+
+    /// Every record, including those already sent.
+    pub fn all(&self) -> &[Value] {
+        &self.records
     }
 
     pub fn changed(&self) -> bool {

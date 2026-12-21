@@ -199,6 +199,64 @@ fn review_and_branch_keep_their_solver_when_crossing_the_last_lane() {
 }
 
 #[test]
+fn a_branch_from_a_keyframe_enters_contact_like_an_uninterrupted_world() {
+    let (_, mut plan) = jam(25.);
+    let scene = plan["transfer"].take()["scene"].take();
+    let start = json!({"type":"forceTag","name":"Start","value":true});
+    let stop = json!({"type":"forceTag","name":"Start","value":false});
+    let mut world = World::from_plan(plan.clone()).unwrap();
+    let mut edits = None;
+    let mut checks = Vec::new();
+    let mut left = 0;
+    // Record up to the last whole second on the guided line.
+    let mut poses = std::collections::HashMap::new();
+    for step in 0..3600 {
+        if step == 30 {
+            world.plc_command(&start).unwrap();
+        } else if step == 36 {
+            world.plc_command(&stop).unwrap();
+        }
+        world.step_scene(&scene, CATALOG, &mut edits).unwrap();
+        if world.steps() % 60 == 0 && world.is_guided() {
+            checks.push(world.checkpoint().unwrap());
+        }
+        poses.insert(world.steps(), world.motion().map(|(_, p)| *p).collect::<Vec<_>>());
+        if !world.is_guided() {
+            left = left.max(1);
+            left += 1;
+            if left > 40 {
+                break;
+            }
+        }
+    }
+    assert!(!world.is_guided(), "the line never left guided motion");
+    let exit = world.steps() - 40;
+    let end = checks.last().unwrap().clone();
+    let log = json!({
+        "physics":"industrial", "end":end["step"], "finalWorld":end["world"], "checks":checks,
+        "inputs":[{"step":30,"input":start},{"step":36,"input":stop}],
+    });
+    let mut review = crate::review::Review::default();
+    let mut ask = |cmd| review.command(cmd, CATALOG);
+    let last = end["step"].as_u64().unwrap();
+    let (seen, _) =
+        ask(json!({"type":"review", "step":last, "plan":plan, "scene":scene, "log":log}));
+    assert_eq!(seen["checkpoint"], end, "{seen}");
+    let fork = last - 7;
+    assert_eq!(ask(json!({"type":"seek","step":fork})).0["step"], fork);
+    assert_eq!(ask(json!({"type":"branchStart","step":fork})).0["type"], "branchFrame");
+    let mut at = fork;
+    while at < world.steps() {
+        let steps = (world.steps() - at).min(20);
+        at += steps;
+        let (frame, sample) = ask(json!({"type":"branchAdvance","steps":steps}));
+        assert_eq!(frame["step"], at, "{frame}");
+        let want: Vec<f32> = poses[&at].iter().flatten().copied().collect();
+        assert_eq!(sample, want, "step {at}, exit near {exit}");
+    }
+}
+
+#[test]
 fn a_grab_enters_contact_once_and_replays_from_a_guided_checkpoint() {
     let (_, mut plan) = jam(0.);
     let mut world = World::from_plan(plan.clone()).unwrap();

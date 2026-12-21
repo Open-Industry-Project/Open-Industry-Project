@@ -51,6 +51,7 @@ struct BeamSample<'a> {
     tags: &'a Fields,
 }
 
+#[derive(Clone, Copy)]
 struct ContactDeck {
     part: usize,
     zone: usize,
@@ -62,6 +63,7 @@ struct ContactDeck {
     max_z: f64,
 }
 
+#[derive(Clone)]
 struct DeckSupport {
     part: String,
     zone: usize,
@@ -205,6 +207,7 @@ impl<'a> Support<'a> {
     }
 }
 
+#[derive(Clone)]
 struct State {
     slot: usize,
     kind: u32,
@@ -216,6 +219,7 @@ struct State {
     pending: Option<(f64, Value)>,
 }
 
+#[derive(Clone)]
 struct StallEpisode {
     id: u32,
     t: f64,
@@ -311,7 +315,7 @@ impl BeamBits {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct BeamHistory {
     step: Option<u64>,
     previous: BeamBits,
@@ -328,6 +332,7 @@ impl BeamHistory {
     }
 }
 
+#[derive(Clone)]
 struct BeamState {
     blocked: bool,
     last_cargo: Option<u32>,
@@ -337,6 +342,7 @@ struct BeamState {
     last: Option<FlickerRecord>,
 }
 
+#[derive(Clone)]
 struct FlickerRecord {
     t: f64,
     cargo: Option<u32>,
@@ -346,12 +352,14 @@ struct FlickerRecord {
     index: Option<usize>,
 }
 
+#[derive(Clone)]
 struct IgnoreRule {
     kind: u32,
     part: Option<String>,
     link: Option<String>,
 }
 
+#[derive(Clone)]
 struct ThroughRecord {
     t: f64,
     depth: f64,
@@ -366,7 +374,7 @@ struct ThroughRecord {
     index: Option<usize>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Events {
     runtime: FlowTracker,
     names: HashMap<String, String>,
@@ -1643,6 +1651,11 @@ impl World {
         let before = events.overflow;
         events.finish(self.steps as f64 / self.hz as f64);
         events.pending.changed() || events.overflow > before
+    }
+
+    /// Every event of the run so far, whether or not it was drained.
+    pub(crate) fn events(&self) -> &[Value] {
+        self.monitors.events.pending.all()
     }
 
     pub fn drain_events(&mut self) -> (Vec<Value>, usize) {
