@@ -71,6 +71,13 @@ export class InterventionLog {
     this.bump()
   }
 
+  /** Drop what was done at or after `t`: the run went back to it. */
+  forget(t: number): void {
+    this.list = this.list.filter(n => n.t < t)
+    for (const n of this.list) if (n.until !== undefined && n.until >= t) n.until = n.t
+    this.bump()
+  }
+
   /** Every intervention, oldest first: a stable array until the log changes. */
   all(): readonly Intervention[] {
     if (this.snapshotRev !== this.revision) {

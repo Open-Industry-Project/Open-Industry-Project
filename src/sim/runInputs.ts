@@ -10,7 +10,7 @@ import type { SimWorld } from './world'
 // Exhaustive so a new worker command cannot silently disappear from a reproduction.
 const policy = {
   warmup: 'control', beacon: 'control', start: 'control', beginStepping: 'control', stop: 'control',
-  flowBreakpoints: 'control', setPaused: 'control', step: 'control', inspectCargo: 'control', traceTags: 'control', recordWatch: 'control',
+  flowBreakpoints: 'control', setPaused: 'control', step: 'control', inspectCargo: 'control', rewind: 'control', traceTags: 'control', recordWatch: 'control',
   setTimeScale: 'control', resetScanTimes: 'control', readRun: 'control', forgetRun: 'control', sendRun: 'control', endCapture: 'control',
   runProgram: 'program', applyProgram: 'program', stopProgram: 'program',
   update: 'input', updatePatch: 'input', reloadPackage: 'input', adopt: 'input', moveBody: 'input', freezeBody: 'input',

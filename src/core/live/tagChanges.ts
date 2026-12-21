@@ -44,6 +44,7 @@ interface Tags {
   tags_accept(recording: boolean, limit: number, unitLimit: number): number
   tags_units(): number
   tags_trim(time: number): number
+  tags_forget(time: number): number
   tags_resume(time: number): void
   tags_exact_from(): number
   tags_count(): number
@@ -123,6 +124,11 @@ export class TagChangeHistory {
 
   trimBefore(t: number): void {
     this.release(this.wasm.tags_trim(t))
+  }
+
+  /** Drop the changes at or after `t`: the run went back and records them again. */
+  forget(t: number): void {
+    if (this.storage) this.release(this.storage.tags_forget(t))
   }
 
   private release(count: number): void {

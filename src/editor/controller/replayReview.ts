@@ -21,6 +21,8 @@ export class ReplayReview {
   private names: string[] = []
   private fraction = 0
   state?: StateAtTime
+  /** the digests of the replayed step, which a rewind of the running world has to reach */
+  check?: { world?: number; plc?: number | null }
   hz = 0
   checking = false
   unavailable = false
@@ -66,6 +68,7 @@ export class ReplayReview {
           this.fallback = result.fallback
           this.original = result.frame
           this.state = state
+          this.check = { world: result.worldHash, plc: result.plcHash }
           this.names = names.length ? names : Object.keys(this.variables ?? {}).slice(0, 64)
           this.display.show(result.frame, state.time)
         } else this.unavailable = true
@@ -84,6 +87,7 @@ export class ReplayReview {
   private cancel() {
     clearTimeout(this.timer)
     this.revision++
+    this.check = undefined
     this.original = this.state = this.branch = this.source = this.divergedBy = this.fallback = this.reason = undefined
     this.failed = this.rejected = this.checking = this.busy = this.unavailable = false
     this.fraction = 0

@@ -69,6 +69,15 @@ export class ScanHistory {
     this.intervals[0]?.values.trimBefore(time)
   }
 
+  /** Drop everything at or after `time`. The next program update starts a new interval. */
+  forget(time: number) {
+    while (this.intervals.length && this.intervals.at(-1)!.values.exactFrom >= time) this.intervals.pop()
+    const last = this.intervals.at(-1)
+    if (!last || last.to < time) return
+    last.values.forget(time)
+    last.to = time
+  }
+
   private *ranges(from: number, to: number) {
     for (const row of this.intervals) {
       const start = Math.max(row.values.exactFrom, from)

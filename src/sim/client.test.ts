@@ -416,6 +416,42 @@ describe('SimClient frame wire', () => {
     }
   })
 
+  it('puts its run state back before the first frame of a rewound world, and sends an edited scene once', async () => {
+    const { client, deliver } = await makeClient()
+    try {
+      const scene = (n: number) => ({ parts: Array.from({ length: n }, (_, i) => ({ id: 'p' + i })) }) as unknown as SceneJSON
+      const messages = FakeWorker.last!.messages as { type: string; seq: number }[]
+      client.start(scene(1), 60, { deferStepping: true })
+      client.beginStepping()
+      client.runProgram([{ controller: null, source: '', periodSec: 0.01 } as never])
+      client.setForces({ A: true })
+      client.interventions.accept([{ type: 'usePart', part: 'p0', t: 0.4 }, { type: 'usePart', part: 'p1', t: 0.9 }])
+      expect(client.programChanges).toBe(1)
+      for (const edited of [false, true]) {
+        const pending = client.rewind(30, { world: 7, plc: null }, ['box'])
+        const { seq } = messages.at(-1)!
+        expect(messages.at(-1)).toMatchObject({ type: 'rewind', step: 30, world: 7, plc: null, run: ['box'] })
+        const sent = messages.length
+        client.onRewound = (to, sync) => {
+          expect(to.step).toBe(30)
+          // The store's own reaction to the restored scene is not an edit of the world.
+          client.update(scene(2))
+          expect(messages).toHaveLength(sent)
+          sync()
+        }
+        deliver({ type: 'rewound', seq, accepted: true, step: 30, programs: 0, forces: { B: 2 }, frozen: [], cargo: [],
+          facts: [], edited, packages: [] })
+        expect(await pending).toMatchObject({ accepted: true })
+        expect(messages.slice(sent)).toEqual(edited ? [{ type: 'update', scene: scene(2) }] : [])
+      }
+      expect(client.programChanges).toBe(0)
+      expect(client.forces).toEqual({ B: 2 })
+      expect(client.interventions.all().map(n => n.t)).toEqual([0.4])
+    } finally {
+      client.dispose()
+    }
+  })
+
   it('accepts mesh-only movement and clears a parcel when it returns to rigid motion', async () => {
     const { client, frames, deliver } = await makeClient()
     client.start({ parts: [] } as unknown as SceneJSON)

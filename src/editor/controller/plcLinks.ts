@@ -29,7 +29,7 @@ import type { MqttPublisherSession } from '../links/mqttPublisher'
 import type { ExternalPlcSettings, PlcLinkSettings } from '../store/storePrefs'
 import type { PlcSetup } from '../store/storePlcs'
 import type { EditorStore } from '../store/store'
-import { NO_PROGRAM, setDriven, setLinkDriven, setProgramStatus } from './program'
+import { NO_PROGRAM, resendDriven, setDriven, setLinkDriven, setProgramStatus } from './program'
 import type { ProgramState } from './program'
 import type { EditorController } from '../controller'
 import { overlayTable } from '../../core/watchTable'
@@ -85,6 +85,13 @@ export type PlcLinkDeps = Pick<
   EditorController,
   'store' | 'sim' | 'lastFrame' | 'plcWatch' | 'runSerial' | 'plcIoHost' | 'opcUaHost' | 'eipHost' | 'adsHost' | 'opcUaServerHost' | 'setTimeScale'
 >
+
+/** The world went back to an earlier step. The PLCs outside it did not, so it gets their present values. */
+export function resendLinks(l: PlcLinkState, p: ProgramState, sim: SimClient): void {
+  if (!l.externalSession && !l.named.length) return
+  resendDriven(p, sim)
+  sim.setTags(l.linkOut)
+}
 
 /** Tell whoever watches the links (the toolbar's link status, Controller Properties) that something changed. */
 export function notifyExternal(l: PlcLinkState): void {

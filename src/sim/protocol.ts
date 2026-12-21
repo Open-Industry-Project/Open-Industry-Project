@@ -50,6 +50,23 @@ export type NativeResume = Pick<RunLog, 'end' | 'finalWorld'> & {
   frozen?: Omit<RunLog, 'scene' | 'hz' | 'physics'>
 }
 
+/** What the world holds after a rewind. A refused one changed nothing. */
+export type Rewound = { type: 'rewound'; seq: number } & ({ accepted: false; reason: string } | {
+  accepted: true
+  step: number
+  /** how many times a program was attached, stopped or edited between the start of the run and the step */
+  programs: number
+  forces: Record<string, number | boolean | string>
+  frozen: string[]
+  /** the run's own boxes that are live at the step, with their scene row when the world has one */
+  cargo: { id: string; part: PartInstance | null }[]
+  facts: FlowFact[]
+  /** the authored scene changed after the step, so the world needs the current one */
+  edited: boolean
+  /** packages reloaded after the step */
+  packages: string[]
+})
+
 export type MainToWorker =
   | { type: 'recordWatch'; names: string[]; epoch: number; recordTags?: boolean }
   | { type: 'traceTags'; seq: number; names: string[]; seconds: number }
@@ -108,6 +125,10 @@ export type MainToWorker =
   | { type: 'step'; steps?: number; until?: number; seq?: number }
   // what the frame cannot carry about each cargo body: its velocity and what it touches. Answered with 'cargoDetail'.
   | { type: 'inspectCargo'; seq: number }
+  // while paused: put the world back at an earlier step of its recording and continue from there. `world` and `plc` are
+  // the digests a replay found at that step, and `run` names the boxes the editor's scene holds for this run only.
+  // Answered with 'rewound', before any frame of the restored world.
+  | { type: 'rewind'; seq: number; step: number; world?: number; plc?: number | null; run?: string[] }
   | { type: 'setTimeScale'; scale: number }
   // the PLC→part half of the device-IO bus, injected from the main thread: tag values fed to custom-part
   // behaviors as the tags they read (ctx.readTag/readNumber). The local program's scans do not route
@@ -228,6 +249,7 @@ export type StepStats = {
 export type WorkerToMain =
   | { type: 'scanChanges'; delta: ScanDelta; epoch: number }
   | { type: 'programApplied'; seq: number; accepted: boolean }
+  | Rewound
   | { type: 'traced'; seq: number; result: TraceReply }
   | { type: 'runLog'; seq: number; log: import('./runLog').RunLog | null }
   /** A dense burst can fill the tag history buffer before the next frame. */

@@ -22,7 +22,7 @@ import type { PlcRun } from './plcGroup'
 import type { TagValue } from '../plc/types'
 import type { PlcFrameState } from './plcHost'
 import { applyPackageEdit, scenePatch } from './scenePatch'
-import type { MainToWorker, SimulationRuntime, StepStats, TraceReply, WorkerToMain } from './protocol'
+import type { MainToWorker, Rewound, SimulationRuntime, StepStats, TraceReply, WorkerToMain } from './protocol'
 import { SimClockRate } from './simClockRate'
 import { CargoWireDecoder } from './cargoDecode'
 import { changesRigLayout, FrameWireDecoder, RecordDecoder, withProcessImage } from './frameDecode'
@@ -31,7 +31,7 @@ import { changesRigLayout, FrameWireDecoder, RecordDecoder, withProcessImage } f
 export type StepDone = Omit<Extract<WorkerToMain, { type: 'stepped' }>, 'type' | 'seq'>
 /** each cargo body's velocity and contacts (protocol.ts 'cargoDetail') */
 export type CargoDetail = Omit<Extract<WorkerToMain, { type: 'cargoDetail' }>, 'type' | 'seq'>
-type Reply = StepDone | CargoDetail | RunLog | TraceReply | boolean | null
+type Reply = StepDone | Rewound | CargoDetail | RunLog | TraceReply | boolean | null
 
 /** an attached ST program faulting in the worker (runtime scan fault / backstop compile failure) */
 export interface PlcFault {
@@ -99,6 +99,11 @@ export class SimClient {
   /** Step-timed changes between parts and controllers. Dense batches can precede the frame. */
   onTagChanges: (changes: readonly TagChange[]) => void = () => {}
   onScanChanges: (batch: ScanDelta) => void = () => {}
+  /** The world is back at an earlier step. Put the editor's run state back too, before the first frame of it. `sync`
+   *  sends the scene as it is after that, for the parts edited since the step. */
+  onRewound: (to: Extract<Rewound, { accepted: true }>, sync: () => void) => void = (_to, sync) => sync()
+  /** Program changes since the run started, counted as the worker counts them (protocol.ts Rewound). */
+  programChanges = 0
 
   setIgnoredEvents(rules: FlowFactLog['ignored']): void {
     if (rules === this.flowFacts.ignored) return
@@ -300,7 +305,12 @@ export class SimClient {
       } else if (msg.type === 'stepped' || msg.type === 'cargoDetail' || msg.type === 'runLog' || msg.type === 'programApplied' || msg.type === 'traced') {
         const waiter = this.waiters.get(msg.seq)
         this.waiters.delete(msg.seq)
+        if (msg.type === 'programApplied' && msg.accepted) this.programChanges++
         waiter?.done(msg.type === 'runLog' ? msg.log : msg.type === 'programApplied' ? msg.accepted : msg.type === 'traced' ? msg.result : msg)
+      } else if (msg.type === 'rewound') {
+        if (msg.accepted && this._running) this.rewound(msg)
+        this.waiters.get(msg.seq)?.done(msg)
+        this.waiters.delete(msg.seq)
       } else if (msg.type === 'error') {
         this.framePoses.releasePublication()
         this.nativeLayout = undefined
@@ -310,6 +320,7 @@ export class SimClient {
       } else if (msg.type === 'plcFault') {
         this.plcState = null
         this.onPlcFault({ message: msg.message, ...(msg.line !== undefined ? { line: msg.line } : {}), ...(msg.col !== undefined ? { col: msg.col } : {}), ...(msg.offset !== undefined ? { offset: msg.offset } : {}) })
+        this.programChanges++
       } else if (msg.type === 'partDiagnostics') {
         // mirror the worker's part-diagnostics events into this thread's channel (the instance the
         // editor reads). A re-report re-dedupes here; repeat counts stay worker-side (shown as 1).
@@ -383,6 +394,7 @@ export class SimClient {
     const ask = this.dispenseOnStart
     this.dispenseOnStart = null
     if (ask && performance.now() - ask.at < DISPENSE_ON_START_MS) this.post({ type: 'dispense', partId: ask.partId, link: ask.link })
+    this.programChanges = 0
     if (!opts?.deferStepping) this.armWatchdog()
   }
 
@@ -450,6 +462,7 @@ export class SimClient {
   /** Release a world started with `deferStepping`. Idempotent, and ignored when not running. */
   beginStepping(): void {
     if (!this._running) return
+    this.programChanges = 0
     this.post({ type: 'beginStepping' })
     // A deferred world cannot send a first frame while the page loads the PLC compiler.
     this.armWatchdog()
@@ -462,6 +475,7 @@ export class SimClient {
     if (!this._running) return
     const prev = this.lastSent
     this.lastSent = scene
+    if (this.restoring) return
     const patch = !syncPackages && prev ? scenePatch(prev, scene) : null
     if (patch && !patch.changes.length && !patch.packages) return
     this.rememberPackages(patch ? patch.packages : scene.packages)
@@ -568,6 +582,52 @@ export class SimClient {
    *  shows the last step has been handed on; null when the run ends first. */
   stepBy(opts: { steps?: number; until?: number }): Promise<StepDone | null> {
     return this.ask((seq) => ({ type: 'step', ...opts, seq })) as Promise<StepDone | null>
+  }
+
+  /** While paused: go back to `step` of this run and continue from there, dropping what was recorded after it. `check`
+   *  holds the digests a replay found there. Null when the run ends first. */
+  rewind(step: number, check: { world?: number; plc?: number | null } = {}, run?: string[]): Promise<Rewound | null> {
+    return this.ask((seq) => ({ type: 'rewind', seq, step, ...check, run })) as Promise<Rewound | null>
+  }
+
+  /** the editor is putting its scene back, which the world must not take for an edit */
+  private restoring = false
+
+  private rewound(to: Extract<Rewound, { accepted: true }>): void {
+    // A change made between two steps belongs to the later one.
+    const t = (to.step - 0.5) / this.runHz!
+    this.replayEpoch++
+    this.replayCut = null
+    this.programChanges = to.programs
+    this.forces = to.forces
+    this.flowFacts.rewind(to.facts, to.step / this.runHz!)
+    this.interventions.forget(t)
+    this.plcState = null
+    this.watchKeySet = null
+    this.plcInputs.accept(undefined, undefined, false)
+    this.plcOutputs.accept(undefined, undefined, false)
+    this.framePoses.releasePublication()
+    this.framePoses = new PoseStream()
+    this.nativeLayout = undefined
+    this.clock.reset()
+    const packages = this.lastSent?.packages
+    this.restoring = true
+    try {
+      this.onRewound(to, () => {
+        this.restoring = false
+        const scene = this.lastSent
+        if (!scene) return
+        if (to.edited || to.cargo.some(c => !c.part)) this.post({ type: 'update', scene })
+        for (const id of to.packages) {
+          const pkg = packages?.find(p => p.id === id)
+          if (!pkg) continue
+          const { behavior, sdk, origin } = pkg
+          this.post({ type: 'reloadPackage', pkg: { id, behavior, sdk, origin } })
+        }
+      })
+    } finally {
+      this.restoring = false
+    }
   }
 
   /** Each cargo body's velocity and what it touches, from the world as it stands; null when the run ends first. */
@@ -697,6 +757,7 @@ export class SimClient {
     // The editor has already checked and wired this source. Reuse just the
     // port names for native startup, leaving all controller state in Rust.
     const ports = this.linkedWorld && links && !runs.some(r => r.module) ? nativePorts(Array.isArray(links) ? links : [links]) : undefined
+    this.programChanges++
     this.post(ports ? { type: 'runProgram', runs, nativePorts: ports } : { type: 'runProgram', runs })
     if (Object.keys(this.forces).length > 0) this.post({ type: 'setForces', forces: this.forces })
   }
@@ -705,6 +766,7 @@ export class SimClient {
   stopProgram(): void {
     this.plcState = null
     if (!this._running) return
+    this.programChanges++
     this.post({ type: 'stopProgram' })
   }
 

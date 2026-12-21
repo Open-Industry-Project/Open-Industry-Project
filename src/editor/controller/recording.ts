@@ -175,6 +175,19 @@ export class RunRecording {
     this.notify()
   }
 
+  /** The run went back to `time`. Forget what was recorded after it and record on from there. */
+  rewind(time: number, hz: number): void {
+    this.leave()
+    this.stopEncoder()
+    // Every row has the time of a step, so half a step away is between two of them.
+    this.history.forget(time - 0.5 / hz)
+    this.failed = this.gap = false
+    this.nextWall = 0
+    this.lastTime = time
+    this.watchScans()
+    this.notify()
+  }
+
   start(): void {
     this.reset()
     if (this.enabled) this.selectSignals()

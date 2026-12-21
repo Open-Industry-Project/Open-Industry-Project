@@ -6,7 +6,7 @@ import { NativeCargoEdits } from './nativeCargoEdits'
 import { localPrograms, nativeTransportPorts, nativeWatchPlan } from './nativePlcPlan'
 import { canCompileScene, hasCallbacks, nativeScene } from './nativeScene'
 import { NativeWorldFrames, readWorldPacket } from './nativeWorldFrame'
-import type { CompatibilityReason, MainToWorker, NativePorts, NativeResume, WorkerToMain } from './protocol'
+import type { CompatibilityReason, MainToWorker, NativePorts, NativeResume, Rewound, WorkerToMain } from './protocol'
 import { inputPage, recordedProgram } from './runLog'
 import { runStimuli } from './runStimuli'
 
@@ -18,6 +18,8 @@ type LogReply = Extract<WorkerToMain, { type: 'runLog' }> & Pick<NativeResume, '
   paused?: boolean
   revision?: number
 }
+
+type RewoundReply = Rewound & OperatorFields & { plc?: boolean; guided?: boolean; editable?: boolean }
 
 interface Transport {
   web?: boolean
@@ -207,7 +209,7 @@ function supported(message: MainToWorker, { plc, writableScalars, writableArrays
     case 'stopProgram': return true
     case 'runProgram': return localPrograms(message.runs)
     case 'controlMachinePlc': return plc && MACHINE_PLC_ACTIONS.includes(message.action)
-    case 'setPaused': case 'setTimeScale': case 'step': case 'inspectCargo':
+    case 'setPaused': case 'setTimeScale': case 'step': case 'inspectCargo': case 'rewind':
     case 'endCapture': case 'forgetRun': case 'stop': return true
     default: return false
   }
@@ -221,6 +223,8 @@ export class NativeWorldSession {
   private commands: MainToWorker[] = []
   private ports?: NativePorts
   private watch?: ReturnType<typeof nativeWatchPlan>
+  /** The Watch layout after each program change. Rust counts the same changes. */
+  private plans: ReturnType<typeof nativeWatchPlan>[] = []
   private readonly attaching: ReturnType<typeof nativeWatchPlan>[] = []
   private plcReady?: () => void
   private hostRequested = false
@@ -232,6 +236,7 @@ export class NativeWorldSession {
   private scale = 1
   private capabilities?: Capabilities
   private readonly boundPackages = new Set<string>()
+  private startPackages: readonly string[] = []
   private startedGuided = false
   private forgotten = false
   private serial = 0
@@ -280,6 +285,8 @@ export class NativeWorldSession {
         this.io.post({ type: 'ready', physicsVariant: this.io.web ? 'rust-wasm' : 'rust-native',
           ...(!this.io.web && { nativeWorld: true as const }), conveyorListener: 'native',
           hardwareConcurrency: navigator.hardwareConcurrency ?? 0, crossOriginIsolated: globalThis.crossOriginIsolated === true })
+        this.plans = [this.watch]
+        this.startPackages = [...this.boundPackages]
         this.opening?.(true)
         break
       case 'worldCapabilities':
@@ -294,6 +301,7 @@ export class NativeWorldSession {
         // the active image without consuming the next attachment's reply.
         if (this.capabilities) {
           this.watch = undefined
+          this.plans.push(undefined)
           this.frames!.attach(undefined)
           this.capabilities.plc = false
           Object.assign(this.capabilities, operatorFields({}))
@@ -305,11 +313,19 @@ export class NativeWorldSession {
           // The preceding frames still belonged to the previous program.
           const watch = this.attaching.shift()
           this.watch = message.plc ? watch : undefined
+          this.plans.push(this.watch)
           this.frames!.attach(this.watch)
           this.capabilities.plc = message.plc === true
           Object.assign(this.capabilities, operatorFields(message))
           if (!this.attaching.length) this.plcReady?.()
         }
+        break
+      case 'programApplied':
+        if (message.accepted) this.plans.push(this.watch)
+        this.io.post(message)
+        break
+      case 'rewound':
+        this.rewound(message)
         break
       case 'requiresHost':
         this.hostRequested = true
@@ -341,6 +357,22 @@ export class NativeWorldSession {
       default: this.io.post(message)
     }
     return true
+  }
+
+  private rewound(message: RewoundReply) {
+    if (message.accepted && this.capabilities) {
+      this.plans.length = message.programs + 1
+      this.watch = message.plc ? this.plans[message.programs] : undefined
+      this.frames!.attach(this.watch)
+      Object.assign(this.capabilities, { plc: message.plc === true, guided: message.guided === true,
+        editable: message.editable === true, ...operatorFields(message) })
+      if (message.editable) this.edits = undefined
+      // Rust forgot the definitions that arrived after the start. The next edit brings them again.
+      this.boundPackages.clear()
+      for (const id of this.startPackages) this.boundPackages.add(id)
+    }
+    const { watchInstance: _i, writableScalars: _s, writableArrays: _a, plc: _p, guided: _g, editable: _e, ...reply } = message
+    this.io.post(reply)
   }
 
   async command(message: MainToWorker): Promise<void> {

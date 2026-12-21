@@ -53,6 +53,7 @@ import * as presenceOps from './controller/dragPresence'
 import * as gizmoOps from './controller/gizmo'
 import { IS_COARSE_POINTER } from './controller/gizmo'
 import * as cargoOps from './controller/liveCargo'
+import * as rewindOps from './controller/rewind'
 import * as snapOps from './controller/snapRest'
 import * as repositionOps from './controller/reposition'
 import * as pointerOps from './controller/pointer'
@@ -194,7 +195,7 @@ export class EditorController {
   // latest sim frame (live-box/pilot tracking, lamp/pose overlays)
   lastFrame: BoxFrame | null = null
   // the attached ST program: what is attached and running, its status and faults, who it drives (controller/program.ts)
-  private readonly program = new programOps.ProgramState()
+  readonly program = new programOps.ProgramState()
   private readonly liveSources = new LiveSourceState()
   /** The socket an external PLC connects through: the desktop shell's, or null in a browser tab (where the
    *  mode is not offered). Public so a test can hand in its own. */
@@ -257,6 +258,7 @@ export class EditorController {
     }
     sim.onTagChanges = (changes) => this.recording.acceptTags(changes)
     sim.onScanChanges = delta => this.recording.history.scans.accept(delta)
+    sim.onRewound = (to, sync) => rewindOps.rewound(this, to, sync)
     sim.onReplayCut = () => this.recording.replayCut()
     sim.onFrame = (frame) => {
       this.lastFrame = frame
@@ -546,6 +548,26 @@ export class EditorController {
   detachExternalPlc(): void {
     linkOps.detachExternalPlc(this.links)
     programOps.setLinkDriven(this.program, this.sim, [])
+  }
+
+  /** Whether this run can go back to a recorded step at all. */
+  get rewindable(): boolean {
+    return rewindOps.rewindable(this)
+  }
+
+  /** Whether the replayed step on screen can become the simulation's present ({@link resumeFromStep}). */
+  get canResume(): boolean {
+    return rewindOps.canResume(this)
+  }
+
+  /** Take the paused run back to the replayed step on screen and drop what was recorded after it. */
+  resumeFromStep(): Promise<boolean> {
+    return rewindOps.resumeFromStep(this)
+  }
+
+  /** internal - for controller/ modules */
+  resendLinks(): void {
+    linkOps.resendLinks(this.links, this.program, this.sim)
   }
 
   togglePause(): void {

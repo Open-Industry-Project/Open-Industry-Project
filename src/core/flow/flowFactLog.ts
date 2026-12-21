@@ -178,6 +178,22 @@ export class FlowFactLog {
     this.bump()
   }
 
+  /** The run went back to `time` with these facts. Breakpoints stay as the operator set them. */
+  rewind(facts: readonly FlowFact[], time: number, overflow = this.overflow): void {
+    this.byId.clear()
+    for (const f of facts) this.byId.set(f.id, f)
+    const kept = this.markers.filter(m => m.time <= time)
+    this.markers.length = 0
+    this.hits.clear()
+    this.lastHit = this.pause = undefined
+    const { breakpoints } = this
+    for (const { hit, time, logOnly } of kept) this.recordHit(hit, time, !!logOnly)
+    this.breakpoints = breakpoints
+    this.pause = undefined
+    this.overflow = overflow
+    this.bump()
+  }
+
   /** Every fact, oldest id first: a stable array reference until the log changes, so a memo can key on it. */
   all(): readonly FlowFact[] {
     if (this.snapshotRev !== this.revision) {

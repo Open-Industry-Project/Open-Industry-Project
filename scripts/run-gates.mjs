@@ -33,7 +33,7 @@ const DIST_APP = fileURLToPath(new URL('../dist/app/index.html', import.meta.url
 // Keep only checks for simulation & PLC accuracy, GPU/renderer integrity, security/data-loss
 // compatibility, and performance/scale budgets. Routine UI checks stay on demand or in review.
 const GATES = [
-  // ─── Simulation & PLC accuracy (19) ──────────────────────────────────────────────────────────
+  // ─── Simulation & PLC accuracy (20) ──────────────────────────────────────────────────────────
   {
     script: 'verify-agv-rack-putaway.mjs',
     why: '2-delivery AGV putaway physics accuracy: fork blade clearance, full fork insertion, rack placement and stack stability',
@@ -101,6 +101,10 @@ const GATES = [
   {
     script: 'verify-linked-world.mjs',
     why: 'linked Rust Wasm world: large watch table, forces, bus and 90 s palletizer breakpoint/hot-reload handoff',
+  },
+  {
+    script: 'verify-live-rewind.mjs',
+    why: 'Resume from here has to repeat the uninterrupted run exactly, or work done after it rests on a wrong state',
   },
   {
     script: 'verify-oip-magazine.mjs',

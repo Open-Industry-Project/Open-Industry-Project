@@ -33,6 +33,8 @@ export function run(ec: EditorController): void {
   if (s.mode === 'placing') ec.store.cancelPlacing()
   ec.runPromotedBoxes.clear()
   ec.frozenCargo.clear()
+  ec.program.saved.clear()
+  ec.program.retuned = false
   // a run of this client's own replaces a shared run it was drawing (controller/liveView.ts), from a view back at rest
   liveChannel.in?.end()
   ec.recording.start()

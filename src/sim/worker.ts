@@ -407,6 +407,9 @@ async function handle(msg: MainToWorker, owner: number): Promise<void> {
     } else if (msg.type === 'step') {
       if (schedule) schedule.command(Command.Step, msg.steps ?? 1, msg.until, msg.seq)
       else if (msg.seq !== undefined) post({ type: 'stepped', seq: msg.seq, steps: 0, simTime: 0, interrupted: true })
+    } else if (msg.type === 'rewind') {
+      // Part scripts keep private state that cannot be copied.
+      post({ type: 'rewound', seq: msg.seq, accepted: false, reason: 'This project cannot go back to an earlier step' })
     } else if (msg.type === 'inspectCargo') {
       if (engine) {
         const { world } = engine

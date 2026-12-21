@@ -81,7 +81,9 @@ settings or moving its parent group updates the shared document.
 
 A new run starts from the design with fresh part state and PLC memory. A project save excludes live
 cargo and current poses. [Recordings and branches](project-tests.md) let you inspect a run or continue
-from a verified step in a separate simulation.
+from a verified step in a separate simulation. **Resume from here** takes the running simulation
+itself back to the step. It changes the run and never the document: cargo that belongs to the run
+is put back as it was, and scene or program edits made after the step stay in the project.
 
 Run-owned cargo shares `scene.parts` with the design so the Inspector, selection tools and gizmo can
 address it by part id. Consumers that need only the design should use the document view.

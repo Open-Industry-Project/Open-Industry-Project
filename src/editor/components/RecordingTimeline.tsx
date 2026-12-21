@@ -22,7 +22,9 @@ const M = defineMessages('timeline', {
   inspect: 'Drag the timeline to inspect an earlier moment.',
   clear: 'Starting a new simulation clears the previous recording.',
   timeline: 'Recording time', previous: 'Previous sample', next: 'Next sample', play: 'Play recording',
-  pause: 'Pause recording playback', speed: 'Playback speed', live: 'Return to live', liveLabel: 'Live', returnHint: 'Return to the live frame. The simulation stays paused.', offset: '−{time} s',
+  pause: 'Pause recording playback', speed: 'Playback speed', resume: 'Resume from here',
+  resumeHint: 'Take the simulation back to this step and remove the later recording. It stays paused until you press Play.',
+  live: 'Return to live', liveLabel: 'Live', returnHint: 'Return to the live frame. The simulation stays paused.', offset: '−{time} s',
   reviewing: 'Replay', gap: 'Recording gap', failure: 'Recording stopped. The recorder failed or a snapshot exceeded the memory budget.',
   memory: '{used} of {limit} MiB', storage: 'Storage', duration: 'History',
   limit: 'Up to 10 minutes of history. Older samples expire as storage fills.',
@@ -295,6 +297,7 @@ function Track({ controller }: Props) {
       <ReplayInspector controller={controller} />
       {r.preview.gap && !r.review.verified && <span className="rec-badge rec-gap">{t(M.gap)}</span>}
       <span className="rec-sep" aria-hidden="true" />
+      {controller.rewindable && !r.review.branch && <ResumeButton controller={controller} />}
       {running && <button data-tutorial="replay-live" className="rec-live" title={t(M.returnHint)}
         aria-label={t(M.live)} onClick={() => r.leave()}>
         {t(M.liveLabel)}
@@ -309,4 +312,12 @@ function Track({ controller }: Props) {
     </button>
     </div>
   </div>
+}
+
+function ResumeButton({ controller }: { controller: EditorController }) {
+  const [busy, setBusy] = useState(false)
+  return <button className="rec-resume" disabled={busy || !controller.canResume} title={t(M.resumeHint)} onClick={() => {
+    setBusy(true)
+    controller.resumeFromStep().catch(console.error).finally(() => setBusy(false))
+  }}>{t(M.resume)}</button>
 }

@@ -137,9 +137,17 @@ Rebuild the standalone module with `npm run build-engine -- --recording`.
 The editor encodes published frames on its recording worker. On a seek it immediately
 draws a sample, then asks a separate worker to reconstruct the nearest completed step.
 The [cursor](../src/sim/replayCursor.ts) holds one log for the paused run. It reuses
-verified local copies or a verified engine for forward seeks. It can replay from the
-start when scripts or the current layout prevent restoring a copy. A branch runs in
+verified local copies or a verified engine for forward seeks. The Rust cursor keeps
+bounded keyframes, so a backward seek or a branch starts from the nearest one. It can replay
+from the start when scripts or the current layout prevent restoring a copy. A branch runs in
 this worker with its own world and PLC. It cannot write to the live simulation.
+
+**Resume from here** changes the live run instead. The review's verified hashes go with the
+step to the live worker, which [rewinds its world](../engine/world/src/session/rewind.rs) and replies
+before the next frame. [SimClient](../src/sim/client.ts) then truncates what it kept of the run, and the
+[editor](../src/editor/controller/rewind.ts) restores the attached program, the run's own cargo
+and the recording. Only the Rust world goes back. A project on the script worker does not
+offer it, because part scripts keep private state that cannot be copied.
 
 The controller reads selected Watch names from its arena on every completed release.
 Rust compares those slots and keeps the changes between publications. The editor

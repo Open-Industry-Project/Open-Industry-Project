@@ -117,6 +117,41 @@ export class ProgramState {
   faultSource = ''
   // the program the OPC UA server publishes while it runs (the attach's compile), so a server started mid-run can publish it
   uaProgram: PublishedProgram | null = null
+  /** what was attached at each program change of this run (SimClient.programChanges), for a rewind to put back */
+  readonly saved = new Map<number, SavedProgram>()
+  /** the scan time was changed during this run */
+  retuned = false
+}
+
+const SAVED = ['plcAttached', 'attached', 'runningSource', 'runningModule', 'attachFailed', 'fault', 'attachedScanMs', 'runs',
+  'seedWatch', 'ownDriven', 'simDriven', 'status', 'lastFault', 'faultSource', 'uaProgram'] as const
+type SavedProgram = Pick<ProgramState, (typeof SAVED)[number]>
+
+/** Keep what is attached now. Called before anything replaces it. */
+export function saveProgram(p: ProgramState, sim: Pick<SimClient, 'programChanges'>): void {
+  const saved = Object.fromEntries(SAVED.map((k) => [k, p[k]])) as unknown as SavedProgram
+  p.saved.set(sim.programChanges, { ...saved, runs: p.runs.map((r) => ({ ...r })) })
+}
+
+/** The run went back to where `changes` program changes had been made. The worker already runs that program. */
+export function restoreProgram(p: ProgramState, ec: ProgramDeps, changes: number): void {
+  // A fault and the stop that answers it are two changes with one state after them, saved under the second.
+  const at = [...p.saved.keys()].filter((n) => n >= changes).sort((a, b) => a - b)
+  if (!at.length) return
+  Object.assign(p, p.saved.get(at[0]!))
+  for (const n of at) p.saved.delete(n)
+  if (p.retuned) p.attachedScanMs = 0
+  p.drivenKeys = new Set([...p.ownDriven, ...p.simDriven, ...p.linkDriven])
+  p.drivenRev++
+  if (p.uaProgram) ec.publishToUaServer(p.uaProgram)
+  else ec.updateUaServers(null, false)
+  for (const cb of p.watchers) cb()
+  for (const cb of p.forceWatchers) cb()
+}
+
+/** Tell the worker again who the program and the links drive. */
+export function resendDriven(p: ProgramState, sim: SimClient): void {
+  shipAllDriven(p, sim)
 }
 
 /** what attaching reads and drives: the document (store), the worker (sim), and the link side - an external PLC
@@ -308,7 +343,7 @@ export function shipDriven(p: ProgramState, sim: SimClient, built: readonly { co
  * Play: re-bind the running program in place (its variables and timers keep their state) and move
  * ownership with it. Nothing is sent unless the bindings actually changed.
  */
-export function rebindProgram(p: ProgramState, sim: SimClient, parts: SceneJSON['parts']): void {
+export function rebindProgram(p: ProgramState, sim: SimClient, parts: SceneJSON['parts'], force = false): void {
   if (!p.plcAttached || p.runs.length === 0) return
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((name, i) => name === b[i])
   let moved = false
@@ -316,7 +351,7 @@ export function rebindProgram(p: ProgramState, sim: SimClient, parts: SceneJSON[
     if (!r.declared.bindable.length && !r.declared.arrayPorts?.length) continue
     const controller = r.machinePlc ? null : r.controller
     const { inputs, outputs } = wiredBindings(controller === null ? parts : partsForController(parts, controller), r.declared)
-    if (same(inputs, r.wired.inputs) && same(outputs, r.wired.outputs)) continue
+    if (!force && same(inputs, r.wired.inputs) && same(outputs, r.wired.outputs)) continue
     // Only the part bindings change. The attached PLC keeps its links,
     // network-only array cells and configured machine inputs until Play.
     r.wired = { ...r.wired, inputs, outputs }
@@ -359,6 +394,7 @@ export async function applyProgram(p: ProgramState, ec: Pick<ProgramDeps, 'store
   }
   const next = attachedProgram(doc)
   p.applying = true
+  saveProgram(p, ec.sim)
   try {
     const accepted = await ec.sim.applyProgram(source, warm)
     // Stop or an explicit reload may have superseded this request.
@@ -382,6 +418,7 @@ export function attachProgram(p: ProgramState, ec: ProgramDeps): void {
   const { stProgram, stScanMs, controller, stDialect, externalPlc: setup } = ec.store.getState()
   // which controllers the simulator runs: the default one unless an external PLC runs it in its place (a second
   // controller writing its tags would fight that PLC), and every named one set to run here (core/scene/scenePlcs.ts)
+  saveProgram(p, ec.sim)
   const defaultHere = !(ec.externalPlcAvailable && setup.enabled)
   const simulated = setup.controllers.filter((c) => c.runsOn === 'app' && c.enabled).map((c) => c.name)
   if (!defaultHere && simulated.length === 0) return
@@ -496,10 +533,12 @@ export function syncScanPeriod(p: ProgramState, ec: Pick<EditorController, 'stor
   const ms = ec.store.getState().stScanMs
   if (!p.plcAttached || ms === p.attachedScanMs) return
   p.attachedScanMs = ms
+  p.retuned = true
   ec.sim.setScanPeriod(ms / 1000)
 }
 
 export function stopProgram(p: ProgramState, ec: ProgramDeps): void {
+  saveProgram(p, ec.sim)
   // the forces stay (SimClient.forces): the next attach checks them against its program (runProgram)
   p.plcAttached = false
   p.attached = null

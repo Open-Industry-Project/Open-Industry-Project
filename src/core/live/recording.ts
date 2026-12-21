@@ -24,6 +24,7 @@ interface Timeline {
   packet_gap(id: number): number
   packet_key(id: number): number
   memory: { buffer: ArrayBuffer }
+  forget_packets(time: number): void
   append_packet(time: number, length: number, key: boolean, gap: boolean, budget: number): number
   packet_ptr(id: number): number
   packet_len(id: number): number
@@ -65,6 +66,15 @@ export class Recording {
     this.storage = this.cursor = undefined
     this.tags.clear()
     this.scans.clear()
+  }
+
+  /** Drop every sample, tag change and scan at or after `time`. The next packet has to be a key. */
+  forget(time: number): void {
+    this.cursor = undefined
+    this.storage?.forget_packets(time)
+    if (!this.count) this.storage = undefined
+    this.tags.forget(time)
+    this.scans.forget(time)
   }
 
   accept({ time, bytes, key, gap }: RecordingPacket): boolean {

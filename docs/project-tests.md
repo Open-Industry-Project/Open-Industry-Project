@@ -651,6 +651,15 @@ For a single local PLC, pause the branch and open **Branch program** to try a co
 remain unchanged. **Back to recording** returns to the step you branched from. Seeking elsewhere,
 leaving replay or resuming the original run discards the branch. Exports use the original recording.
 
+**Resume from here** takes the paused simulation back to the verified step and removes the later
+recording. Everything then works as in any run: move or pin boxes, press buttons, walk, force
+variables, edit the program online and press **Play** to record on. Forces and the attached program
+are the ones of that step. Scene and program edits made later stay in the project. A later
+program edit has to be applied again. If the state cannot be reproduced, a notice says so and the
+simulation stays where it was. The button is off for a stopped run, a branch and a shared run you follow.
+Projects with JavaScript parts do not offer it.
+An external PLC is not rewound. It keeps its present state and its current values are sent again.
+
 The recorder targets 20 samples per second, skipping samples when busy. A dedicated worker encodes the
 Live Share frame format with snapshots every five simulation seconds. Whole segments expire after ten
 simulation minutes or when the estimated packet storage exceeds 64 MiB (16 MiB with a coarse primary
