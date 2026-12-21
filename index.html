@@ -27,7 +27,7 @@
     <title>Open Industry Project | Browser &amp; Desktop Industrial Simulator</title>
     <meta
       name="description"
-      content="A free PLC and industrial simulator that runs in your browser or as a desktop app, open source under the MIT License. Build a production line, robot cell or machine in 3D and drive it with IEC 61131-3 Structured Text or Ladder Diagram, a working subset of the languages real PLCs run. Use it to learn PLC programming, or connect your own PLC for virtual commissioning."
+      content="Build a 3D production line and test PLC logic in a free, open-source simulator. The same engine runs locally in your browser and on the desktop. Connect your own PLC with the desktop app."
     />
     <meta name="keywords" content="industrial simulator, PLC simulator, PLC training, PLC, IEC 61131-3, Structured Text, Ladder Diagram, ladder logic, conveyor, material handling, digital twin, virtual commissioning, emulation, automation" />
     <link rel="canonical" href="https://www.openindustryproject.org/" />
@@ -69,7 +69,7 @@
           ],
           "@id": "https://www.openindustryproject.org/#app",
           "name": "Open Industry Project",
-          "description": "A free PLC and industrial simulator that runs in your browser or as a desktop app, open source under the MIT License. Build a production line, robot cell or machine in 3D and drive it with IEC 61131-3 Structured Text or Ladder Diagram, a working subset of the languages real PLCs run. Use it to learn PLC programming, or connect your own PLC for virtual commissioning.",
+          "description": "Build a 3D production line and test PLC logic in a free, open-source simulator. The same engine runs locally in your browser and on the desktop. Connect your own PLC with the desktop app.",
           "url": "https://www.openindustryproject.org/",
           "applicationCategory": "DeveloperApplication",
           "applicationSubCategory": "Industrial automation and PLC simulator",
@@ -101,7 +101,7 @@
     <meta property="og:title" content="Open Industry Project | Browser &amp; Desktop Industrial Simulator" />
     <meta
       property="og:description"
-      content="Build a production line, robot cell or machine in 3D and drive it with IEC 61131-3 Structured Text or Ladder Diagram, a working subset of the languages real PLCs run. Use it to learn PLC programming, or connect your own PLC for virtual commissioning. Free and open source."
+      content="Build a 3D production line and test PLC logic in a free, open-source simulator. The same engine runs locally in your browser and on the desktop. Connect your own PLC with the desktop app."
     />
     <meta property="og:url" content="https://www.openindustryproject.org/" />
     <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
@@ -112,7 +112,7 @@
     <meta name="twitter:title" content="Open Industry Project | Browser &amp; Desktop Industrial Simulator" />
     <meta
       name="twitter:description"
-      content="Author IEC 61131-3 Structured Text or Ladder Diagram against a live 3D production line, in your browser or as a desktop app. Free and open source."
+      content="Build a 3D production line and test PLC logic in a free, open-source simulator. The same engine runs locally in your browser and on the desktop. Connect your own PLC with the desktop app."
     />
     <meta name="twitter:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261017" />
 
@@ -197,7 +197,6 @@
         gap: 8px 28px;
       }
       .status-strip span::before { content: '\25A0'; color: var(--line-strong); margin-right: 8px; }
-      .status-strip .warn::before { color: var(--warn); }
       .status-strip a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
       .status-strip a:hover { color: var(--text); }
 
@@ -213,6 +212,7 @@
       h3 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 8px; }
       .prose { color: var(--text-2); max-width: 54ch; }
       .prose + .prose { margin-top: 14px; }
+      .prose a { color: var(--text); }
       .more { display: inline-block; margin-top: 18px; font-size: 15px; color: var(--accent); text-decoration: none; }
       .more:hover { text-decoration: underline; text-underline-offset: 3px; }
 
@@ -364,8 +364,8 @@
           <h1 class="hero-head">Simulate conveyors, robots and machines with a built&#8209;in&nbsp;PLC.</h1>
           <div class="hero-body">
             <p class="lede">
-              Build a line, a cell or a machine in 3D from catalog parts or your own, program it in IEC&nbsp;61131&#8209;3 Structured Text or Ladder Diagram, and press run.
-              Free and open source, in your browser or as a desktop app.
+              Build a line in 3D and program it in ladder logic or Structured Text.
+              The same free, open-source engine runs the line locally in your browser and on the desktop.
             </p>
             <div class="hero-cta">
               <!-- the demo loads persist:false, so it can't overwrite a returning visitor's autosave -->
@@ -374,7 +374,7 @@
                 <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 12a1 1 0 0 0 1.555.832l6-4a1 1 0 0 0 0-1.664l-6-4A1 1 0 0 0 4 4z" /></svg>
               </a>
               <a class="btn" id="hero-download" href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe"
-                 title="Open Industry Project for Windows: a signed installer that keeps itself up to date">
+                 title="Download the signed Windows installer">
                 <span>Download for Windows</span>
               </a>
             </div>
@@ -386,7 +386,7 @@
                 if (/Windows/.test(ua)) return;
                 var linux = /Linux/.test(ua) && !/Android/.test(ua);
                 a.href = linux ? 'https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb' : '#desktop';
-                a.title = linux ? 'Open Industry Project for Linux: a .deb for Ubuntu and Debian that keeps itself up to date' : '';
+                a.title = linux ? 'Download the .deb package for Ubuntu or Debian' : '';
                 a.firstElementChild.textContent = linux ? 'Download for Linux' : 'Get the desktop app';
               })();
             </script>
@@ -414,7 +414,7 @@
         <div class="status-strip" aria-label="Release status">
           <span>Runs offline</span>
           <span><a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">Open source, MIT License</a></span>
-          <span class="warn">Early release: expect breaking changes</span>
+          <span><a href="https://github.com/Open-Industry-Project/Open-Industry-Project#project-status" target="_blank" rel="noopener noreferrer">Actively evolving: formats and APIs can change</a></span>
         </div>
         </div>
       </section>
@@ -423,7 +423,7 @@
       <section class="block">
         <div class="wrap">
           <div class="sheet"><b>01</b> PROGRAM</div>
-          <h2>Your logic runs on a scan cycle, as it would on a PLC.</h2>
+          <h2>The built-in PLC and the line share one clock.</h2>
 
           <div class="program">
             <div class="shot">
@@ -494,16 +494,15 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
             </div>
             <div>
               <p class="prose">
-                Draw ladder rungs or write Structured Text, and bind each variable to a photo-eye, a motor or a
-                diverter by tag. Each scan reads the inputs, runs the logic and writes the outputs, every 10&nbsp;ms in
-                the demo, so timers, edges and interlocks keep the timing they would have on hardware.
+                When a carton blocks a photo-eye, the sensor changes an input. On its next scan, the PLC
+                reads that input, runs your logic and writes the outputs that drive the conveyor or diverter.
               </p>
               <p class="prose">
-                The PLC is built in, with no hardware to buy and nothing to install, so it suits PLC training and
-                learning ladder logic or Structured Text on your own.
+                Set a breakpoint on the sensor tag to pause the line. Step through the response and watch
+                the timer and the carton advance together, one simulation step at a time.
               </p>
               <p class="prose">The ladder above calls this function block once for each light curtain it mutes.</p>
-              <a class="more" href="/plc/">What the engine accepts, and how it's tested &rarr;</a>
+              <a class="more" href="/plc/">See supported PLC languages and examples &rarr;</a>
             </div>
           </div>
         </div>
@@ -525,7 +524,8 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
                 <h3>Snap parts together, then set them up</h3>
                 <p class="prose">
                   Drag conveyors, sensors and robots from the catalog and they snap end to end. Set speed, length,
-                  stand height and guards in the Inspector. Cartons are rigid bodies, so they jam and back up.
+                  stand height and guards in the Inspector. Stop a downstream conveyor and watch cartons
+                  back up across the transfer.
                 </p>
               </div>
             </div>
@@ -552,8 +552,9 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
               <div>
                 <h3>Script your own parts</h3>
                 <p class="prose">
-                  Every part in the catalog is a package built on the Part SDK, and its behavior is a script you can
-                  open. Change one, or start your own with completion for the SDK, and share it as one file.
+                  Open a catalog part to see how it works. Define drives, sensors, actuators and procedural
+                  geometry in OIP Script, or write custom behavior in JavaScript with the Part SDK. Share
+                  the part as one file.
                 </p>
               </div>
             </div>
@@ -564,8 +565,8 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
                 <p class="prose">Share an invite link and edit the same line live, or send a view-only link that shows the line without letting anyone change it.</p>
               </div>
               <div>
-                <h3>Test the logic, not just the layout</h3>
-                <p class="prose">Keep regression tests for a project's control logic with the project, and run them from the editor after each change.</p>
+                <h3>Repeat a test after every change</h3>
+                <p class="prose">Save a test with the project to check how the line handles a jam. Run it in the editor or from the command line with the same physics and PLC logic.</p>
               </div>
               <div>
                 <h3>Bring in your own machine</h3>
@@ -574,7 +575,7 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
               </div>
               <div>
                 <h3>Hand the work to an AI agent</h3>
-                <p class="prose">Once you allow it, the desktop app opens the editor to the agent you already use, over MCP. It places parts, writes the program and runs the tests, and each change is one undo step.</p>
+                <p class="prose">Once you allow it, the desktop app opens the editor to the agent you already use, over MCP. It places parts, writes the program and runs the tests, and each change is one undo step. Headless CLI tools run the same checks and simulations from a terminal or CI.</p>
               </div>
             </div>
           </div>
@@ -587,21 +588,22 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
           <div class="sheet"><b>03</b> CONNECT</div>
           <h2>Connect your own PLC to the simulated line.</h2>
           <p class="prose" style="margin-top: 18px">
-            The desktop app swaps the built-in PLC for yours. That is virtual commissioning, or controls emulation on a
-            material handling project: your program runs the simulated line before the real one is built. Or keep the built-in PLC and serve its variables to a
-            SCADA or HMI over OPC UA, or publish them to an MQTT broker, which a browser tab can do too.
+            Test a PLC program against the simulated line before the equipment is installed.
+            The native desktop app supports Modbus TCP, S7 PUT/GET and SLMP.
+            To follow the built-in PLC from a dashboard, publish its variables over MQTT
+            from the browser or desktop app.
           </p>
 
           <div class="wiring">
-            <svg viewBox="0 0 1000 200" role="img" aria-label="Wiring: your PLC connects to the simulated line over Modbus TCP, OPC UA, EtherNet/IP, S7, SLMP or ADS; the simulator serves tags to a SCADA or HMI through its OPC UA server or its MQTT publisher.">
+            <svg viewBox="0 0 1000 200" role="img" aria-label="The native desktop app exchanges signals with a PLC over Modbus TCP, S7 PUT/GET or SLMP. An HMI can read tags through an MQTT broker.">
               <rect class="box" x="1" y="50" width="190" height="100" />
               <text class="title" x="20" y="92">Your PLC</text>
               <text x="20" y="118">hardware or soft PLC</text>
 
               <path class="wire live" d="M191 92 H400" />
               <path class="wire live" d="M400 108 H191" />
-              <text class="proto" x="206" y="80">Modbus TCP &middot; OPC UA &middot; S7</text>
-              <text class="proto" x="206" y="132">EtherNet/IP &middot; SLMP &middot; ADS</text>
+              <text class="proto" x="206" y="80">Modbus TCP</text>
+              <text class="proto" x="206" y="132">S7 PUT/GET &middot; SLMP</text>
 
               <rect class="box us" x="400" y="20" width="270" height="160" />
               <text class="title" x="420" y="58">Open Industry Project</text>
@@ -610,8 +612,7 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
               <text x="420" y="146">outputs &rarr; motors, diverters</text>
 
               <path class="wire" d="M670 100 H809" />
-              <text class="proto" x="684" y="88">OPC UA server</text>
-              <text class="proto" x="684" y="124">MQTT publisher</text>
+              <text class="proto" x="684" y="88">MQTT broker</text>
 
               <rect class="box" x="809" y="50" width="190" height="100" />
               <text class="title" x="828" y="92">SCADA or HMI</text>
@@ -621,16 +622,16 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
 
           <div class="desktop">
             <ul>
-              <li>Bits and analog values both ways, on the protocols above</li>
-              <li>Projects are folders on disk; custom parts reload as you edit them</li>
-              <li>Windows (signed) and Linux, and it keeps itself up to date</li>
+              <li>Exchange sensor readings and motor commands with a PLC</li>
+              <li>Edit project files on disk and reload custom parts as you work</li>
+              <li>Download for Windows or Linux</li>
             </ul>
             <div>
               <div class="actions">
                 <a class="btn btn-primary" href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project-Setup.exe">Download for Windows</a>
                 <a class="btn" href="https://downloads.openindustryproject.org/desktop/open-industry-project_amd64.deb">Download for Linux (.deb)</a>
               </div>
-              <!-- one package cannot serve every distro (docs/desktop-shell.md "Linux packages") -->
+              <!-- one Linux package cannot serve every distro -->
               <p class="alt">
                 Other distributions:
                 <a href="https://downloads.openindustryproject.org/desktop/Open-Industry-Project.AppImage" title="Needs libfuse2 (libfuse2t64 on Ubuntu 24.04)">AppImage</a>.
@@ -645,18 +646,27 @@ Clear := Ossd <span class="kw">OR</span> Muted;</pre>
       <section class="block">
         <div class="wrap">
           <div class="sheet"><b>04</b> SPECIFICATIONS</div>
+          <h2>Built and used by controls engineers.</h2>
+          <p class="prose" style="margin-top: 18px">
+            Open Industry Project is developed by
+            <a href="https://autstand.com" target="_blank" rel="noopener noreferrer">autStand</a>
+            and open-source contributors, and used by controls engineers at autStand and its
+            partners who design, program, and deploy automation solutions in plants and warehouses.
+          </p>
           <table class="datasheet">
-            <tr><th>PLC languages</th><td>IEC 61131-3 Structured Text and Ladder Diagram, a working subset; not certified. <a href="/plc/">Full list</a></td></tr>
+            <tr><th>PLC languages</th><td>A subset of IEC 61131-3 Structured Text, Ladder Diagram, Sequential Function Chart and Function Block Diagram. Not certified. <a href="/plc/">Full list</a></td></tr>
             <tr><th>Exchange</th><td><code>.st</code> files, PLCopen XML 2.01</td></tr>
             <tr><th>Model import</th><td>.glb, STEP, USD</td></tr>
-            <tr><th>Connections</th><td>External PLCs over Modbus TCP, OPC UA, EtherNet/IP, S7 PUT/GET, SLMP or ADS, and an OPC UA server for a SCADA or HMI (desktop app); an MQTT publisher (desktop app or browser)</td></tr>
-            <tr><th>AI agents</th><td>The open editor's tools over MCP (desktop app)</td></tr>
-            <tr><th>Physics</th><td>Jolt, compiled to WebAssembly, multi-threaded</td></tr>
-            <tr><th>Runs on</th><td>Any modern browser; Windows (signed installer); Linux (.deb, AppImage)</td></tr>
+            <tr><th>Connections</th><td>Modbus TCP, S7 PUT/GET and SLMP on the native desktop app. MQTT on desktop and in the browser. See <a href="/guides/">connection guides</a> for build requirements.</td></tr>
+            <tr><th>AI agents</th><td>The open editor's tools over MCP (desktop app), plus headless CLI commands for checking programs, parts and projects</td></tr>
+            <tr><th>Simulation</th><td>OIP’s Rust engine runs locally (as WebAssembly in the browser and natively on desktop). Physics and PLC scans use simulation time, independent of the 3D frame rate.</td></tr>
+            <tr><th>Physics</th><td>Automatic selection of guided conveyor motion or general contact physics for loads that collide, stack or tip.</td></tr>
+            <tr><th>3D graphics</th><td>Rust <code>wgpu</code> renderer (WebGPU and WebGL 2 in the browser, native GPU backends on desktop). VR uses WebXR with WebGL 2.</td></tr>
+            <tr><th>Runs on</th><td>Browsers with WebGPU or WebGL 2, Windows (signed installer) and Linux (.deb, AppImage)</td></tr>
             <tr><th>Price</th><td>Free. No account, no licence key.</td></tr>
             <tr><th>Source</th><td>Open source under the MIT License, <a href="https://github.com/Open-Industry-Project/Open-Industry-Project" target="_blank" rel="noopener noreferrer">on GitHub</a></td></tr>
             <tr><th>Community</th><td>Questions and ideas <a href="https://discord.gg/ACRPr6sBpH" target="_blank" rel="noopener noreferrer">on Discord</a></td></tr>
-            <tr><th>Built by</th><td><a href="https://autstand.com" target="_blank" rel="noopener noreferrer">autStand</a>, who build lines like these for plants and warehouses</td></tr>
+            <tr><th>Maintained by</th><td><a href="https://autstand.com" target="_blank" rel="noopener noreferrer">autStand</a> and open-source contributors</td></tr>
           </table>
         </div>
       </section>

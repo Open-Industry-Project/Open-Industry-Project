@@ -9,7 +9,7 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
-    <title>Connect a PLC That Serves | Open Industry Project</title>
+    <title>Connect to a PLC's Modbus or OPC UA server | Open Industry Project</title>
     <meta name="description" content="Step by step: connect the simulator to a PLC that serves its I/O, over Modbus TCP by address or OPC UA by name." />
     <meta name="keywords" content="Modbus TCP server, OPC UA client, PLC, soft PLC, simulator, virtual commissioning" />
     <link rel="canonical" href="https://www.openindustryproject.org/guides/plc-server/" />
@@ -101,19 +101,19 @@
       <section class="hero">
         <h1>Connecting to a PLC's Modbus or OPC UA server</h1>
         <p class="lede">
-          Many PLCs do not poll remote I/O over Modbus. They publish their I/O on a Modbus TCP server, or their variables
-          on an OPC UA server, and the simulator connects to them as a client. It writes the sensor values to the PLC and
-          reads the motor outputs back, while your program runs on the PLC.
+          The simulator acts as a client. It writes the sensor reading to the PLC and reads
+          the motor command back. Your program runs on the PLC.
         </p>
         <p class="lede">
-          This guide covers both with the same belt, box and sensor. Part A connects <a href="#modbus">by address over
-          Modbus TCP</a> and part B <a href="#opcua">by name over OPC UA</a>. Any PLC or soft PLC that runs such a server
-          will do; how to add the server to it is in that PLC's own documentation.
+          Both examples use the same belt, box and sensor. The native desktop build supports
+          <a href="#modbus">Part A, Modbus TCP by register address</a>.
+          <a href="#opcua">Part B, OPC UA by variable name</a> requires a desktop build
+          with an OPC UA client.
         </p>
 
         <h2>You need</h2>
         <ul class="dash">
-          <li>The desktop app, for <a href="/#desktop">Windows or Linux</a>. A browser tab cannot open a network connection.</li>
+          <li>A desktop build that supports the protocol you want to use.</li>
           <li>A PLC with a Modbus TCP server device, an OPC UA server, or both. A soft PLC on the same computer is fine.</li>
           <li>A network path from this computer to the PLC's address and port.</li>
         </ul>
@@ -187,6 +187,11 @@
           <figcaption>Set up to poll the PLC's Modbus server, with the two points it will read and write.</figcaption>
         </figure>
 
+        <div class="note">
+          <p>Reserve the entire span of holding registers for the simulator, including gaps between
+            mapped addresses. The native Modbus client writes the whole span. Unassigned words start at zero.</p>
+        </div>
+
         <h3>A3. The PLC program</h3>
         <pre class="code" translate="no" data-copy><code>PROGRAM PLC_PRG
 VAR
@@ -213,10 +218,9 @@ END_PROGRAM</code></pre>
           127.0.0.1:502: ... Trying again every second.</code>
         </p>
         <p>
-          Stop the application on the PLC while the box is moving and the belt stops. A Modbus server device goes quiet when
-          its application stops, and about a second later the simulator holds every output the PLC drives off until it
-          answers again, and the status line says <code>The PLC at 127.0.0.1:502 stopped answering for 1.0 s: its outputs are held off until it
-          answers again.</code>
+          If the PLC stops answering, the simulator holds its outputs off after one second
+          without a complete poll. Some servers keep answering when the PLC program stops.
+          The watchdog detects lost communication, so check the PLC's run state separately.
         </p>
       </div>
     </section>
@@ -318,7 +322,7 @@ END_PROGRAM</code></pre>
         <h2>Troubleshooting</h2>
         <dl class="trouble">
           <dt>The connection options are greyed out.</dt>
-          <dd>You are in a browser tab. Connecting to a PLC needs the desktop app.</dd>
+          <dd>Check that your desktop build provides the required PLC client. The native build supports Modbus TCP for this guide.</dd>
 
           <dt>"Waiting for the PLC at ...: nothing is listening"</dt>
           <dd>The PLC is not running, or not at that address and port. The simulator tries again every second, so start the PLC and it connects.</dd>

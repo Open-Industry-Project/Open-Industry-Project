@@ -297,8 +297,9 @@ oip/status stopped</code></pre>
       <div class="wrap">
         <h2>From a browser tab</h2>
         <p>
-          A browser tab cannot open a plain MQTT connection, but it can open a WebSocket, and brokers carry MQTT over
-          one. Give Mosquitto a second listener for it. Save this as <code>oip.conf</code>:
+          Browsers use MQTT over WebSockets. This example adds a WebSocket listener to Mosquitto.
+          Both listeners are local to this computer and accept anonymous connections.
+          Save these settings as <code>oip.conf</code> for the local test.
         </p>
         <pre class="code" translate="no" data-copy><code>listener 1883 127.0.0.1
 listener 9001 127.0.0.1
@@ -311,8 +312,8 @@ allow_anonymous true</code></pre>
           in this guide is the same, and the command-line clients still use port 1883.
         </p>
         <p>
-          The first time, Chrome or Edge may ask whether this site may reach this computer or your local network.
-          Allow it. Without that the browser refuses the connection, and the status line reads as if no broker answered.
+          If your browser asks for local network access, check the site and broker address before
+          granting permission. A blocked connection can look like an unresponsive broker.
         </p>
         <p class="sub">
           A page served over https reaches a broker on another computer only over <code>wss://</code>, so that broker's

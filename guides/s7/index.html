@@ -110,7 +110,7 @@
 
         <h2>You need</h2>
         <ul class="dash">
-          <li>The desktop app, for <a href="/#desktop">Windows or Linux</a>. A browser tab cannot open a network connection.</li>
+          <li>The desktop app, for <a href="/#desktop">Windows or Linux</a>. A browser tab cannot connect directly over S7.</li>
           <li>An S7-1200 or S7-1500 CPU, and TIA Portal to configure and download it.</li>
           <li>
             A network path from this computer to the CPU's Ethernet port, on TCP port 102. A simulated CPU works only if
@@ -203,9 +203,9 @@
         </div>
         <ul class="dash">
           <li>
-            <b>Use input addresses that no input module occupies.</b> The CPU copies its real input cards into the
-            inputs at the start of every cycle, over anything the simulator wrote there. A new S7-1200 puts its built-in
-            inputs at <code>I0.0</code>, so this guide uses byte 100, well clear of them.
+            <b>Choose unused input and output addresses on an isolated test CPU.</b>
+            Input modules can overwrite simulated values during a scan. This example uses byte 100.
+            Check the CPU's I/O map before using it.
           </li>
           <li>Values cross big-endian, as the CPU holds them. A REAL travels as its bit pattern, with no scaling.</li>
           <li>A 64-bit address (<code>%IL</code>, <code>%QL</code>) does not travel. The dialog lists anything it cannot carry, and why.</li>
@@ -223,9 +223,9 @@
 
         <h3>3a. Allow PUT/GET</h3>
         <ol class="steps">
-          <li>The CPU permits PUT/GET access from a remote partner. Siemens names the setting <span class="ui">Permit access with PUT/GET communication from remote partner</span>, and a new CPU has it off.</li>
-          <li>The CPU has an IP address this computer can reach. Note it for step 4; a new CPU is <b>192.168.0.1</b>.</li>
-          <li>The CPU sits in rack 0, slot 1, as every S7-1200 and S7-1500 does.</li>
+          <li>Check the test CPU's PUT/GET setting in its configuration.</li>
+          <li>Record the IP address this computer can reach. This guide uses <b>192.168.0.1</b> as an example.</li>
+          <li>Check the rack and slot numbers. The example uses rack 0, slot 1.</li>
         </ol>
 
         <h3>3b. The program</h3>
@@ -258,9 +258,9 @@
         <ol class="steps">
           <li><span class="ui">Runs on</span>: <b>An external PLC</b>.</li>
           <li>Under it, how the PLC connects: <b>S7 PUT/GET</b>.</li>
-          <li><span class="ui">CPU</span>: the CPU's IP address from step 3a. It starts at <b>192.168.0.1</b>, a new CPU's address.</li>
-          <li><span class="ui">Port</span>: <b>102</b>, the port every S7 CPU answers on.</li>
-          <li><span class="ui">Rack</span>: <b>0</b> and <span class="ui">Slot</span>: <b>1</b>, right for every S7-1200 and S7-1500.</li>
+          <li>Enter the <span class="ui">CPU</span> address from step 3a.</li>
+          <li>Check <span class="ui">Port</span>, <span class="ui">Rack</span> and <span class="ui">Slot</span>
+            against your test configuration. The example uses <b>102</b>, <b>0</b> and <b>1</b> respectively.</li>
         </ol>
         <p>
           The list underneath should read <code>%IX100.0&nbsp;&nbsp;I100.0&nbsp;&nbsp;written to the PLC</code> and
@@ -272,9 +272,10 @@
           <figcaption>Set up for S7 PUT/GET, with the two addresses it will write and read.</figcaption>
         </figure>
         <p>
-          The first time you press Play with a CPU on the network, the app asks whether to allow the connection:
-          <code>Allow Open Industry Project to connect to a PLC at 192.168.0.1:102?</code> Choose <b>Allow</b>. The app remembers
-          it for that address.
+          On the first Play, the Windows app asks <code>Connect to a PLC at 192.168.0.1:102?</code>
+          Check the address and port. The traffic is unencrypted. Choose <b>OK</b> only for an isolated test system
+          on a trusted network. Otherwise choose <b>Cancel</b>. The approval covers that address and port until
+          you reload or close the editor.
         </p>
       </div>
     </section>
@@ -307,9 +308,8 @@
       <div class="wrap">
         <h2>6. A data block instead of inputs</h2>
         <p>
-          A program written for simulation often keeps its simulated signals in a data block rather than on input
-          addresses. That works too, with one more setting that every new data block has the wrong way round:
-          <b>Optimized block access</b>. An optimized block has no fixed byte offsets, so PUT/GET cannot address it.
+          If you store simulated signals in a data block, check its <b>Optimized block access</b> setting.
+          PUT/GET needs fixed byte offsets, which an optimized block does not provide.
         </p>
         <ol class="steps">
           <li>Add a global data block, <b>DB1</b>, with a Bool <code>Eye</code> as its first variable.</li>

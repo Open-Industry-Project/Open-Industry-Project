@@ -101,13 +101,9 @@
       <section class="hero">
         <h1>Sending a part's state back to the PLC</h1>
         <p class="lede">
-          A PLC that sends a cylinder somewhere does not assume it got there. Switches on the cylinder tell it which end
-          the rod is at. If a stroke takes too long, because of low air, a jam or a sticking valve, the program raises a
-          fault.
-        </p>
-        <p class="lede">
-          In this guide your blade stop reports blade up and blade down to the program, and the program catches a blade
-          that is too slow. It takes about five minutes.
+          A command tells a cylinder to move. Two switches tell the PLC when the rod reaches
+          either end of its stroke. In this guide, the blade stop reports both positions
+          and the PLC raises a fault if the blade takes too long to move.
         </p>
 
         <h2>You need</h2>

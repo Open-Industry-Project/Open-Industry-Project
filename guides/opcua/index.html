@@ -73,8 +73,7 @@
     <meta name="twitter:card" content="summary_large_image" />
 
     <!-- A hand-written page, unlike /plc/. Every label, default and status line below is read from the app
-         (editor/components/plc/OpcUaServerSection.tsx, editor/links/opcUaServer.ts, apps/desktop/opcUaServer.cjs), and
-         e2e/guide-opcua.mjs follows the page with an OPC UA client. Change those and this goes stale. -->
+         (editor/components/plc/OpcUaServerSection.tsx, editor/links/opcUaServer.ts). Change those and this goes stale. -->
 
     <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
@@ -101,18 +100,19 @@
       <section class="hero">
         <h1>Connecting a SCADA or HMI over OPC UA</h1>
         <p class="lede">
-          The program in the simulator's PLC panel keeps running here, and the simulator publishes its variables on an
-          OPC UA server, the way a real PLC does. Your SCADA, HMI or any OPC UA client connects to it, watches the line
-          and presses its buttons.
+          This guide requires a desktop build with an OPC UA server. The native desktop build
+          does not include that service. If your client supports MQTT, see the
+          <a href="/guides/mqtt/">MQTT guide</a>.
         </p>
         <p class="lede">
-          In this guide your client presses Start, a belt carries a box to a sensor, and the program stops it. No PLC is
-          needed, and it takes about ten minutes.
+          Your client writes to the Start variable. The simulated PLC runs a belt until a box
+          reaches a sensor, then stops the belt. You can follow the variables from a SCADA
+          system or HMI without a physical PLC.
         </p>
 
         <h2>You need</h2>
         <ul class="dash">
-          <li>The desktop app, for <a href="/#desktop">Windows or Linux</a>. A browser tab cannot open a network port.</li>
+          <li>A desktop build with the OPC UA server option in Controller Properties.</li>
           <li>An OPC UA client, such as a SCADA or an HMI, that allows the None security policy.</li>
           <li>A network path from the client to this computer, or the client running on the same computer.</li>
         </ul>
@@ -193,7 +193,7 @@ END_PROGRAM</code></pre>
         <ol class="steps">
           <li>Tick <span class="ui">Publish the program's variables</span>. The server starts at once; you do not need to press Play.</li>
           <li><span class="ui">Port</span>: <b>4843</b> is the default. OPC UA's standard port, 4840, is often taken by a discovery server that other OPC software installs.</li>
-          <li><span class="ui">Reachable from the network</span>: leave it off if the client runs on this computer. Tick it if it does not, and allow the app through the Windows firewall when Windows asks.</li>
+          <li><span class="ui">Reachable from the network</span>: leave it off for a local client. The server accepts anonymous connections without encryption. Only enable network access on an isolated test network.</li>
         </ol>
         <figure class="shot">
           <img src="img/opcua-server.webp" width="680" height="323" loading="lazy" decoding="async"
@@ -287,14 +287,14 @@ END_PROGRAM</code></pre>
         <h2>Troubleshooting</h2>
         <dl class="trouble">
           <dt>"Publish the program's variables" is greyed out.</dt>
-          <dd>You are in a browser tab. The server needs the desktop app.</dd>
+          <dd>Check that your desktop build includes the OPC UA server. A browser tab cannot host it.</dd>
 
           <dt>"Could not start the server: ..."</dt>
           <dd>Something else uses the port. Pick another one, and use it in the client's endpoint URL.</dd>
 
           <dt>The client refuses to connect, or finds no endpoint.</dt>
           <dd>
-            Allow the None security policy and anonymous login in its connection settings. The server offers nothing else.
+            This example requires a test client that supports anonymous access with the None security policy.
             If the client is on another computer, tick <span class="ui">Reachable from the network</span>, use this computer's
             address instead of 127.0.0.1, and check the Windows firewall allows the app.
           </dd>

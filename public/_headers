@@ -19,8 +19,8 @@
   Strict-Transport-Security: max-age=31536000
 
 # ── the app shell ────────────────────────────────────────────────────────────────────────────
-# COOP+COEP are what make the page cross-origin isolated, which is what makes SharedArrayBuffer,
-# and therefore threaded Jolt, available at all. CORP is needed because WebKit refuses worker-graph
+# COOP+COEP are what make the page cross-origin isolated, which is what makes SharedArrayBuffer
+# available to the PLC worker. CORP is needed because WebKit refuses worker-graph
 # loads without it even same-origin (see vite.config.ts).
 #
 # Cache-Control: no-store keeps the shell from being revalidated. A host that strips headers on a 304

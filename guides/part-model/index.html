@@ -101,15 +101,10 @@
       <section class="hero">
         <h1>Making a part from your own model</h1>
         <p class="lede">
-          The Parts dock has conveyors, sensors and other common equipment. For your own machine, you bring its model in
-          from Blender or a CAD program and the simulator turns it into a part: a model with the right size, standing on
-          the floor, with a solid shape that boxes and the walking character bump into.
-        </p>
-        <p class="lede">
-          In this guide you import a blade stop, the stop that rises between a conveyor's rollers to hold a box, then
-          check it, name it and mount it under a roller conveyor. Its blade is a separate piece in the file, so it can be
-          made to move later. The Parts dock already has a Blade Stop built from the same model, so you can compare your
-          part with it. It takes about ten minutes.
+          Import a blade stop from Blender or a CAD program, check its size and mount it under a
+          roller conveyor. The blade rises between the rollers to hold a box in place.
+          Keep the blade separate from the base so you can move it in the next guide.
+          Compare your result with the Blade Stop in the Parts dock.
         </p>
 
         <h2>You need</h2>
@@ -165,12 +160,11 @@
             <tbody>
               <tr><td>Up axis</td><td>Preset from the program that wrote the file. If the model comes in lying on its side, import it again with the other one.</td></tr>
               <tr><td>Detail</td><td><b>coarse</b> for a large assembly. It has about half the triangles.</td></tr>
-              <tr><td>Skip parts under</td><td>A few millimetres leaves out screws and washers, which add nothing to a simulation.</td></tr>
-              <tr><td>Merge by color</td><td>Off if a piece will move later, so each solid stays a named piece. On draws a large assembly as a handful of meshes.</td></tr>
+              <tr><td>Skip parts under</td><td>Use a few millimetres to omit small fasteners. Check that the smallest moving piece is still present.</td></tr>
+              <tr><td>Merge by color</td><td>Leave this off to keep moving pieces separate. Turn it on to combine solids of the same color in a static assembly.</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="sub">The script that tests this guide uses the example file, so the Blender and CAD steps above are not tested by it.</p>
       </div>
     </section>
 

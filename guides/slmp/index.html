@@ -109,7 +109,7 @@
 
         <h2>You need</h2>
         <ul class="dash">
-          <li>The desktop app, for <a href="/#desktop">Windows or Linux</a>. A browser tab cannot open a network connection.</li>
+          <li>The desktop app, for <a href="/#desktop">Windows or Linux</a>. A browser tab cannot connect directly over SLMP.</li>
           <li>A MELSEC CPU with an Ethernet module or built-in Ethernet port, and its engineering software (GX Works3 for an iQ-R or iQ-F).</li>
           <li>
             A network path from this computer to the CPU, on the port its SLMP connection answers on. The usual port
@@ -228,9 +228,9 @@
           <code>Y10&nbsp;&nbsp;read from the PLC</code>.
         </p>
         <p>
-          The first time you press Play with a CPU on the network, the app asks whether to allow the connection:
-          <code>Allow Open Industry Project to connect to a PLC at 192.168.0.1:5000?</code> Choose <b>Allow</b>. The app
-          remembers it for that address.
+          On the first Play, the native app asks to connect to the PLC. Check the address and port
+          against your isolated test CPU. The example uses <code>192.168.0.1:5000</code>.
+          Approval lasts until you close or reload the editor.
         </p>
       </div>
     </section>

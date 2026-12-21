@@ -99,10 +99,9 @@
       from 7286 ms to 1210 ms. (In dev, styles.css is in the module graph, so without the skeleton
       the page is white until the graph loads. Prod extracts it to a <link>, so there it is dark.)
 
-      On the desktop, Electron's maximize() shows the window at ~320 ms (apps/desktop/main.cjs), and
-      it stays empty until the document loads. A splash window in front of it can't do this job: the
-      window that needs filling is this one, and a second window cannot be sized to line up with a
-      page (main.cjs has the measurements). Apple's HIG launch screen and Android 12's splash API
+      On the desktop, the window opens immediately and stays empty until the document loads. A splash window in front
+      of it can't do this job: the window that needs filling is this one, and a second window cannot be sized to line
+      up with a page. Apple's HIG launch screen and Android 12's splash API
       follow the same pattern: the pre-paint state matches the first screen, so the transition is a
       fill-in rather than a cut.
 
@@ -265,11 +264,12 @@
         height: 18px;
         background: light-dark(#c9ccd1, #3a3e44);
       }
-      /* = the desktop shell's inset for its window buttons (styles.css, .toolbar-right in .desktop-shell).
-         The overlay's geometry is there from the first paint, before any script, and without the shell
-         both env() fall back so this is 0: the one shell difference this markup can honour. */
-      #boot-skeleton .bs-tb-right {
-        margin-right: calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px));
+      /* = the native desktop shell's inset for its window buttons (styles.css, .app.native-shell .toolbar-right). */
+      :root[data-native-shell] #boot-skeleton .bs-toolbar {
+        -webkit-app-region: drag;
+      }
+      :root[data-native-shell] #boot-skeleton .bs-tb-right {
+        margin-right: 138px;
       }
       #boot-skeleton .bs-left {
         grid-area: left;
@@ -473,9 +473,10 @@
          by its English text against the `dock.panel.*` messages (src/editor/dockLayout.ts). -->
     <script>
       try {
-        if (localStorage.getItem('oip-web/language') !== 'en') {
+        var pref = localStorage.getItem('oip-web/language')
+        if (pref !== 'en') {
           var cache = JSON.parse(localStorage.getItem('oip-web/translations') || 'null')
-          var lang = ((navigator.languages && navigator.languages[0]) || navigator.language || '').trim()
+          var lang = pref || ((navigator.languages && navigator.languages[0]) || navigator.language || '').trim()
           if (cache && cache.lang === lang && cache.entries) {
             var tabs = document.querySelectorAll('#boot-skeleton .bs-tab')
             for (var i = 0; i < tabs.length; i++) {

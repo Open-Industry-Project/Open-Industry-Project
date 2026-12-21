@@ -122,7 +122,9 @@
     <section class="section" id="ways">
       <div class="wrap">
         <h2>1. Connection types</h2>
-        <p>All of them are in <span class="ui">Simulation &gt; Controller Properties…</span>, and all need the desktop app, because a browser tab cannot open a network connection or listen on a port.</p>
+        <p>Open <span class="ui">Simulation &gt; Controller Properties…</span> in the desktop app.
+          The native build supports Modbus TCP, S7 PUT/GET and SLMP. The OPC UA and ADS sections
+          apply only to builds with those services. For a browser, see <a href="/guides/mqtt/">MQTT over WebSockets</a>.</p>
         <div class="scroll-x">
           <table class="map">
             <thead><tr><th>In the dialog</th><th>Who serves</th><th>Carries</th><th>Guide</th></tr></thead>
@@ -164,7 +166,7 @@
               <tr data-key="eipGateway"><td>Logix or Micro800 controller's address, EtherNet/IP</td><td class="m">127.0.0.1</td></tr>
               <tr data-key="eipPath"><td>Route to the controller, EtherNet/IP (not used for a Micro800)</td><td class="m">1,0</td></tr>
               <tr data-key="eipFamily"><td>Controller family, EtherNet/IP: logix or micro800</td><td class="m">logix</td></tr>
-              <tr data-key="s7Host"><td>S7 CPU's address (a new CPU's)</td><td class="m">192.168.0.1</td></tr>
+              <tr data-key="s7Host"><td>S7 CPU address (editor default)</td><td class="m">192.168.0.1</td></tr>
               <tr data-key="s7Port"><td>S7 CPU's port</td><td class="m">102</td></tr>
               <tr data-key="s7Rack"><td>S7 CPU's rack</td><td class="m">0</td></tr>
               <tr data-key="s7Slot"><td>S7 CPU's slot</td><td class="m">1</td></tr>
@@ -177,8 +179,8 @@
           </table>
         </div>
         <p>
-          Every server the simulator opens listens on this computer only, until <span class="ui">Reachable from the
-          network</span> is ticked; Windows then asks to let the app through its firewall.
+          Servers listen on this computer by default. <span class="ui">Reachable from the network</span>
+          permits connections from other computers. Only enable it on an isolated test network.
         </p>
       </div>
     </section>
@@ -230,6 +232,8 @@
     <section class="section" id="client">
       <div class="wrap">
         <h2>4. The simulator as a Modbus TCP client</h2>
+        <p>Reserve the full holding register span for the simulator. The native client writes the
+          entire span, including gaps between mapped addresses. Unassigned words start at zero.</p>
         <p>
           In the dialog this is "The simulator polls the PLC". A PLC's Modbus server device exposes its process image as registers. The simulator
           writes <b>holding registers</b> (the PLC's inputs) and reads <b>input registers</b> (its outputs). A bit is a bit of
@@ -307,7 +311,7 @@
           </table>
         </div>
         <ul class="dash">
-          <li>When the PLC goes quiet, every tag it drives is set OFF (a coil false, a register 0) and the line coasts to a stop; the run continues, and the PLC's values come back the moment it answers.</li>
+          <li>When the watchdog times out, the simulator sets PLC-driven values to false or zero until communication resumes. The simulation keeps running. This does not change the physical PLC's outputs.</li>
           <li>The watchdog is not armed before the first poll. Until the PLC has connected once, the status line says what it is waiting for instead.</li>
           <li>An OPC UA server, or a TwinCAT runtime over ADS, can hide a stopped program. Each belongs to the runtime and keeps answering with the last values; only a lost connection or a silent server trips the watchdog.</li>
           <li>A real PLC scans on its own clock, so Play starts at 1x. Another speed can still be chosen during the run, and the speed button turns amber: the PLC's timers and reaction times no longer match the simulation's.</li>

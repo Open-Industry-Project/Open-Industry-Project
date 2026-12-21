@@ -103,38 +103,37 @@
       <div class="wrap">
         <h2>Connecting a PLC, SCADA or HMI</h2>
         <p>
-          Four of these are tested by following them in the desktop app: Modbus against OpenPLC, OPC UA against an OPC UA
-          client (node-opcua), MQTT against a Mosquitto broker, and S7 against a stand-in S7 CPU in this repository. The
-          PLC-server, SLMP and ADS guides are not tested this way.
+          The native desktop build supports Modbus TCP, S7 PUT/GET and SLMP. The ADS and OPC UA guides
+          require a desktop build with those services. MQTT also works in a browser with a WebSocket broker.
         </p>
         <div class="guide-list">
           <a class="panel guide-card" href="/guides/modbus/">
             <h3>A PLC polls the simulator (Modbus TCP)</h3>
-            <p>The simulator serves its sensors and motors on a Modbus TCP server, like a remote I/O rack, and your PLC's master reads and writes them. The example uses OpenPLC.</p>
+            <p>Use OpenPLC to read a sensor and control a motor through the simulator's Modbus TCP server.</p>
           </a>
           <a class="panel guide-card" href="/guides/plc-server/">
-            <h3>A PLC that serves its I/O (Modbus TCP or OPC UA)</h3>
-            <p>The simulator connects to the PLC's Modbus server device by address, or to its OPC UA server by variable name.</p>
+            <h3>The simulator polls a PLC (Modbus TCP or OPC UA)</h3>
+            <p>Read and write PLC data by register address with Modbus TCP or by variable name with OPC UA.</p>
           </a>
           <a class="panel guide-card" href="/guides/s7/">
             <h3>An S7-1200 or S7-1500 (S7 PUT/GET)</h3>
-            <p>The simulator reads and writes the CPU's inputs, outputs, memory and data blocks at the scene's own addresses. Covers the setting the CPU needs before it allows PUT/GET.</p>
+            <p>Match the scene's addresses to the CPU's memory and check the PUT/GET setting.</p>
           </a>
           <a class="panel guide-card" href="/guides/slmp/">
             <h3>A MELSEC PLC (SLMP)</h3>
-            <p>The simulator reads and writes the CPU's X, Y, M and D devices at the scene's own addresses, over the 3E frame every Q, L, iQ-R and iQ-F CPU answers.</p>
+            <p>Connect to a CPU that supports SLMP 3E frames and map X, Y, M and D device addresses to parts.</p>
           </a>
           <a class="panel guide-card" href="/guides/ads/">
             <h3>A TwinCAT PLC (ADS)</h3>
-            <p>The simulator reads and writes the PLC's variables by name through the TwinCAT router on its own PC, with the route a PLC on another computer needs.</p>
+            <p>Use the local TwinCAT router to access named variables on this PC or another controller.</p>
           </a>
           <a class="panel guide-card" href="/guides/opcua/">
             <h3>A SCADA or HMI on the line (OPC UA)</h3>
-            <p>The program keeps running in the simulator, which publishes its variables on an OPC UA server for your SCADA, HMI or any OPC UA client.</p>
+            <p>Read the simulated PLC's variables and operate the line from an OPC UA client.</p>
           </a>
           <a class="panel guide-card" href="/guides/mqtt/">
             <h3>The line on an MQTT broker</h3>
-            <p>The program keeps running in the simulator, which publishes its variables to a broker, one topic each, for a dashboard or any MQTT client to follow and write. Works from a browser tab too.</p>
+            <p>Publish one topic per variable, follow changes from a dashboard and write to eligible tags.</p>
           </a>
           <a class="panel guide-card" href="/guides/reference/">
             <h3>Reference</h3>
@@ -148,8 +147,8 @@
       <div class="wrap">
         <h2>Making parts</h2>
         <p>
-          One example runs through all four, a blade stop, and each starts where the one before ends. They are tested by
-          following them in the desktop app with the example model they use.
+          Build a blade stop in four steps. Start with the example model, add a moving blade,
+          report its position to the PLC and test whether the blade stops a box.
         </p>
         <div class="guide-list">
           <a class="panel guide-card" href="/guides/part-model/">
@@ -158,7 +157,7 @@
           </a>
           <a class="panel guide-card" href="/guides/part-motion/">
             <h3>A piece that moves on a PLC command</h3>
-            <p>Split a piece out of the model, give it a joint, and let a program drive it with one BOOL. No code in the part: the Part Editor writes it.</p>
+            <p>Give the blade a joint and drive it with a BOOL from the PLC. The Part Editor generates the part code.</p>
           </a>
           <a class="panel guide-card" href="/guides/part-feedback/">
             <h3>A part's state back to the PLC</h3>
