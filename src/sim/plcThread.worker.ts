@@ -17,7 +17,8 @@ function post(msg: PlcThreadStarted): void {
   self.postMessage(msg)
 }
 
-const coreWasmReady = prepareCoreWasm(['motion', 'axis', 'runtime'])
+// A recorded run hashes the program's memory here, with the recording module.
+const coreWasmReady = prepareCoreWasm(['motion', 'axis', 'runtime', 'recording'])
 void coreWasmReady.catch(() => {})
 
 self.onmessage = ({ data }: MessageEvent<PlcThreadInit>) => {
