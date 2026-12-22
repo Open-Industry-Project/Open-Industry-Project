@@ -577,6 +577,7 @@ npm run native:headless:verify
 node --test apps/native/headless/worker.test.mjs
 node --test apps/native/headless/guided.test.mjs
 node scripts/native-catalog.mjs
+node scripts/native-settings.mjs
 node scripts/verify-oip-bus.mjs
 node scripts/native-projects.mjs
 node scripts/native-controls.mjs

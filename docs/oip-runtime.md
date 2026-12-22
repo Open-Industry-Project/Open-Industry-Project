@@ -450,6 +450,10 @@ own source, type layout, task and memory budgets also apply.
 - `node scripts/native-catalog.mjs` compares each catalog part and example
   with the script worker's engine and replays source and plan fixtures.
   It also runs the six [container projects](cargo-bodies.md#loading-passive-products).
+- `node scripts/native-settings.mjs` changes each setting of those parts in turn.
+  It fails when a setting needs the compatibility worker, newly needs a rebuilt
+  plan or ends in a different state from the script worker's engine. Use
+  `--part <id>` for one part.
 - `npm run audit-plc-compiler -- --wasmtime` compares the compiler images,
   diagnostics, forced values and controller memory from the native and
   Wasm hosts. Add `--generated` for the seeded expression tests.
