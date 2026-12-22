@@ -984,6 +984,8 @@ export interface CompiledProgram {
   readonly arrayPorts?: readonly import('./arrayPorts').ArrayPort[]
   /** The Rust image keeps some variables as bulk regions without individual JSON Watch entries. */
   readonly compactStorage?: true
+  /** The Rust world stores every variable by its own type, so its ports need no cell here. */
+  readonly storedByWorld?: true
   /**
    * The variables a scene part would be wired to by name but for their type: a 64-bit integer, which a tag's number
    * does not hold exactly, so none is in `inputs`, `outputs` or `bindable`. Each by the name it would be wired by,

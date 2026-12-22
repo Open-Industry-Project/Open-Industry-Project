@@ -758,7 +758,7 @@ export class SimClient {
     if (!this._running || runs.length === 0) return
     // The editor has already checked and wired this source. Reuse just the
     // port names for native startup, leaving all controller state in Rust.
-    const ports = this.linkedWorld && links && !runs.some(r => r.module) ? nativePorts(Array.isArray(links) ? links : [links]) : undefined
+    const ports = this.linkedWorld && links ? nativePorts(Array.isArray(links) ? links : [links]) : undefined
     this.programChanges++
     this.post(ports ? { type: 'runProgram', runs, nativePorts: ports } : { type: 'runProgram', runs })
     if (Object.keys(this.forces).length > 0) this.post({ type: 'setForces', forces: this.forces })

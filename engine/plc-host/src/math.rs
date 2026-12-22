@@ -3,6 +3,16 @@
 use oip_plc_text::{compose_time, format_real, format_time, parse_time};
 use wasmtime::{Caller, Linker, Memory, Result};
 
+/// Match the ECMAScript power operation at the special cases where C99/libm
+/// pow returns 1 for an indeterminate exponent.
+pub(super) fn power(x: f64, y: f64) -> f64 {
+    if y.is_nan() || (x.abs() == 1. && y.is_infinite()) {
+        f64::NAN
+    } else {
+        libm::pow(x, y)
+    }
+}
+
 pub(super) fn bind(linker: &mut Linker<()>, memory: Memory) -> Result<()> {
     linker.func_wrap(
         "e",
@@ -45,15 +55,7 @@ pub(super) fn bind(linker: &mut Linker<()>, memory: Memory) -> Result<()> {
     linker.func_wrap("e", "ASIN", libm::asin)?;
     linker.func_wrap("e", "ACOS", libm::acos)?;
     linker.func_wrap("e", "ATAN", libm::atan)?;
-    linker.func_wrap("e", "EXPT", |x: f64, y: f64| {
-        // Match the ECMAScript power operation at the special cases where
-        // C99/libm pow returns 1 for an indeterminate exponent.
-        if y.is_nan() || (x.abs() == 1. && y.is_infinite()) {
-            f64::NAN
-        } else {
-            libm::pow(x, y)
-        }
-    })?;
+    linker.func_wrap("e", "EXPT", power)?;
     Ok(())
 }
 

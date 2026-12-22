@@ -107,8 +107,12 @@ fn check_ids(rows: &[Value], at: &str) -> Result<()> {
 }
 
 fn check_machine(machine: &Value) -> Result<()> {
-    if machine.get("module").is_some() {
-        return Err("native simulation cannot run external controller modules".into());
+    if let Some(module) = machine.get("module") {
+        if !["data", "sha256"].iter().all(|k| module[k].is_string())
+            || !module["manifest"].is_object()
+        {
+            return Err("module must hold a compiled program and its manifest".into());
+        }
     }
     if machine.get("stDialect").is_some_and(|d| d != "iec") {
         return Err(format!(

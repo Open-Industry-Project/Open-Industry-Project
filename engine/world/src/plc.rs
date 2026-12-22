@@ -18,11 +18,13 @@ mod carry;
 mod device;
 mod fault;
 mod group;
+mod module;
 mod text;
 mod watch;
 mod wiring;
 pub(crate) use device::bind_device;
 pub(crate) use group::{Group, GroupSnapshot, IoFrames};
+pub(crate) use module::load as load_module;
 pub(crate) use watch::BoundWatch;
 
 #[derive(Debug)]
@@ -302,6 +304,9 @@ pub struct Plc {
     bindings: Option<oip_plc_compiler::PortBindings>,
     bodies: u64,
     watch: watch::Watch,
+    /// The program is a controller module. `program` then holds only a copy of
+    /// its variables, for the watch, the traces and the outputs.
+    module: Option<Box<module::Runner>>,
 }
 
 fn push_str(out: &mut Vec<u8>, s: &str) {
@@ -544,16 +549,21 @@ pub(super) fn compile_controller<'a>(
 pub(crate) struct ControllerImage {
     source: Vec<u16>,
     image: Arc<Image>,
+    module: Option<Arc<module::Loaded>>,
 }
 
 impl ControllerImage {
     fn compile(config: &Value) -> Result<Self, String> {
+        if config["module"].is_object() {
+            return Self::of_module(&config["module"]);
+        }
         let text = config["source"].as_str().ok_or("Missing PLC source")?;
         let (source, image) =
             compile_controller(text, &config["device"], config, std::iter::empty())?;
         Ok(Self {
             source,
             image: Arc::new(image),
+            module: None,
         })
     }
 }
@@ -576,11 +586,13 @@ pub(super) struct PlcSnapshot {
     bindings: Option<oip_plc_compiler::PortBindings>,
     bodies: u64,
     watch: watch::WatchSnapshot,
+    module: Option<module::ModuleSnapshot>,
 }
 
 impl PlcSnapshot {
     pub(super) fn approx_bytes(&self) -> usize {
-        self.arena.len() + self.motion.as_ref().map_or(0, Vec::len) + 4096
+        let module = self.module.as_ref().map_or(0, module::ModuleSnapshot::bytes);
+        self.arena.len() + self.motion.as_ref().map_or(0, Vec::len) + module + 4096
     }
 
     pub(super) fn restore(&self) -> Result<Plc, String> {
@@ -614,6 +626,10 @@ impl PlcSnapshot {
             bindings: self.bindings.clone(),
             bodies: self.bodies,
             watch,
+            module: match &self.module {
+                Some(m) => Some(Box::new(m.restore()?)),
+                None => None,
+            },
         })
     }
 
@@ -646,13 +662,21 @@ impl PlcSnapshot {
         target.refresh_outputs = self.refresh_outputs;
         target.bindings.clone_from(&self.bindings);
         target.bodies = self.bodies;
+        match &self.module {
+            Some(m) => m.restore_into(&mut target.module)?,
+            None => target.module = None,
+        }
         Ok(())
     }
 }
 
 impl Plc {
-    pub(super) fn snapshot(&self) -> PlcSnapshot {
-        PlcSnapshot {
+    pub(super) fn snapshot(&self) -> Option<PlcSnapshot> {
+        let module = match &self.module {
+            Some(m) => Some(m.snapshot()?),
+            None => None,
+        };
+        Some(PlcSnapshot {
             image: Arc::clone(&self.image),
             arena: self.program.arena().to_vec(),
             motion: self
@@ -673,12 +697,19 @@ impl Plc {
             bindings: self.bindings.clone(),
             bodies: self.bodies,
             watch: self.watch.snapshot(),
-        }
+            module,
+        })
     }
 
     pub fn new(config: &Value) -> Result<Self, String> {
-        let ControllerImage { source, image } = ControllerImage::compile(config)?;
-        Self::bind(config, source, image)
+        Self::from_image(config, &ControllerImage::compile(config)?)
+    }
+
+    fn from_image(config: &Value, compiled: &ControllerImage) -> Result<Self, String> {
+        match &compiled.module {
+            Some(module) => Self::bind_module(config, Arc::clone(module)),
+            None => Self::bind(config, compiled.source.clone(), Arc::clone(&compiled.image)),
+        }
     }
 
     fn bind(config: &Value, source: Vec<u16>, image: Arc<Image>) -> Result<Self, String> {
@@ -746,11 +777,12 @@ impl Plc {
             bindings,
             bodies: 0,
             watch,
+            module: None,
         })
     }
 
     fn prepare_edit<'a>(&self, source: &'a str) -> Option<PreparedEdit<'a>> {
-        if self.program.uses_motion() {
+        if self.program.uses_motion() || self.module.is_some() {
             return None;
         }
         let (units, image) = compile_controller(
@@ -904,6 +936,9 @@ impl Plc {
     }
 
     pub(super) fn restart(&mut self) -> Result<(), String> {
+        if self.module.is_some() {
+            return self.restart_module();
+        }
         let mut config = self.config.clone();
         config["periodSec"] = self.scheduler.period().into();
         let mut fresh = Self::new(&config)?;
@@ -1014,6 +1049,9 @@ impl Plc {
             })
             .collect();
         self.outputs.bind_numeric_span();
+        if let Some(module) = &mut self.module {
+            module.bind(&self.inputs, &self.config["aliases"]);
+        }
     }
 
     /// Latch one parts step. Several PLC releases may see those same inputs.
@@ -1051,6 +1089,24 @@ impl Plc {
                 // tasks from zero and stores owner = index + 1 in a locked mutex.
                 let task = task.max(0);
                 let i = task as usize;
+                if let Some(module) = &mut self.module {
+                    module.sample(&self.inputs, &self.input_kinds, bus);
+                    self.inputs.batches += 1;
+                    module.advance(i, delta);
+                    let high = module.high(i);
+                    if self.timeline.release(i, delta, release, high).is_none() {
+                        module.settle()?;
+                        module.show(self.program.arena_mut());
+                        return Ok(false);
+                    }
+                    let start = Instant::now();
+                    module.scan(i)?;
+                    self.bodies += 1;
+                    module.show(self.program.arena_mut());
+                    self.watch.timed(i, start.elapsed().as_secs_f64() * 1000.);
+                    observe(behind.max(0.), self.program.arena());
+                    return Ok(true);
+                }
                 self.inputs
                     .rows
                     .inputs(

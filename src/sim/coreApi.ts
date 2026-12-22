@@ -125,7 +125,7 @@ class Session {
 
   async plan(draft?: string, backend?: Plan['backend']): Promise<Plan> {
     const project = this.document.checked(draft)
-    if (backend === 'linked' || (!backend && !project.module && withProjectPackages(project, () => canLinkScene(project.scene)))) {
+    if (backend === 'linked' || (!backend && withProjectPackages(project, () => canLinkScene(project.scene)))) {
       try {
         const linked = await this.cache.linked(project)
         return { backend: 'linked', start: () => linkedRun(project, linked.instance({ recordInputs: true })) }

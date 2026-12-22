@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { rigJointsJson, type PackageManifest } from '../core/parts/partPackage'
 import { posableArraysJson } from '../core/rig/rigPose'
 import { SCENE_VERSION, type SceneJSON } from '../core/types'
@@ -172,5 +172,11 @@ describe('JS SDK quarantine boundary', () => {
     }
     expect(webCompatibilityReason(query, jsScene, false)).toBe('javascript')
     expect(webCompatibilityReason(query, jsScene, true)).toBe('controller')
+
+    // A page that shares memory can end a module's scan, so only its parts decide.
+    vi.stubGlobal('crossOriginIsolated', true)
+    expect(webCompatibilityReason(query, oipScene, true)).toBeUndefined()
+    expect(webCompatibilityReason(query, jsScene, true)).toBe('javascript')
+    vi.unstubAllGlobals()
   })
 })

@@ -42,7 +42,7 @@ export class PlanCache {
     }
     const { openWebProject, ProjectRejected } = await import('./webProject')
     try {
-      const plan = await openWebProject(new TextEncoder().encode(serializeProject(project, { pretty: false })))
+      const plan = await openWebProject(new TextEncoder().encode(serializeProject(project, { pretty: false })), { module: !!project.module })
       this.linkedPlans.set(project, plan)
       this.linkedBuilds++
       return plan

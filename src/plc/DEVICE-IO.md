@@ -17,7 +17,7 @@ The [Rust world](../../engine/world/src/lib.rs) runs both the parts and their
 controllers on Windows and in browser Wasm. Browser code instantiates the
 compiled scan modules in a [separate memory per controller](worldController.ts).
 The script worker uses [PlcHost](../sim/plcHost.ts) when a project needs
-JavaScript callbacks, an external controller module or a diagnostic mode.
+JavaScript callbacks or a diagnostic mode.
 See [worker selection](../../docs/unified-engine.md#browser-worker-selection).
 
 Both hosts use the [fixed step](../../engine/runtime/src/lib.rs). The parts
@@ -78,7 +78,7 @@ one. A frame's watch table is a copy of the program's memory taken between two s
   rewrites the UTF-16 text area with each image. Columns start at 64 KiB and grow on demand. Both workers see
   the same growable `SharedArrayBuffer`. A browser without growable buffers uses shared WebAssembly memory
   and refreshes views on growth. If the browser cannot share memory, the simulation worker runs ST itself.
-  A compiled controller module still requires a separate worker for its watchdog.
+  A compiled controller module still requires a separate worker for its time limit.
 - **Capacity.** Each direction supports 2,097,152 distinct slots over the life of the worker. UTF-8 names
   occupy up to 64 MiB including a two-byte length per name (65,535 bytes maximum per name). Text values occupy
   up to 64 MiB per image including one UTF-16 unit for each length. The 1,024-unit limit per text value also

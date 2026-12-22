@@ -1,11 +1,11 @@
 // External controller module manifest validation, Wasm capping and zero-value declarations.
 // Kept separate from moduleProgram.ts so editor/page code never loads the worker-only WASI runtime.
 
-import { WATCH_KIND } from '../core/watchTable'
+import { WATCH_KIND, type WatchLayout, type WatchRange } from '../core/watchTable'
 import { sha256HexOfBytes } from '../core/sha256'
 import { moduleBytes, moduleKey, type ProjectModule } from '../core/project/projectModule'
 import { WATCH_ARRAY_MAX } from './pou'
-import type { CompiledProgram, ScalarType, TagValue, TaskInfo, VarInfo } from './types'
+import type { CompiledProgram, ScalarType, TagValue, TaskInfo, VarInfo, WatchPlan } from './types'
 
 /** One variable of the manifest that this app has a type for. */
 export interface ModuleVar {
@@ -71,6 +71,8 @@ export interface PlcModule {
   hash: string
   wasm: Uint8Array<ArrayBuffer>
   manifest: ControllerManifest
+  /** the manifest as it was given, which the Rust world reads itself */
+  given: Record<string, unknown>
   /** it exports oip_force, so it holds a force through a scan */
   holds?: boolean
 }
@@ -360,7 +362,7 @@ export function moduleOf(m: ProjectModule): PlcModule {
   const manifest = readControllerManifest(m.manifest)
   if (manifest.module !== sha256HexOfBytes(wasm)) throw new ModuleError('the manifest is of another module')
   cappedModule(wasm)
-  return { hash: moduleKey(m), wasm, manifest, holds: exportsFunction(wasm, 'oip_force') }
+  return { hash: moduleKey(m), wasm, manifest, given: m.manifest, holds: exportsFunction(wasm, 'oip_force') }
 }
 
 function exportsFunction(bytes: Uint8Array, name: string): boolean {
@@ -482,10 +484,39 @@ const noScan = (): never => {
   throw new ModuleError('a module does not run here')
 }
 
+/** The Rust world keeps a program's values in whole pages. */
+const PAGE = 65536
+
+/** What one value takes. A text is a length and its UTF-16 units, whatever the module keeps. */
+export const roomOf = (v: ModuleVar): number => (isText(v.type) ? 2 + 2 * unitsOf(v) : TYPES.get(v.type)!.size)
+
+/** Where the app's own copy of a module's variables has each of them. The script worker's host and the Rust world
+ *  (engine/world/src/plc/module.rs) lay it out alike. */
+export function moduleLayout(vars: readonly ModuleVar[], arrays: ControllerManifest['arrays']): { layout: WatchLayout; size: number } {
+  const addrs = new Uint32Array(vars.length)
+  const kinds = new Uint8Array(vars.length)
+  let top = 0
+  vars.forEach((v, i) => {
+    const align = isText(v.type) ? 2 : TYPES.get(v.type)!.size
+    top = Math.ceil(top / align) * align
+    addrs[i] = top
+    kinds[i] = TYPES.get(v.type)!.kind
+    top += roomOf(v)
+  })
+  const ranges: WatchRange[] = arrays.map((a) => {
+    top = Math.ceil(top / 8) * 8
+    const addr = top
+    top += a.count * roomOf(a.base)
+    return { key: a.base.name, addr, shape: { dims: stridesOf(a.dims.map(({ lo, hi }) => ({ lo, hi })), roomOf(a.base)), elem: { kind: TYPES.get(a.base.type)!.kind } } }
+  })
+  return { layout: { keys: vars.map((v) => v.name), addrs, kinds, ...(ranges.length > 0 ? { ranges } : {}) }, size: Math.max(1, Math.ceil(top / PAGE)) * PAGE }
+}
+
 /** What a module declares, as a program that is never scanned: every value is at zero. Runs none of the module. */
 export function moduleDeclarations(manifest: ControllerManifest): CompiledProgram {
   const d = declarations(manifest)
   const zero = (v: ModuleVar): TagValue => (v.type === 'BOOL' ? false : isText(v.type) ? '' : 0)
+  let plan: WatchPlan | null = null
   const table = Object.freeze(Object.fromEntries([...d.vars.values()].map((v) => [v.name, zero(v)])))
   const get = (name: string): TagValue | undefined => {
     const v = d.find(name)
@@ -511,5 +542,13 @@ export function moduleDeclarations(manifest: ControllerManifest): CompiledProgra
     instanceDeclares: d.declares,
     scan: noScan,
     scanTask: noScan,
+    storedByWorld: true,
+    watchPlan: () => {
+      if (!plan) {
+        const { layout, size } = moduleLayout([...d.vars.values()], manifest.arrays)
+        plan = { layout, memory: new ArrayBuffer(size) }
+      }
+      return plan
+    },
   }
 }

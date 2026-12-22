@@ -4,8 +4,7 @@
 During Play it also manages the clock, manual step queue, breakpoint stops and
 frame publication. The [Rust session](../engine/world/src/session.rs) connects
 the runtime to a [factory world](factory-world.md) on desktop and in WebAssembly.
-The [script worker](../src/sim/worker.ts) hosts JavaScript callbacks and
-external controller modules. It uses [FixedRun](../src/sim/fixedRun.ts) and the
+The [script worker](../src/sim/worker.ts) hosts JavaScript callbacks. It uses [FixedRun](../src/sim/fixedRun.ts) and the
 [step host](../src/sim/runHost.ts) to coordinate those callbacks with the
 same Rust components, OIP instructions and PLC scan modules. The PLC can
 run on a separate thread in this host.
@@ -85,8 +84,8 @@ can prepare the initial layout. A plan or command outside the Rust world's
 capabilities can still require the script worker. The recording keeps
 the worker choice for review.
 
-The [script worker](../src/sim/worker.ts) handles JavaScript callbacks,
-external controller modules and the `plcthread`, `physicsraw` and `perfparts`
+The [script worker](../src/sim/worker.ts) handles JavaScript callbacks
+and the `plcthread`, `physicsraw` and `perfparts`
 diagnostic modes. It can run the PLC on its own thread and reuse the
 controller after Stop. For diagnostics, `?world=wasm` requests the linked
 world and `?world=worker` selects the script worker. The
@@ -1366,7 +1365,8 @@ and SDK closures. It checks periodic hashes and the final world, PLC and compone
 state before returning a live engine. Historical flow events stay in the log and
 are excluded from the next event drain. New commands extend the restored run.
 Restore time grows with the recorded step count. A truncated input recording,
-a threaded controller or an external controller module cannot supply a checkpoint.
+a threaded controller or an external controller module cannot supply a checkpoint here. The Rust world
+[can](controller-module.md#the-module).
 
 ### Branching live runs
 

@@ -49,8 +49,8 @@ types and exercise writes and forces between scans.
 [The world](../engine/world/src/scene.rs) resolves port names, output owners and the controller group for both
 live scenes and exported world plans. The editor supplies the ordered controller runs and port names. Offsets
 come from each controller's compiled image. Older plans with an already resolved controller or group also load.
-External controller modules and programs requiring unsupported native I/O, such as checked subrange inputs,
-use the editor's script host. The standalone executable has no script host.
+Programs requiring unsupported native I/O, such as checked subrange inputs, use the editor's script host.
+[Controller modules](controller-module.md#where-it-runs) run beside compiled programs in the same group. The standalone executable has no script host.
 
 [Project loading](../engine/world/src/project/controller.rs) reads the source, scan time and optional controller
 table from the project. An implicit program runs at the project scan time. With PROGRAM definitions and no

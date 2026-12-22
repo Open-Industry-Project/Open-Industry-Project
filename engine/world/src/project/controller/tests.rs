@@ -48,6 +48,27 @@ fn default_programs_follow_source_order_and_keep_top_level_statements() {
 }
 
 #[test]
+fn a_module_replaces_only_the_default_controllers_program() {
+    let module = json!({"name":"line","sha256":"0","data":"","manifest":{}});
+    let source = "PROGRAM Station VAR N : INT; END_VAR N := N + 1; END_PROGRAM";
+    let mut project = json!({"stProgram":source, "module":module,
+        "scene":{"plcs":[{"name":"Line"},{"name":"Cell","runsOn":"app"}]},
+        "controller":{"tasks":[{"name":"West","intervalMs":10,"priority":1,"plc":"Line"},{"name":"East","intervalMs":10,"priority":1,"plc":"Cell"}],
+        "programs":[{"name":"A","type":"Station","task":"West"},{"name":"B","type":"Station","task":"East"}]}});
+    let list = runs(&project, &json!([])).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["module"], module);
+    assert_eq!(
+        (&list[1]["controller"], &list[1]["instances"]),
+        (&json!("Cell"), &json!(["B"]))
+    );
+    project["scene"]["plcs"][1]["connect"] = false.into();
+    assert_eq!(runs(&project, &json!([])).unwrap().len(), 1);
+    project["controller"]["programs"][0]["machinePlc"] = "Mill".into();
+    assert!(runs(&project, &json!([])).is_err());
+}
+
+#[test]
 fn named_controllers_run_separate_programs_on_qualified_io() {
     let source = "PROGRAM Station VAR Beam : BOOL; END_VAR VAR_OUTPUT Running : BOOL; END_VAR Running := Beam; END_PROGRAM
         VAR Local : INT; END_VAR";

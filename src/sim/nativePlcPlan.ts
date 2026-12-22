@@ -46,9 +46,13 @@ export function nativeWatchPlan(runs: readonly PlcRun[], ports: NativePorts | un
   return { ...plan, instance: rows[main]?.watchInstance }
 }
 
-/** A device needs its own machine clock. External modules use the script host. */
+/** Whether a command starts a controller module. */
+export const hasModule = (commands: readonly { type: string; runs?: readonly PlcRun[] }[]) =>
+  commands.some(c => c.type === 'runProgram' && c.runs?.some(r => r.module))
+
+/** A device needs its own machine clock. */
 export function localPrograms(runs: readonly PlcRun[]) {
-  return runs.length > 0 && runs.every(run => !run.module && (!run.device || run.device.name === run.machinePlc))
+  return runs.length > 0 && runs.every(run => !run.device || run.device.name === run.machinePlc)
 }
 
 /** Send the same controller commands for a sandbox-bound plan and a live

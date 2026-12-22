@@ -1,6 +1,7 @@
 import type { FlowFact } from '../core/flow/flowFacts'
 import type { TagTrace, TestObservationReport, TestResult, TestSpec, TraceWindow } from '../core/project/projectTest'
 import type { ProjectJSON } from '../core/project/project'
+import type { ModuleHostOptions } from '../plc/moduleHost'
 import type { CargoSnapshot } from '../core/project/projectProbe'
 import { readWorldPacket } from './nativeWorldFrame'
 import { projectInstances } from './webProjectInstances'
@@ -59,8 +60,8 @@ function sampled<T extends ProjectVerdict>(verdict: T, observations?: TrialObser
 
 type Variant = Pick<TestSpec, 'inputs' | 'uses' | 'actions' | 'faults'> & { name: string }
 
-async function projectChannel(receive: (packet: Uint8Array) => void) {
-  const [world, catalog] = await Promise.all([openWorld(receive), worldCatalog()])
+async function projectChannel(receive: (packet: Uint8Array) => void, modules?: ModuleHostOptions) {
+  const [world, catalog] = await Promise.all([openWorld(receive, undefined, modules), worldCatalog()])
   world.catalog(catalog)
   return { world, send: world.send }
 }
@@ -96,14 +97,16 @@ export async function webComponentSequence(project: ProjectJSON, checkpoints: Pa
 }
 
 /** Standalone, synchronous runs in a dedicated worker. The editor continues
- * to compile its live scene, including changes made since the file opened. */
-export async function openWebProject(bytes: Uint8Array) {
+ * to compile its live scene, including changes made since the file opened. A project with a controller module
+ * says so in `module`, since the module's thread has to start first. */
+export async function openWebProject(bytes: Uint8Array, options: ModuleHostOptions & { module?: boolean } = {}) {
   let packet: Uint8Array | undefined
   let session: ((packet: Uint8Array) => void) | undefined
   const { world, send } = await projectChannel(bytes => {
     if (session) session(bytes)
     else packet = bytes
-  })
+  }, options)
+  if (options.module) await world.prepareModules()
 
   function reply(type: string, issue: () => void) {
     if (session) throw Error('This project is already running')

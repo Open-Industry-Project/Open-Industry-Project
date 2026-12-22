@@ -95,8 +95,7 @@ The [Rust reader](../engine/project/src/lib.rs) assembles folders, editor
 snapshots and ordinary stored or DEFLATE-compressed ZIP projects. It
 resolves the scene, part sources, device definitions, tests, tutorials
 and program files in manifest order. Both input and expanded references
-have a 512 MiB limit. External controller modules require a dedicated
-worker and are refused. The [headless driver](../apps/native/headless/src/main.rs) and the
+have a 512 MiB limit. An external controller module runs in Wasmtime. The [headless driver](../apps/native/headless/src/main.rs) and the
 linked browser world use the [Rust project compiler](../engine/world/src/project.rs)
 to bind supported OIP Script sources and controllers. A project that needs
 sandboxed JavaScript must run in the editor. The executable includes the
@@ -467,7 +466,7 @@ identify this path.
 ### Compatibility and live edits
 
 An unsupported initial plan uses a [Web Worker](../src/sim/worker.ts) inside
-Chromium. Examples include JavaScript callbacks and controller modules. Local controllers and distributed machine networks can share a world
+Chromium. JavaScript callbacks are an example. Local controllers and distributed machine networks can share a world
 with separate task clocks and step-boundary peer links.
 Scan history, named traces, external tag images and supported PLC, time,
 zone and [flow conditions](native-world.md#ownership) remain in Rust.

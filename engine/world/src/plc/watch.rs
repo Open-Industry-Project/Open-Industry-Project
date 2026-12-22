@@ -10,6 +10,7 @@ mod tests;
 use super::{Plc, Ports};
 use crate::{Tags, World, bus::Bus};
 use cells::Cells;
+pub(in crate::plc) use cells::ModuleCell;
 use oip_plc_compiler::{Compiler, Image};
 use oip_plc_host::{Program, desktop::ControllerMemory};
 use serde_json::{Value, json};
@@ -198,6 +199,49 @@ impl Watch {
         })
     }
 
+    pub(super) fn of_module(
+        cells: impl Iterator<Item = ModuleCell>,
+        columns: impl Iterator<Item = (ModuleCell, Vec<(i32, i32, u32)>)>,
+        tasks: impl Iterator<Item = (String, &'static str, f64)>,
+        aliases: &Value,
+    ) -> Self {
+        Self {
+            source: Vec::new(),
+            slot: 0,
+            variant: None,
+            forces: Tags::new(),
+            cells: Cells::of_module(cells, columns, aliases),
+            tasks: tasks
+                .map(|(name, kind, period)| Task {
+                    name,
+                    kind,
+                    period: Some(period),
+                    tally: Tally::default(),
+                })
+                .collect(),
+            latched: Vec::new(),
+            texts: Vec::new(),
+            values: Vec::new(),
+            previous_inputs: None,
+        }
+    }
+
+    pub(super) fn slot(&self, name: &str) -> Option<super::text::Slot> {
+        Some(self.cells.port(name, None)?.0)
+    }
+
+    pub(super) fn resize(&mut self, inputs: usize) {
+        self.latched = vec![0; inputs];
+        self.values = vec![0.; inputs];
+    }
+
+    pub(super) fn forget_scans(&mut self) {
+        for task in &mut self.tasks {
+            task.tally = Tally::default();
+        }
+        self.previous_inputs = None;
+    }
+
     pub(super) fn replace_code(
         &mut self,
         image: &Image,
@@ -384,6 +428,22 @@ impl Plc {
             Some("setScanPeriod") => self
                 .scheduler
                 .set_period(msg["periodSec"].as_f64().ok_or("Missing PLC interval")?)?,
+            Some("forceTag" | "writePlcVars" | "setForces") if self.module.is_some() => {
+                let missing = "Missing PLC variable";
+                match msg["type"].as_str() {
+                    Some("forceTag") => {
+                        self.write_module(msg["name"].as_str().ok_or(missing)?, &msg["value"]);
+                    }
+                    Some("setForces") => {
+                        self.hold_module(msg["forces"].as_object().ok_or("Missing PLC forces")?);
+                    }
+                    _ => {
+                        for (name, value) in msg["values"].as_object().ok_or("Missing PLC writes")? {
+                            self.write_module(name, value);
+                        }
+                    }
+                }
+            }
             Some("forceTag") => self
                 .watch
                 .cells
@@ -475,13 +535,21 @@ pub(super) fn keep_prefix(tags: &mut Tags, count: usize) {
 impl super::Group {
     pub(super) fn write_values(&mut self, values: &Tags) -> Result<(), String> {
         let mut writes = Vec::with_capacity(values.len());
+        let mut modules = Vec::new();
         for (name, value) in values {
             let owner = self.owner(name);
+            if self.members[owner].module.is_some() {
+                modules.push((owner, name, value));
+                continue;
+            }
             let cells = &self.members[owner].watch.cells;
             writes.push((owner, cells.prepare(name, value)?));
         }
         for (owner, write) in writes {
             write.apply(self.members[owner].program.arena_mut());
+        }
+        for (owner, name, value) in modules {
+            self.members[owner].write_module(name, value);
         }
         Ok(())
     }

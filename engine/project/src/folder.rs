@@ -196,7 +196,7 @@ impl Files {
 
     fn machine(&mut self, machine: &mut Value) -> Result<()> {
         if machine.get("module").is_some() {
-            return Err("native simulation cannot run external controller modules".into());
+            machine["module"] = self.module(&machine["module"])?;
         }
         machine["scene"] = self.json(&reference(&machine["scene"])?)?;
         let refs = if machine.get("program").is_some() {
@@ -225,6 +225,23 @@ impl Files {
             );
         }
         Ok(())
+    }
+
+    /// A controller module's two files. Its file is named by its hash.
+    fn module(&mut self, entry: &Value) -> Result<Value> {
+        let path = reference(&entry["file"])?;
+        let bytes = self.bytes(&path)?;
+        let sha: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if path != format!("plc/assets/{sha}.wasm") {
+            return Err(format!("module: '{path}' does not match its contents"));
+        }
+        let manifest = self.json(&reference(&entry["manifest"])?)?;
+        Ok(
+            json!({"name":entry["name"],"sha256":sha,"data":STANDARD.encode(bytes),"manifest":manifest}),
+        )
     }
 
     fn device(&mut self, path: &str, used: &mut HashSet<String>) -> Result<Value> {

@@ -14,12 +14,12 @@ export function trialOutcome(spec: TestSpec, verdict: ProjectVerdict): ProjectTe
 }
 
 async function bindTrials(project: ProjectJSON, specs: readonly TestSpec[],
-  savedPlan?: () => ReturnType<typeof openWebProject>) {
-  if (project.module) return
+  savedPlan?: () => ReturnType<typeof openWebProject>, onRequest?: () => void) {
   const { openWebProject } = await import('./webProject')
   let bound
   try {
-    bound = savedPlan ? await savedPlan() : await openWebProject(encodeWorldCommand({ ...project, tests: specs }))
+    bound = savedPlan ? await savedPlan() : await openWebProject(encodeWorldCommand({ ...project, tests: specs }),
+      { module: !!project.module, onRequest })
   } catch (error) {
     // A sandbox callback, unsupported layout or unavailable Wasm asset
     // can still run in the script host. A trap must surface as a failure.
@@ -60,11 +60,12 @@ export async function linkedFlowTrial(project: ProjectJSON, spec: TestSpec, carg
 }
 
 /** Bind the selected tests once. A spec can come from the project or a
- * separate test file. Only the selected order is sent to the engine. */
+ * separate test file. Only the selected order is sent to the engine. `onRequest` is called as a controller
+ * module is asked for each scan. */
 export async function linkedProjectTrials(project: ProjectJSON, specs: readonly TestSpec[],
-  savedPlan?: () => ReturnType<typeof openWebProject>) {
+  savedPlan?: () => ReturnType<typeof openWebProject>, onRequest?: () => void) {
   if (specs.length === 0) return
-  const world = await bindTrials(project, specs, savedPlan)
+  const world = await bindTrials(project, specs, savedPlan, onRequest)
   if (!world) return
   const indices = new Map(specs.map((spec, i) => [spec, i + 1]))
   return (spec: TestSpec, timing?: RunTiming, observations?: TrialObservations): (ProjectTestOutcome & TrialSamples) | undefined => {

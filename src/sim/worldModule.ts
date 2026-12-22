@@ -2,6 +2,7 @@
 import { versionedAssetUrl } from '../core/assetVersions'
 import { portableMath } from '../core/motionTrig'
 import { controllerImports } from '../plc/worldController'
+import { ModuleHost, type ModuleHostOptions } from '../plc/moduleHost'
 import { replayJsonView } from '../core/replayState'
 
 interface Exports {
@@ -40,7 +41,7 @@ export function warmWorldModule() {
 
 /** A fresh instance isolates all world state, controller memories, and callbacks
  * for one run. The same bytes cross the worker pipe on desktop. */
-export async function openWorld(receive: (packet: Uint8Array) => void, now = () => performance.now()) {
+export async function openWorld(receive: (packet: Uint8Array) => void, now = () => performance.now(), moduleOptions?: ModuleHostOptions) {
   function publish(at: number, count: number, size: number) {
     const buffer = api.memory.buffer
     const spans = new Uint32Array(buffer, at >>> 0, count * 2)
@@ -55,10 +56,12 @@ export async function openWorld(receive: (packet: Uint8Array) => void, now = () 
     if (offset !== size) throw Error('Invalid world packet')
     receive(packet)
   }
-  const module = new WebAssembly.Instance(await warmWorldModule(), {
+  const modules = new ModuleHost(() => api.memory, moduleOptions)
+  const engine = await warmWorldModule()
+  const module = new WebAssembly.Instance(engine, {
     world: { now, publish },
     motion: portableMath,
-    controller: controllerImports(() => api.memory),
+    controller: { ...controllerImports(() => api.memory), ...modules.imports },
   })
   const api = module.exports as unknown as Exports
   function write(bytes: Uint8Array) {
@@ -93,6 +96,14 @@ export async function openWorld(receive: (packet: Uint8Array) => void, now = () 
       if (data.byteLength !== count * 32) throw Error('Invalid project motion image')
       return { ids: new Uint32Array(data, 0, count), poses: new Float32Array(data, 4 * count, 7 * count) }
     },
+    /** Before a command that can start a controller module. Its thread cannot start while the command runs. */
+    async prepareModules() {
+      // An engine built before it could run one would run an empty program instead.
+      if (!WebAssembly.Module.imports(engine).some(i => i.name === 'module_new'))
+        throw Error('This build of the simulation engine does not run controller modules. Run npm run build-engine -- --world')
+      await modules.prepare()
+    },
+    closeModules: () => modules.close(),
     pump: () => api.world_pump(),
     refresh: (frameMs: number, intervalMs: number, coarse = false) =>
       !!api.world_refresh(now() - frameMs, intervalMs, coarse ? 1 : 0),

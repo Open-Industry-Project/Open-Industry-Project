@@ -254,6 +254,13 @@ pub(crate) fn derive_ports(runs: &[Value]) -> Result<Vec<Value>, String> {
                 && r["projectAliases"] != true;
             let src = r["source"].as_str().unwrap_or("");
             let on_line = is_machine || r["controller"].is_null();
+            if r["module"].is_object() {
+                let module = crate::plc::load_module(&r["module"])?;
+                if on_line && let Some(all) = &mut endpoints {
+                    all.extend(module.endpoints().map(|(n, way, kind)| (n, (way, kind))));
+                }
+                return Ok(module.ports(qualify, &r["wired"]));
+            }
             ports_from_source(
                 src,
                 qualify,
@@ -283,8 +290,14 @@ pub(crate) fn controller_for_runs(
     ports: Option<&Value>,
     hz: u32,
 ) -> Result<Option<ControllerBinding>, String> {
-    if runs.is_empty() || runs.iter().any(|r| !r["module"].is_null()) {
+    if runs.is_empty() {
         return Ok(None);
+    }
+    // Only the script worker may have the engine for this module.
+    for run in runs {
+        if run["module"].is_object() && crate::plc::load_module(&run["module"]).is_err() {
+            return Ok(None);
+        }
     }
     let derived: Vec<Value>;
     let port_slice: Vec<&Value> = if let Some(p) = ports.filter(|v| !v.is_null()) {
@@ -342,7 +355,13 @@ fn controller(request: &Value) -> Result<ControllerBinding, String> {
         }
     }
     let runs = program["runs"].as_array().ok_or("missing controller")?;
+    // A module's manifest declares its ports, so the host may leave them out.
+    let derived = match &request["ports"] {
+        Value::Null if runs.iter().any(|r| r["module"].is_object()) => derive_ports(runs)?,
+        _ => Vec::new(),
+    };
     let ports = match request["ports"].as_array() {
+        _ if !derived.is_empty() => derived.as_slice(),
         Some(all) => all.as_slice(),
         None => std::slice::from_ref(&request["ports"]),
     };
@@ -357,7 +376,7 @@ fn controller(request: &Value) -> Result<ControllerBinding, String> {
     let absent = |v: &Value| v.is_null() || v.as_array().is_some_and(Vec::is_empty);
     for (run, ports) in runs.iter().zip(ports) {
         if !matches!(run.get("controller"), Some(Value::Null | Value::String(_)))
-            || !run["module"].is_null()
+            || !(run["module"].is_null() || run["module"].is_object())
             || (!run["device"].is_null() && (!run["machinePlc"].is_string()
                 || run["device"]["name"] != run["machinePlc"]))
             || !(run["machinePlc"].is_null() || run["machinePlc"].is_string())
@@ -389,6 +408,9 @@ fn controller(request: &Value) -> Result<ControllerBinding, String> {
             "source":run["source"], "periodSec":run["periodSec"], "hz":request["hz"],
             "inputs":ports["inputs"], "outputs":ports["outputs"], "aliases":ports["aliases"],
         });
+        if run["module"].is_object() {
+            member["module"] = run["module"].clone();
+        }
         if let Some(size) = ports.get("watchSize") {
             member["watchSize"] = size.clone();
         }
@@ -409,7 +431,9 @@ fn controller(request: &Value) -> Result<ControllerBinding, String> {
                 if !run["device"].is_null() {
                     member["device"] = run["device"].clone();
                 }
-            } else if distributed && run["controller"].is_null() && run["source"] == "" {
+            } else if distributed && run["controller"].is_null() && run["source"] == ""
+                && run["module"].is_null()
+            {
                 member["networkOnly"] = Value::Bool(true);
             }
         }

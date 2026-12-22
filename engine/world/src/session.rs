@@ -286,6 +286,15 @@ impl<P: Output> Run<P> {
         Ok(detached)
     }
 
+    /// A controller module that did not start stops the PLC before its first scan.
+    fn check_start(&mut self) -> Result<(), String> {
+        let fault = self.world.plc.as_ref().and_then(|plc| plc.start_fault());
+        match fault {
+            Some(fault) => self.finish_scan(Err(crate::plc::ScanError::Fault(fault)), ()),
+            None => Ok(()),
+        }
+    }
+
     fn settle_scans(&mut self) -> Result<(), String> {
         let result = self.world.try_scans();
         self.finish_scan(result, ())
@@ -553,6 +562,7 @@ impl<P: Output> Run<P> {
                     "writableScalars": self.world.writable_scalars(),
                     "writableArrays": self.world.writable_arrays(),
                 }))?;
+                self.check_start()?;
                 schedule(Command::Dirty, 0., 0., 0., self)?;
             }
             "stopProgram" => {
@@ -1010,6 +1020,7 @@ impl<P: Output> Session<P> {
             "writableScalars":run.world.writable_scalars(),"writableArrays":run.world.writable_arrays(),
             "guided":run.world.is_guided(),"compiled":compiled}),
         )?;
+        run.check_start()?;
         clock.command(Command::Start as u32, 0., 0., 0., &mut run)?;
         Ok(Self {
             run,

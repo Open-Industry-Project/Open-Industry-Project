@@ -57,13 +57,19 @@ hold it or `"hold": "whole"` if it can hold only the entire value.
 to the simulator, even if the soft PLC has its own scheduler. `check-module` can detect some skipped
 calls when a listed integer counts task scans.
 
-**A restart** is a new instance on new memory. A module keeps nothing outside its memory.
+**A restart** is a new instance on new memory. A module keeps nothing outside its memory, its globals and its table.
+
+**Replay, rewind and checkpoints.** A copy of a running module holds its memory, its own globals and its random
+numbers. A module whose code can change its table, or drop or copy from a passive segment, or that has a mutable global
+that is not a number, cannot be copied whole. A module holding a NaN in a global cannot be copied at that step in a
+browser. Such a run goes back by starting the module again and repeating the recorded inputs. The state it reaches is
+the same and takes longer to reach.
 
 **A fault** stops the program until it is restarted. The app reads nothing it wrote in that scan.
 
 ## WASI
 
-A toolchain whose runtime is built on WASI preview 1 (Go's `wasip1`, Rust's standard library, C with wasi-libc) imports
+A toolchain whose runtime is built on WASI preview 1 (Rust's standard library, C with wasi-libc) imports
 some of `wasi_snapshot_preview1` even when the program opens no file. The app answers each of its functions the same way
 every time, so nothing reaches a file, the network or the real clock, and the same inputs at the same times still give
 the same run.
@@ -94,8 +100,28 @@ it. `oip.now_ns` and `clock_time_get` read the same time.
 - The file may be 16 MB.
 - A scan that does not return within 2 seconds is ended, and so is a start that does not within 8.
 
-A module runs on a worker of its own. It never runs on the page, and it reaches no file, network or other part of the
-app.
+It never runs on the page, and it reaches no file, network or other part of the app.
+
+## Where it runs
+
+The [Rust world](native-world.md) schedules the tasks, holds the forces and moves the tags, as it does for a program
+compiled by the app. On the desktop and in `oip-headless` the module runs in Wasmtime, which interrupts it at the time
+limit ([native.rs](../engine/plc-host/src/module/native.rs)). In a browser it runs on a worker of its own, and the
+world's worker waits for each answer and ends that worker at the limit
+([moduleHost.ts](../src/plc/moduleHost.ts)). `node --test apps/native/headless/module.test.mjs` holds both to the same values, faults and
+checksums at every step as the script worker's host.
+
+A module takes the place of the default controller's program. Other controllers the simulator runs scan beside it from
+the project's text, and external PLC links work as with any program. A project with machine PLC connections needs its
+own text on the default controller and refuses a module.
+
+These still use the [script worker](unified-engine.md#browser-worker-selection), which runs a module beside no other
+controller:
+
+- a project with JavaScript parts, or a layout or an edit the Rust world does not take
+- a page that is not cross-origin isolated, since ending a worker needs shared memory. It refuses the module
+- the `plcthread`, `physicsraw`, `perfparts` and `world=worker` diagnostics
+- `npm run test-project` and the standalone test runner, which run in Node
 
 ## The manifest
 
@@ -205,35 +231,3 @@ npm run check-module -- line.wasm line.json --stamp
 ```
 
 `--stamp` writes the module's hash into the manifest.
-
-## A runtime in Go
-
-A soft PLC written in Go builds as a WASI reactor. Its variables move through a global array, whose address is fixed
-when the module is linked, so the manifest can name it. The PLC's own runtime goes where the comments are.
-
-```go
-package main
-
-//go:wasmimport oip now_ns
-func nowNs() int64
-
-var io [64]byte // the manifest lists the variables at their place in io
-
-//go:wasmexport oip_interface
-func oipInterface() int32 { return 1 }
-
-//go:wasmexport oip_init
-func oipInit() { io = [64]byte{} /* build the runtime, its clock reading nowNs */ }
-
-//go:wasmexport oip_run_task
-func oipRunTask(task int32) { /* read the inputs from io, scan the task once, write the values to io */ }
-
-func main() {}
-```
-
-```
-GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o line.wasm .
-```
-
-`io`'s address is `uintptr(unsafe.Pointer(&io[0]))`, the same in every instance of one build. A tool that writes the
-manifest can export a function that answers it and call it once.

@@ -19,9 +19,8 @@ type Samples = Pick<ExperimentOptions, 'trace' | 'cargo'>
  * the same series without timers or progress messages. */
 export async function testSeries(project: ProjectJSON, specs: readonly TestSpec[], options?: Samples,
   compiled?: { module: PlcModule; onStep: () => void }, cache?: PlanCache) {
-  const native = !compiled
-    ? await linkedProjectTrials(project, specs, cache && specs === project.tests ? () => cache.linked(project) : undefined)
-    : undefined
+  const native = await linkedProjectTrials(project, specs,
+    cache && specs === project.tests ? () => cache.linked(project) : undefined, compiled?.onStep)
   let execute: ReturnType<typeof projectTrials> | undefined
   async function scriptHost() {
     if (execute) return execute

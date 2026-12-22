@@ -10,14 +10,14 @@ export function signature(pkg: PartPackage) {
   return sha256Hex(canonicalJson([pkg.behavior.replace(/\r\n/g, '\n'), pkg.params, pkg.geometry, pkg.conveyor, pkg.commsParam]))
 }
 
-/** Run OIP parts and the PLC on one Rust signal bus. A controller module
- * supplied by the project needs the script-capable worker. */
+/** Run OIP parts and the PLC on one Rust signal bus. */
 export function useWebWorld(query: URLSearchParams | null, scene: SceneJSON | undefined, controllerModule: boolean): boolean {
   return webCompatibilityReason(query, scene, controllerModule) === undefined
 }
 
 export function webCompatibilityReason(query: URLSearchParams | null, scene: SceneJSON | undefined, controllerModule: boolean): CompatibilityReason | undefined {
-  if (controllerModule) return 'controller'
+  // Its worker shares memory with the world's, so that a scan that never returns can be ended.
+  if (controllerModule && globalThis.crossOriginIsolated !== true) return 'controller'
   if (!query) return 'scene'
   if (query.has('world')) return query.get('world') === 'wasm' ? undefined : 'diagnostics'
   if (query.has('plcthread') || query.has('physicsraw') || query.has('perfparts')) return 'diagnostics'

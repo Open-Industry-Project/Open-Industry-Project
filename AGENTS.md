@@ -177,7 +177,7 @@ eslint enforces both.
   (hosting measurements and texture-residency numbers; read before spending effort on load performance).
 - **`apps/native/`** - the Rust + CEF desktop shell for Windows, Linux and macOS (`oip-native` for the DirectX 12, Vulkan or
   Metal viewport and Chromium UI, `oip-headless` for native simulation, replay, and PLC program analysis). Projects with `behavior.js` parts
-  or external controller modules run in a script worker inside CEF.
+  run in a script worker inside CEF.
 - **Agent tools** in [src/editor/agent/tools.ts](src/editor/agent/tools.ts) are available through the desktop
   [MCP server](apps/native/src/services/mcp.rs) at `http://127.0.0.1:5189/mcp`. The server starts disabled.
   Settings > Connections > Agent connections enables it for the session. Agent edits go through the

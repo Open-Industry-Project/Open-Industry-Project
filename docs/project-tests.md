@@ -495,7 +495,7 @@ Supported projects run in the linked Rust world, including `--trace`, `--context
 Use a named trace such as `--trace 'Totals[9999]'` to follow a specific element of a large PLC array.
 `--trace all` lists the public tag table, including block outputs. PLC arrays longer than 512 elements
 remain accessible by name and individual tags published by parts still appear.
-The script host runs tests that need JavaScript callbacks or a controller module. Both paths return
+The script host runs tests that need JavaScript callbacks, and a controller module from the command line. Both paths return
 the same trace and cargo formats. The JSON report sets `timing.linked` for linked runs.
 
 **Tests that would take long run several at a time**, each on a worker thread that opens the folder again
@@ -785,8 +785,8 @@ difference can escape detection between checks or inside a script or solver. Use
 versions. These checks do not establish compatibility across builds or physics backends.
 
 The log reserves an estimated 64 MiB for inputs and checks in addition to the starting scene. Reaching
-that limit, switching off recording or attaching an external controller module ends capture and keeps
-the prefix. Restart to capture from the beginning. The visual timeline and `.oiprec` export remain
+that limit or switching off recording ends capture and keeps the prefix. So does attaching an external controller
+module in the script worker. Restart to capture from the beginning. The visual timeline and `.oiprec` export remain
 independent. The input log stays in memory and is left out of a saved recording unless **Include replay data** is
 ticked.
 
@@ -796,7 +796,7 @@ picked up or put down, a button or dispenser operated, a variable forced or writ
 person walking are not noted. The replay strip marks them with a diamond, apart from the events' dots, and repeats of
 one action on one target within a second are one mark (a drag is many moves). An event on the same box or part after
 one says so under its details (**After: Froze Case 2 at 2.03 s**), and so do `get_simulation_events` and
-`get_simulation_events`. When input capture stops (the input log's limit, a compiled controller module, a fault, or recording
+`get_simulation_events`. When input capture stops (the input log's limit, a fault, a compiled controller module in the script worker, or recording
 turned off), the strip says **Exact replay until** that time, with the reason on hover, and hatches the track after it.
 
 **A replayable recording.** With **Include replay data**, the file's header also holds `replay`: the app build it was

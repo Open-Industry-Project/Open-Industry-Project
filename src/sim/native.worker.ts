@@ -180,12 +180,14 @@ async function connect() {
   }
   if (self.name === 'native-replay') {
     const { NativeReview } = await import('./nativeReview')
-    review = new NativeReview({ open, close, send, prepare, compat: sendCompat })
+    review = new NativeReview({ open, close, send, prepare, compat: sendCompat,
+      async prepareModules() { await linked?.prepareModules() } })
     return
   }
   const [{ NativeWorldSession }, { encodeWorldCommand }] = await Promise.all([import('./nativeWorldSession'), import('../core/replayState')])
   session = new NativeWorldSession({
     open, close, legacy, web,
+    async prepareModules() { await linked?.prepareModules() },
     transfer() { queue = queue.then(() => session!.transfer()).catch(fail) },
     prepare,
     initialize: send,

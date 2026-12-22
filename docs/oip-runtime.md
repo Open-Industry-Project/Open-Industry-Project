@@ -33,8 +33,8 @@ includes a test sequence.
    Rust text and calendar routines](unified-engine.md#plc-text-and-calendar-conversions).
 
 The [worker selection rules](unified-engine.md#browser-worker-selection)
-describe how the application handles JavaScript callbacks, external
-controller modules, profiling and scenes that require the script worker.
+describe how the application handles JavaScript callbacks, profiling and
+scenes that require the script worker.
 
 ## Ports and time
 

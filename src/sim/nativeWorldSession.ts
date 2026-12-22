@@ -3,7 +3,8 @@ import { arrayIndex } from '../core/watchTable'
 import { isOipScript } from '../core/parts/oipSource'
 import { changesRigLayout } from './frameDecode'
 import { NativeCargoEdits } from './nativeCargoEdits'
-import { localPrograms, nativeTransportPorts, nativeWatchPlan } from './nativePlcPlan'
+import { wireRuns } from '../plc/moduleWire'
+import { hasModule, localPrograms, nativeTransportPorts, nativeWatchPlan } from './nativePlcPlan'
 import { canCompileScene, hasCallbacks, nativeScene } from './nativeScene'
 import { NativeWorldFrames, readWorldPacket } from './nativeWorldFrame'
 import type { CompatibilityReason, MainToWorker, NativePorts, NativeResume, Rewound, WorkerToMain } from './protocol'
@@ -33,6 +34,8 @@ interface Transport {
   world(message: object): Promise<void>
   post(message: WorkerToMain): void
   transfer?(): void
+  /** Have a worker ready for a controller module. The browser starts none while Rust runs. */
+  prepareModules?(): Promise<void>
 }
 
 function nativeBreakpoints(config: NonNullable<Start['breakpoints']>) {
@@ -421,9 +424,10 @@ export class NativeWorldSession {
     if (message.type === 'runProgram') {
       const { runs, nativePorts } = message
       const local = this.route !== 'legacy' && localPrograms(runs)
-      message = local ? recordedProgram(message) : { type: 'runProgram', runs }
+      message = local ? recordedProgram({ type: 'runProgram', runs: wireRuns(runs) }) : { type: 'runProgram', runs }
       if (this.route === 'pending' && nativePorts) this.bindPorts(runs, nativePorts)
       if (this.route === 'world' && local) {
+        if (hasModule([message])) await this.io.prepareModules?.()
         this.attaching.push(nativeWatchPlan(runs, nativePorts))
         return this.io.world({ ...message, nativePorts: nativeTransportPorts(nativePorts) })
       }
@@ -578,6 +582,7 @@ export class NativeWorldSession {
       if (this.watch) this.frames.attach(this.watch)
       try {
         await this.io.open(true)
+        if (hasModule(commands)) await this.io.prepareModules?.()
         let ok: boolean | 'bind' = 'bind'
         if (canCompileScene(start.scene)) {
           const scene = nativeScene(start.scene, true)

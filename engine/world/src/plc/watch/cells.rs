@@ -226,6 +226,37 @@ impl Probe {
     }
 }
 
+/// A controller module's variable, where the app's copy of it is.
+pub(in crate::plc) struct ModuleCell {
+    pub name: String,
+    pub address: Option<String>,
+    pub addr: u32,
+    pub scalar: Scalar,
+    pub capacity: u16,
+    pub constant: bool,
+    /// Wiring may give it a direction.
+    pub local: bool,
+}
+
+impl ModuleCell {
+    fn cell(&self, listed: bool) -> Cell {
+        Cell {
+            addr: self.addr,
+            scalar: self.scalar,
+            capacity: self.capacity,
+            constant: self.constant,
+            pin: false,
+            edge: false,
+            visible: listed,
+            wiring: if self.local {
+                Wiring::Local
+            } else {
+                Wiring::Fixed
+            },
+        }
+    }
+}
+
 // A watch accepts IEC spelling. A part binds only the declared spelling.
 // Point back to the listed name so rebinding needs no second scalar index.
 #[derive(Clone, Copy)]
@@ -421,18 +452,56 @@ impl Cells {
         } else {
             cells.record(image, &ranges, &image.main, image.base, "", 0)?;
         }
+        cells.alias(aliases);
+        Ok(cells)
+    }
+
+    fn alias(&mut self, aliases: &Value) {
         if let Some(aliases) = aliases.as_object() {
             for (alias, target) in aliases {
                 let key = alias.to_ascii_uppercase();
                 if let Some(name) = target.as_str()
-                    && cells.cell(&key).is_none()
-                    && let Some(c) = cells.find(&name.to_ascii_uppercase())
+                    && self.cell(&key).is_none()
+                    && let Some(c) = self.find(&name.to_ascii_uppercase())
                 {
-                    cells.lookup.insert(key, Entry::Indirect(c));
+                    self.lookup.insert(key, Entry::Indirect(c));
                 }
             }
         }
-        Ok(cells)
+    }
+
+    pub(super) fn of_module(
+        rows: impl Iterator<Item = ModuleCell>,
+        columns: impl Iterator<Item = (ModuleCell, Vec<(i32, i32, u32)>)>,
+        aliases: &Value,
+    ) -> Self {
+        let mut cells = Self::default();
+        for row in rows {
+            let cell = row.cell(true);
+            if let Some(address) = &row.address {
+                cells
+                    .lookup
+                    .insert(address.to_ascii_uppercase(), Entry::Indirect(cell));
+            }
+            cells.add(row.name, cell);
+        }
+        for (row, dimensions) in columns {
+            let mut key = row.name.to_ascii_uppercase();
+            if dimensions.len() > 1 {
+                key.push_str(&format!("[{}]", ",".repeat(dimensions.len() - 1)));
+            }
+            cells.arrays.insert(
+                key,
+                Column {
+                    cell: row.cell(false),
+                    name: row.name,
+                    dimensions,
+                    port: false,
+                },
+            );
+        }
+        cells.alias(aliases);
+        cells
     }
 
     pub(super) fn listed_names(&self) -> impl Iterator<Item = &str> {

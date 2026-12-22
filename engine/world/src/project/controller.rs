@@ -161,17 +161,47 @@ fn on_task<'a>(task: &'a Value, programs: &[Value]) -> Option<&'a str> {
     Some(owner)
 }
 
+/// The simulator runs this named controller.
+fn runs_here(plc: &Value) -> bool {
+    plc["runsOn"] == "app" && plc["connect"] != false
+}
+
 fn runs(project: &Value, fields: &Value) -> Result<Vec<Value>, String> {
-    if !project["module"].is_null() || !project["stDialect"].is_null() {
-        return Err("This project requires an external controller or language".into());
+    if !project["stDialect"].is_null() {
+        return Err("This project requires an external language".into());
     }
     let source = project["stProgram"].as_str().unwrap_or("");
     let ms = project["stScanMs"].as_f64().unwrap_or(10.);
     if !ms.is_finite() || ms <= 0. {
         return Err("Invalid PLC scan period".into());
     }
+    // A controller module runs in place of the default controller's program. The text still holds the others'.
+    let mut module = project["module"].is_object().then(|| {
+        json!({"controller":null,"source":"","module":project["module"],"wired":wiring(fields,None),"periodSec":ms/1000.})
+    });
+    if module.is_some() {
+        let table = &project["controller"];
+        if !rows(table, "devices").is_empty()
+            || rows(table, "programs")
+                .iter()
+                .any(|p| p["machinePlc"].is_string())
+        {
+            return Err(
+                "Machine connections need the project PLC program on the built-in controller"
+                    .into(),
+            );
+        }
+        // With no other controller nothing reads the text, as in Play.
+        if !rows(&project["scene"], "plcs")
+            .iter()
+            .skip(1)
+            .any(runs_here)
+        {
+            return Ok(module.into_iter().collect());
+        }
+    }
     if source.trim().is_empty() && rows(&project["controller"], "devices").is_empty() {
-        return Ok(Vec::new());
+        return Ok(module.into_iter().collect());
     }
     let doc = Source::new(source);
     let default;
@@ -182,6 +212,9 @@ fn runs(project: &Value, fields: &Value) -> Result<Vec<Value>, String> {
         &project["controller"]
     };
     if table.is_null() {
+        if let Some(module) = module {
+            return Ok(vec![module]);
+        }
         return Ok(vec![
             json!({"controller":null,"source":source,"wired":wiring(fields,None),"periodSec":ms/1000.}),
         ]);
@@ -203,7 +236,7 @@ fn runs(project: &Value, fields: &Value) -> Result<Vec<Value>, String> {
     let others = plcs
         .iter()
         .skip(1)
-        .filter(|p| p["runsOn"] == "app" && p["connect"] != false)
+        .filter(|p| runs_here(p))
         .filter_map(|p| p["name"].as_str().map(Some));
     let mut shared = None;
     for name in std::iter::once(None).chain(others) {
@@ -235,6 +268,12 @@ fn runs(project: &Value, fields: &Value) -> Result<Vec<Value>, String> {
             })
             .collect::<Vec<_>>();
         if name.is_some() && own.is_empty() {
+            continue;
+        }
+        if name.is_none()
+            && let Some(module) = module.take()
+        {
+            runs.push(module);
             continue;
         }
         if name.is_none() && distributed {

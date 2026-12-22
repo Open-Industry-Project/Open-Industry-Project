@@ -67,7 +67,7 @@ describe('does a task scan on every call', () => {
   it('the fixture module scans on every call', () => {
     const wasm = fixtureModule()
     const hash = sha256HexOfBytes(wasm)
-    const make = (): CompiledProgram => moduleProgram({ hash, wasm, manifest: readControllerManifest(fixtureManifest(hash)) })
+    const make = (): CompiledProgram => moduleProgram({ hash, wasm, given: {}, manifest: readControllerManifest(fixtureManifest(hash)) })
     expect(scansEachCall(make, 0, 0.01)).toBe('every call')
   })
 })

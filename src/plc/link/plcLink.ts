@@ -382,6 +382,7 @@ export class LocalPlcLink implements PlcLink {
 
   supportsNativeWorld(): boolean {
     if (this.#forcing) return false
+    if (this.prog.storedByWorld) return true
     const direct = (name: string, input: boolean) => {
       const { cell, storage } = this.prog.port(this.#resolve(name))
       if (storage?.capacity) return true

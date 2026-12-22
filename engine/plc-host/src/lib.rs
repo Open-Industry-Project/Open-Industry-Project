@@ -4,6 +4,7 @@
 pub mod desktop;
 mod fault;
 pub use fault::ScanFault;
+pub mod module;
 pub mod text;
 #[cfg(target_arch = "wasm32")]
 mod web;

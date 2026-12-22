@@ -79,6 +79,7 @@ export async function webWorld(receive: (bytes: Uint8Array) => boolean, fail: (e
     } catch (error) { fail(error) }
   }
   return {
+    prepareModules: world.prepareModules,
     send(data: Uint8Array) {
       if (closed) throw Error('Simulation closed')
       clearTimeout(timer)
@@ -89,6 +90,7 @@ export async function webWorld(receive: (bytes: Uint8Array) => boolean, fail: (e
       closed = true
       clearTimeout(timer)
       display.stop()
+      world.closeModules()
     },
   }
 }

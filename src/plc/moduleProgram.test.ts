@@ -17,7 +17,7 @@ const defaultHash = sha256HexOfBytes(defaultWasm)
 const fixtureOf = (o?: FixtureOptions): Record<string, unknown> => fixtureManifest(o ? sha256HexOfBytes(fixtureModule(o)) : defaultHash)
 const plc = (o?: FixtureOptions): PlcModule => {
   const wasm = o ? fixtureModule(o) : defaultWasm
-  return { hash: JSON.stringify(o ?? {}), wasm, manifest: readControllerManifest(fixtureManifest(o ? sha256HexOfBytes(wasm) : defaultHash)) }
+  return { hash: JSON.stringify(o ?? {}), wasm, given: {}, manifest: readControllerManifest(fixtureManifest(o ? sha256HexOfBytes(wasm) : defaultHash)) }
 }
 const manifest = (change: (s: Record<string, unknown>) => void) => () => {
   const s = fixtureOf()
@@ -296,7 +296,7 @@ describe('what the page reads of a module', () => {
 })
 
 describe('arrays, text and times of a module', () => {
-  const plcWith = (...vars: object[]): PlcModule => ({ hash: '{}', wasm: defaultWasm, manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
+  const plcWith = (...vars: object[]): PlcModule => ({ hash: '{}', wasm: defaultWasm, given: {}, manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
   /** every key the watch copy answers, long arrays' elements too, held to the program itself */
   const agrees = (m: PlcModule): void => {
     const p = moduleProgram(m)
@@ -432,7 +432,7 @@ describe('arrays, text and times of a module', () => {
 })
 
 describe('what is copied and found in one go', () => {
-  const plcWith = (...vars: object[]): PlcModule => ({ hash: '{}', wasm: defaultWasm, manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
+  const plcWith = (...vars: object[]): PlcModule => ({ hash: '{}', wasm: defaultWasm, given: {}, manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
   const same = (p: ReturnType<typeof moduleProgram>): void => {
     const plan = p.watchPlan!()!
     plan.refresh!()
@@ -595,7 +595,7 @@ describe('one bit of a word', () => {
 })
 
 describe('memory as a compiler lays it out', () => {
-  const plcWith = (...vars: object[]): PlcModule => ({ hash: '{}', wasm: defaultWasm, manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
+  const plcWith = (...vars: object[]): PlcModule => ({ hash: '{}', wasm: defaultWasm, given: {}, manifest: manifest((s) => (s.variables = [...(s.variables as object[]), ...vars]))() })
   // (the bytes under them are compared through what lies on them)
   const keys = new WeakMap<object, string[]>()
   /** the watch copy holds what the program does, and a write to any of it is read back and shown */

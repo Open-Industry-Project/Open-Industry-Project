@@ -517,7 +517,7 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   Play, project tests and `check-flow` use the same [automatic physics plan](guided-physics.md).
   Each worker binds the selected tests to the Rust world once. `timing.linked` in a JSON
   report identifies tests that ran there, including any traces and cargo samples.
-  A JavaScript callback, controller module or unsupported layout loads the script host
+  A JavaScript callback, a controller module or an unsupported layout loads the script host
   on demand. It reuses the compiled layout for subsequent tests of the same project.
   `--module prog.wasm` runs a controller module in place of the project's program, and `--junit report.xml` writes
   JUnit XML for CI. `npm run build-test-project` builds the same command into one file that runs with Node alone
@@ -560,7 +560,7 @@ Never hand-edit scene.json; these go through the same checks the editor does.
   variants reuse the linked Rust plan while the layout and program stay the same. Script-capable conveyor
   runs on the same worker can [share a verified start](unified-engine.md#experiment-branches) for late
   interventions. Each variant has independent state. `--jobs` sets 1 to 8 workers, defaulting to half the available CPU count
-  rounded down, at least one and at most four. External controller modules are unsupported.
+  rounded down, at least one and at most four. External controller modules are unsupported here.
 
   Stdout is one JSON object. Its `results` follow input order and include `measurements` (counts, rates and cycle
   time), final `worldHash` and `plcHash` for drift checks, flow event counts and any requested checks or samples.

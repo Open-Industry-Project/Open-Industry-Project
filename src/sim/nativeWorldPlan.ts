@@ -137,6 +137,8 @@ export async function prepareNativeWorld(start: Start, commands: MainToWorker[],
     const runs = programs[0]!.runs
     if (programs.length !== 1 || !localPrograms(runs)) return null
     if (!ports) {
+      // A module's ports come with its program. This would read its empty text.
+      if (runs.some(run => run.module)) return null
       if (!compiler()) installCompiler((await import('../plc/rustCompilerWasm')).wasmCompiler())
       const distributed = runs.some(run => run.machinePlc !== undefined)
       ports = nativePorts(runs.map(run => {

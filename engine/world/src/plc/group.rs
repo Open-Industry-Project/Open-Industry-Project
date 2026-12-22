@@ -13,7 +13,6 @@ use std::{
     borrow::Cow,
     cell::RefCell,
     collections::{HashMap, HashSet},
-    sync::Arc,
 };
 pub(crate) use stream::IoFrames;
 
@@ -168,10 +167,18 @@ impl GroupSnapshot {
     }
 }
 
+/// The running module of each member that has one.
+pub(crate) struct Parked(Vec<Option<Box<super::module::Runner>>>);
+
 impl Group {
-    pub(crate) fn snapshot(&self) -> GroupSnapshot {
-        GroupSnapshot {
-            members: self.members.iter().map(Plc::snapshot).collect(),
+    /// None when a controller module's state cannot be shown to copy whole.
+    pub(crate) fn snapshot(&self) -> Option<GroupSnapshot> {
+        Some(GroupSnapshot {
+            members: self
+                .members
+                .iter()
+                .map(Plc::snapshot)
+                .collect::<Option<_>>()?,
             names: self.names.clone(),
             roles: self.roles.clone(),
             machines: self.machines.clone(),
@@ -183,7 +190,24 @@ impl Group {
             main: self.main,
             instances: self.instances.clone(),
             devices: self.devices.clone(),
+        })
+    }
+
+    /// Take the running modules out, so a replay cannot change them. The group
+    /// is of no use until a snapshot or `unpark` puts modules back.
+    pub(crate) fn park(&mut self) -> Parked {
+        Parked(self.members.iter_mut().map(|m| m.module.take()).collect())
+    }
+
+    pub(crate) fn unpark(&mut self, parked: Parked) {
+        for (member, module) in self.members.iter_mut().zip(parked.0) {
+            member.module = module;
         }
+    }
+
+    /// The fault of a controller module that did not start.
+    pub(crate) fn start_fault(&self) -> Option<super::fault::Fault> {
+        self.members.iter().find_map(Plc::start_fault)
     }
 
     fn rows(config: &Value) -> Result<&[Value], String> {
@@ -269,6 +293,7 @@ impl Group {
             }
             let network_only = distributed
                 && name.is_none()
+                && !row["module"].is_object()
                 && (row["networkOnly"] == true || row["source"].as_str() == Some(""));
             if !row["device"].is_null() {
                 let device = row["device"]["name"]
@@ -283,7 +308,7 @@ impl Group {
             let mut plc = match images {
                 Some(images) => {
                     let compiled = images.get(i).ok_or("Missing controller image")?;
-                    Plc::bind(row, compiled.source.clone(), Arc::clone(&compiled.image))?
+                    Plc::from_image(row, compiled)?
                 }
                 None => Plc::new(row)?,
             };
@@ -946,7 +971,12 @@ impl Group {
                 }
                 // A bad name on a later device must not clear earlier holds.
                 let mut prepared = Vec::new();
+                let mut modules = Vec::new();
                 for (member, forces) in self.members.iter_mut().zip(split) {
+                    if member.module.is_some() {
+                        modules.push((member, forces));
+                        continue;
+                    }
                     let words = member.watch.prepare_hold(&member.program, &forces)?;
                     prepared.push((member, forces, words));
                 }
@@ -954,6 +984,9 @@ impl Group {
                     member
                         .watch
                         .install_hold(&mut member.program, &forces, &words)?;
+                }
+                for (member, forces) in modules {
+                    member.hold_module(&forces);
                 }
                 Ok(())
             }

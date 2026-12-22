@@ -1,5 +1,5 @@
 import { toSimRate } from '../core/types'
-import { localPrograms } from './nativePlcPlan'
+import { hasModule, localPrograms } from './nativePlcPlan'
 import { canCompileScene, hasCallbacks, nativeScene } from './nativeScene'
 import { decodeFullFrame, readWorldPacket } from './nativeWorldFrame'
 import type { MainToWorker, NativePorts } from './protocol'
@@ -16,6 +16,8 @@ interface Transport {
   send(body: Uint8Array<ArrayBuffer>): Promise<void>
   prepare(start: Extract<MainToWorker, { type: 'start' }>, commands: MainToWorker[], ports?: NativePorts): Promise<Uint8Array<ArrayBuffer> | null>
   compat(msg: unknown): void
+  /** Have a worker ready for a controller module. The browser starts none while Rust runs. */
+  prepareModules?(): Promise<void>
 }
 type Seek = Extract<ReplayRequest, { seek: unknown }>
 type Report = { analysis: true; program?: RetestProgram; probe?: StateProbe }
@@ -72,7 +74,7 @@ export class NativeReview {
     if (first && (!canCompileScene(log.scene) || hasCallbacks(log.scene) ||
       log.inputs.some(({ input }) => input.type === 'runProgram' && !localPrograms(input.runs)))) return this.fallback(msg)
     if ('analysis' in msg) {
-      try { await this.io.open(true) } catch { return this.fallback(msg) }
+      try { await this.open() } catch { return this.fallback(msg) }
       try {
         const { analyzeRecording } = await import('./replayAnalysis')
         const answer = await analyzeRecording(log, msg.probe, msg.program, {
@@ -109,7 +111,7 @@ export class NativeReview {
     }
     const step = Math.round(msg.seek.time * log.hz)
     if (first) {
-      try { await this.io.open(true) } catch { return this.fallback(msg) }
+      try { await this.open() } catch { return this.fallback(msg) }
     }
     const { scene, ...data } = log
     this.pending = msg
@@ -118,6 +120,11 @@ export class NativeReview {
       ? { type: 'review', rebind: true, step, variables, hz: log.hz, ports: this.ports, scene: nativeScene(scene, true), log: data }
       : { type: 'seek', step, variables }
     return this.io.send(encodeWorldCommand(request))
+  }
+
+  private async open() {
+    await this.io.open(true)
+    if (this.log && hasModule(this.log.inputs.map(row => row.input))) await this.io.prepareModules?.()
   }
 
   private async fallback(request: Request) {

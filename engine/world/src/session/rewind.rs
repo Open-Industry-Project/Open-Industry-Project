@@ -272,7 +272,15 @@ impl<P: Output> Run<P> {
             tags.flush::<P>()?;
         }
         self.motion.stop();
-        let backup = self.keyframe()?;
+        // The running module goes on after a failed replay when its state does not copy.
+        let mut parked = None;
+        let backup = match self.keyframe() {
+            Ok(backup) => backup,
+            Err(_) => {
+                parked = self.world.plc.as_mut().map(|plc| plc.park());
+                self.keyframe()?
+            }
+        };
         let times = (self.world.physics_time, self.world.plc_time);
         let mut keys = std::mem::take(&mut self.keys);
         let reached = match keys.before(step) {
@@ -288,6 +296,9 @@ impl<P: Output> Run<P> {
             Err(reason) => {
                 self.keys = keys;
                 self.restore(&backup)?;
+                if let (Some(plc), Some(parked)) = (&mut self.world.plc, parked) {
+                    plc.unpark(parked);
+                }
                 return Self::refuse(msg, &reason);
             }
         };

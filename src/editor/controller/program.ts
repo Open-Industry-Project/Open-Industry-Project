@@ -466,9 +466,16 @@ export function attachProgram(p: ProgramState, ec: ProgramDeps): void {
     )
     return
   }
-  // The document's compiled program runs in place of its text (program/plcModule.ts).
+  const readOthers = (runs: ControllerRun[]): OtherRun[] => runs.flatMap((r) =>
+    r.controller === null ? [] : [{ controller: r.controller, source: compiledFor(r.controller, () => runnableSource(r.source, r.table)), instances: r.table?.programs.map((q) => q.name) ?? [] }],
+  )
+  // The document's compiled program runs in place of its text (program/plcModule.ts). The text still holds the
+  // programs of the other controllers.
   const given = plcModuleOf(ec.store.getState())
-  if (given) return attachModule(p, ec, given, defaultHere && simulated.length === 0)
+  if (given) {
+    return attachModule(p, ec, given, defaultHere, () => simulated.length
+      ? readOthers(controllerRuns(stProgram, controller, stScanMs, { defaultName: setup.mainName, simulated })) : [])
+  }
   p.lastFault = null // a new run clears the last fault
   p.faultSource = stProgram
   try {
@@ -477,9 +484,7 @@ export function attachProgram(p: ProgramState, ec: ProgramDeps): void {
     // controller the simulator runs compiles its own share of it (controllerRuns), a problem in one naming it.
     const runs = controllerRuns(stProgram, controller, stScanMs, { defaultName: setup.mainName, simulated })
     const main = runs.find((r) => r.controller === null)
-    const others = runs.flatMap((r) =>
-      r.controller === null ? [] : [{ controller: r.controller, source: compiledFor(r.controller, () => runnableSource(r.source, r.table)), instances: r.table?.programs.map((q) => q.name) ?? [] }],
-    )
+    const others = readOthers(runs)
     const source = defaultHere && main ? (distributed(main.table) ? main.source : runnableSource(main.source, main.table)) : null
     const res = runProgram(p, ec, source, { periodSec: stScanMs / 1000, main }, others)
     p.fault = null // a new attach is a new run: the old fault is history (setProgramStatus below notifies)
@@ -520,9 +525,9 @@ export function attachProgram(p: ProgramState, ec: ProgramDeps): void {
   }
 }
 
-/** Attach a module compiled outside the app in place of the document's program. `alone`: the simulator runs the
- *  default controller and no other, which is the one case a module runs in (its worker takes one controller). */
-function attachModule(p: ProgramState, ec: ProgramDeps, given: NonNullable<ReturnType<typeof plcModuleOf>>, alone: boolean): void {
+/** Attach a module compiled outside the app in place of the default controller's program. `defaultHere`: the simulator
+ *  runs that controller. `others` reads the programs of the other ones it runs. */
+function attachModule(p: ProgramState, ec: ProgramDeps, given: NonNullable<ReturnType<typeof plcModuleOf>>, defaultHere: boolean, others: () => OtherRun[]): void {
   p.lastFault = null
   p.faultSource = '' // its faults have no place in the document's text
   const refuse = (error: string): void => {
@@ -530,9 +535,9 @@ function attachModule(p: ProgramState, ec: ProgramDeps, given: NonNullable<Retur
     setProgramStatus(p, p.plcAttached ? { attached: true, unbound: [], unwired: [], warnings: [PREVIOUS_STILL_RUNNING], error } : { ...NO_PROGRAM, error })
   }
   if (given.state !== 'ready') return refuse(given.message)
-  if (!alone) return refuse('A compiled program runs only when the simulator runs the default controller and no other.')
+  if (!defaultHere) return refuse('A compiled program runs on the default controller, which an external PLC runs in this project.')
   try {
-    const res = runProgram(p, ec, '', { module: given.module })
+    const res = runProgram(p, ec, '', { module: given.module }, others())
     p.fault = null
     p.attachFailed = false
     p.runningSource = null

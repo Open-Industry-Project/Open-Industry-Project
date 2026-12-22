@@ -119,7 +119,7 @@ export function experimentRunner(project: ProjectJSON, request: ExperimentOption
     return { source, plan, warnings }
   }
   async function linked(source: ProjectJSON, plan: TestSpec) {
-    if (!resources.linked || source.module || plan.uses?.some(u => u.link !== undefined)) return
+    if (!resources.linked || plan.uses?.some(u => u.link !== undefined)) return
     let bound
     try {
       bound = await resources.linked(source)

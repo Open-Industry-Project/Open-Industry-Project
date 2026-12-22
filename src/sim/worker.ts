@@ -614,7 +614,16 @@ async function restoreNativeRun(run: SimulationEngine, active: NonNullable<typeo
     }
     for (const { step, input } of resumeInputs(resume.inputs)) {
       await through(step)
-      run.input(input)
+      if (input.type === 'runProgram' && input.runs.some(r => r.module)) {
+        // Rust ended every scan in time, but the scans after this run could still never return.
+        const thread = await startPlcThread(input.runs, spawnPlcThread)
+        if (!thread) throw Error('The controller module could not start on a worker of its own')
+        dropPlc()
+        run.attach(input, thread)
+      } else {
+        if (input.type === 'stopProgram') dropPlc()
+        run.input(input)
+      }
       if (input.type === 'runProgram') plcRuns = input.runs
     }
     await through(resume.end)

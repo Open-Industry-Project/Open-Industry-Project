@@ -18,7 +18,7 @@ runtime, kernel, contacts, PLC compiler/runtime (Wasmtime) and renderer as nativ
 Rust (`oip-native` and `oip-headless`). The renderer uses DirectX 12 on Windows,
 Vulkan on Linux and Metal on macOS. The Chromium Embedded Framework
 draws the editor's interface above the native viewport. Its Web Workers
-host JavaScript SDK callbacks and external controller modules.
+host JavaScript SDK callbacks.
 
 The editor runs directly in a browser, including on phones. The [desktop shell](native-services.md)
 adds local TCP PLC connections, watched part and project folders, `.oip` and `.oippart`
@@ -81,8 +81,7 @@ inputs and publishes changes. The native executable and Wasm build use the
 same [scene compiler](../engine/world/src/scene.rs) and
 [review cursor](../engine/world/src/review.rs).
 
-For JavaScript callbacks, external controller modules and specific profiling
-modes, the [script worker](unified-engine.md#browser-worker-selection)
+For JavaScript callbacks and specific profiling modes, the [script worker](unified-engine.md#browser-worker-selection)
 uses [`FixedRun`](../src/sim/fixedRun.ts) to own the world, fixed step duration, attached
 controller and optional input capture. [`SimulationEngine`](../src/sim/engine.ts) adds
 contact physics, scene edits and native checkpoints. [Guided lines](guided-physics.md) use the

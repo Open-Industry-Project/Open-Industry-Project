@@ -15,7 +15,7 @@ All shipped catalog parts (`examples/parts/`) and OIP Script examples (`examples
    - Thin wire decoders (`src/sim/frameDecode.ts`, `src/sim/cargoDecode.ts`) and shared types (`src/sim/behaviorTypes.ts`) are independent of `SimWorld` and `embeddedBehavior.ts`.
    - `CompatibilityReason` separates why a session uses `src/sim/worker.ts`:
      - `'javascript'`: scene places a `behavior.js` part.
-     - `'controller'`: project attaches an external compiled Wasm PLC controller module (`project.module`).
+     - `'controller'`: project attaches a [controller module](controller-module.md#where-it-runs) on a page that is not cross-origin isolated.
      - `'diagnostics'`: explicit query flags (`?world=js`, `?plcthread`, `?physicsraw`, `?perfparts`).
      - `'scene'` / `'handoff'`: unsupported scene structure or mid-run edit fallback.
 
@@ -25,13 +25,17 @@ All shipped catalog parts (`examples/parts/`) and OIP Script examples (`examples
 
 ## Separate Seam That Stays After Retirement
 
-External compiled PLC controller modules (`docs/controller-module.md`, `project.module`) are independent of `behavior.js`. They use:
+External compiled PLC controller modules (`docs/controller-module.md`, `project.module`) are independent of `behavior.js` and run in the Rust world. These stay:
 
-- `src/plc/moduleProgram.ts`, `src/plc/moduleManifest.ts`, `src/plc/moduleWasi.ts`
-- `src/sim/plcThread.ts`, `src/sim/plcThreadWire.ts`, `src/sim/plcThreadServer.ts`, `src/sim/plcWorker.ts`
-- `CompatibilityReason: 'controller'` in `src/sim/physicsSignature.ts` and `src/sim/nativeWorldSession.ts`
+- `engine/plc-host/src/module.rs` and `engine/world/src/plc/module.rs`: the host and the controller
+- `src/plc/moduleHost.ts`, `moduleRunner.ts`, `module.worker.ts`, `moduleImports.ts`, `moduleWasi.ts`: the browser's thread for a module
+- `src/plc/moduleManifest.ts`, `moduleWire.ts`: what the editor reads of a module without running it
 
-Retiring `behavior.js` must keep external controller modules runnable (either by keeping a lean controller-module bridge to `engine/world` or a minimal host without `embeddedBehavior.ts` / SES part code).
+The script worker still runs a module in the cases [listed there](controller-module.md#where-it-runs). Once JavaScript parts are gone, the Node test runner is the one that needs a replacement: a module there can run in `oip-headless`, or on a Node worker behind `ModuleHostOptions.spawn`. These can then go with the script worker:
+
+- `src/plc/moduleSchedule.ts`, and `moduleProgram.ts` except what `check-module` and the parity test use
+- the module cases of `src/sim/plcThread.ts`, `plcThreadWire.ts`, `plcThreadServer.ts`, `plcWorker.ts`, `plcGroup.ts` and `worker.ts`
+- the `'controller'` cut in `src/sim/runLog.ts` and the step counter that watches a test's module in `src/editor/project/projectTestsRun.ts`
 
 ## Remaining Pre-Retirement Work
 

@@ -50,7 +50,7 @@ export async function rewindTo(ec: EditorController, step: number, check?: { wor
   const s = ec.store.getState()
   if (!s.running || !s.paused) return 'Pause the simulation first'
   if (s.liveFollowing) return 'The editor is following a shared run, which only its host can take back'
-  if (!rewindable(ec)) return 'A project with JavaScript parts or an external controller module cannot go back to an earlier step'
+  if (!rewindable(ec)) return 'A run in compatibility mode, as with JavaScript parts, cannot go back to an earlier step'
   if (ec.drag) dragOps.cancelActiveDrag(ec)
   if (ec.reposition) ec.cancelReposition()
   if (ec.store.getState().mode === 'placing') ec.store.cancelPlacing()

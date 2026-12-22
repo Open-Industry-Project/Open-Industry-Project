@@ -6,6 +6,8 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+const PARTIAL: &str = "A controller module's state cannot be shown to copy whole";
+
 pub struct WorldSnapshot {
     contact: Option<Contact>,
     guided: Option<guided::Line>,
@@ -98,7 +100,10 @@ impl World {
             guided: self.guided.clone(),
             bus: self.bus.clone(),
             cargo: self.cargo.clone(),
-            plc: self.plc.as_ref().map(crate::plc::Group::snapshot),
+            plc: match &self.plc {
+                Some(plc) => Some(plc.snapshot().ok_or(PARTIAL)?),
+                None => None,
+            },
             monitors: self.monitors.clone(),
             inputs: self.inputs.clone(),
             driven: self.driven.clone(),

@@ -33,6 +33,8 @@ export interface ModuleWasi {
   provide(name: string): (...a: (number | bigint)[]) => unknown
   /** a new instance: the random numbers start over, and nothing has been written */
   reset(): void
+  /** where the random numbers are, to copy the module's state. Given one, they go on from it */
+  random(from?: number): number
   /** forget what the module has written, before a call that may fault */
   mark(): void
   /** the first line the module wrote since the mark, for the text of a fault */
@@ -119,6 +121,7 @@ export function moduleWasi(host: WasiHost): ModuleWasi {
       seed = SEED
       written = ''
     },
+    random: (from) => (from === undefined ? seed : (seed = from | 0)),
     mark: () => {
       written = ''
     },

@@ -1,5 +1,5 @@
-// A project's compiled program (src/plc/moduleProgram.ts, src/core/project/projectModule.ts) running in the real page: on the
-// controller's own worker, on the sim's clock, with forces, faults, Pause and Step, Stop and Play. Most of it is about a
+// A project's compiled program (src/plc/moduleHost.ts, src/core/project/projectModule.ts) running in the real page: on a
+// worker of its own beside the Rust world, on the sim's clock, with forces, faults, Pause and Step, Stop and Play. Most of it is about a
 // module that misbehaves: one that never returns must end its own program and nothing else. The modules are the
 // hand-assembled ones the unit tests use (src/plc/moduleFixture.ts).
 // With PLC_MODULE_DIR set to a folder holding line.wasm, line.json (its manifest), line.st and parts.json, it also holds that module against
@@ -83,7 +83,7 @@ try {
     await run(page)
     check('the module scans in the page', await counting(page), JSON.stringify(await status(page)))
     const s = await page.evaluate(() => ({ ...window.__oip.sim.stepStats }))
-    check('...on a worker of its own', s.plcThread === true)
+    check('...in the Rust world, with no script worker', s.runtime?.kind === 'wasm' && s.rustSteps > 0 && !s.plcThread, JSON.stringify(s.runtime))
     // the belt answers Eye when it runs and Run follows Eye, so the two hold each other: a force starts them, and they stay
     check('a belt stands until told', (await value(page, 'L1.Run')) === false)
     const refusal = await page.evaluate(() => window.__oip.controller.forcePlcValue('L1.Run', 'TRUE'))
@@ -138,7 +138,6 @@ try {
     await stop(page)
     await run(page)
     check('Stop and Play start it over', await until(page, (n) => { const c = window.__oip.controller.plcWatch?.['L1.Count'] ?? 0; return c > 0 && c < n }, before))
-    check('...on the worker it had', (await page.evaluate(() => window.__oip.sim.stepStats.plcKept)) === true)
 
     await set(page, 'L1.Mode', '2')
     check('a division by zero stops the program', await detached(page, 10000))
@@ -160,7 +159,7 @@ try {
     check('...and the simulation goes on', (await page.evaluate(() => window.__oip.store.getState().running)) && (await goesOn(page)))
     await stop(page)
     await run(page)
-    check('...and the next Play runs it, on a new worker', (await counting(page, 20)) && (await page.evaluate(() => window.__oip.sim.stepStats.plcKept)) !== true)
+    check('...and the next Play runs it, on a new worker', await counting(page, 20))
 
     // (Stop with the hanging scan out is plcThread.test.ts's: here the write and the Stop arrive together)
     await page.evaluate(() => { window.__oip.controller.writePlcValue('L1.Mode', '1'); window.__oip.controller.stop() })
@@ -200,6 +199,33 @@ try {
     await run(page)
     check('undo takes it out, and the text runs again', await until(page, () => (window.__oip.controller.plcWatch?.['M.Text'] ?? window.__oip.controller.plcWatch?.Text ?? 0) > 5), JSON.stringify(await status(page)))
     check('no page errors and no hang dialog', errors.length === 0, errors.slice(0, 3).join(' | '))
+    await page.close()
+  }
+  {
+    // beside a second controller, whose program is still the project's text
+    const { page, errors } = await open('good')
+    await page.evaluate(() => {
+      const st = window.__oip.store
+      st.loadStProgram('PROGRAM Station\nVAR N : DINT; END_VAR\nN := N + 1;\nEND_PROGRAM\n')
+      st.loadScene({ ...st.getState().scene, plcs: ['Line', 'Cell'].map(name => ({ name, runsOn: 'app', protocol: 'modbus', connect: true })) })
+      st.setController({ tasks: [{ name: 'East', intervalMs: 10, priority: 1, plc: 'Cell' }], programs: [{ name: 'B', type: 'Station', task: 'East' }] })
+    })
+    await put(page, 'good')
+    await run(page)
+    check('a module runs beside another controller', await counting(page, 150) && (await value(page, 'B.N')) > 100, JSON.stringify([await value(page, 'B.N'), await status(page)]))
+    await page.evaluate(() => window.__oip.controller.setPaused(true))
+    await page.waitForTimeout(500)
+    const taken = await page.evaluate(async () => {
+      const c = window.__oip.controller
+      const later = { count: c.plcWatch['L1.Count'], other: c.plcWatch['B.N'], cutoff: c.lastFrame.replayCut ?? null }
+      return { ...later, refused: await c.rewindTo(60) }
+    })
+    await page.waitForTimeout(500)
+    const back = [await value(page, 'L1.Count'), await value(page, 'B.N')]
+    check('a paused run goes back to an earlier step, with both programs', taken.refused === null && taken.cutoff === null && back.every(n => n >= 98 && n <= 101) && taken.count > 150, JSON.stringify({ taken, back }))
+    await page.evaluate(() => window.__oip.controller.setPaused(false))
+    check('...and runs on from there', await counting(page, 200))
+    check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '))
     await page.close()
   }
   {

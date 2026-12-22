@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { defaultBuilding, emptyScene } from '../core/scene/scene'
 import type { PartPackage } from '../core/parts/partPackage'
+import { projectModule, type ProjectModule } from '../core/project/projectModule'
+import { sha256HexOfBytes } from '../core/sha256'
 import { memoryTable } from '../core/watchTable'
 import { LocalPlcLink } from '../plc/link/plcLink'
+import { fixtureManifest, fixtureModule } from '../plc/moduleFixture'
+import { moduleOf } from '../plc/moduleManifest'
+import { hostModule } from '../plc/moduleWire'
 import { nativePorts } from './nativePlcPlan'
 import type { SdkPart } from '../core/types/parts'
 import { CargoWireDecoder } from './cargoWire'
@@ -30,9 +35,11 @@ function setup(available = true, guided = false, pending: (MainToWorker & { done
     conditions: [{ id: 'at', hold: 0, test: { type: 'time', seconds: 1 } }] } }] }
   let frozen: unknown
   let preparations = 0
+  const modules = { count: 0 }
   const session = new NativeWorldSession({
     async open(world) { opened.push(world) },
     async close() { opened.push('close') },
+    async prepareModules() { modules.count++ },
     async prepare(start, commands) {
       preparations++
       return new TextEncoder().encode(JSON.stringify({
@@ -61,7 +68,7 @@ function setup(available = true, guided = false, pending: (MainToWorker & { done
     post(message) { posted.push(structuredClone(message)) },
   })
   const start: MainToWorker = { type: 'start', scene: emptyScene(), hz: 120, deferStepping: true, recordInputs: true }
-  return { start, opened, sent, legacy, posted, log, transfer, session, get preparations() { return preparations },
+  return { start, opened, modules, sent, legacy, posted, log, transfer, session, get preparations() { return preparations },
     send: (msg: MainToWorker) => session.command(msg) }
 }
 
@@ -282,7 +289,7 @@ describe('native editor simulation', () => {
     expect(run.preparations).toBe(0)
   })
 
-  it('sends callbacks and external controllers straight to the script worker', async () => {
+  it('sends callbacks straight to the script worker', async () => {
     const script = { ...authored, behavior: 'export function step() {}' }
     const scene = { ...emptyScene(), parts: [placed], packages: [script] }
     const callback = setup()
@@ -290,16 +297,22 @@ describe('native editor simulation', () => {
     expect(callback.opened).toEqual([false])
     expect(callback.preparations).toBe(0)
     expect(callback.legacy[0]).toMatchObject({ type: 'start', compatibilityReason: 'javascript' })
-    const controller = setup()
-    await controller.send({ ...controller.start, scene: { ...scene, packages: [authored] } })
-    const run = { controller: null, source: '', module: { hash: 'app', wasm: new Uint8Array(),
-      manifest: { module: 'app', tasks: [], vars: [], arrays: [], skipped: 0 } } }
-    await controller.send({ type: 'runProgram', runs: [run] })
-    await controller.send({ type: 'beginStepping' })
-    expect(controller.opened).toEqual([false])
-    expect(controller.preparations).toBe(0)
-    expect(controller.legacy[0]).toMatchObject({ type: 'start', compatibilityReason: 'controller' })
-    expect(controller.legacy).toContainEqual({ type: 'runProgram', runs: [run] })
+  })
+
+  it('sends a controller module to the world as its project file has it, and back to the script worker as it was', async () => {
+    const wasm = fixtureModule()
+    const module = moduleOf(projectModule('line', wasm, fixtureManifest(sha256HexOfBytes(wasm))))
+    const { start, send, sent, legacy, modules } = setup()
+    const scene = { ...emptyScene(), parts: [placed], packages: [authored] }
+    await send({ ...start, scene })
+    await send({ type: 'runProgram', runs: [{ controller: null, source: '', module }] })
+    await send({ type: 'beginStepping' })
+    const compiled = sent[0] as { commands: { runs: { module: ProjectModule }[] }[] }
+    const carried = compiled.commands.find(c => c.runs)!.runs[0]!.module
+    expect(carried).toMatchObject({ sha256: module.manifest.module, manifest: module.given })
+    expect(hostModule(carried)).toEqual(module)
+    expect(modules.count).toBe(1)
+    expect(legacy).toEqual([])
   })
 
   it('routes compact OIP edits through the world and keeps JavaScript reloads on the script worker', async () => {

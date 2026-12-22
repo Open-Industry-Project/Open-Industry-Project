@@ -29,6 +29,16 @@ struct Position {
     col: usize,
 }
 
+impl Fault {
+    /// A fault with no position in a program's text.
+    pub(super) fn plain(message: String) -> Self {
+        Self {
+            message,
+            position: None,
+        }
+    }
+}
+
 impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)?;

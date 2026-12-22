@@ -6,6 +6,8 @@ import { compilePartScript } from '../core/parts/partScript'
 import { posableArraysJson } from '../core/rig/rigPose'
 import type { SdkPartParams } from '../core/types'
 import type { LocalPlcLink } from '../plc/link/plcLink'
+import { canRunModules } from '../plc/moduleHost'
+import { moduleOf } from '../plc/moduleManifest'
 import { DEFAULT_SCAN_MS } from '../plc/scanSettings'
 import { assignIo, importIoList, ioTargetFor } from '../plc/sceneIo'
 import { StError } from '../plc/types'
@@ -72,9 +74,10 @@ export function authorServices(kept = new Map<string, LocalPlcLink>()): ProjectS
         if (issue) errors.push({ kind: 'binding', partId: part.id, packageId: pkg.id, message: part.id + ': ' + issue })
       }
       if (!isKnownDialect(project.stDialect)) errors.push({ kind: 'program', message: dialectRefusal(project.stDialect) })
-      else if (project.module) errors.push({ kind: 'program', message: 'External controller modules require a dedicated worker' })
+      else if (project.module && !canRunModules()) errors.push({ kind: 'program', message: 'External controller modules require a dedicated worker' })
       else try {
-        projectControllers(project.scene, project.stProgram ?? '', project.controller, project.stScanMs ?? DEFAULT_SCAN_MS, { kept })
+        if (project.module) moduleOf(project.module)
+        else projectControllers(project.scene, project.stProgram ?? '', project.controller, project.stScanMs ?? DEFAULT_SCAN_MS, { kept })
       } catch (error) {
         const location = error instanceof StError ? ':' + error.pos.line + ':' + error.pos.col : ''
         errors.push({

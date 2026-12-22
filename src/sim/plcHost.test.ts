@@ -416,7 +416,7 @@ IF Go THEN Label := 'running'; Count := Count + 1; ELSE Label := 'stopped'; END_
 describe('an event task', () => {
   it('is timed and counted only on the steps its trigger runs it', () => {
     const manifest = readControllerManifest({ ...fixtureManifest('a'.repeat(64)), tasks: [{ name: 'E', kind: 'event', trigger: 'L1.Eye', programs: ['L1'] }] })
-    const host = new PlcHost(moduleProgram({ hash: 'x', wasm: fixtureModule(), manifest }), undefined, { inputs: ['Eye'], outputs: [] })
+    const host = new PlcHost(moduleProgram({ hash: 'x', wasm: fixtureModule(), given: {}, manifest }), undefined, { inputs: ['Eye'], outputs: [] })
     const port = new StubPort()
     for (const Eye of [false, true, true, false, true, false]) {
       port.writes = { Eye }

@@ -12,7 +12,9 @@ import type { SignalReader } from '../core/signalImage'
 import { PROJECT_PLC, type MachinePlcAction } from '../core/machinePlc'
 import { CONTROLLER_SEP, controllerOf, tagsForController } from '../core/io/controllerTag'
 import { LocalPlcLink, StError, type TagValue, type WiredBindings } from '../plc'
+import { moduleKey, type ProjectModule } from '../core/project/projectModule'
 import { moduleProgram, type PlcModule } from '../plc/moduleProgram'
+import { hostModule } from '../plc/moduleWire'
 import { deviceProgram, type DeviceNames } from '../plc/deviceLink'
 import { Dispatch, dispatchKernel } from '../plc/scanDispatch'
 import type { WatchPlan } from '../plc/types'
@@ -37,7 +39,7 @@ export interface PlcRun {
   network?: readonly NetworkLink[]
   source: string
   /** a program compiled outside the app, run in place of `source` (plc/moduleProgram.ts) */
-  module?: PlcModule
+  module?: PlcModule | ProjectModule
   periodSec?: number
   wired?: WiredBindings
   /** the program instances it runs, which own the variables named `Instance.Name` */
@@ -67,12 +69,14 @@ function prefixed(tags: Readonly<Record<string, TagValue>>, controller: string):
   return out
 }
 
+const moduleId = ({ module: m }: PlcRun) => m && ('data' in m ? moduleKey(m) : m.hash)
+
 /** Whether two lists of runs are the same programs on the same controllers: what a controller built from one may be
  *  restarted for the other on (PlcGroup.restart). Their scan times and wiring may differ. */
 export function samePrograms(a: readonly PlcRun[], b: readonly PlcRun[]): boolean {
   return a.length === b.length && a.every((r, i) => r.controller === b[i]!.controller && r.machinePlc === b[i]!.machinePlc &&
     r.projectAliases === b[i]!.projectAliases && JSON.stringify(r.device) === JSON.stringify(b[i]!.device) &&
-    r.source === b[i]!.source && r.module?.hash === b[i]!.module?.hash && (r.instances ?? []).join(',') === (b[i]!.instances ?? []).join(','))
+    r.source === b[i]!.source && moduleId(r) === moduleId(b[i]!) && (r.instances ?? []).join(',') === (b[i]!.instances ?? []).join(','))
 }
 
 /** What a restart takes of each run, in the order the group was built from them. */
@@ -244,7 +248,7 @@ export class PlcGroup {
     this.#members = runs.map((r, i) => {
       const name = r.machinePlc ?? (distributed && r.controller === null ? PROJECT_PLC : undefined)
       const build = (wired?: WiredBindings) => {
-        const source = r.module ? moduleProgram(r.module) : r.device ? deviceProgram(r.source, r.device) : r.source
+        const source = r.module ? moduleProgram(hostModule(r.module)) : r.device ? deviceProgram(r.source, r.device) : r.source
         return new LocalPlcLink(source, wired, name !== undefined && !r.projectAliases)
       }
       const host = faultsNamed(r.machinePlc ?? r.controller, () => new PlcHost(

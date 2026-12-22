@@ -305,8 +305,9 @@ provide built-ins before opening older projects that depend on them. Use
 `request` for typed callers, `dispatch` for unknown data and `openFiles` for
 an archive, legacy document bytes or folder entries. A legacy multi-scene
 document must first be split using the [project reader](projects.md).
-The API cannot run external compiled controller modules. They need a
-dedicated terminable worker. No request grants filesystem or network access.
+A [controller module](controller-module.md) runs in a linked plan where the
+host can give it a worker of its own, as in the editor. Node has none, so
+validation there reports a program error. No request grants filesystem or network access.
 
 An embedding can pass a `parallel` adapter to `createCore`. Its
 `run(batch, session)` receives a checked project snapshot and must return

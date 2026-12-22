@@ -1,9 +1,8 @@
 // Worker-only WebAssembly + WASI execution host for external controller modules (docs/controller-module.md).
 // Manifest parsing, capping and zero-value declarations live in moduleManifest.ts.
 
-import { portableMath } from '../core/motionTrig'
-import { wideValue, type WatchLayout, type WatchRange } from '../core/watchTable'
-import { moduleWasi, WASI_MODULE, WasiExit } from './moduleWasi'
+import { wideValue } from '../core/watchTable'
+import { moduleImports } from './moduleImports'
 import type { CompiledProgram, NumberCells, TagPort, TagValue, WatchPlan } from './types'
 import {
   afterAt,
@@ -26,7 +25,6 @@ import {
   moduleOf,
   readControllerManifest,
   strideOf,
-  stridesOf,
   TEXT_FORMS,
   TIME_UNITS,
   TYPES,
@@ -34,6 +32,8 @@ import {
   type ControllerManifest,
   type ModuleVar,
   type PlcModule,
+  moduleLayout,
+  roomOf,
 } from './moduleManifest'
 
 export {
@@ -52,14 +52,6 @@ export {
   TEXT_FORMS,
   type ControllerManifest,
   type PlcModule,
-}
-
-const round = (x: number): number => (x < 0 ? -Math.floor(-x + 0.5) : Math.floor(x + 0.5))
-const MATH: Readonly<Record<string, (...a: number[]) => number>> = {
-  sin: (x) => portableMath.sin(x!), cos: (x) => portableMath.cos(x!), tan: (x) => portableMath.tan(x!),
-  asin: (x) => portableMath.asin(x!), acos: (x) => portableMath.acos(x!), atan: (x) => portableMath.atan(x!), atan2: (y, x) => portableMath.atan2(y!, x!),
-  exp: (x) => portableMath.exp(x!), log: (x) => portableMath.log(x!), log10: (x) => portableMath.log10(x!), pow: (x, y) => portableMath.pow(x!, y!),
-  fmod: (x, y) => x! % y!, round: (x) => round(x!),
 }
 
 interface Views {
@@ -101,28 +93,7 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
   // (a byte order mark is a character of the text, so it is kept)
   const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
   const encoder = new TextEncoder()
-  const text = (at: number, length: number): string => decoder.decode(m.u8.slice(at >>> 0, (at >>> 0) + Math.min(length >>> 0, 1000)))
-  const FAULTS: Readonly<Record<number, string>> = { 1: 'division by zero', 2: 'array index out of bounds' }
-  const provided: Record<string, (...a: number[]) => unknown> = {
-    now_ns: () => now,
-    print: () => {},
-    fault: (code, at, length) => {
-      throw new ModuleFault([FAULTS[code!] ?? `fault ${String(code)}`, text(at!, length!)].filter((s) => s !== '').join(' at '))
-    },
-  }
-  for (const [n, f] of Object.entries(MATH)) {
-    provided[n] = f
-    provided[n + 'f'] = (...a) => Math.fround(f(...a))
-  }
-  const wasi = moduleWasi({ memory: () => m.dv, now: () => now })
-  const oip: Record<string, (...a: number[]) => unknown> = {}
-  const system: Record<string, (...a: (number | bigint)[]) => unknown> = {}
-  for (const i of WebAssembly.Module.imports(compiled)) {
-    if (i.module === WASI_MODULE && i.kind === 'function') system[i.name] = wasi.provide(i.name)
-    else if (i.module !== 'oip' || i.kind !== 'function' || !Object.hasOwn(provided, i.name)) throw new ModuleError(`the module imports ${i.module}.${i.name}, which this app does not provide`)
-    else oip[i.name] = provided[i.name]!
-  }
-  const importObject: WebAssembly.Imports = Object.keys(system).length > 0 ? { oip, [WASI_MODULE]: system } : { oip }
+  const { imports: importObject, wasi, faultOf } = moduleImports(compiled, { memory: () => m.dv, now: () => now })
   const addrOf = (v: ModuleVar): number => v.at
 
   /** A new instance: the program as it was compiled, on new memory, its clock at zero. */
@@ -154,13 +125,6 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
     told = []
     untold = false
     startCall(fn('oip_init'))
-  }
-  /** What a module's code threw, as its fault, with the first line it wrote while it ran. */
-  const faultOf = (e: unknown): Error => {
-    if (e instanceof ModuleFault) return e
-    const said = wasi.said()
-    const what = e instanceof WasiExit ? e.message : `the program stopped: ${e instanceof Error ? e.message : String(e)}`
-    return new ModuleFault(said === '' ? what : `${what} (${said})`)
   }
   const startCall = (f: () => unknown): void => {
     wasi.mark()
@@ -303,26 +267,9 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
   const planned = (): WatchPlan => {
     if (plan) return plan
     const list = [...d.vars.values()]
-    const addrsOut = new Uint32Array(list.length)
-    const kinds = new Uint8Array(list.length)
-    let top = 0
-    // what one value takes in the copy: a text is a length and its UTF-16 units there, whatever the module keeps
-    const room = (v: ModuleVar): number => (isText(v.type) ? 2 + 2 * unitsOf(v) : TYPES.get(v.type)!.size)
-    const align = (v: ModuleVar): number => (isText(v.type) ? 2 : TYPES.get(v.type)!.size)
-    list.forEach((v, i) => {
-      top = Math.ceil(top / align(v)) * align(v)
-      addrsOut[i] = top
-      kinds[i] = TYPES.get(v.type)!.kind
-      top += room(v)
-    })
-    const ranges: WatchRange[] = plc.manifest.arrays.map((a) => {
-      top = Math.ceil(top / 8) * 8
-      const addr = top
-      top += a.count * room(a.base)
-      return { key: a.base.name, addr, shape: { dims: stridesOf(a.dims.map(({ lo, hi }) => ({ lo, hi })), room(a.base)), elem: { kind: TYPES.get(a.base.type)!.kind } } }
-    })
-    const copy = viewsOf(new ArrayBuffer(Math.max(8, Math.ceil(top / 8) * 8)))
-    const layout: WatchLayout = { keys: list.map((v) => v.name), addrs: addrsOut, kinds, ...(ranges.length > 0 ? { ranges } : {}) }
+    const { layout, size: bytes } = moduleLayout(list, plc.manifest.arrays)
+    const { addrs: addrsOut, ranges = [] } = layout
+    const copy = viewsOf(new ArrayBuffer(bytes))
     const putCopy = (v: ModuleVar, from: number, to: number): void => {
       const out = to >>> 1
       if (v.type === 'STRING') {
@@ -337,18 +284,19 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
         }
         if (k === size) {
           copy.u16[out] = size
+          copy.u16.fill(0, out + 1 + size, out + 1 + unitsOf(v))
           return
         }
       }
       const s = textOf(v, from)
       const n = Math.min(s.length, unitsOf(v))
-      copy.u16[to >>> 1] = n
-      for (let k = 0; k < n; k++) copy.u16[(to >>> 1) + 1 + k] = s.charCodeAt(k)
+      copy.u16[out] = n
+      for (let k = 0; k < unitsOf(v); k++) copy.u16[out + 1 + k] = k < n ? s.charCodeAt(k) : 0
     }
     // Values that follow one another in the module and in the copy are copied together: one at a time, 50,000 elements
     // take 2 ms, ten times a second.
     interface Run {
-      how: 'bytes' | 'time' | 'text' | 'bit'
+      how: 'bytes' | 'time' | 'text' | 'bit' | 'flag' | 'real'
       v: ModuleVar
       from: number
       to: number
@@ -359,9 +307,9 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
     }
     const runs: Run[] = []
     const add = (v: ModuleVar, to: number, count: number, stride = strideOf(v)): void => {
-      const how = v.bit !== null ? 'bit' : isTime(v.type) ? 'time' : isText(v.type) ? 'text' : 'bytes'
+      const how = v.bit !== null ? 'bit' : isTime(v.type) ? 'time' : isText(v.type) ? 'text' : v.type === 'BOOL' ? 'flag' : v.type === 'REAL' || v.type === 'LREAL' ? 'real' : 'bytes'
       const last = runs[runs.length - 1]
-      const size = room(v)
+      const size = roomOf(v)
       const follows = last && how !== 'bit' && last.how === how && last.v.type === v.type && last.v.length === v.length && last.v.form === v.form && last.v.unit === v.unit && last.v.size === v.size && last.stride === stride && v.at === last.from + last.count * stride && to === last.to + last.count * size
       if (follows) last.count += count
       else runs.push({ how, v, from: v.at, to, count, stride, room: size })
@@ -381,7 +329,7 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
           at += (left % size) * d.stride
           left = Math.floor(left / size)
         }
-        add({ ...a.base, at }, r.addr + n * room(a.base), row, last.stride)
+        add({ ...a.base, at }, r.addr + n * roomOf(a.base), row, last.stride)
       }
     })
     const refresh = (): void => {
@@ -389,7 +337,16 @@ export function moduleProgram(plc: PlcModule): CompiledProgram {
         if (how === 'bytes' && stride === size) copy.u8.set(m.u8.subarray(from, from + count * stride), to)
         else if (how === 'bytes') for (let k = 0; k < count; k++) for (let b = 0; b < size; b++) copy.u8[to + k * size + b] = m.u8[from + k * stride + b]!
         else if (how === 'bit') copy.u8[to] = (m.u8[from]! >> v.bit!) & 1
-        else if (how === 'text') for (let k = 0; k < count; k++) putCopy(v, from + k * stride, to + k * size)
+        else if (how === 'flag') for (let k = 0; k < count; k++) copy.u8[to + k] = m.u8[from + k * stride] === 0 ? 0 : 1
+        else if (how === 'real') {
+          // One NaN and one TRUE, so that a checksum does not tell two engines apart.
+          for (let k = 0; k < count; k++) {
+            const [at, out] = [from + k * stride, to + k * size]
+            if (size === 4) copy.dv.setUint32(out, Number.isNaN(m.dv.getFloat32(at, true)) ? 0x7fc00000 : m.dv.getUint32(at, true), true)
+            else if (Number.isNaN(m.dv.getFloat64(at, true))) copy.dv.setFloat64(out, NaN, true)
+            else copy.u8.set(m.u8.subarray(at, at + 8), out)
+          }
+        } else if (how === 'text') for (let k = 0; k < count; k++) putCopy(v, from + k * stride, to + k * size)
         else {
           // the two halves as numbers are exact, so their sum rounds once, as the whole integer would; and no bigint is made
           const [at, out, step] = [from >>> 2, to >>> 3, stride >>> 2]

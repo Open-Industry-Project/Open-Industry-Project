@@ -52,8 +52,8 @@ function decode(data) {
   return header
 }
 
-export function openWorker(exe, onScanChanges, onFrame, onTagChanges) {
-  return openPipe(exe, '--worker', onScanChanges, onFrame, onTagChanges)
+export function openWorker(exe, onScanChanges, onFrame, onTagChanges, onFault) {
+  return openPipe(exe, '--worker', onScanChanges, onFrame, onTagChanges, onFault)
 }
 
 export function openPlcProbe() {
@@ -73,7 +73,7 @@ export function openPlcProbe() {
   }
 }
 
-function openPipe(exe, arg, onScanChanges, onFrame, onTagChanges) {
+function openPipe(exe, arg, onScanChanges, onFrame, onTagChanges, onFault) {
   const child = spawn(exe, [arg], {
     env: { ...process.env, OIP_MOTION: 'Local\\OipTest-' + randomUUID() },
     windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
@@ -100,7 +100,8 @@ function openPipe(exe, arg, onScanChanges, onFrame, onTagChanges) {
       }
       else if (value.type === 'scanChanges' && onScanChanges) onScanChanges(value)
       else if (value.type === 'tagChanges' && onTagChanges) onTagChanges(value.changes)
-      else assert.equal(value.type, 'alive', value.reason ?? value.message)
+      else if (value.type === 'plcFault' && onFault) onFault(value)
+      else if (!(onFault && value.type === 'plcCapabilities')) assert.equal(value.type, 'alive', value.reason ?? value.message)
     }
   }
   return {

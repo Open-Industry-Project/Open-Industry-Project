@@ -770,7 +770,7 @@ I := I + 1;
 })
 
 describe('a program compiled outside the app, on the controller\'s worker', () => {
-  const module = (hash = 'a'): PlcRun => ({ controller: null, source: '', module: { hash, wasm: fixtureModule(), manifest: readControllerManifest(fixtureManifest(sha256HexOfBytes(fixtureModule()))) }, wired: { inputs: ['Eye'], outputs: ['Run'] } })
+  const module = (hash = 'a'): PlcRun => ({ controller: null, source: '', module: { hash, wasm: fixtureModule(), given: {}, manifest: readControllerManifest(fixtureManifest(sha256HexOfBytes(fixtureModule()))) }, wired: { inputs: ['Eye'], outputs: ['Run'] } })
 
   it('reads the parts, drives them, and its watch copy is of the last scan, with its count', () => {
     const { thread } = threaded([module()])
