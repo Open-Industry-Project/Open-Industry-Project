@@ -176,16 +176,19 @@ fn surface_at(pos: vec3f, normal: vec3f, uv: vec2f, light_uv: vec2f, tint: vec4f
         vec4f(texcoord, detail), vec3u(maps_used,light,mat.flags), intensity, coord);
 }
 
-// Same AgX transform and exposure as the editor. Combine the conversion to
+// AgX with a contrast and saturation grade. Combine the conversion to
 // Rec. 2020 and the inset matrix before applying the logarithmic curve.
 fn agx(c: vec3f) -> vec3f {
     let wide = mat3x3f(vec3f(.627404,.069097,.0163916),vec3f(.329283,.91954,.0880132),vec3f(.0433136,.0113612,.895595));
     let inset = mat3x3f(vec3f(.856627,.137319,.111898),vec3f(.095121,.761242,.076799),vec3f(.048252,.101439,.811302));
     let outset = mat3x3f(vec3f(1.127101,-.14133,-.14133),vec3f(-.110607,1.157824,-.110607),vec3f(-.016494,-.016494,1.251936));
     let narrow = mat3x3f(vec3f(1.660491,-.12455,-.018151),vec3f(-.587641,1.1329,-.100579),vec3f(-.07285,-.00835,1.11873));
-    let ev = log2(max(vec3f(1e-8), (inset*wide)*(c*1.2)));
+    let ev = log2(max(vec3f(1e-8), (inset*wide)*(c*2.3)));
     let x = saturate((ev+12.47393)/16.5);
-    let curve = (((((15.5*x - 40.14)*x + 31.96)*x - 6.868)*x + .4298)*x + .1191)*x - .00232;
+    let base = (((((15.5*x - 40.14)*x + 31.96)*x - 6.868)*x + .4298)*x + .1191)*x - .00232;
+    // The steeper curve keeps blacks down at the higher exposure.
+    let steep = pow(max(base,vec3f(0)),vec3f(1.22));
+    let curve = mix(vec3f(dot(steep,vec3f(.2126,.7152,.0722))),steep,1.12);
     return saturate(narrow * pow(max(outset * curve,vec3f(0)),vec3f(2.2)));
 }
 
