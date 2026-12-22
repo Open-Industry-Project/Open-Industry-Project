@@ -198,7 +198,7 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
       stale = true
     }
   }, [controller])
-  // the "⋯" overflow: Settings on the mobile layout (and, on a phone, sim speed)
+  // the "⋯" overflow: Settings on the mobile layout (and, on a phone, sim speed and Step)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
@@ -474,7 +474,7 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
           </span>
         )}
         {/* The overflow: what the mobile layout drops from the bar (CSS shows this only there). That is Settings,
-            and on a phone sim speed too. The file actions are the project menu's on every layout. */}
+            and on a phone sim speed and Step too. The file actions are the project menu's on every layout. */}
         <div className="toolbar-overflow" ref={menuRef}>
           <button
             ref={menuButtonRef}
@@ -495,7 +495,7 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
               {/* phone-only (CSS): the speed button is dropped from the bar there. This
                   leaves the menu open so repeated taps cycle 0.5× → 1× → 2× → 4× → 8×. */}
               <button
-                className="overflow-item overflow-speed"
+                className="overflow-item overflow-phone"
                 role="menuitem"
                 title={speedTitle}
                 disabled={!controller}
@@ -504,6 +504,15 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
                 {speedShort
                   ? t(M.speedItemShort, { speed: state.timeScale, actual: state.speedActual ?? 0 })
                   : t(M.speedItem, { speed: state.timeScale })}
+              </button>
+              {/* phone-only (CSS), as speed is. The menu stays open so repeated taps keep stepping. */}
+              <button
+                className="overflow-item overflow-phone"
+                role="menuitem"
+                disabled={!controller || !state.running || !state.paused}
+                onClick={() => runCommand('sim.step')}
+              >
+                {commandLabel('sim.step')}
               </button>
               {/* the Settings button is dropped from the bar on the mobile layout (CSS), so this is its way in there */}
               <button

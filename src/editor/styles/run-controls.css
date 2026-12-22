@@ -329,12 +329,10 @@
   white-space: normal;
 }
 
-/* At the narrowest phones the bar is already at its limit, and the rule there is that the scene
-   NAME truncates rather than the picker disappearing (see the min-width:0 chain in the phone
-   cuts). A 59px badge broke that rule outright - it pushed the picker to zero width - so below
-   360px the badge sheds its number and keeps the glyph. The rate is one tap away in the panel,
-   and the aria-label carries it either way. */
-@media (max-width: 360px) {
+/* On an upright phone the badge and Share share the room right of the run buttons, and with its number the badge
+   would push those buttons off centre. So it keeps only the glyph there. The rate is one tap away in the panel, and
+   the aria-label carries it either way. A phone on its side is wider than this and has room for both. */
+@media (max-width: 560px) {
   .speed-short-rate {
     display: none;
   }

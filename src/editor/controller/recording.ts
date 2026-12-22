@@ -15,8 +15,11 @@ import { RecordingTooLarge } from '../../core/replayState'
 import type { EditorController } from '../controller'
 import { readWatchList, tabWatchListKey } from '../program/plcWatchList'
 import { ReplayReview } from './replayReview'
+import { isPhoneViewport } from '../demo/phoneDemo'
 
 type Host = Pick<EditorController, 'store' | 'view' | 'sim' | 'setPaused' | 'lastFrame' | 'plcWatch' | 'plcAliases'>
+
+const isTouch = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 
 const M = defineMessages('timeline', {
   replayNone: 'No input log was captured for this run, so it cannot be saved for replay.',
@@ -40,10 +43,12 @@ export function recordingSaveError(error: unknown) {
 export const PLAYBACK_SPEEDS = [0.1, 0.25, 0.5, 1, 2]
 
 export class RunRecording {
-  readonly history = new Recording((typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 16 : 64) * 1024 * 1024)
+  readonly history = new Recording((isTouch() ? 16 : 64) * 1024 * 1024)
   /** every tag change between the parts and the controllers, exact to the step, beside the sampled frames */
   get tags() { return this.history.tags }
-  enabled = true
+  /** Off on a touch phone, whose layout has no recording controls (styles/mobile.css). A narrow desktop window has that
+   *  layout too and still records, so resizing one never ends a recording. */
+  enabled = !(isTouch() && isPhoneViewport())
   expanded = false
   playing = false
   private rate = 1
@@ -190,6 +195,7 @@ export class RunRecording {
 
   start(): void {
     this.reset()
+    this.tags.record(this.enabled, 0)
     if (this.enabled) this.selectSignals()
   }
 

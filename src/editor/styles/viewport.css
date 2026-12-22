@@ -310,6 +310,13 @@
   filter: brightness(1.12);
 }
 
+/* On a phone it lies over the scene, so it wears the scene notes' colours (.note-chip) instead of the accent. */
+.app.phone .pilot-fab {
+  border: 1px solid var(--panel-edge);
+  background: light-dark(rgba(245, 246, 247, 0.92), rgba(32, 34, 37, 0.92));
+  color: var(--text);
+}
+
 /* --- mobile pilot mode: on-screen joystick + look pad + buttons (touch has no WASD / mouse-look) --- */
 .pilot-touch {
   position: absolute;

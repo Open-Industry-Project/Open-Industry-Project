@@ -1367,7 +1367,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
   // native-shell carries the window chrome for the Windows CEF+winit shell (apps/native/src/chromium/frame.rs).
   return (
     <div
-      className={`app${narrow ? ' mobile' : ''}${isPhone ? ' phone' : ''}${nativeShell ? ' native-shell' : ''}${presenting ? ' presenting' : ''}`}
+      className={`app${narrow ? ' mobile' : ''}${isPhone ? ' phone' : ''}${isPhone && showMobileChrome && mobilePanel === 'inspector' ? ' inspecting' : ''}${nativeShell ? ' native-shell' : ''}${presenting ? ' presenting' : ''}`}
       style={appStyle}
     >
       {!presenting && <Toolbar store={store} state={state} controller={controller} clipPicker={clipPicker} />}
@@ -1547,8 +1547,9 @@ export function App({ store, sim, ctrlRef }: AppProps) {
       {showMobileChrome && (
         <>
           {/* side drawers are modal (tap-away to close); the Parts sheet stays open
-              so you can place several parts in a row, dismissed via its tab */}
-          {(mobilePanel === 'tree' || mobilePanel === 'inspector') && (
+              so you can place several parts in a row, dismissed via its tab. A phone's Inspect sheet
+              stays open too, so a part's live values can be read while the scene runs. */}
+          {(mobilePanel === 'tree' || (mobilePanel === 'inspector' && !isPhone)) && (
             <div className="mobile-backdrop" onPointerDown={() => setMobilePanel(null)} />
           )}
           {mobilePanel === 'tree' && (
@@ -1559,7 +1560,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
             </div>
           )}
           {mobilePanel === 'inspector' && (
-            <div className="mobile-drawer right">
+            <div className={`mobile-drawer ${isPhone ? 'inspect' : 'right'}`}>
               <Inspector store={store} state={state} controller={controller} packageThumbnails={packageThumbnails} />
             </div>
           )}
