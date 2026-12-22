@@ -140,7 +140,10 @@ Both commands participate in checkpoint restore and replay.
 `applyProgram` edits the running program in place. Pass the complete Structured Text
 as `source`. The run keeps its variables, timers, forces and physics, and the next
 scan uses the new code. With `warm: true` only `RETAIN` variables keep their values.
-The edit has to keep the declared I/O, variables and tasks. An edit the controller
+The edit can add variables, which start at their initial values. It has to keep the
+existing variables, the declared I/O and the tasks
+([details](plc-typed-storage.md#added-variables)). In a general run it cannot add
+variables. An edit the controller
 cannot take returns `invalid_edit` and leaves the run as it was. A syntax error names
 its line and column. To try a fix on a failure, step to just before it, take one
 checkpoint, and for each attempt restore it, apply the source and step on. A linked run

@@ -537,7 +537,7 @@ the main fault to the caller.
 The desktop supplies external tags as one input image and tracks output ownership from the first step.
 The controller group publishes scan histories and trace samples. Compatible online
 and warm `applyProgram` edits update a single local controller in place, preserving
-live or retained state and held forces, and replay review can fork a branch in Rust
+live or retained state and held forces. An online edit can add variables. Replay review can fork a branch in Rust
 to edit code and advance steps without leaving `oip-headless.exe`. Conditions on time,
 changes, expression values, zone boundaries, ignore rules, and all eight flow event
 kinds (`inside`, `through`, `dropped`, `lost`, `tipped`, `flicker`, `stalled`, and

@@ -64,7 +64,7 @@ export function projectEdit(project: Pick<ProjectJSON, 'scene' | 'controller' | 
 export function declinedEdit(source: string): unknown {
   try { new LocalPlcLink(source) }
   catch (error) { return editError(error) }
-  return new AuthorError('invalid_edit', 'The edit changes the running controller\'s I/O, variables or tasks, or it uses motion axes. ' +
+  return new AuthorError('invalid_edit', 'The edit changes the running controller\'s I/O, tasks or existing variables, or it uses motion axes. ' +
     'Start a new run to change those.')
 }
 

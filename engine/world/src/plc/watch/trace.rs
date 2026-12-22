@@ -271,6 +271,23 @@ impl Selection {
 }
 
 impl Group {
+    /// Read the same variables after an online edit moved them. A name the
+    /// trace reported as missing stays missing until a new trace starts.
+    pub(in crate::plc) fn rebind_traces(&mut self) {
+        let mut traces = std::mem::take(&mut self.traces);
+        for selection in [&mut traces.live, &mut traces.recording]
+            .into_iter()
+            .flatten()
+        {
+            for (i, probe) in selection.readers.iter_mut().flatten() {
+                if let Some(super::BoundWatch(_, moved)) = self.bind_watch(&selection.names[*i]) {
+                    *probe = moved;
+                }
+            }
+        }
+        self.traces = traces;
+    }
+
     pub(in crate::plc) fn start_trace(
         &mut self,
         names: Vec<String>,

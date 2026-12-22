@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { memoryTable } from '../core/watchTable'
 import { PROJECT_VERSION, type ProjectJSON } from '../core/project/project'
 import { emptyScene } from '../core/scene/scene'
 import { LocalPlcLink } from '../plc'
@@ -42,6 +43,42 @@ it.each(['step', 'write', 'rebind', 'apply'])('preserves the last replayable tic
   expect(run.posted.filter(m => m.type === 'plcFault')).toHaveLength(1)
   expect(run.transfers).toBe(0)
   expect(run.legacy).toEqual([])
+})
+
+it.each([2, 9999])('shows, writes and forces a variable added to the running program (array to %i)', async last => {
+  // The longer array is not listed element by element, so the Watch comes as the controller's memory.
+  const source = `VAR Count : DINT; Marks : ARRAY[0..${last}] OF INT := [${last + 1}(9)]; END_VAR\nCount := Count + 1;`
+  const edit = source.replace('VAR Count', 'VAR Extra : LREAL := 2.5; Flag : BOOL; Count')
+  const wired = { inputs: [], outputs: [] }
+  const ports = (text: string) => nativePorts([new LocalPlcLink(text, wired)])
+  const start = { type: 'runProgram' as const, nativePorts: ports(source), runs: [{ controller: null, source, periodSec: 0.01, wired }] }
+  const run = await linked(emptyScene(), [start])
+  await run.step(3, 1)
+  // Without the new layout the editor would read other variables' bytes.
+  await run.session.command({ type: 'applyProgram', source: edit, seq: 2 })
+  run.pump()
+  expect(run.posted).toContainEqual({ type: 'programApplied', seq: 2, accepted: false })
+  await run.session.command({ type: 'applyProgram', source: edit, seq: 3, nativePorts: ports(edit) })
+  run.pump()
+  expect(run.posted).toContainEqual({ type: 'programApplied', seq: 3, accepted: true, moved: true })
+  await run.session.command({ type: 'setForces', forces: { Flag: true } })
+  await run.session.command({ type: 'writePlcVars', values: { Extra: 4.5 } })
+  await run.step(2, 4)
+  const watchOf = (posted: typeof run.posted) => {
+    const frames = posted.filter(m => m.type === 'frame')
+    const plc = frames.at(-1)!.plc!
+    return plc.watchBytes ? memoryTable(frames.flatMap(m => m.plc?.watchLayout ?? []).at(-1)!, plc.watchBytes) : plc.watch!
+  }
+  const control = await linked(emptyScene(), [start])
+  await control.step(5, 1)
+  const watch = watchOf(run.posted)
+  expect(Number(watch.Count)).toBeGreaterThan(3)
+  expect([watch.Count, watch.Extra, watch.Flag, watch['Marks[2]']]).toEqual([watchOf(control.posted).Count, 4.5, true, 9])
+  const log = await run.readRun(5)
+  expect(log.inputs.map(r => r.input.type)).toEqual(['runProgram', 'applyProgram', 'setForces', 'writePlcVars'])
+  expect(await (await linkedReview())({ log, seek: { time: 0.05, variables: ['Count', 'Extra'] } }))
+    .toMatchObject({ worldHash: log.finalWorld })
+  expect(run.transfers).toBe(0)
 })
 
 it.each([19, 9999])('reports an indexed ladder fault at its authored contact (upper bound %i)', async last => {

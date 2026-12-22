@@ -661,8 +661,10 @@ export class SimClient {
     this.worker.postMessage({ type: 'sendRun', port, offset, stimuli } satisfies MainToWorker, [port])
   }
 
-  applyProgram(source: string, warm = false): Promise<boolean | null> {
-    return this.ask(seq => ({ type: 'applyProgram', source, seq, ...(warm && { warm }) })) as Promise<boolean | null>
+  /** `link`: the changed program, wired as the running one. A program with added variables needs it. */
+  applyProgram(source: string, warm = false, link?: LocalPlcLink): Promise<boolean | null> {
+    const ports = this.linkedWorld && link ? nativePorts([link]) : undefined
+    return this.ask(seq => ({ type: 'applyProgram', source, seq, ...(warm && { warm }), ...(ports && { nativePorts: ports }) })) as Promise<boolean | null>
   }
 
   readRun(): Promise<RunLog | null> {

@@ -238,7 +238,7 @@ impl Instance {
                 let accepted = self.world.apply_program(source, input["warm"] == true)?;
                 self.failed = false;
                 accepted.then_some(()).ok_or_else(|| {
-                    "The program does not compile or changes the running controller's layout".into()
+                    "The program does not compile or changes the running controller's I/O, tasks or existing variables".into()
                 })
             }
             Some(

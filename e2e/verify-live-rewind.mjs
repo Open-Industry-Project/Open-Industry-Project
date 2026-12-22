@@ -113,6 +113,33 @@ async function scenario({ program }) {
   must(await c.applyProgram() === true, 'the edit can be applied again')
   await go(7.5)
   must(sim.plcState.watch.Count - back > 1000, 'the edit applied again')
+  // A fix can add variables in front of the others. They start at their initial values, and nothing else changes.
+  // The table can be a view of the controller's memory. Read it by name.
+  const pick = w => ({ Count: w.Count, Extra: w.Extra, Late: w['Late.Q'] })
+  // A code edit that changes nothing publishes the Watch at once, after the scan that is due.
+  store.setStProgram(store.getState().stProgram + ' ')
+  must(await c.applyProgram() === true, 'the same program again')
+  await sim.stepBy({ steps: 0 })
+  const kept = pick(sim.plcState.watch)
+  store.setStProgram(program.replace('VAR_OUTPUT', 'VAR Extra : LREAL := 2.5; Late : TON; END_VAR\nVAR_OUTPUT')
+    .replace('Count := Count + 1;', 'Count := Count + 1; Late(IN := TRUE, PT := T#200ms); Extra := Extra + 1.0;'))
+  must(await c.applyProgram() === true, 'an edit with added variables')
+  await sim.stepBy({ steps: 0 })
+  const moved = pick(sim.plcState.watch)
+  must(moved.Extra === 2.5 && moved.Late === false && moved.Count === kept.Count, 'values right after the edit', [moved, kept])
+  sim.setForces({ Extra: 9 })
+  await go(8)
+  const grown = pick(sim.plcState.watch)
+  must(grown.Extra === 9 && grown.Late === true, 'the added variables run and can be forced', grown)
+  must(grown.Count > moved.Count && grown.Count - moved.Count < 100, 'the counter carries on', [grown, moved])
+  await inspect(7.25)
+  must(await c.resumeFromStep(), 'rewind to before the variables')
+  await go(7.5)
+  must(!('Extra' in sim.plcState.watch), 'the added variables are gone', pick(sim.plcState.watch))
+  must(await c.applyProgram() === true, 'the added variables can be applied again')
+  await sim.stepBy({ steps: 0 })
+  must(sim.plcState.watch.Count === moved.Count && sim.plcState.watch.Extra === 2.5, 'the same values after the same edit', [pick(sim.plcState.watch), moved])
+  await go(8)
   // The branch replays from its own recording.
   await inspect(6.75)
   c.recording.leave()
@@ -160,8 +187,8 @@ async function agentLoop({ program }) {
   must(back.simTime === 2 && back.rewoundFrom === 8 && controller.lastFrame?.simTime === 2, 'back at 2 s', back)
   must(store.getState().stProgram === broken, 'the document keeps its program')
 
-  // An edit that changes the variables is declined, and the run keeps its program.
-  store.setStProgram(program.replace('Count : DINT;', 'Count : DINT; Extra : DINT;'))
+  // An edit that changes an existing variable is declined, and the run keeps its program.
+  store.setStProgram(program.replace('Count : DINT;', 'Count : LINT;'))
   must(!(await call('control_sim', { action: 'apply_program' })).ok, 'a changed declaration is refused')
   await ok('set_program', { source: program })
   must((await ok('control_sim', { action: 'apply_program' })).applied === true, 'the fix is applied')

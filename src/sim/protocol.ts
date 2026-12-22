@@ -155,7 +155,8 @@ export type MainToWorker =
   // since the scene's parts are there
   // `runs`: one for each controller the simulator runs, each its own program (sim/plcGroup.ts)
   | { type: 'runProgram'; runs: PlcRun[]; nativePorts?: NativePorts }
-  | { type: 'applyProgram'; source: string; seq?: number; warm?: boolean }
+  // `nativePorts`: the memory layout of the changed program, which the page needs once added variables move the others
+  | { type: 'applyProgram'; source: string; seq?: number; warm?: boolean; nativePorts?: NativePorts }
   // the scene was rewired while the program runs: bind one controller's anew in place, keeping its state (PlcHost.rebind)
   | { type: 'rebindProgram'; wired: WiredBindings; controller?: string }
   // detach the ST program (Stop / program panel Detach); behaviors idle on their next step
@@ -248,7 +249,8 @@ export type StepStats = {
 
 export type WorkerToMain =
   | { type: 'scanChanges'; delta: ScanDelta; epoch: number }
-  | { type: 'programApplied'; seq: number; accepted: boolean }
+  // `moved`: added variables moved the existing ones in the controller's memory
+  | { type: 'programApplied'; seq: number; accepted: boolean; moved?: true }
   | Rewound
   | { type: 'traced'; seq: number; result: TraceReply }
   | { type: 'runLog'; seq: number; log: import('./runLog').RunLog | null }

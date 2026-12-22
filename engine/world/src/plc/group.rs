@@ -114,7 +114,11 @@ pub(crate) struct GroupSnapshot {
 
 impl GroupSnapshot {
     pub(crate) fn approx_bytes(&self) -> usize {
-        self.members.iter().map(PlcSnapshot::approx_bytes).sum::<usize>() + 2048
+        self.members
+            .iter()
+            .map(PlcSnapshot::approx_bytes)
+            .sum::<usize>()
+            + 2048
     }
 
     pub(crate) fn restore(&self) -> Result<Group, String> {
@@ -814,8 +818,14 @@ impl Group {
         &mut self,
         edit: super::PreparedEdit,
         warm: bool,
-    ) -> Result<bool, String> {
-        self.members[0].commit_edit(edit, warm)
+        editor: Option<&Value>,
+    ) -> Result<Option<bool>, String> {
+        let moved = self.members[0].commit_edit(edit, warm, editor)?;
+        if moved == Some(true) {
+            // Traces hold arena offsets.
+            self.rebind_traces();
+        }
+        Ok(moved)
     }
 
     #[cfg(test)]
@@ -823,7 +833,7 @@ impl Group {
         let Some(edit) = self.prepare_edit(source) else {
             return Ok(false);
         };
-        self.commit_edit(edit, warm)
+        Ok(self.commit_edit(edit, warm, None)?.is_some())
     }
 
     pub(super) fn writable(&self) -> Vec<String> {

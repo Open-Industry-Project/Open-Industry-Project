@@ -148,7 +148,10 @@ export class FixedRun<W extends RunWorld> {
       return
     }
     if (message.type === 'applyProgram') {
-      if (!this.applyProgram(message.source, message.warm)) throw new Error('Cannot apply PLC code to the running program')
+      // A run moved here from Rust repeats its edits. Only Rust can carry a program's memory past added variables.
+      if (!this.applyProgram(message.source, message.warm)) {
+        throw new Error('This change needs the script engine, which cannot repeat a program edit that added variables. Play again to run the edited program.')
+      }
       return
     }
     if (message.type === 'stopProgram') {

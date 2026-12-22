@@ -452,7 +452,7 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       'when you look. To look closely at something you saw, pause and step with `control_sim`. To see what happens at a known',
       'time the same on every run, write a spec and use `run_test` with `cargo` and `trace`.',
       'To try a fix on a failure, `rewind` to shortly before it, edit the program, `apply_program` and',
-      'step on. Repeat from the same time to compare fixes, then confirm the one you keep with a whole run.',
+      'step on. The edit may add variables, such as a timer or a flag, but not I/O or tasks. Repeat from the same time to compare fixes, then confirm the one you keep with a whole run.',
       '',
       '## The program',
       '',

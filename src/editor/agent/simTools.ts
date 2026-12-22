@@ -72,7 +72,7 @@ export const controlSim: AgentTool = {
   name: 'control_sim',
   description:
     'Operate the live simulation (never edits the document). Actions: run (Play, or resume if paused), stop, pause, ' +
-    'step (steps, seconds, until, or untilBreakpoint=true up to 120 s), rewind (pause and take the run itself back to a sim time, dropping what came after), apply_program (put the edited project program into the running PLC, keeping its variables), machine_plc (name + plcAction), show_replay (pause and open replay at time, optional cargo).',
+    'step (steps, seconds, until, or untilBreakpoint=true up to 120 s), rewind (pause and take the run itself back to a sim time, dropping what came after), apply_program (put the edited project program into the running PLC, keeping its variables; the edit may add variables but not I/O or tasks), machine_plc (name + plcAction), show_replay (pause and open replay at time, optional cargo).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -157,7 +157,7 @@ export const controlSim: AgentTool = {
       if (!c.programOutOfDate) return { applied: false, note: 'the running PLC already has the project program' }
       if (!await c.applyProgram()) {
         throw new AgentToolError('the running PLC cannot take this edit, so it keeps its program. It has to compile (get_problems) and keep ' +
-          'the declared I/O, variables and tasks. For any other change, stop and run again')
+          'the existing variables, the declared I/O and the tasks. It may add variables. For any other change, stop and run again')
       }
       return { applied: true, simTime: round(c.lastFrame?.simTime ?? 0) }
     }

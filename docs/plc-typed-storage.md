@@ -800,8 +800,8 @@ machine runs or is paused. **Warm restart** applies a compatible edit and restar
 values. **Reload** and Ctrl/Cmd-Enter start the PLC cold. All three leave the machine in place.
 
 Apply supports one default controller on the typed engine. It checks all declarations, including types, initial
-values, private block fields, tasks, instances and arena offsets. Editing a statement or a function block body can
-pass. Changing a declaration or a task requires Reload. On the PLC worker the encoded change command must also
+values, private block fields, tasks and instances. Editing a statement or a function block body can pass, and so can
+adding variables, below. Any other change to a declaration or a task requires Reload. On the PLC worker the encoded change command must also
 fit the [worker's 64 MiB command buffer](../src/plc/DEVICE-IO.md#the-program-scans-on-a-worker-of-its-own).
 
 An all-ladder POU can change an ordinary contact or a drive setpoint on a rung without edge memory. Keep the
@@ -814,8 +814,31 @@ The Rust world prepares the candidate once and compares the startup bytes, task 
 configured connections and storage layout. It prepares any held code on the candidate before replacing
 the live controller. Named and distributed controller groups require Reload.
 
+### Added variables
+
+An edit may add variables to a program, a function block or `VAR_GLOBAL`, with the types and blocks they need. An added
+variable moves the ones after it, so [carry.rs](../engine/world/src/plc/carry.rs) matches every existing cell by name
+and copies it to its new offset. Timers, edges, array elements and function block instances keep their state. An added
+variable starts at its initial value. Then the ports, triggers, traces, breakpoints and forces bind to the new offsets.
+
+These still require Reload:
+
+- removing, renaming, resizing or retyping a variable, or changing its initial value, section or `RETAIN`
+- adding a program or global input or output, or a variable with an address (`AT`)
+- adding a member to a structure that is in use
+- a program that uses `REF_TO` or an interface, since a stored reference holds the number of its target
+- added variables in a project that runs on the script worker
+
+A run that took added variables cannot move to the script worker later, for example when a JavaScript part is added. It
+stops and says so.
+
+The editor decodes the Watch from a copy of the arena. It sends the size of the layout it compiled with the edit, and
+the Rust world refuses the edit when that is not the layout of the new program.
+
+### The change itself
+
 The simulation compiles the candidate before changing the controller. It finishes any scans due at the edit
-boundary on the previous code, then copies the arena and clocks and preserves held forces, wiring, scan phase,
+boundary on the previous code, then copies the live values and clocks and preserves held forces, wiring, scan phase,
 scan counts and the process image. The next scan executes the edited code. A refused edit leaves the previous
 program running. The editor updates its record of the running source only after the worker confirms the change.
 

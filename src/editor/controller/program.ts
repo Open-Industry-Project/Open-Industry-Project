@@ -259,23 +259,7 @@ export function runProgram(
       get watch() { return line.surface.watch },
     },
   }] : regular
-  const unbound: string[] = []
-  const unwired: string[] = []
-  const warnings: string[] = []
-  for (const b of built) {
-    const missing = unhandledProgramTags(b.seen, b.link, b.controller === null ? parameters : undefined)
-    unbound.push(...missing.unbound.map((n) => onController(b.controller, n)))
-    unwired.push(...missing.unwired.map((n) => onController(b.controller, n)))
-    // The direction/type-aware half (plc/wiring.ts). unbound/unwired only ask whether a name is
-    // mentioned somewhere, so the mistakes that survive them are exactly the ones that look fine and
-    // behave wrong: two parts driving one tag (last writer wins, by part order), one tag declared as
-    // two types, a BOOL wired to a numeric program var. Folded into `warnings` - the panel already
-    // renders that list, and a wiring problem is the same kind of "this will not do what you meant".
-    const deviceNames = b.controller === null ? state.controller?.devices?.map(d => d.name) : undefined
-    for (const w of checkWiring(b.seen, b.link, deviceNames).problems) {
-      warnings.push(`${w.severity === 'error' ? 'Wiring error' : 'Wiring'} - ${onController(b.controller, w.tag)}: ${w.message}`)
-    }
-  }
+  const { unbound, unwired, warnings } = bindingReport(ec, built, parameters)
   shipDriven(p, ec.sim, built)
   // The default controller wins when controllers share a global name.
   const watch = initialWatch([
@@ -375,9 +359,37 @@ function compiledFor<T>(controller: string, fn: () => T): T {
   }
 }
 
-/** Existing declarations still describe the bindings and published variables.
- * The worker alone compiles the edit and checks compatibility with live state. */
-export async function applyProgram(p: ProgramState, ec: Pick<ProgramDeps, 'store' | 'sim'>, warm = false): Promise<boolean | null> {
+/** What the parts and the running program say about each other's tags. */
+function bindingReport(ec: Pick<ProgramDeps, 'store'>, built: readonly {
+  controller: string | null
+  seen: SceneJSON['parts']
+  link: Parameters<typeof unhandledProgramTags>[1] & Parameters<typeof checkWiring>[1]
+}[], parameters?: Record<string, TagValue>): { unbound: string[]; unwired: string[]; warnings: string[] } {
+  const state = ec.store.getState()
+  const unbound: string[] = []
+  const unwired: string[] = []
+  const warnings: string[] = []
+  for (const b of built) {
+    const missing = unhandledProgramTags(b.seen, b.link, b.controller === null ? parameters : undefined)
+    unbound.push(...missing.unbound.map((n) => onController(b.controller, n)))
+    unwired.push(...missing.unwired.map((n) => onController(b.controller, n)))
+    // The direction/type-aware half (plc/wiring.ts). unbound/unwired only ask whether a name is
+    // mentioned somewhere, so the mistakes that survive them are exactly the ones that look fine and
+    // behave wrong: two parts driving one tag (last writer wins, by part order), one tag declared as
+    // two types, a BOOL wired to a numeric program var. Folded into `warnings` - the panel already
+    // renders that list, and a wiring problem is the same kind of "this will not do what you meant".
+    const deviceNames = b.controller === null ? state.controller?.devices?.map(d => d.name) : undefined
+    for (const w of checkWiring(b.seen, b.link, deviceNames).problems) {
+      warnings.push(`${w.severity === 'error' ? 'Wiring error' : 'Wiring'} - ${onController(b.controller, w.tag)}: ${w.message}`)
+    }
+  }
+  return { unbound, unwired, warnings }
+}
+
+/** The worker compiles the edit and checks it against the live state. While the declarations stay the same, so do
+ * the bindings and the published variables. Added variables move the others in the controller's memory, so the page
+ * compiles the program too and sends the new layout. */
+export async function applyProgram(p: ProgramState, ec: Pick<ProgramDeps, 'store' | 'sim' | 'publishToUaServer'>, warm = false): Promise<boolean | null> {
   if (p.applying || !p.plcAttached || p.runningModule || p.runs.length !== 1 || p.runs[0]!.controller !== null) return null
   const doc = ec.store.getState()
   if (programRefusal(doc) || plcModuleOf(doc)) return false
@@ -396,14 +408,34 @@ export async function applyProgram(p: ProgramState, ec: Pick<ProgramDeps, 'store
   p.applying = true
   saveProgram(p, ec.sim)
   try {
-    const accepted = await ec.sim.applyProgram(source, warm)
     // Stop or an explicit reload may have superseded this request.
-    if (previous !== p.attached || !p.plcAttached) return null
+    const superseded = () => previous !== p.attached || !p.plcAttached
+    let accepted = await ec.sim.applyProgram(source, warm)
+    if (superseded()) return null
+    let grown: ReturnType<typeof bindRun> | undefined
+    if (accepted === false) {
+      try {
+        grown = bindRun(ec.store.getState().scene.parts, null, source, undefined, controller?.links, machineParameterInputs(controller))
+      } catch {
+        return false
+      }
+      accepted = await ec.sim.applyProgram(source, warm, grown.link)
+      if (superseded()) return null
+    }
     if (!accepted) return accepted
     p.attached = next
     p.runningSource = p.faultSource = stProgram
     // Refresh the editor and native menu even when the wiring report is unchanged.
-    const status = p.attachFailed ? { ...NO_PROGRAM, attached: true } : { ...p.status, warnings: [...p.status.warnings] }
+    let status = p.attachFailed ? { ...NO_PROGRAM, attached: true } : { ...p.status, warnings: [...p.status.warnings] }
+    if (grown) {
+      status = { ...NO_PROGRAM, attached: true, ...bindingReport(ec, [grown], machineParameterInputs(controller)) }
+      p.runs[0]!.declared = grown.declared
+      p.seedWatch = initialWatch([grown.link])
+      p.uaProgram = grown.link
+      ec.publishToUaServer(p.uaProgram)
+      // A part may already name an added variable.
+      rebindProgram(p, ec.sim, ec.store.getState().scene.parts)
+    }
     p.attachFailed = false
     setProgramStatus(p, status)
     return true

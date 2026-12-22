@@ -126,7 +126,7 @@ it('tries a program fix from a checkpoint on both hosts, and says why an edit is
     expect(await count(branch.run)).toBe(5 * plain - 4)
     for (const [text, message] of [
       [source.replace('Count + 1', 'Missing + 1'), /^program:1:\d+: /],
-      [source.replace('Count : DINT;', 'Count : DINT; Other : BOOL;'), /I\/O, variables or tasks/],
+      [source.replace('Count : DINT;', 'Count : DINT; Other : BOOL;'), /I\/O, tasks or existing variables/],
     ] as const) {
       const refused = await api.request({ op: 'input', session, run: branch.run, input: { type: 'applyProgram', source: text } })
       expect(refused).toMatchObject({ ok: false, error: { code: 'invalid_edit', message: expect.stringMatching(message) } })
@@ -136,6 +136,36 @@ it('tries a program fix from a checkpoint on both hosts, and says why an edit is
     const log = await ask({ op: 'recording', session, run: branch.run })
     await ask({ op: 'replay', session, log })
   }
+})
+
+it('adds a timer and a flag to a running linked program, and replays the run', async () => {
+  // The first timer is partway through its 300 ms when the edit arrives.
+  const program = 'PROGRAM Main VAR_OUTPUT Count : DINT; Done : BOOL; END_VAR VAR Wait : TON; END_VAR ' +
+    'Count := Count + 1; Wait(IN := TRUE, PT := T#300ms); Done := Wait.Q; END_PROGRAM'
+  const fix = program.replace('VAR Wait', 'VAR Latched : BOOL; Extra : TON; Wait')
+    .replace('Done := Wait.Q', 'Extra(IN := TRUE, PT := T#100ms); IF Extra.Q THEN Latched := TRUE; END_IF; Done := Wait.Q')
+  const { session } = await ask({ op: 'open', project: { ...emptyProject(), stProgram: program } })
+  const { plan } = await ask({ op: 'plan', session, backend: 'linked' })
+  const { run } = await ask({ op: 'start', session, plan })
+  const tags = ['Count', 'Done', 'Wait.ET', 'Latched', 'Extra.ET']
+  const half = await ask({ op: 'step', session, run, steps: 10, tags })
+  expect(half.tags.Done).toBe(false)
+  expect(Number(half.tags['Wait.ET'])).toBeGreaterThan(100)
+  const { checkpoint } = await ask({ op: 'checkpoint', session, run })
+  const branch = await ask({ op: 'restore', session, checkpoint })
+  await ask({ op: 'input', session, run: branch.run, input: { type: 'applyProgram', source: fix } })
+  const [edited] = await ask({ op: 'inspect', session, runs: [branch.run], tags })
+  expect(edited!.tags).toMatchObject({ Latched: false, 'Extra.ET': 0 })
+  for (let at = 0; at < 6; at++) {
+    const plain = await ask({ op: 'step', session, run, steps: 10, tags })
+    const fixed = await ask({ op: 'step', session, run: branch.run, steps: 10, tags })
+    for (const tag of ['Count', 'Done', 'Wait.ET']) expect(fixed.tags[tag], tag).toBe(plain.tags[tag])
+  }
+  expect((await ask({ op: 'inspect', session, runs: [branch.run], tags }))[0]!.tags).toMatchObject({ Done: true, Latched: true })
+  const log = await ask({ op: 'recording', session, run: branch.run })
+  await ask({ op: 'replay', session, log })
+  const refused = await api.request({ op: 'input', session, run: branch.run, input: { type: 'applyProgram', source: program } })
+  expect(refused).toMatchObject({ ok: false, error: { code: 'invalid_edit' } })
 })
 
 it('goes back to an earlier step of a linked run, also after the run has failed', async () => {

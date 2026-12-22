@@ -79,7 +79,7 @@ const M = defineMessages('stEditor', {
   apply: 'Apply',
   warmDownload: 'Warm restart',
   warmHint: 'Apply compatible code edits and restart the PLC. Keep retained values and active forces. Reset other variables, timers and task clocks.',
-  applyHint: 'Apply compatible code edits while keeping PLC variables, timers and counters. Leave declarations and tasks unchanged.',
+  applyHint: 'Apply compatible code edits while keeping PLC variables, timers and counters. You can add variables. Leave the existing ones, the I/O and the tasks unchanged.',
   reload: 'Reload',
   hideOrganizer: 'Hide the organizer: the program as a tree of tasks, programs and types',
   showOrganizer: 'Show the organizer: the program as a tree of tasks, programs and types',

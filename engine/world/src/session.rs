@@ -429,7 +429,7 @@ impl<P: Output> Run<P> {
     ) -> Result<(), String> {
         // The host's binding hints are not recorded. Charge the same bytes
         // as the script worker, even for a reattach with a large port table.
-        let ports = if msg["type"] == "runProgram" {
+        let ports = if matches!(msg["type"].as_str(), Some("runProgram" | "applyProgram")) {
             msg.as_object_mut().and_then(|o| o.remove("nativePorts"))
         } else {
             None
@@ -728,9 +728,11 @@ impl<P: Output> Run<P> {
             "applyProgram" => {
                 let source = msg["source"].as_str().ok_or("missing PLC source")?;
                 let warm = msg["warm"] == true;
-                let result = self.world.try_apply_program(source, warm);
-                let accepted = self.finish_scan(result, false)?;
-                if accepted {
+                let result = self
+                    .world
+                    .try_apply_program(source, warm, Some(ports.as_ref().unwrap_or(&Value::Null)));
+                let moved = self.finish_scan(result, None)?;
+                if moved.is_some() {
                     let mut entry = json!({"type":"applyProgram","source":source});
                     if warm {
                         entry["warm"] = true.into();
@@ -748,7 +750,16 @@ impl<P: Output> Run<P> {
                     schedule(Command::Dirty, 0., 0., 0., self)?;
                 }
                 if let Some(seq) = msg.get("seq") {
-                    P::post(json!({"type":"programApplied","seq":seq,"accepted":accepted}))?;
+                    let mut reply =
+                        json!({"type":"programApplied","seq":seq,"accepted":moved.is_some()});
+                    if moved == Some(true) {
+                        // The next frame has the new layout, and new names to write.
+                        reply["moved"] = true.into();
+                        reply["watchInstance"] = self.world.watch_instance().into();
+                        reply["writableScalars"] = json!(self.world.writable_scalars());
+                        reply["writableArrays"] = json!(self.world.writable_arrays());
+                    }
+                    P::post(reply)?;
                 }
             }
             "setForces" | "forceTag" | "writePlcVars" | "resetScanTimes" | "setScanPeriod"

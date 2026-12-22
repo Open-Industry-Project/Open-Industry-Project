@@ -101,10 +101,10 @@ async function run(browser, url, threaded, nativePage) {
     await page.keyboard.press('Control+End')
     await page.keyboard.press('Shift+Home')
     await page.keyboard.press('Backspace')
-    // Valid code with a changed layout still needs an explicit restart.
+    // Valid code with another input still needs an explicit restart.
     await editor.focus()
     await page.keyboard.press('Control+Home')
-    await page.keyboard.insertText('VAR Extra : BOOL; END_VAR\n')
+    await page.keyboard.insertText('VAR_INPUT Extra : BOOL; END_VAR\n')
     await append('\nMarker := 3;')
     await page.waitForFunction(() => window.__oip.store.getState().stProgram.includes('Marker := 3;'))
     await expectRefusal()

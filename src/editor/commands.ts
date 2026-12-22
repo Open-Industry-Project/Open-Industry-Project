@@ -217,7 +217,7 @@ const MSG_NO_PICKER = defineMessage(
 const MSG_APPLY_REFUSED = defineMessage('command.sim.applyProgram.refused', 'PLC changes could not be applied')
 const MSG_APPLY_REASON = defineMessage(
   'command.sim.applyProgram.reason',
-  'The previous program is still running. Check the code and keep the declarations and tasks unchanged. For other changes, Reload restarts the PLC.',
+  'The previous program is still running. Check the code and keep the existing variables, I/O and tasks unchanged. For other changes, Reload restarts the PLC.',
 )
 
 // Why Reload PLC Program is greyed out, one sentence per reason (see `sim.reloadProgram`).

@@ -7,6 +7,7 @@ import { localPrograms, nativeTransportPorts, nativeWatchPlan } from './nativePl
 import { canCompileScene, hasCallbacks, nativeScene } from './nativeScene'
 import { NativeWorldFrames, readWorldPacket } from './nativeWorldFrame'
 import type { CompatibilityReason, MainToWorker, NativePorts, NativeResume, Rewound, WorkerToMain } from './protocol'
+import type { PlcRun } from './plcGroup'
 import { inputPage, recordedProgram } from './runLog'
 import { runStimuli } from './runStimuli'
 
@@ -19,6 +20,7 @@ type LogReply = Extract<WorkerToMain, { type: 'runLog' }> & Pick<NativeResume, '
   revision?: number
 }
 
+type AppliedReply = Extract<WorkerToMain, { type: 'programApplied' }> & OperatorFields
 type RewoundReply = Rewound & OperatorFields & { plc?: boolean; guided?: boolean; editable?: boolean }
 
 interface Transport {
@@ -226,6 +228,8 @@ export class NativeWorldSession {
   /** The Watch layout after each program change. Rust counts the same changes. */
   private plans: ReturnType<typeof nativeWatchPlan>[] = []
   private readonly attaching: ReturnType<typeof nativeWatchPlan>[] = []
+  /** The layout sent with each program edit that has no reply yet. */
+  private readonly applying = new Map<number, ReturnType<typeof nativeWatchPlan>>()
   private plcReady?: () => void
   private hostRequested = false
   private layout = 0
@@ -321,8 +325,7 @@ export class NativeWorldSession {
         }
         break
       case 'programApplied':
-        if (message.accepted) this.plans.push(this.watch)
-        this.io.post(message)
+        this.applied(message)
         break
       case 'rewound':
         this.rewound(message)
@@ -359,6 +362,20 @@ export class NativeWorldSession {
     return true
   }
 
+  private applied({ type, seq, accepted, moved, ...operator }: AppliedReply) {
+    if (accepted) {
+      if (moved && this.capabilities) {
+        // Frames after this reply use the new layout. Added variables can be written and forced.
+        this.watch = this.applying.get(seq)
+        this.frames!.attach(this.watch)
+        Object.assign(this.capabilities, operatorFields(operator))
+      }
+      this.plans.push(this.watch)
+    }
+    this.applying.delete(seq)
+    this.io.post({ type, seq, accepted, ...(moved && { moved }) })
+  }
+
   private rewound(message: RewoundReply) {
     if (message.accepted && this.capabilities) {
       this.plans.length = message.programs + 1
@@ -388,6 +405,7 @@ export class NativeWorldSession {
       this.ports = undefined
       this.watch = undefined
       this.attaching.length = 0
+      this.applying.clear()
       this.hostRequested = false
       this.frames = undefined
       this.edits = undefined
@@ -408,6 +426,13 @@ export class NativeWorldSession {
       if (this.route === 'world' && local) {
         this.attaching.push(nativeWatchPlan(runs, nativePorts))
         return this.io.world({ ...message, nativePorts: nativeTransportPorts(nativePorts) })
+      }
+    }
+    if (message.type === 'applyProgram' && message.nativePorts) {
+      const { nativePorts, ...edit } = message
+      message = this.route === 'legacy' ? edit : { ...edit, nativePorts: nativeTransportPorts(nativePorts) }
+      if (this.route === 'world' && edit.seq !== undefined) {
+        this.applying.set(edit.seq, nativeWatchPlan([{ controller: null, source: edit.source } as PlcRun], nativePorts))
       }
     }
     if (this.route === 'legacy') {

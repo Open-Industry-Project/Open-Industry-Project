@@ -14,6 +14,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod carry;
 mod device;
 mod fault;
 mod group;
@@ -224,6 +225,23 @@ impl<'a> Layout<'a> {
 }
 
 impl Ports {
+    /// The same ports at new arena offsets. Their pins and last samples stay.
+    fn move_to(&mut self, at: Self) {
+        debug_assert_eq!(self.names, at.names);
+        self.rows = at.rows;
+        // Both lists of text ports are in port order. The published copy is in pin order.
+        for (_, slot) in &mut self.published {
+            if let Some(i) = self
+                .texts
+                .iter()
+                .position(|(_, old)| old.offset == slot.offset)
+            {
+                *slot = at.texts[i].1;
+            }
+        }
+        self.texts = at.texts;
+    }
+
     fn resolve(
         names: Vec<String>,
         slot: impl Fn(&str) -> Option<text::Slot>,
@@ -483,6 +501,8 @@ struct PreparedEdit<'a> {
     source: &'a str,
     units: Vec<u16>,
     image: Image,
+    /// Copies by name when added variables move the existing ones.
+    moved: Option<Vec<carry::Span>>,
 }
 
 pub(super) fn compile_controller<'a>(
@@ -740,31 +760,78 @@ impl Plc {
             std::iter::empty(),
         )
         .ok()?;
-        (layout_key(&image) == self.layout_key).then_some(PreparedEdit {
+        let moved = if layout_key(&image) == self.layout_key {
+            None
+        } else {
+            Some(carry::plan(
+                &self.image,
+                &self.watch.source,
+                &image,
+                &units,
+            )?)
+        };
+        Some(PreparedEdit {
             source,
             units,
             image,
+            moved,
         })
     }
 
-    fn commit_edit(&mut self, edit: PreparedEdit, warm: bool) -> Result<bool, String> {
+    /// Returns whether the edit moved existing variables, or None when it is
+    /// declined. `editor` holds the ports an editor compiled for this program,
+    /// or null when it sent none.
+    fn commit_edit(
+        &mut self,
+        edit: PreparedEdit,
+        warm: bool,
+        editor: Option<&Value>,
+    ) -> Result<Option<bool>, String> {
         let PreparedEdit {
             source,
             units,
             image,
+            moved,
         } = edit;
         let layout = Layout::new(&image)?;
         let bindings = layout.wiring(&self.config)?;
         let aliases = &self.config["aliases"];
-        // prepare_edit checked the type, offset and dimensions of every cell.
+        // prepare_edit checked the type and dimensions of every cell, and its
+        // offset unless the edit moves it.
         // Live wiring can select a different subset from the attachment config.
         let mut next_program = Self::instantiate(&image)?;
-        if next_program.uses_motion() || next_program.arena().len() != self.program.arena().len() {
-            return Ok(false);
+        if next_program.uses_motion() {
+            return Ok(None);
         }
-        next_program
-            .arena_mut()
-            .copy_from_slice(self.program.arena());
+        let mut arena_watch = self.config.get("watchSize").is_some();
+        if let Some(spans) = &moved {
+            // An editor lists the variables, and decodes a large arena itself.
+            // With the old layout it would show the values of other variables.
+            let size = Value::from(next_program.arena().len());
+            if let Some(ports) = editor {
+                let published = ports.get("watchSize");
+                if ports.is_null()
+                    || published.is_some_and(|s| *s != size)
+                    || published.is_none() && self.config.get("watchSize").is_some()
+                {
+                    return Ok(None);
+                }
+                arena_watch = published.is_some();
+            }
+            let live = self.program.arena();
+            let arena = next_program.arena_mut();
+            for s in spans {
+                arena[s.to as usize..(s.to + s.len) as usize]
+                    .copy_from_slice(&live[s.from as usize..(s.from + s.len) as usize]);
+            }
+        } else {
+            if next_program.arena().len() != self.program.arena().len() {
+                return Ok(None);
+            }
+            next_program
+                .arena_mut()
+                .copy_from_slice(self.program.arena());
+        }
         let reset = if warm {
             let retained = retained_ranges(&image);
             let mut initial = vec![0u8; next_program.arena().len()];
@@ -813,11 +880,27 @@ impl Plc {
             self.outputs.batches = 0;
             self.bodies = 0;
         }
+        if moved.is_some() {
+            for ports in [&mut self.inputs, &mut self.outputs] {
+                ports.move_to(self.watch.ports(ports.names.clone(), aliases)?);
+            }
+            self.triggers = image
+                .schedule
+                .iter()
+                .flat_map(|s| &s.tasks)
+                .map(|t| t.trigger.as_ref().map(|pin| pin.offset as usize))
+                .collect();
+            self.layout_key = layout_key(&image);
+            self.base = image.base;
+            if arena_watch {
+                self.config["watchSize"] = next_program.arena().len().into();
+            }
+        }
         self.program = next_program;
         self.image = Arc::new(image);
         self.bindings = bindings;
         self.config["source"] = source.into();
-        Ok(true)
+        Ok(Some(moved.is_some()))
     }
 
     pub(super) fn restart(&mut self) -> Result<(), String> {

@@ -222,6 +222,13 @@ impl Watch {
         Ok(())
     }
 
+    /// Bind the same port names in the current layout.
+    pub(super) fn ports(&self, names: Vec<String>, aliases: &Value) -> Result<Ports, String> {
+        Ports::resolve(names, |name| {
+            Some(self.cells.port(name, aliases[name].as_str())?.0)
+        })
+    }
+
     pub(super) fn timed(&mut self, index: usize, ms: f64) {
         let t = &mut self.tasks[index].tally;
         t.scans += 1;
@@ -688,23 +695,32 @@ impl World {
     /// Apply compatible PLC source online (or warm-restarting non-RETAIN cells).
     /// Finishes any scans due at the current step before moving live state.
     pub fn apply_program(&mut self, source: &str, warm: bool) -> Result<bool, String> {
-        self.try_apply_program(source, warm)
+        self.try_apply_program(source, warm, None)
+            .map(|moved| moved.is_some())
             .map_err(super::ScanError::into_string)
     }
 
+    /// Whether an accepted edit moved existing variables, or None when it is
+    /// declined. `editor` holds the ports an editor compiled for `source`, or
+    /// null when it sent none.
     pub(crate) fn try_apply_program(
         &mut self,
         source: &str,
         warm: bool,
-    ) -> Result<bool, super::ScanError> {
+        editor: Option<&Value>,
+    ) -> Result<Option<bool>, super::ScanError> {
         let Some(edit) = self.plc.as_ref().and_then(|plc| plc.prepare_edit(source)) else {
-            return Ok(false);
+            return Ok(None);
         };
         self.try_scans()?;
-        self.plc
-            .as_mut()
-            .expect("attached PLC")
-            .commit_edit(edit, warm)
-            .map_err(super::ScanError::Host)
+        let plc = self.plc.as_mut().expect("attached PLC");
+        let moved = plc
+            .commit_edit(edit, warm, editor)
+            .map_err(super::ScanError::Host)?;
+        if moved == Some(true) {
+            // Breakpoints hold arena offsets.
+            self.monitors.rebind_plc(self.plc.as_ref());
+        }
+        Ok(moved)
     }
 }
