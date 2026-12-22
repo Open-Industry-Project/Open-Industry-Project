@@ -76,6 +76,7 @@ export function opcUaServerForLink(host: OpcUaServerHost, link: number): OpcUaSe
     stop: () => host.stop({ link }),
     onWrite: (cb) => host.onWrite((e) => ours(e) && cb(e)),
     onClients: (cb) => host.onClients((e) => ours(e) && cb(e)),
+    ...(host.onStopped ? { onStopped: (cb: Parameters<NonNullable<OpcUaServerHost['onStopped']>>[0]) => host.onStopped!((e) => ours(e) && cb(e)) } : {}),
   }
 }
 

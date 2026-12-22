@@ -30,6 +30,11 @@ png = "0.17"
 image-webp = "0.2.5"
 pollster = "0.4"
 httparse = "1.10"
+libloading = "0.9"
+# OPC UA without TLS or C code. MPL-2.0: used unmodified.
+async-opcua = { version = "=0.20.1", default-features = false, features = ["client", "server"] }
+async-trait = "0.1"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "time"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 # Link the pinned C API directly. The bindings' CMake build also downloads
@@ -39,7 +44,7 @@ cef = { version = "=158.1.1", default-features = false, features = ["dox"] }
 [target.'cfg(windows)'.dependencies]
 wgpu = { version = "31.0.1", default-features = false, features = ["dx12", "vulkan"] }
 cef = { version = "=158.1.1", default-features = false, features = ["sandbox"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_HumanInterfaceDevice", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Performance"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_HumanInterfaceDevice", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Performance", "Win32_System_Registry"] }
 # The version wgpu uses, whose device this crate shares.
 windows = { version = "0.62", default-features = false, features = [
     "Win32_Foundation", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12",

@@ -10,7 +10,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
     <title>Simulated plant I/O for a PLC's Modbus or OPC UA server | Open Industry Project</title>
-    <meta name="description" content="Connect a simulated conveyor to a PLC that serves its own I/O over Modbus TCP by register address (native desktop) or OPC UA by variable name." />
+    <meta name="description" content="Connect a simulated conveyor to a PLC that serves its own I/O over Modbus TCP by register address or OPC UA by variable name." />
     <meta name="keywords" content="Modbus TCP server, OPC UA client, PLC, soft PLC, simulator, virtual commissioning" />
     <link rel="canonical" href="https://www.openindustryproject.org/guides/plc-server/" />
 
@@ -22,7 +22,7 @@
           "@type": "TechArticle",
           "@id": "https://www.openindustryproject.org/guides/plc-server/#article",
           "headline": "Connecting to a PLC's Modbus or OPC UA server",
-          "description": "Connect a simulated conveyor to a PLC that serves its own I/O over Modbus TCP by register address (native desktop) or OPC UA by variable name.",
+          "description": "Connect a simulated conveyor to a PLC that serves its own I/O over Modbus TCP by register address or OPC UA by variable name.",
           "url": "https://www.openindustryproject.org/guides/plc-server/",
           "mainEntityOfPage": "https://www.openindustryproject.org/guides/plc-server/",
           "image": "https://www.openindustryproject.org/og-image.jpg",
@@ -67,7 +67,7 @@
     <meta property="og:type" content="article" />
     <meta property="og:site_name" content="Open Industry Project" />
     <meta property="og:title" content="Simulated plant I/O for a PLC's Modbus or OPC UA server | Open Industry Project" />
-    <meta property="og:description" content="Connect a simulated conveyor to a PLC that serves its own I/O over Modbus TCP by register address (native desktop) or OPC UA by variable name." />
+    <meta property="og:description" content="Connect a simulated conveyor to a PLC that serves its own I/O over Modbus TCP by register address or OPC UA by variable name." />
     <meta property="og:url" content="https://www.openindustryproject.org/guides/plc-server/" />
     <meta property="og:image" content="https://www.openindustryproject.org/og-image.jpg?v=20261221" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -105,15 +105,13 @@
           the motor command back. Your program runs on the PLC.
         </p>
         <p class="lede">
-          Both examples use the same belt, box and sensor. The native desktop build supports
-          <a href="#modbus">Part A, Modbus TCP by register address</a>.
-          <a href="#opcua">Part B, OPC UA by variable name</a> requires a desktop build
-          with an OPC UA client.
+          Both examples use the same belt, box and sensor. <a href="#modbus">Part A</a>
+          uses Modbus TCP by register address. <a href="#opcua">Part B</a> uses OPC UA by variable name.
         </p>
 
         <h2>You need</h2>
         <ul class="dash">
-          <li>A desktop build that supports the protocol you want to use.</li>
+          <li>The desktop app on Windows, Linux or macOS.</li>
           <li>A PLC with a Modbus TCP server device, an OPC UA server, or both. A soft PLC on the same computer is fine.</li>
           <li>A network path from this computer to the PLC's address and port.</li>
         </ul>
@@ -322,7 +320,7 @@ END_PROGRAM</code></pre>
         <h2>Troubleshooting</h2>
         <dl class="trouble">
           <dt>The connection options are greyed out.</dt>
-          <dd>Check that your desktop build provides the required PLC client. The native build supports Modbus TCP for this guide.</dd>
+          <dd>A browser tab cannot connect to a PLC. Use the desktop app.</dd>
 
           <dt>"Waiting for the PLC at ...: nothing is listening"</dt>
           <dd>The PLC is not running, or not at that address and port. The simulator tries again every second, so start the PLC and it connects.</dd>

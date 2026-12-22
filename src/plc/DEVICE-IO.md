@@ -319,10 +319,9 @@ reads a *frozen* copy of its inputs and writes its outputs once at the end. Two 
 
 ## Real PLCs
 
-The [Windows desktop services](../../docs/native-services.md) provide Modbus TCP client and server
-connections, S7 and SLMP clients, and a TCP connection for the MQTT publisher. The browser can use
-MQTT over WebSocket. The TypeScript code for OPC UA, EtherNet/IP and ADS describes optional host
-interfaces. The current native app provides none of those three transports.
+The [desktop services](../../docs/native-services.md) provide Modbus TCP client and server
+connections, S7, SLMP, OPC UA and EtherNet/IP clients, an OPC UA server, and a TCP connection for the
+MQTT publisher. ADS works on Windows. The browser can use MQTT over WebSocket.
 
 The [editor](../editor/links/externalPlc.ts) derives the I/O table from the tags on placed parts.
 For example, [externalIo.ts](../core/io/externalIo.ts) maps addresses for Modbus client and server modes.
@@ -393,8 +392,7 @@ run bit and a REAL each way lands on `%IX0.0`, `%QX0.0`, `%ID1`, `%QD1`. Export 
 
 ## By name: OPC UA
 
-The OPC UA client session requires an `OpcUaHost` (`window.oipOpcUa`), unavailable in the native
-desktop app. The [session](../editor/links/externalPlc.ts) and [mapping rules](../core/io/opcUa.ts)
+The OPC UA client session uses the desktop app's `OpcUaHost` (`window.oipOpcUa`). The [session](../editor/links/externalPlc.ts) and [mapping rules](../core/io/opcUa.ts)
 are tested with a simulated host. A part's tag uses a variable name or path such as `Eye`,
 `Main.Eye` or `"Conveyor".Eye`.
 
@@ -444,7 +442,7 @@ lost communication but cannot infer whether a program is executing.
 
 ## By name: EtherNet/IP to a Logix or Micro800 controller
 
-The EtherNet/IP session requires an `EipHost` (`window.oipEip`), unavailable in the native desktop app.
+The EtherNet/IP session uses the desktop app's `EipHost` (`window.oipEip`).
 It addresses tags by name, including `Eye`, `Program:MainProgram.Eye`, `Lane[3]` and `Status.3`.
 The target includes an address, port (default 44818), controller family and optional CPU route.
 For Logix, `1,0` selects slot 0 on the backplane. Micro800 uses a direct connection and global tags.
@@ -460,8 +458,8 @@ this watchdog.
 
 ## By name: ADS to a TwinCAT runtime
 
-The [ADS session](../editor/links/adsLink.ts) requires an `AdsHost` (`window.oipAds`), unavailable in
-the native desktop app. It takes an AMS Net ID, an AMS port (default 851) and symbol paths such as
+The [ADS session](../editor/links/adsLink.ts) uses the desktop app's `AdsHost` (`window.oipAds`), which
+works on Windows with TwinCAT installed. It takes an AMS Net ID, an AMS port (default 851) and symbol paths such as
 `MAIN.Eye` and `GVL.Run`. The host supplies each symbol's type, size and handle.
 
 [Type mapping](../core/io/ads.ts) accepts BOOL, SINT through UDINT, REAL and LREAL. Enumerations and
@@ -714,11 +712,11 @@ spelled two ways. What the rule changes is who reads and drives each tag:
   (`exchangeLinks`). Neither replaces the other, so the program's belts and a named PLC's belts both run.
 - **Ownership** is the union: every simulated controller's outputs and every named link's (`setDriven` + `setLinkDriven` in
   `controller/program.ts`). A named link whose port will not open gives its devices back, as the default one does.
-- **Optional OPC UA servers.** In desktop builds with an `OpcUaServerHost`, a simulated
+- **Optional OPC UA servers.** In the desktop app a simulated
   controller can publish its own program on a separate port. Configure it under **This simulator**
   in Controller Properties. Each client's writes go to the corresponding controller.
   [`syncNamedUaServers`](../editor/controller/plcLinks.ts) only publishes programs running in
-  the simulator. The native desktop build does not include this server.
+  the simulator.
 - **The desktop shell** keeps one link per controller in a window: link 0 is the default
   controller's, a named one is its place in the list. Every call and push carries the number, and the
   renderer's host for a link adds it and filters the pushes (`linkHosts.ts`).

@@ -100,9 +100,8 @@
       <section class="hero">
         <h1>Connecting a SCADA or HMI over OPC UA</h1>
         <p class="lede">
-          This guide requires a desktop build with an OPC UA server. The native desktop build
-          does not include that service. If your client supports MQTT, see the
-          <a href="/guides/mqtt/">MQTT guide</a>.
+          The desktop app can publish a simulated PLC's variables on an OPC UA server of its own. If your
+          client uses MQTT instead, see the <a href="/guides/mqtt/">MQTT guide</a>.
         </p>
         <p class="lede">
           Your client writes to the Start variable. The simulated PLC runs a belt until a box
@@ -112,7 +111,7 @@
 
         <h2>You need</h2>
         <ul class="dash">
-          <li>A desktop build with the OPC UA server option in Controller Properties.</li>
+          <li>The desktop app on Windows, Linux or macOS.</li>
           <li>An OPC UA client, such as a SCADA or an HMI, that allows the None security policy.</li>
           <li>A network path from the client to this computer, or the client running on the same computer.</li>
         </ul>
@@ -287,7 +286,7 @@ END_PROGRAM</code></pre>
         <h2>Troubleshooting</h2>
         <dl class="trouble">
           <dt>"Publish the program's variables" is greyed out.</dt>
-          <dd>Check that your desktop build includes the OPC UA server. A browser tab cannot host it.</dd>
+          <dd>A browser tab cannot host a server. Use the desktop app.</dd>
 
           <dt>"Could not start the server: ..."</dt>
           <dd>Something else uses the port. Pick another one, and use it in the client's endpoint URL.</dd>

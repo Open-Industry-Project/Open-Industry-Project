@@ -43,7 +43,12 @@ projects. The benchmark page has no service API.
   After Cancel, the client waits until the next Play or the publisher's next
   start before retrying. Verify the address and port on an isolated test network.
   Binding a listener to a network interface allows incoming connections on that
-  interface. The native Rust services do not support OPC UA, EtherNet/IP or ADS.
+  interface.
+* **PLC links by tag name** use the same settings and approvals. [OPC UA](#links-by-tag-name) and
+  EtherNet/IP work on Windows, Linux and macOS. ADS needs TwinCAT's router, so it works on Windows only.
+  Elsewhere the link says so when it starts.
+* **OPC UA server** publishes a simulated controller's variables to a SCADA or HMI. Starting it asks for
+  approval. It listens on this computer only, unless the network setting is on.
 
 ### Desktop polling
 
@@ -85,6 +90,26 @@ S7 and SLMP retry a refused job after one second. All three clients retry a
 lost connection after one second using the same approved endpoint. Closing
 or replacing a link retires its session and discards any further updates.
 
+### Links by tag name
+
+The [client services](../apps/native/src/services/clients.rs) make the calls of each protocol. The editor
+decides which tags travel, drives the 20 ms cycle and runs the watchdog. It switches the simulated outputs to
+false, zero or empty text after one second without a complete cycle. A lost link is opened again every second,
+without another prompt. An open link keeps the page running while the window is minimized.
+
+* **OPC UA** ([client](../apps/native/src/services/clients/opcua.rs)) uses the
+  [async-opcua](https://github.com/FreeOpcUa/async-opcua) library with security policy None and an anonymous
+  session. It keeps no certificates. A PLC that only accepts secured connections is refused with a message.
+* **EtherNet/IP** ([client](../apps/native/src/services/clients/eip.rs)) loads
+  [libplctag](https://github.com/libplctag/libplctag) from the folder of the program. `npm run native:build`
+  [downloads](../scripts/lib/nativePlctag.mjs) a pinned release and checks its SHA-256. `OIP_LIBPLCTAG` names
+  another copy.
+* **ADS** ([client](../apps/native/src/services/clients/ads.rs)) loads `TcAdsDll.dll` from the TwinCAT
+  installation of the computer. `OIP_TCADSDLL_PATH` names another copy. The app does not include the library.
+* **OPC UA server** ([server](../apps/native/src/services/clients/opcua_server.rs)) is unsecured and anonymous
+  too. While the program is stopped, reads return `BadOutOfService` and writes `BadInvalidState`. The status
+  line lists a client once it has browsed, read or written.
+
 ### Service sessions
 
 The [native host](../apps/native/src/services/mod.rs) validates the editor origin
@@ -109,7 +134,7 @@ folder registers no file types.
 Run `npm run native:build` and then `npm run native:package` on Windows x64
 with the Windows SDK installed. MakeAppx validates the manifest and writes an
 unsigned development MSIX under `apps/native/target/packages/`. The package
-includes `oip-native.exe`, `oip-headless.exe`,
+includes `oip-native.exe`, `oip-headless.exe`, libplctag with its license,
 [Chromium](native-desktop.md#chromium) with its licences, `.oip` and
 `.oippart` file associations, and the exact web file list from the staged build.
 Projects using legacy `behavior.js` parts run in Chromium's built-in Web
@@ -137,10 +162,17 @@ versioned files available during rollout.
 
 ```powershell
 node --test apps/native/services.test.mjs
+node scripts/lib/nativePlctag.mjs
 cargo test --release --manifest-path apps/native/Cargo.toml -p oip-native services::
 ```
 
 The tests use simulated editor events and ephemeral loopback sockets. They
 also check that an incomplete stage cannot be packaged and failed signing
 preserves the prior package and update descriptor. They do not start a vendor
-runtime or require a certificate.
+runtime or require a certificate. EtherNet/IP runs against libplctag's own simulator,
+`ab_server`, which the script above downloads. ADS runs against a stand-in for the library.
+
+One more test checks the OPC UA client and server against
+[asyncua](https://github.com/FreeOpcUa/opcua-asyncio), a separate Python implementation.
+Install it with `pip install asyncua`, name that Python in `OIP_PYTHON` and run
+`cargo test --manifest-path apps/native/Cargo.toml -p oip-native independent_stack -- --ignored`.

@@ -230,6 +230,21 @@ LGPL-2.1-or-later. Its source is Chromium's `third_party/ffmpeg`
 `DEPS` of that Chromium version). The Rust bindings, the
 [cef crate](https://github.com/tauri-apps/cef-rs), are Apache-2.0 OR MIT.
 
+The desktop app's PLC links use three more libraries:
+
+- **[async-opcua](https://github.com/FreeOpcUa/async-opcua) 0.20.1**, the OPC UA client and server, is
+  MPL-2.0. Its nine crates (`async-opcua` and `async-opcua-*`) are compiled in unmodified. Their source code is
+  on [crates.io](https://crates.io/crates/async-opcua/0.20.1) under the versions in `apps/native/Cargo.lock`.
+  The crates it depends on are under permissive licenses.
+- **[libplctag](https://github.com/libplctag/libplctag) 2.7.3**, the EtherNet/IP client, is MPL-2.0 OR
+  LGPL-2.0-or-later and is distributed here under the MPL-2.0. `scripts/lib/nativePlctag.mjs` downloads the
+  upstream release, checks it against a pinned SHA-256 and puts the unmodified library beside the executable
+  with its license (`LICENSE-libplctag.txt`). Its source code is at
+  <https://github.com/libplctag/libplctag/tree/v2.7.3>.
+- **`TcAdsDll.dll`** (Beckhoff), for the ADS link, is not included. The app loads it from the TwinCAT
+  installation already on the computer, or from the path in `OIP_TCADSDLL_PATH`, under Beckhoff's own license
+  terms.
+
 The live-collaboration server's dependencies (`server/package.json`) are not listed here: it
 runs as a hosted service, and neither the web app nor the desktop app redistributes it.
 
@@ -258,6 +273,8 @@ under the GPL, and nothing in the importing file would show it.
 | MATIEC, PLCopen TC6 schema | their own terms | The IEC conformance oracles (`npm run st-oracle`, `:xml`). Fetched and run the same way, never shipped. |
 | ffmpeg-static | GPL | Build-only devDependency; nothing it produces is linked into the bundle. |
 | [snap7](https://snap7.sourceforge.net/) (through [python-snap7](https://github.com/gijzelaerr/python-snap7) 2.x) | LGPL-3.0 (python-snap7: MIT) | Installed by hand into `.s7-loop/` (gitignored) and run as a **separate S7 server process** by `npm run s7-loop`. Never linked, never redistributed. |
+| libplctag's `ab_server` | MPL-2.0 OR LGPL-2.0-or-later | The upstream release's EtherNet/IP simulator, fetched beside the library by `scripts/lib/nativePlctag.mjs` and run as a **separate process** by the desktop app's tests. Never packaged. |
+| [asyncua](https://github.com/FreeOpcUa/opcua-asyncio) | LGPL-3.0 | An OPC UA stack in Python, installed by hand and run as a **separate process** by an optional test (`apps/native/tests/opcua_peer.py`). Never linked, never redistributed. |
 | [Eclipse Mosquitto](https://mosquitto.org/) | EPL-2.0 OR EDL-1.0 | An MQTT broker and its command-line clients, from the machine's own install, run as **separate processes** by `src/editor/links/mqttLive.test.ts`. Never linked, never redistributed. |
 
 Running a GPL program is unrestricted, and a GPL compiler's license does not reach what it compiles, so our
@@ -276,7 +293,7 @@ corresponding source.
 No commercial vendor software (a vendor's IDE, PLC runtime or SCADA) is used to develop or test this
 project. Its external checks are open source: MATIEC, STruC++, the OpenPLC editor and runtime, the
 PLCopen TC6 schema, snap7 (an S7 server, for `npm run s7-loop`), libplctag's `ab_server` (an
-EtherNet/IP test simulator) and Mosquitto (an MQTT broker). Nothing a vendor's software produced is committed or shipped.
+EtherNet/IP test simulator), asyncua (an OPC UA stack) and Mosquitto (an MQTT broker). Nothing a vendor's software produced is committed or shipped.
 
 The one vendor component the app itself uses is Beckhoff's `TcAdsDll.dll`, for the ADS link, and it is
 loaded at run time from the TwinCAT installation already on the user's PC, under that user's license (see

@@ -135,21 +135,8 @@ impl Page {
             (_, 33) => "Send MQTT data to",
             _ => "Connect to a PLC at",
         };
-        let question = format!("{action} {host}:{port}?");
-        if !self.plc.lock().unwrap().allowed.contains(&question) {
-            let _one = DIALOG.lock().unwrap();
-            if !self.current(link, generation) {
-                return json!({"error":"Link cancelled","id":0});
-            }
-            if !prompt(&format!(
-                "{question}\n\nThis allows unencrypted network traffic and may exchange data with equipment. Continue only on a trusted test network with an isolated test system."
-            )) {
-                return json!({"error":"Connection denied","id":0,"denied":true});
-            }
-            self.plc.lock().unwrap().allowed.insert(question);
-        }
-        if !self.current(link, generation) {
-            return json!({"error":"Link cancelled","id":0});
+        if let Some(refused) = self.approve(&format!("{action} {host}:{port}?"), || self.current(link, generation)) {
+            return refused;
         }
         if op == "poll" {
             return poll::start(self, link, generation, host, port, data);
@@ -166,6 +153,24 @@ impl Page {
                 result
             }
         }
+    }
+
+    /// Ask the person about an endpoint, unless they said yes to it before. Gives the answer for the page when
+    /// the link may not go on: they said no, or it is not `current` any more.
+    pub(super) fn approve(&self, question: &str, current: impl Fn() -> bool) -> Option<Value> {
+        if !self.plc.lock().unwrap().allowed.contains(question) {
+            let _one = DIALOG.lock().unwrap();
+            if !current() {
+                return Some(json!({"error":"Link cancelled","id":0}));
+            }
+            if !prompt(&format!(
+                "{question}\n\nThis allows unencrypted network traffic and may exchange data with equipment. Continue only on a trusted test network with an isolated test system."
+            )) {
+                return Some(json!({"error":"Connection denied","id":0,"denied":true}));
+            }
+            self.plc.lock().unwrap().allowed.insert(question.into());
+        }
+        (!current()).then(|| json!({"error":"Link cancelled","id":0}))
     }
 
     fn current(&self, link: u64, generation: u64) -> bool {

@@ -526,12 +526,19 @@ export class ExternalPlcOpcUaSession extends NamedLink<OpcUaPoint, OpcUaBinding>
   }
 
   protected async open(): Promise<'up' | 'retry' | 'failed'> {
-    const { error, failure, discovery } = await this.host.connect({ endpoint: this.endpoint })
+    const { error, failure, denied, discovery } = await this.host.connect({ endpoint: this.endpoint })
     if (this.closed) return 'failed'
     if (discovery) {
       // a discovery server will not turn into a PLC: say where to look instead, and stop trying
       this.state = 'failed'
       this.error = discoveryServerMessage(this.endpoint, discovery)
+      this.onChange()
+      return 'failed'
+    }
+    if (denied) {
+      // the user said no: another try would only ask again
+      this.state = 'failed'
+      this.error = error
       this.onChange()
       return 'failed'
     }

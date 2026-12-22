@@ -60,6 +60,8 @@ export interface OpcUaServerHost {
   stop(opts?: LinkOpt): Promise<void>
   onWrite(cb: (e: { name: string; value: unknown } & LinkOpt) => void): () => void
   onClients(cb: (e: { clients: string[] } & LinkOpt) => void): () => void
+  /** the server is gone without a {@link stop}, as when the page lost the desktop's services */
+  onStopped?(cb: (e: LinkOpt) => void): () => void
 }
 
 declare global {
@@ -337,6 +339,12 @@ export class OpcUaServerSession {
         this.clients = e.clients
         this.onChange()
       }),
+      this.host.onStopped?.(() => {
+        this.state = 'failed'
+        this.clients = []
+        this.error = 'the server stopped: turn it off and on again'
+        this.onChange()
+      }) ?? (() => {}),
     )
     const { error, endpoint } = await this.host.start(this.settings)
     if (this.closed) return

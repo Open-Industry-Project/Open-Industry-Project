@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { basename, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { cefFiles } from './lib/nativeCef.mjs'
+import { plctagFiles } from './lib/nativePlctag.mjs'
 import { releaseFolder } from './lib/nativePaths.mjs'
 import { stageVersion } from './native-stage.mjs'
 
@@ -112,7 +113,7 @@ export function stagedFiles(stage) {
     throw Error('Missing desktop editor or icon. Run npm run native:build first.')
   }
   const files = [
-    ...cefFiles(stage), 'oip-headless.exe',
+    ...cefFiles(stage), 'oip-headless.exe', ...plctagFiles(),
     ...web.map(path => 'dist/' + path),
   ]
   const base = realpathSync(stage) + sep

@@ -828,6 +828,17 @@ describe('an OPC UA session', () => {
     expect(session.status().stale).toBe(false)
   })
 
+  it('does not ask again after the person said no', async () => {
+    const ua = uaServer()
+    const connect = vi.fn(async () => ({ error: 'Connection denied', denied: true }))
+    const session = new ExternalPlcOpcUaSession({ ...ua.host, connect }, 'opc.tcp://127.0.0.1:4840', POINTS, [], () => {})
+    await session.start({ Eye: true })
+    await vi.advanceTimersByTimeAsync(CLIENT_RETRY_MS * 3)
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(session.status()).toMatchObject({ state: 'failed', error: 'Connection denied' })
+    await session.stop()
+  })
+
   it('says so when the address is a discovery server, names what it lists, and stops trying', async () => {
     const ua = uaServer()
     let connects = 0

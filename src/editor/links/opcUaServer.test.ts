@@ -324,6 +324,17 @@ describe('OpcUaServerSession', () => {
     expect(h.calls.updates.at(-1)).toEqual({ values: {}, running: true })
   })
 
+  it('says that it stopped when the desktop lost it', async () => {
+    const { host } = fakeHost()
+    let stopped = () => {}
+    const s = new OpcUaServerSession({ ...host, onStopped: (cb) => { stopped = () => cb({}); return () => {} } }, { port: 4841, network: false }, () => {}, () => {})
+    await s.start()
+    expect(s.status().state).toBe('serving')
+    stopped()
+    expect(s.status()).toMatchObject({ state: 'failed', clients: [], error: 'the server stopped: turn it off and on again' })
+    await s.stop()
+  })
+
   it('tracks its clients, reports start failure, and lets go of the port on stop', async () => {
     const h = fakeHost()
     const s = new OpcUaServerSession(h.host, { port: 4843, network: false }, () => {}, () => {})

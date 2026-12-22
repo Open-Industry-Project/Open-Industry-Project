@@ -56,8 +56,7 @@ or tell us on [Discord](https://discord.gg/ACRPr6sBpH).
   [Sequential Function Chart and Function Block Diagram](docs/plc-diagrams.md)
 - Program import/export with ST and PLCopen XML, including editable diagrams. See [language coverage and limits](docs/st-conformance.md)
 - [Native desktop connections](docs/native-services.md) for Modbus TCP (client and server),
-  S7 PUT/GET and SLMP. The native build in this repository lacks the OPC UA, EtherNet/IP and
-  ADS services described for other desktop builds.
+  S7 PUT/GET, SLMP, OPC UA (client and server), EtherNet/IP and, on Windows, ADS
 - MQTT publishing and writes from a dashboard or HMI. A browser needs a broker with WebSocket support.
 - Custom parts in [OIP Script](docs/part-authoring-guide.md#oip-script), or from your own model (.glb, STEP or USD)
 - Breakpoints, recordings and [project tests](docs/project-tests.md) for a line's control logic

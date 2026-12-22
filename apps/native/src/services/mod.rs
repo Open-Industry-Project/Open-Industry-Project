@@ -1,5 +1,6 @@
 //! Optional desktop transports. A page owns one event stream and all of its grants.
 //! The private host checks the origin and launch capability before dispatch.
+mod clients;
 mod live;
 mod mcp;
 mod model;
@@ -48,6 +49,7 @@ struct Page {
     agent: Mutex<mcp::Agent>,
     live: Mutex<live::Link>,
     plc: Mutex<plc::Sockets>,
+    clients: clients::Clients,
 }
 
 impl Services {
@@ -133,6 +135,7 @@ impl Services {
                 None => json!({"error":"Invalid link","id":0}),
             },
             "write" | "drop" | "disconnect" | "pollTags" => page.plc_command(op, data),
+            "eip" | "ads" | "opcua" | "opcuaServer" => page.client_command(op, data),
             _ => return respond(req, 400, json!({"error":"Unknown native operation"})),
         };
         respond(req, 200, result);
@@ -162,6 +165,7 @@ impl Page {
             agent: Mutex::default(),
             live: Mutex::default(),
             plc: Mutex::default(),
+            clients: clients::Clients::default(),
         });
         (page, rx)
     }
@@ -184,6 +188,7 @@ impl Page {
         }
         *self.live.lock().unwrap() = live::Link::default();
         *self.plc.lock().unwrap() = plc::Sockets::default();
+        self.clients.clear();
     }
 
     fn emit(&self, event: &str, data: Value) -> bool {

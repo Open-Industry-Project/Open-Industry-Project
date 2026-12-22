@@ -25,11 +25,13 @@
   // REAL sensor values keep their sign bit across the control channel.
   const negativeZero = JSON.rawJSON('-0.0')
   const pollValue = (_key, value) => Object.is(value, -0) ? negativeZero : value
+  // Services of apps/native/src/services/clients.rs. Each answers a call with an event, since a PLC can take seconds.
+  const clients = new Set(['eip', 'ads', 'opcua', 'opcuaServer'])
   const post = async (op, data, session = page) => {
     const result = await fetch(endpoint, {
       method: 'POST', mode: 'same-origin', redirect: 'error', keepalive: op === 'close',
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page: session, op, data },
-        op === 'poll' || op === 'pollTags' ? pollValue : undefined),
+        op === 'poll' || op === 'pollTags' || clients.has(op) ? pollValue : undefined),
     })
     if (!result.ok) throw new Error('Native service request failed (' + result.status + ')')
     return result
@@ -72,6 +74,10 @@
       peers.clear()
       for (const peer of closed) emit('connection', { ...peer, open: false })
       emit('poll', null)
+      for (const answer of answers.values()) answer({ error: 'not connected' })
+      answers.clear()
+      for (const link of servers) emit('opcua-stopped', { link })
+      servers.clear()
       updateDoor(closedDoor())
       updateLink(closedLink())
     })
@@ -105,7 +111,7 @@
     const step = sent.catch(log)
     queues.set(key, step)
     void step.then(() => { if (queues.get(key) === step) queues.delete(key) })
-    if (op === 'publish' && data.what === 'values') return sent
+    if ((op === 'publish' && data.what === 'values') || clients.has(op)) return sent
   }
   const closedDoor = () => ({ enabled: false, url: 'http://127.0.0.1:5189/mcp' })
   let door = closedDoor()
@@ -197,6 +203,61 @@
     }).catch(e => ({ error: String(e), id: 0 }))
     approvals = reply
     return reply
+  }
+  const answers = new Map()
+  const servers = new Set()
+  let calls = 0
+  on('answer')(({ n, value }) => {
+    answers.get(n)?.(value)
+    answers.delete(n)
+  })
+  // The calls of one link arrive in order. An answer does not hold up the next call.
+  const client = (op, call) => opts => {
+    const options = { ...opts, link: opts?.link ?? 0 }
+    if (!ready && call !== 'open') return Promise.resolve({ error: 'not connected' })
+    ensureSession()
+    const n = ++calls
+    const { promise, resolve } = Promise.withResolvers()
+    answers.set(n, resolve)
+    // A later call finds the link gone when this one fails.
+    send(op + options.link, op, { call, n, options })?.catch(e => {
+      answers.delete(n)
+      resolve({ error: String(e) })
+    })
+    return promise
+  }
+  const closing = close => async opts => { await close(opts) }
+  window.oipEip = {
+    open: client('eip', 'open'), bind: client('eip', 'bind'), exchange: client('eip', 'exchange'),
+    tags: client('eip', 'tags'), close: closing(client('eip', 'close')),
+  }
+  window.oipAds = {
+    open: client('ads', 'open'), bind: client('ads', 'bind'), exchange: client('ads', 'exchange'),
+    symbols: client('ads', 'symbols'), close: closing(client('ads', 'close')),
+  }
+  window.oipOpcUa = {
+    connect: client('opcua', 'open'), browse: client('opcua', 'browse'), describe: client('opcua', 'describe'),
+    exchange: client('opcua', 'exchange'), close: closing(client('opcua', 'close')),
+    onClosed: on('opcua-closed'), onProgress: on('opcua-progress'),
+  }
+  const startServer = client('opcuaServer', 'open')
+  const stopServer = client('opcuaServer', 'close')
+  const updateServer = client('opcuaServer', 'update')
+  window.oipOpcUaServer = {
+    start: async opts => {
+      const started = await startServer(opts)
+      if (!started.error) servers.add(opts.link ?? 0)
+      return started
+    },
+    define: client('opcuaServer', 'define'),
+    update: opts => void updateServer(opts),
+    stop: async opts => {
+      servers.delete(opts?.link ?? 0)
+      await stopServer(opts)
+    },
+    // A client's write of an array is one event with every element.
+    onWrite: fn => on('opcua-write')(({ writes, link }) => { for (const write of writes) fn({ ...write, link }) }),
+    onClients: on('opcua-clients'), onStopped: on('opcua-stopped'),
   }
   window.oipPlcIo = {
     listen: start('listen'), connect: start('connect'),

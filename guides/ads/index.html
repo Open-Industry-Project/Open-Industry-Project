@@ -99,9 +99,8 @@
       <section class="hero">
         <h1>Connecting a TwinCAT PLC over ADS</h1>
         <p class="lede">
-          This guide requires a Windows desktop build with ADS support. The native desktop build
-          does not include an ADS service. Check the available connections in
-          <span class="ui">Simulation &gt; Controller Properties…</span> before you start.
+          The desktop app for Windows connects to a TwinCAT PLC over ADS. ADS goes through TwinCAT's
+          own router, so it is not available on Linux or macOS.
         </p>
         <p class="lede">
           Your program runs on the PLC. The simulator uses the local TwinCAT router to read and write
@@ -111,7 +110,7 @@
 
         <h2>You need</h2>
         <ul class="dash">
-          <li>A Windows desktop build with the ADS connection option.</li>
+          <li>The desktop app on Windows.</li>
           <li>TwinCAT 3 on this computer: the XAE engineering, the XAR runtime, or the ADS setup alone. Any of them brings the router.</li>
           <li>A TwinCAT 3 PLC: the runtime on this computer (part A), or a Beckhoff controller or another PC on the network (part B).</li>
           <li>A license for the PLC runtime you plan to use.</li>
@@ -269,7 +268,7 @@ END_PROGRAM</code></pre>
         <h2>Troubleshooting</h2>
         <dl class="trouble">
           <dt>The connection options are greyed out.</dt>
-          <dd>Check that you are using a Windows desktop build with ADS support.</dd>
+          <dd>A browser tab cannot connect to a PLC. Use the desktop app for Windows.</dd>
 
           <dt>"ADS needs TwinCAT's router on this PC, and TwinCAT is not installed"</dt>
           <dd>Install TwinCAT 3 on the computer running the simulator, even when the PLC is elsewhere. The ADS setup alone is enough.</dd>

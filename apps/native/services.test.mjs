@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm'
 import { renderLicenses } from '../../scripts/lib/bundled-licenses.mjs'
 import { formatBuildVersion, numericBuildVersion } from '../../scripts/lib/build-id.mjs'
 import { cefFiles } from '../../scripts/lib/nativeCef.mjs'
+import { plctagFiles } from '../../scripts/lib/nativePlctag.mjs'
 import { rustLicenses } from '../../scripts/lib/rust-licenses.mjs'
 import { streamOptions } from '../../scripts/live-link-client.mjs'
 import { defaultVersion, settings, installer, manifest, packageFiles, stagedFiles } from '../../scripts/native-package.mjs'
@@ -165,6 +166,39 @@ test('native Modbus shares endpoint approvals, ordered input writes and stream r
   assert.deepEqual(seen, [true, undefined])
 })
 
+test('the named PLC links answer by event, in order, and end with the services', async () => {
+  const { win, calls, push, end } = bridge()
+  const sent = op => calls.filter(c => c.op === op).map(c => c.data)
+  assert.equal((await win.oipEip.exchange({ link: 1, writes: [], reads: [] })).error, 'not connected')
+  assert.equal(calls.length, 0)
+  const opened = win.oipOpcUa.connect({ link: 1, endpoint: 'opc.tcp://plc:4840' })
+  const cycle = win.oipOpcUa.exchange({ link: 1, writes: [{ nodeId: 'ns=1;s=A', builtin: 10, value: -0 }], reads: [] })
+  await setImmediate()
+  assert.deepEqual(sent('opcua').map(c => [c.call, c.options.link]), [['open', 1], ['exchange', 1]])
+  assert.ok(Object.is(sent('opcua')[1].options.writes[0].value, -0))
+  push(JSON.stringify(['answer', { n: sent('opcua')[1].n, value: { error: '', writes: ['Good'], reads: [] } }]) + '\n')
+  push(JSON.stringify(['answer', { n: sent('opcua')[0].n, value: { error: '' } }]) + '\n')
+  assert.equal((await opened).error, '')
+  assert.deepEqual([...(await cycle).writes], ['Good'])
+
+  const server = win.oipOpcUaServer
+  const wrote = []
+  const stopped = []
+  server.onWrite(e => wrote.push([e.name, e.value, e.link]))
+  server.onStopped(e => stopped.push(e.link))
+  const started = server.start({ link: 2, port: 4841, network: false })
+  await setImmediate()
+  push(JSON.stringify(['answer', { n: sent('opcuaServer')[0].n, value: { error: '', endpoint: 'opc.tcp://127.0.0.1:4841' } }]) + '\n')
+  assert.equal((await started).endpoint, 'opc.tcp://127.0.0.1:4841')
+  push('["opcua-write",{"link":2,"writes":[{"name":"L[0]","value":1},{"name":"L[1]","value":2}]}]\n')
+  const waiting = win.oipAds.bind({ tags: [] })
+  await setImmediate()
+  assert.deepEqual(wrote, [['L[0]', 1, 2], ['L[1]', 2, 2]])
+  end()
+  assert.equal((await waiting).error, 'not connected')
+  assert.deepEqual(stopped, [2])
+})
+
 test('polling preserves signed zero in the initial image and later REAL changes', async () => {
   const { win, calls } = bridge()
   const plc = win.oipPlcIo
@@ -275,7 +309,7 @@ test('a package needs all of Chromium and leaves out what the last web build did
   }
   put('locales/de.pak')
   const web = ['app/index.html', 'icons/pwa-512x512.png']
-  const files = [...cefFiles(stage), 'oip-headless.exe', ...web.map(file => 'dist/' + file)]
+  const files = [...cefFiles(stage), 'oip-headless.exe', ...plctagFiles(), ...web.map(file => 'dist/' + file)]
   for (const file of [...files, 'dist/assets/old.js', 'runtime/oip-simulation.exe']) put(file)
   writeFileSync(join(stage, 'desktop-assets.json'), JSON.stringify(web))
   assert.deepEqual(stagedFiles(stage).sort(), files.sort())

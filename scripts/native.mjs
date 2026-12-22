@@ -3,13 +3,14 @@ import { execFileSync, spawn } from 'node:child_process'
 import console from 'node:console'
 import process from 'node:process'
 import { cpSync, existsSync, readdirSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { cargoBin } from './build-engine.mjs'
 import { buildVersion } from './lib/build-id.mjs'
 import { nativeBinaryName, releaseFolder } from './lib/nativePaths.mjs'
 import { desktopTargets, stageDesktop } from './native-stage.mjs'
 import { cefSdk, stageCef } from './lib/nativeCef.mjs'
+import { plctagSdk, stagePlctag } from './lib/nativePlctag.mjs'
 
 if (!['win32', 'darwin', 'linux'].includes(process.platform)) {
   throw Error(`Unsupported native desktop platform: ${process.platform}.`)
@@ -51,6 +52,8 @@ async function stageProgram(sdk) {
     : join(output, headlessName)
   await stageCef(sdk, output, join(target, 'release'))
   cpSync(join(target, 'release', headlessName), headlessDst)
+  // The program looks for libplctag beside itself.
+  stagePlctag(await plctagSdk(target), dirname(headlessDst))
 }
 
 if (!(skipRust && existsSync(exe))) {
