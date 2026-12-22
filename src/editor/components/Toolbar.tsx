@@ -768,6 +768,19 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
                   <span className="help-item-label">{getCommand('help.openInDesktop')?.label}</span>
                 </button>
               )}
+              {window.__oipNative && (
+                <button
+                  className="help-item"
+                  role="menuitem"
+                  data-testid="help-check-updates"
+                  onClick={() => {
+                    closeHelp()
+                    runCommand('help.checkForUpdates')
+                  }}
+                >
+                  <span className="help-item-label">{getCommand('help.checkForUpdates')?.label}</span>
+                </button>
+              )}
               <div className="help-sep" role="separator" />
               {/* Names a destination, not a surface: this row renders in the desktop app too, where "the
                   desktop version" read as a link to the thing you are already running. */}

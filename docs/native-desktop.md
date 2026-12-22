@@ -29,11 +29,11 @@ for supported transports and permissions.
 | Dialogs and folder picker | Win32 | `zenity` or `kdialog` | `osascript` |
 | 3D mouse through the host | Raw Input | No | No |
 | Staged release | `oip-native.exe` | `oip-native` | `Open Industry Project.app` |
-| Packaging | [MSIX](native-services.md#windows-x64-packages) | None | None |
+| Packaging | [Setup.exe](native-services.md#installers), [MSIX](native-services.md#msix-package) | [.deb, AppImage](native-services.md#installers) | None |
 
 [desktop.yml](../.github/workflows/desktop.yml) builds all three platforms, with macOS on arm64.
-It runs the Rust and headless tests and compares native results with Wasm on each. It opens no
-editor window. `npm run native:verify` covers the window.
+It runs the Rust and headless tests and compares native results with Wasm on each. It opens the
+editor only to check that the installed packages start. `npm run native:verify` covers the window.
 
 ## Run it
 
@@ -54,6 +54,7 @@ On Linux and macOS, leave `.exe` off the program names below.
 | `npm run native` | Build and launch from `apps/native/target/desktop-dev/`. Reuses the optimized web editor when it is up to date. |
 | `npm run native:dev` | Launch from `apps/native/target/desktop-dev/` with Vite HMR proxied through the native loopback host (add `-- --no-rust` to reuse an existing native binary; set `OIP_DEV_URL` to attach to an existing Vite server). |
 | `npm run native:build` | Build the production editor, compile Rust in release mode and stage the application. |
+| `npm run native:installer -- --version 2026.12.10` | Build `Setup.exe` on Windows, or a `.deb` and an AppImage on Linux, from the staged release. See [installers](native-services.md#installers). |
 | `npm run native:package` | Package the staged Windows release as MSIX with the Windows SDK. See [native services](native-services.md) for signing and updates. |
 | `npm run native:headless` | Compile the palletizer and run 90 simulated seconds in the standalone Rust executable. |
 | `npm run native:headless:build` | Embed the compiled palletizer in `apps/native/target/release/oip-headless.exe`. |
@@ -165,6 +166,22 @@ collaboration server's address. It refuses a command line on which a link is fol
 | macOS | `CFBundleURLTypes` in the [app bundle](../scripts/lib/nativeCef.mjs). |
 
 `e2e/verify-native-links.mjs` runs the button's code in a browser and gives the links to the app.
+
+### Updates
+
+An installed app looks for a newer version 15 seconds after it starts and then every six hours, and when someone
+chooses **Help > Check for Updates**. [update.rs](../apps/native/src/update.rs) reads the feed that
+[installers](native-services.md#installers) are published to. Chromium's network makes the requests, so the
+system's proxy and certificates apply.
+
+- **Windows:** the app downloads the installer, checks its SHA-512 and that Automation Standard LLC signed it, and
+  shows a notice with **Restart Now**. Otherwise the update installs when the app closes. Nothing restarts by itself,
+  and the project is saved first.
+- **Linux:** the app says that there is a newer version and links to the download.
+- **Installed for all users:** the app checks only when asked, and refers to the administrator.
+- **Staged builds and MSIX:** no check. They have no `release.json` beside the program.
+
+`e2e/verify-native-update.mjs` runs an update against a local feed, up to the start of the installer.
 
 ### Projects from the Electron app
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -10,7 +11,9 @@ import { cefFiles } from '../../scripts/lib/nativeCef.mjs'
 import { plctagFiles } from '../../scripts/lib/nativePlctag.mjs'
 import { rustLicenses } from '../../scripts/lib/rust-licenses.mjs'
 import { streamOptions } from '../../scripts/live-link-client.mjs'
+import { installedName, settings as installerSettings } from '../../scripts/native-installer.mjs'
 import { defaultVersion, settings, installer, manifest, packageFiles, stagedFiles } from '../../scripts/native-package.mjs'
+import { PLATFORMS, carriesSignature, checkFiles, nextVersion } from '../../scripts/native-release.mjs'
 import { desktopTargets, stageDesktop, stageVersion } from '../../scripts/native-stage.mjs'
 
 const source = readFileSync(new URL('src/services/bridge.js', import.meta.url), 'utf8')
@@ -311,13 +314,58 @@ test('a package needs all of Chromium and leaves out what the last web build did
   }
   put('locales/de.pak')
   const web = ['app/index.html', 'icons/pwa-512x512.png']
-  const files = [...cefFiles(stage), 'oip-headless.exe', ...plctagFiles(), ...web.map(file => 'dist/' + file)]
+  const files = [...cefFiles(stage, 'win32'), 'oip-headless.exe', ...plctagFiles(), ...web.map(file => 'dist/' + file)]
   for (const file of [...files, 'dist/assets/old.js', 'runtime/oip-simulation.exe']) put(file)
   writeFileSync(join(stage, 'desktop-assets.json'), JSON.stringify(web))
-  assert.deepEqual(stagedFiles(stage).sort(), files.sort())
+  assert.deepEqual(stagedFiles(stage, 'win32').sort(), files.sort())
   for (const file of ['oip-native.dll', 'libcef.dll', 'LICENSES-Chromium.html', 'locales/de.pak']) assert.ok(files.includes(file), file)
   rmSync(join(stage, 'libcef.dll'))
-  assert.throws(() => stagedFiles(stage), /libcef\.dll/)
+  assert.throws(() => stagedFiles(stage, 'win32'), /libcef\.dll/)
+})
+
+test('an installer keeps the names that installed copies and shortcuts use', () => {
+  assert.equal(installedName('oip-native.exe', 'win32'), 'Open Industry Project.exe')
+  // Chromium's starter loads the library with its own name.
+  assert.equal(installedName('oip-native.dll', 'win32'), 'Open Industry Project.dll')
+  assert.equal(installedName('oip-native', 'linux'), 'open-industry-project')
+  assert.equal(installedName('oip-headless.exe', 'win32'), 'oip-headless.exe')
+  assert.throws(() => installerSettings(['--version', '2026.12.21.4']), /three numbers/)
+  assert.throws(() => installerSettings([]), /three numbers/)
+})
+
+test('a release takes the next number of its month', () => {
+  const day = new Date('2026-12-22T00:00:00Z')
+  assert.equal(nextVersion(['2026.12.9', '2026.12.10'], day), '2026.12.11')
+  assert.equal(nextVersion(['2026.12.9'], new Date('2027-01-01T00:00:00Z')), '2027.1.1')
+  assert.equal(nextVersion(['0.1.0'], day), '2026.12.1')
+  assert.throws(() => nextVersion(['2027.1.1'], day), /clock/)
+})
+
+test('a release is published only as the files its feeds describe', t => {
+  const { out } = packageFixture(t)
+  const version = '2026.12.10'
+  const hash = text => createHash('sha512').update(text).digest('base64')
+  for (const { feed, files } of PLATFORMS) {
+    const listed = files(version).filter(f => !f.unlisted)
+    for (const file of files(version)) writeFileSync(join(out, file.name), file.name)
+    writeFileSync(join(out, feed), `version: ${version}\nfiles:\n${listed.map(f => `  - url: ${f.name}\n    sha512: ${hash(f.name)}\n    size: 1\n`).join('')}`)
+  }
+  assert.equal(checkFiles(out, version).length, 2)
+  assert.throws(() => checkFiles(out, '2026.12.11'), /not version/)
+  const setup = join(out, `Open-Industry-Project-Setup-${version}.exe`)
+  writeFileSync(setup, 'another build')
+  assert.throws(() => checkFiles(out, version), /not the file/)
+  rmSync(setup)
+  assert.throws(() => checkFiles(out, version), /missing/)
+})
+
+test('an unsigned Windows program is told from a signed one', () => {
+  const program = Buffer.alloc(512)
+  program.writeUInt32LE(64, 0x3c)
+  program.writeUInt16LE(0x20b, 64 + 24)
+  assert.equal(carriesSignature(program), false)
+  program.writeUInt32LE(9000, 64 + 24 + 112 + 36)
+  assert.equal(carriesSignature(program), true)
 })
 
 test('packaging preserves the previous MSIX and feed through failure and verifies before replacement', async t => {

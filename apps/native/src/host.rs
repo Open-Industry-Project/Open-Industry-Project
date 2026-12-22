@@ -219,6 +219,9 @@ impl Port {
         if path == Some("legacy") {
             return self.legacy.serve(request);
         }
+        if path == Some("update") {
+            return crate::update::serve(request);
+        }
         if path == Some("services") {
             return self.services.serve(request);
         }

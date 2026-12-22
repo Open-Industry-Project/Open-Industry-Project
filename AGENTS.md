@@ -32,7 +32,7 @@ with `npm run build-engine` or `npm run build-renderer` when changing the corres
 | E2E gates | `npm run build && npm run gates` (curated must-pass list) · `npm run gates -- --all` (triage the whole fleet) |
 | Live smoke | `npm run smoke-prod` (the deployed site's headers + brotli wasm; runs in deploy-pages.yml) |
 | Desktop dev | `npm run native:dev` (Vite HMR inside the Rust + CEF window; `-- --no-rust` skips Cargo rebuild) |
-| Desktop build & package | `npm run native:build` (→ `apps/native/target/desktop/`) · `npm run native:package` (MSIX installer, Windows only) · `npm run native:verify` (native parity and live window gates). See [docs/native-desktop.md](docs/native-desktop.md) and [desktop.yml](.github/workflows/desktop.yml) |
+| Desktop build & package | `npm run native:build` (→ `apps/native/target/desktop/`) · `npm run native:installer` (Setup.exe on Windows, .deb and AppImage on Linux) · `npm run native:package` (MSIX, Windows only) · `npm run native:verify` (native parity and live window gates). See [docs/native-desktop.md](docs/native-desktop.md) and [desktop.yml](.github/workflows/desktop.yml) |
 | Edge speed | `npm run edge-bench` ([docs/cdn-runbook.md](docs/cdn-runbook.md)) |
 | Eager-JS census | `npm run eager-census` (the first-frame JS graph by source module; `-- --no-build`, `-- --top 40`) |
 | Step profile | `npm run profile` (where the time goes on reload, after the cover lifts, opening the PLC dock, the ladder face, Problems, Play and Stop, on an 800-part reference line; `-- play dock`, `-- --stations 1000`, `-- --project line.oip`, `-- --no-build`) |

@@ -1,18 +1,18 @@
 name: Desktop
 
-# Native desktop build and verification on Windows, Linux and macOS (Rust + CEF), and MSIX packaging.
-# A push builds and tests each platform and uploads an unsigned MSIX, a Linux archive and a macOS app bundle. A manual dispatch on main with `upload`
-# signs the MSIX with the configured certificate and publishes both the MSIX and `.appinstaller`
-# update descriptor to Cloudflare R2 (`oip-downloads/desktop/`).
+# Native desktop build and verification on Windows, Linux and macOS (Rust + CEF), and the release of its installers.
+# A push builds and tests each platform, and installs and starts the unsigned packages.
+# A manual run on main with `upload` signs the Windows installer and publishes both platforms together to
+# downloads.openindustryproject.org/desktop/, which installed copies check for updates. Without `upload` it does the
+# same and stops before publishing. It still signs, which spends KeyLocker signatures.
+#
+# The signing key stays in DigiCert KeyLocker. Secrets: SM_API_KEY, SM_CLIENT_CERT_FILE_B64 (the .p12 in base64),
+# SM_CLIENT_CERT_PASSWORD, CLOUDFLARE_API_TOKEN ("Workers R2 Storage: Edit") and CLOUDFLARE_ACCOUNT_ID.
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: Four-number MSIX version (leave blank for YYYY.M.D.<run_number>)
-        type: string
-        default: ''
       upload:
-        description: Sign and publish MSIX + App Installer feed to R2 (main only)
+        description: Publish the installers to the release feed (main only)
         type: boolean
         default: false
   push:
@@ -20,6 +20,7 @@ on:
       - main
     paths:
       - apps/native/**
+      - e2e/_native-window.mjs
       - engine/**
       - scripts/native*.mjs
       - scripts/lib/native*.mjs
@@ -47,9 +48,27 @@ permissions:
 
 env:
   UPLOAD: ${{ github.event_name == 'workflow_dispatch' && inputs.upload && github.ref == 'refs/heads/main' }}
+  # Only main is signed, so that the company's certificate never signs an unreviewed branch.
+  SIGN: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
 jobs:
+  version:
+    # Read once, so that both platforms get the same number.
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - id: version
+        run: echo "version=$(node scripts/native-release.mjs --print-version)" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -79,41 +98,69 @@ jobs:
           npm run audit-plc-compiler -- --wasmtime
           npm run audit-plc-compiler -- --wasmtime --generated
       - name: Package MSIX (unsigned CI check)
-        if: env.UPLOAD != 'true'
-        run: |
-          $args = @()
-          if ("${{ inputs.version }}") { $args += @('--version', "${{ inputs.version }}") }
-          node scripts/native-package.mjs @args
-      - name: Package and sign MSIX with App Installer feed
-        if: env.UPLOAD == 'true'
+        run: node scripts/native-package.mjs
+      - name: Install the packaging tool
+        run: npm --prefix apps/native/packaging ci --ignore-scripts --no-audit --no-fund
+      - name: KeyLocker client
+        id: keylocker
+        if: env.SIGN == 'true'
         env:
-          OIP_PUBLISHER: ${{ secrets.OIP_MSIX_PUBLISHER }}
-          OIP_THUMBPRINT: ${{ secrets.OIP_MSIX_THUMBPRINT }}
-          OIP_UPDATE_URL: https://downloads.openindustryproject.org/desktop/
+          SM_HOST: https://clientauth.one.digicert.com
+          SM_API_KEY: ${{ secrets.SM_API_KEY }}
+          SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+          SM_CLIENT_CERT_FILE_B64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
         run: |
-          if (-not $env:OIP_PUBLISHER -or -not $env:OIP_THUMBPRINT) {
-            throw 'Set OIP_MSIX_PUBLISHER and OIP_MSIX_THUMBPRINT secrets before publishing.'
+          if (-not $env:SM_API_KEY -or -not $env:SM_CLIENT_CERT_FILE_B64 -or -not $env:SM_CLIENT_CERT_PASSWORD) {
+            throw 'Set the SM_API_KEY, SM_CLIENT_CERT_FILE_B64 and SM_CLIENT_CERT_PASSWORD secrets.'
           }
-          $args = @('--publisher', $env:OIP_PUBLISHER, '--thumbprint', $env:OIP_THUMBPRINT, '--update-url', $env:OIP_UPDATE_URL)
-          if ("${{ inputs.version }}") { $args += @('--version', "${{ inputs.version }}") }
-          node scripts/native-package.mjs @args
-      - name: Publish MSIX and App Installer feed to R2
-        if: env.UPLOAD == 'true'
+          $cert = Join-Path $env:RUNNER_TEMP 'keylocker.p12'
+          [IO.File]::WriteAllBytes($cert, [Convert]::FromBase64String($env:SM_CLIENT_CERT_FILE_B64))
+          "cert=$cert" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          $msi = Join-Path $env:RUNNER_TEMP 'Keylockertools-windows-x64.msi'
+          Invoke-WebRequest -Uri 'https://one.digicert.com/signingmanager/api-ui/v1/releases/Keylockertools-windows-x64.msi/download' -Headers @{ 'x-api-key' = $env:SM_API_KEY } -OutFile $msi
+          Start-Process msiexec.exe -ArgumentList '/i', $msi, '/quiet', '/qn' -Wait
+          $smctl = Get-ChildItem 'C:\Program Files\DigiCert' -Recurse -Filter smctl.exe | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $smctl) { throw 'smctl.exe is missing after installing the KeyLocker tools.' }
+          "smctl=$smctl" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          $env:SM_CLIENT_CERT_FILE = $cert
+          $pairs = & $smctl keypair ls 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $pairs -notmatch 'key_1638501538') { throw 'KeyLocker did not list the signing key.' }
+      - name: Build the signed installer
+        if: env.SIGN == 'true'
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SM_HOST: https://clientauth.one.digicert.com
+          SM_API_KEY: ${{ secrets.SM_API_KEY }}
+          SM_CLIENT_CERT_PASSWORD: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+          SM_CLIENT_CERT_FILE: ${{ steps.keylocker.outputs.cert }}
+          OIP_SMCTL: ${{ steps.keylocker.outputs.smctl }}
+        run: node scripts/native-installer.mjs --version ${{ needs.version.outputs.version }} --sign
+      - name: Remove the client certificate
+        if: always()
+        run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'keylocker.p12')
+      - name: Build the unsigned installer
+        if: env.SIGN != 'true'
+        run: node scripts/native-installer.mjs --version ${{ needs.version.outputs.version }}
+      - name: Install over the released app, and for all users
         run: |
-          $msix = Get-ChildItem apps/native/target/packages/oip-native-*-x64.msix | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $msix) { throw 'Signed MSIX package not found.' }
-          npx --yes wrangler@4.132.0 r2 object put "oip-downloads/desktop/$($msix.Name)" --file $msix.FullName --content-type application/msix --remote
-          npx --yes wrangler@4.132.0 r2 object put "oip-downloads/desktop/oip-native.appinstaller" --file apps/native/target/packages/oip-native.appinstaller --content-type application/appinstaller --remote
-      - name: Upload MSIX artifact
+          $setup = Get-ChildItem apps/native/target/installers/Open-Industry-Project-Setup-*.exe | Select-Object -First 1
+          node scripts/native-install-check.mjs $setup.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/native-install-check.mjs $setup.FullName --all-users
+      - name: Upload the installer artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: oip-native-windows-msix
-          path: apps/native/target/packages/*.msix
+          name: desktop-windows
+          path: |
+            apps/native/target/installers/Open-Industry-Project-Setup-*.exe
+            apps/native/target/installers/Open-Industry-Project-Setup-*.exe.blockmap
+            apps/native/target/installers/latest.yml
+          # A push's installer is for a quick look. The one of a manual run is what gets published.
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 14 || 1 }}
+          if-no-files-found: error
 
   linux:
+    needs: version
+    # Pinned: the AppArmor profile of the .deb is checked against the rules of Ubuntu 24.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -146,15 +193,33 @@ jobs:
         run: |
           npm run audit-plc-compiler -- --wasmtime
           npm run audit-plc-compiler -- --wasmtime --generated
-      - name: Archive Linux bundle
+      - name: Build the .deb and the AppImage
         run: |
-          mkdir -p apps/native/target/packages
-          tar -czf apps/native/target/packages/oip-native-linux-x64.tar.gz -C apps/native/target/desktop .
-      - name: Upload Linux bundle artifact
+          npm --prefix apps/native/packaging ci --ignore-scripts --no-audit --no-fund
+          node scripts/native-installer.mjs --version ${{ needs.version.outputs.version }}
+      - name: Install and start the .deb
+        # Ubuntu 24.04 desktops keep programs from making user namespaces, which Chromium's sandbox needs. The .deb
+        # installs an AppArmor profile that allows it.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          sudo apt-get install -y ./apps/native/target/installers/open-industry-project_*_amd64.deb xvfb mesa-vulkan-drivers
+          xvfb-run -a node scripts/native-install-check.mjs --start "/opt/Open Industry Project/open-industry-project"
+      - name: Start the AppImage
+        # Without that rule, as on Debian, Fedora and Arch. An AppImage cannot carry a profile.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get install -y libfuse2t64
+          xvfb-run -a node scripts/native-install-check.mjs --start "$(ls apps/native/target/installers/*.AppImage)"
+      - name: Upload the Linux packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: oip-native-linux-x64
-          path: apps/native/target/packages/oip-native-linux-x64.tar.gz
+          name: desktop-linux
+          path: |
+            apps/native/target/installers/*.AppImage
+            apps/native/target/installers/*.deb
+            apps/native/target/installers/latest-linux.yml
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 14 || 1 }}
+          if-no-files-found: error
 
   macos:
     runs-on: macos-15
@@ -194,3 +259,28 @@ jobs:
         with:
           name: oip-native-macos-arm64
           path: apps/native/target/packages/oip-native-macos-arm64.zip
+
+  publish:
+    # Both platforms or neither. macOS has no package on the feed, but its tests have to pass.
+    needs: [windows, linux, macos]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The publish step checks that this commit is still on main.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-{windows,linux}
+          merge-multiple: true
+          path: release
+      - name: Check the files, and publish them with upload
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/native-release.mjs --publish release ${{ env.UPLOAD == 'true' && '--upload' || '' }}

@@ -201,7 +201,7 @@ parts/<slug>/behavior.oips           (or behavior.js for JavaScript)
 parts/<slug>/assets/<sha256>.glb     (or .webp, ...)
 ```
 
-The [Windows installer](native-services.md#windows-x64-packages) registers `.oip`
+The [installer](native-services.md#installers) registers `.oip`
 and `.oippart`. The macOS app bundle declares both types. Opening a project archive imports a new project and leaves the
 archive unchanged. The reader also accepts legacy `.part.json` and flat `.oip` files.
 

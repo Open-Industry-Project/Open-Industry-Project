@@ -48,6 +48,7 @@ import { importProjectFile } from './project/importProjectFile'
 import { useLessonCode } from './tutorial/lessonCode'
 import { subscribeWalkthrough, walkthroughShown } from './tutorial/walkthrough'
 import { PHONE_QUERY } from './demo/phoneDemo'
+import { DesktopUpdateToast } from './components/DesktopUpdateToast'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { BENCH_STORAGE_KEY, BenchRun, createScreenWakeLock, readBenchParams, readSavedBench } from './bench'
 import type { FrameStats } from './components/StatsOverlay'
@@ -1783,6 +1784,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
           desktop app: it carries its build and is updated as an app, and a service worker there would be
           a second cache able to serve the build an update just replaced */}
       {!nativeViewport() && <UpdatePrompt />}
+      {typeof window !== 'undefined' && window.__oipNative && <DesktopUpdateToast />}
       {/* every surface's "Import PLC Program…" lands here: file.importPlc → CommandUi.openPlcImportPicker → this
           input. data-testid for the same reason as above: a gate selecting on `input[type=file]` picks whichever
           hidden input comes first in the DOM. */}

@@ -1,0 +1,12 @@
+{
+  "name": "open-industry-project",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Installers of the Rust desktop app. Kept apart from the root package, since only a release needs them.",
+  "author": "Automation Standard LLC and Contributors",
+  "license": "MIT",
+  "homepage": "https://www.openindustryproject.org/",
+  "devDependencies": {
+    "electron-builder": "26.18.0"
+  }
+}

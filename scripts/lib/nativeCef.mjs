@@ -64,8 +64,10 @@ const linuxRuntime = ['chrome_100_percent.pak', 'chrome_200_percent.pak', 'icudt
   'v8_context_snapshot.bin', 'vk_swiftshader_icd.json']
 const notices = { 'LICENSE-CEF.txt': 'LICENSE.txt', 'LICENSES-Chromium.html': 'CREDITS.html' }
 
-/** Every file that stageCef puts into the folder `stage` (Windows MSIX packager). */
-export const cefFiles = stage => ['oip-native.exe', 'oip-native.dll', ...winRuntime, ...Object.keys(notices),
+/** Every file that stageCef puts into the folder `stage` on Windows or Linux. */
+export const cefFiles = (stage, platform = process.platform) => [
+  ...platform === 'linux' ? ['oip-native', ...linuxRuntime] : ['oip-native.exe', 'oip-native.dll', ...winRuntime],
+  ...Object.keys(notices),
   ...readdirSync(join(stage, 'locales')).map(file => 'locales/' + file)]
 
 /** The folder with the SDK, downloaded on first use. */

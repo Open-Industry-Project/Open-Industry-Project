@@ -1396,6 +1396,14 @@ const COMMAND_DEFS: readonly Command[] = [
     run: ({ store }) => openInDesktopApp(store),
   },
   {
+    // The app looks by itself too (apps/native/src/update.rs). This one says what it found (DesktopUpdateToast).
+    id: 'help.checkForUpdates',
+    label: 'Check for Updates…',
+    group: 'Help',
+    shellOnly: typeof window === 'undefined' || !window.__oipNative,
+    run: () => void import('./desktop/desktopUpdate').then((m) => m.checkForUpdates()).catch(warnFailed('help.checkForUpdates')),
+  },
+  {
     // what that notice offers, and the palette's way to the download
     id: 'help.getDesktopApp',
     label: 'Get the Desktop App',

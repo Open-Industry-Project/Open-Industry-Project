@@ -22,7 +22,7 @@ host JavaScript SDK callbacks.
 
 The editor runs directly in a browser, including on phones. The [desktop shell](native-services.md)
 adds local TCP PLC connections, watched part and project folders, `.oip` and `.oippart`
-file associations, MCP and Live link. Windows builds can be packaged as MSIX.
+file associations, MCP and Live link. See [installers](native-services.md#installers) for its packages.
 
 ## Layers
 

@@ -14,6 +14,7 @@ SHA ([scripts/lib/build-id.mjs](../scripts/lib/build-id.mjs) and [apps/native/bu
 | Editor **Settings > About** ([buildStamp.ts](../src/editor/buildStamp.ts)) | `Build YYYY.M.D (<sha>)` | `Build 2026.12.20 (ef32eec1)` |
 | MCP `serverInfo.version` and Live link `/v1/hello` | `YYYY.M.D+<sha>` | `2026.12.20+ef32eec1` |
 | Standalone test runner (`oip-test-project.mjs`) | `YYYY.M.D+<sha>` | `2026.12.20+ef32eec1` |
+| Installers and the update feed ([native-release.mjs](../scripts/native-release.mjs)) | `YYYY.M.N`, the month's Nth release | `2026.12.10` |
 | Windows MSIX and PE file version | `YYYY.M.D.<run_number>` | `2026.12.20.42` |
 | macOS app bundle (`CFBundleShortVersionString` / `CFBundleVersion`) | `YYYY.M.D` / `YYYY.M.D.<run_number>` | `2026.12.20` / `2026.12.20.42` |
 
@@ -43,8 +44,9 @@ The app build date never gates file loading. Each surface carries its own monoto
 
 ## Rolling updates and dated snapshots
 
-The web app deploys on every push to `main`. Signed Windows MSIX installs update through the App Installer feed
-using strictly increasing `YYYY.M.D.<run_number>` versions.
+The web app deploys on every push to `main`. The desktop app is released by hand from `main`, and installed copies
+[update from the release feed](native-desktop.md#updates). An MSIX signed with an update address updates through
+Windows App Installer, with strictly increasing `YYYY.M.D.<run_number>` versions.
 
 Teams and CI pipelines that need a fixed target during commissioning can pin a dated snapshot (such as a monthly
 `YYYY.MM` release tag) along with the matching desktop package and standalone `oip-test-project.mjs` runner.

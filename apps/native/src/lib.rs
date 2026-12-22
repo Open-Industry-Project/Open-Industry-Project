@@ -11,6 +11,7 @@ mod project_files;
 mod ring;
 mod services;
 mod simulation;
+mod update;
 mod viewport;
 
 use std::{env, net::SocketAddr, path::PathBuf, sync::Arc};
@@ -73,6 +74,10 @@ impl Options {
                 };
                 open_targets.push(resolved);
                 continue;
+            }
+            // The AppImage adds this where the system refuses Chromium's sandbox.
+            if flag == "--no-sandbox" {
+                return Err("This system does not let the AppImage protect itself with Chromium's sandbox. Install the .deb package instead, from https://www.openindustryproject.org/#desktop".into());
             }
             let value = args
                 .next()

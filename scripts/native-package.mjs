@@ -113,13 +113,13 @@ export function manifest({ version, publisher }) {
 }
 
 // Only files listed by the last successful web build enter the package. Old hashed bundles can coexist in dist.
-export function stagedFiles(stage) {
+export function stagedFiles(stage, platform = process.platform) {
   const web = JSON.parse(readFileSync(join(stage, 'desktop-assets.json'), 'utf8'))
   if (!Array.isArray(web) || !web.includes('app/index.html') || !web.includes('icons/pwa-512x512.png')) {
     throw Error('Missing desktop editor or icon. Run npm run native:build first.')
   }
   const files = [
-    ...cefFiles(stage), 'oip-headless.exe', ...plctagFiles(),
+    ...cefFiles(stage, platform), platform === 'win32' ? 'oip-headless.exe' : 'oip-headless', ...plctagFiles(),
     ...web.map(path => 'dist/' + path),
   ]
   const base = realpathSync(stage) + sep

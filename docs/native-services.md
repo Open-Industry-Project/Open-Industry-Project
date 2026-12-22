@@ -122,14 +122,40 @@ Connection prompts appear one at a time. Closing a queued link cancels its
 prompt. Slow Live link subscribers have bounded queues and
 must reconnect if they fall behind.
 
-## Linux and macOS builds
+## Installers
 
-`npm run native:build` stages a folder on Linux and an app bundle on macOS. CI uploads them as
-`oip-native-linux-x64` and `oip-native-macos-arm64` artifacts. `npm run native:package` does not
-support either platform. The macOS bundle declares the `.oip` and `.oippart` file types. The Linux
-folder registers no file types.
+`npm run native:installer -- --version YYYY.M.N` wraps the release that `npm run native:build` staged. It
+writes to `apps/native/target/installers/` and neither publishes nor installs anything.
 
-## Windows x64 packages
+| | Files | Installs to |
+| --- | --- | --- |
+| Windows | `Open-Industry-Project-Setup-<version>.exe`, its block map and `latest.yml` | `%LOCALAPPDATA%\Programs\open-industry-project`, without administrator rights |
+| Linux | `.AppImage`, `.deb` and `latest-linux.yml` | `/opt/Open Industry Project` for the `.deb` |
+
+electron-builder makes the packages from the finished folder. It is a build tool with
+[dependencies of its own](../apps/native/packaging/package.json), and no Electron goes into them. Install it with
+`npm --prefix apps/native/packaging ci --ignore-scripts`. macOS has only the app bundle from CI.
+
+**Copies of the Electron app update to this app.** They read `latest.yml` and accept an installer that Automation
+Standard LLC signed. [builder.cjs](../apps/native/packaging/builder.cjs) therefore keeps that app's id, names and
+feed, so the installer removes the Electron app and puts this one in the same folder. The first start then
+[brings over its projects](native-desktop.md#projects-from-the-electron-app).
+
+**For all users of a computer**, an administrator runs `Setup.exe /S /allusers`. It installs under Program Files, and
+that copy does not update itself.
+
+**On Ubuntu 24.04 and later**, use the `.deb`. It installs the AppArmor profile that Chromium's sandbox needs. An
+AppImage cannot carry one, and the app refuses to start without the sandbox.
+
+### Release
+
+Run the [Desktop workflow](../.github/workflows/desktop.yml) by hand on `main` with `upload`. It builds and tests all
+platforms, signs the Windows files with the key in DigiCert KeyLocker, and installs and starts the packages. The Windows
+installer also runs over the released version. Then [native-release.mjs](../scripts/native-release.mjs) publishes both
+platforms together. The version is `YYYY.M.N`, where `N` counts the month's releases. Without `upload` the
+workflow does the same and stops before publishing, but it still uses signatures.
+
+## MSIX package
 
 Run `npm run native:build` and then `npm run native:package` on Windows x64
 with the Windows SDK installed. MakeAppx validates the manifest and writes an

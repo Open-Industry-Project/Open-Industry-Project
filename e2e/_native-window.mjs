@@ -14,7 +14,8 @@ function clean(dir) {
   }
 }
 
-export async function openNative({ dir, size, exe, scale = 1, project, link }) {
+/** `launcher`: `exe` starts the program as a process of its own, as an AppImage does. */
+export async function openNative({ dir, size, exe, scale = 1, project, link, launcher = false }) {
   clean(dir)
   const port = await freePort()
   const endpoint = 'http://127.0.0.1:' + port
@@ -25,13 +26,17 @@ export async function openNative({ dir, size, exe, scale = 1, project, link }) {
     OIP_CEF_DEBUG_PORT: String(port), OIP_CEF_SCALE: String(scale) } })
   child.on('exit', () => spawnedPids.delete(child.pid))
   try {
-    const marker = join(dir, 'present-' + child.pid)
+    const presented = () => {
+      const name = launcher ? readdirSync(dir).find(file => file.startsWith('present-')) : 'present-' + child.pid
+      return name && existsSync(join(dir, name)) ? join(dir, name) : undefined
+    }
     const deadline = performance.now() + 90000
     while (performance.now() < deadline) {
       if (child.exitCode !== null) throw Error('Native host exited with ' + child.exitCode)
       // CDP can attach to a provisional browser target before the
       // cross-origin isolated editor commits. Wait for its actual swapchain.
-      if (existsSync(marker)) {
+      const marker = presented()
+      if (marker) {
         unlinkSync(marker)
         const browser = await chromium.connectOverCDP(endpoint)
         const page = browser.contexts()[0].pages().find(p => p.url().includes('/app/'))

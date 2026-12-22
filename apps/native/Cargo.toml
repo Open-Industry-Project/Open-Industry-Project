@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 base64 = "0.22"
 serde_json = "1"
+sha2 = "0.10"
 oip-project = { path = "../../engine/project" }
 oip-modbus = { path = "../../engine/modbus" }
 oip-s7 = { path = "../../engine/s7" }
@@ -44,7 +45,7 @@ cef = { version = "=158.1.1", default-features = false, features = ["dox"] }
 [target.'cfg(windows)'.dependencies]
 wgpu = { version = "31.0.1", default-features = false, features = ["dx12", "vulkan"] }
 cef = { version = "=158.1.1", default-features = false, features = ["sandbox"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_HumanInterfaceDevice", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Performance", "Win32_System_Registry"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_HumanInterfaceDevice", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_Security_WinTrust", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Performance", "Win32_System_Registry"] }
 # The version wgpu uses, whose device this crate shares.
 windows = { version = "0.62", default-features = false, features = [
     "Win32_Foundation", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12",

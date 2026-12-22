@@ -15,6 +15,7 @@ mod mouse3d;
 mod overlay;
 #[cfg(unix)]
 pub(crate) mod overlay_unix;
+mod update;
 mod vsync;
 
 use crate::{Options, Result, link::Link};
@@ -26,6 +27,7 @@ use client::{Bounds, Ui, View};
 pub(crate) use client::release;
 pub(crate) use colour::capture_region;
 pub(crate) use legacy::read_legacy;
+pub(crate) use update::check_update;
 use std::{
     collections::{HashMap, HashSet}, env,
     path::PathBuf,
@@ -291,6 +293,7 @@ impl Shell {
         let focused = window.has_focus() || bench;
         let input = input::Input::new(window.clone(), bounds.hwnd, browser.clone(), host.clone(), view.clone());
         let id = browser.identifier();
+        if view.panel.is_none() { update::watch(browser.clone()); }
         #[cfg(unix)]
         let panel_presenter = if view.panel.is_some() {
             overlay_unix::PanelPresenter::start(bounds.hwnd, window.clone())
@@ -699,6 +702,7 @@ fn run(sandbox: *mut u8) -> Result<i32> {
     crate::platform::disable_power_throttling();
     let profile = options.profile()?;
     crate::legacy::clean(&profile);
+    crate::update::start(options.bench.as_deref());
     let bench = options.bench.is_some();
     // Dropped files arrive through OLE, on the thread that owns the windows.
     #[cfg(windows)]
@@ -751,9 +755,12 @@ fn run(sandbox: *mut u8) -> Result<i32> {
     let failure = shell.failure.take();
     drop(shell);
     legacy::stop();
+    update::stop();
     cef::shutdown();
     result?;
-    failure.map_or(Ok(0), Err)
+    if let Some(error) = failure { return Err(error); }
+    if let Some(update) = crate::update::current() { update.install(); }
+    Ok(0)
 }
 
 // CEF's Windows bootstrap passes the sandbox to the main and
