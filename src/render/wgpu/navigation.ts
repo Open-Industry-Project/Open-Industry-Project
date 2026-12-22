@@ -13,7 +13,10 @@ import type { Mouse3dMotion } from '../../core/mouse3d'
 import { applyMouse3d, Mouse3dNavState, pickMouse3dPivot, setMouse3dMotion } from './mouse3d'
 
 type XY = { x: number; y: number }
-type Orbit = { start: Projection; auto: boolean; pivot: Vec3; theta: number; phi: number; action: 'orbit' | 'pan'; finish?: () => void }
+/** Where an orbit turns from. `at` is the camera it last left. */
+type OrbitBase = { from: Projection; at: Projection; pivot: Vec3; theta: number; phi: number }
+/** `start` is what a cancelled gesture goes back to. */
+type Orbit = OrbitBase & { start: Projection; auto: boolean; action: 'orbit' | 'pan'; finish?: () => void }
 type Follow = { ids: readonly string[]; center: Vec3 }
 type Transition = { from: Projection; to: Projection; t: number; axis: boolean }
 
@@ -185,28 +188,35 @@ export class Navigation {
   begin(action: 'orbit' | 'pan' = 'orbit', finish?: () => void) {
     if (this.orbit) this.end()
     this.interrupt()
+    this.orbit = { action, finish, start: this.camera, auto: this.auto, ...this.orbitBase(action) }
+  }
+
+  private orbitBase(action: Orbit['action']): OrbitBase {
     const p = this.camera
     const box = action === 'orbit' && this.selection.length && activeNav().orbitSelection ? this.queries.bounds(this.selection) : null
     const selected = box && centre(box)
     const pivot = selected && p.project(selected).visible ? selected : p.target
-    this.orbit = { action, finish, start: p, auto: this.auto, pivot, ...angles(times(p.forward, -1)) }
+    return { from: p, at: p, pivot, ...angles(times(p.forward, -1)) }
   }
 
   drag(dx: number, dy: number, alt: boolean) {
     const o = this.orbit
     if (!o) return
     if (o.action === 'pan') return this.pan(dx, dy)
+    // A pinch, the wheel or a followed part moved the camera since the last turn. Turn from where it is now.
+    if (this.camera !== o.at) Object.assign(o, this.orbitBase(o.action))
     const k = 2 * Math.PI / this.camera.rect.height
     o.theta -= dx * k
     o.phi = Math.max(1e-6, Math.min(maxPolar, o.phi - dy * k))
     const stop = alt ? snapOrbitAngles(o.theta, o.phi, 1e-6, maxPolar) : null
     const axis = spherical(stop?.theta ?? o.theta, stop?.phi ?? o.phi)
-    const p = o.start
+    const p = o.from
     const offset = minus(o.pivot, p.target)
     const next = new Projection(poseOf(plus(p.target, times(axis, p.distance)), p.target), this.mode, p.rect)
     const shift = plus(plus(times(next.right, dot(offset, p.right)), times(next.up, dot(offset, p.up))), times(next.forward, dot(offset, p.forward)))
     this.change(moved(next, minus(offset, shift)))
     if (stop?.axis && (!this.camera.ortho || this.auto)) this.projection('orthographic', true)
+    o.at = this.camera
   }
 
   end(cancel = false) {
