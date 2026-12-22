@@ -60,8 +60,7 @@ function ensureMacFrameworkRpath(dir) {
 const winRuntime = ['chrome_100_percent.pak', 'chrome_200_percent.pak', 'chrome_elf.dll', 'd3dcompiler_47.dll',
   'icudtl.dat', 'libcef.dll', 'resources.pak', 'v8_context_snapshot.bin']
 const linuxRuntime = ['chrome_100_percent.pak', 'chrome_200_percent.pak', 'icudtl.dat', 'libcef.so',
-  'libEGL.so', 'libGLESv2.so', 'libvk_swiftshader.so', 'libvulkan.so.1', 'resources.pak',
-  'v8_context_snapshot.bin', 'vk_swiftshader_icd.json']
+  'libvk_swiftshader.so', 'libvulkan.so.1', 'resources.pak', 'v8_context_snapshot.bin', 'vk_swiftshader_icd.json']
 const notices = { 'LICENSE-CEF.txt': 'LICENSE.txt', 'LICENSES-Chromium.html': 'CREDITS.html' }
 
 /** Every file that stageCef puts into the folder `stage` on Windows or Linux. */
@@ -120,6 +119,8 @@ export async function cefSdk(target) {
         ? ['-xf', archive, '-C', temp, '--strip-components', '1', '*/LICENSE.txt', '*/CREDITS.html', '*/Release/*', '*/Resources/*']
         : ['-xjf', archive, '-C', temp, '--strip-components', '1']
       execFileSync(tar, tarArgs, { stdio: 'inherit' })
+      // The Linux library carries 1.2 GB of debug symbols, which made the packages twice as large.
+      if (process.platform === 'linux') execFileSync('strip', ['--strip-unneeded', join(temp, 'Release/libcef.so')], { stdio: 'inherit' })
       const move = (dir, files) => {
         for (const file of files) if (!existsSync(join(sdk, file))) renameSync(join(temp, dir, file), join(sdk, file))
       }
@@ -247,7 +248,7 @@ const MAC_HELPERS = [
 export async function stageCef(sdk, stage, release) {
   function link(from, to) {
     const [source, file] = [join(sdk, from), join(stage, to)]
-    if (!existsSync(source)) return
+    if (!existsSync(source)) throw Error(`The Chromium SDK has no ${from}. Correct the file lists in scripts/lib/nativeCef.mjs.`)
     if (statSync(source, { bigint: true }).ino === statSync(file, { bigint: true, throwIfNoEntry: false })?.ino) return
     rmSync(file, { force: true })
     try { linkSync(source, file) } catch { copyFileSync(source, file) }

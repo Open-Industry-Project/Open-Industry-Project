@@ -36,8 +36,11 @@ async function start(exe) {
   await page.waitForFunction(() => window.__oip?.store?.getState().projectName, null, { timeout: 60000 })
   assert.ok(await page.evaluate(() => window.crossOriginIsolated))
   const ended = once(child, 'exit')
-  await page.evaluate(() => window.__oipNative.window.close(''))
-  await ended
+  // The page has window buttons only on Windows. Elsewhere Chromium closes the page, and the program ends with it.
+  if (process.platform === 'win32') await page.evaluate(() => window.__oipNative.window.close(''))
+  else await page.close()
+  const [code] = await Promise.race([ended, delay(30000, ['still running'], { ref: false })])
+  assert.equal(code, 0, 'The program did not end cleanly')
   console.log('Started', exe)
 }
 
