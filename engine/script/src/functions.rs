@@ -243,7 +243,10 @@ impl<'a> Compiler<'a> {
     }
 
     pub(super) fn call(&mut self, at: Token<'a>, args: Vec<Val>, depth: u8) -> Result<Val> {
-        if self.draw.is_some() && super::draw::builtin(at.text) {
+        // Logic takes two of a drawing's functions.
+        if super::draw::builtin(at.text)
+            && (self.draw.is_some() || matches!(at.text, "floor" | "atan2"))
+        {
             return self.draw_builtin(at, &args);
         }
         if self.draws() && self.draw_declared(at.text) {

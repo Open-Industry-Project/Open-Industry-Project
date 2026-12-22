@@ -2,6 +2,9 @@ use super::*;
 use crate::project::{compile_project, signature};
 use crate::{World, compile_scene};
 
+mod motion;
+mod zones;
+
 const CATALOG: &[u8] = include_bytes!("../../../web/catalog.json");
 
 #[test]

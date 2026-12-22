@@ -7,7 +7,7 @@ use super::{
 use oip_cargo_geometry::host::{self as geo, Group, Session, resolve_drive};
 use oip_contact::bridge;
 use oip_signals::{Travel, devices::Plan};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn key<'a>(cfg: &'a Value, field: &str) -> &'a str {
     cfg[field].as_str().unwrap_or("")
@@ -230,6 +230,16 @@ pub struct Drive {
     moving: bool,
     zoned: Vec<f64>,
     now: f64,
+    /// The deck this drive was given by name, in a part with several.
+    deck: String,
+    /// One drive for each named deck. This drive has the remaining decks.
+    others: Vec<Drive>,
+    /// Each surfaceDrive in declaration order: 0 is this drive, n is others[n - 1].
+    order: Vec<usize>,
+    /// The drive of the part's first deck gives the part its speed.
+    lead: Option<usize>,
+    /// Every deck body, when others have some of them.
+    all_bodies: Vec<u32>,
 }
 
 impl Drive {
@@ -239,7 +249,107 @@ impl Drive {
         }
     }
 
+    /// A named drive carries along its own deck, wherever the deck points.
     pub fn new(part: &Value, limit: usize) -> Result<Self, String> {
+        let surfaces: Vec<&Value> = part["ops"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["kind"] == "surfaceDrive")
+            .collect();
+        if surfaces.iter().all(|op| op.get("deck").is_none()) {
+            let mut drive = Self::single(part, limit)?;
+            drive.order = vec![0];
+            drive.lead = Some(0);
+            if drive.slots.len() > 1 && part["movingDecks"].is_array() {
+                return Err(
+                    "A moving deck in a part with several decks needs a surfaceDrive of its own"
+                        .into(),
+                );
+            }
+            return Ok(drive);
+        }
+        let decks = part["rig"]["conveyLinks"]
+            .as_array()
+            .ok_or("Missing deck names")?;
+        // The decks of one drive, with its own instruction and no others.
+        let subset = |rows: &[usize], op: Option<&Value>| {
+            let mut own = json!({"pos":part["pos"], "fwd":part["fwd"], "rig":part["rig"],
+                "ops":op.into_iter().collect::<Vec<_>>()});
+            for field in ["slots", "bodies", "deckPlan"] {
+                own[field] = rows.iter().map(|&i| part[field][i].clone()).collect();
+            }
+            own
+        };
+        let mut rest: Vec<usize> = (0..decks.len()).collect();
+        let mut others = Vec::new();
+        let mut order = Vec::new();
+        let mut shared = None;
+        let mut lead = None;
+        for op in surfaces {
+            let Some(name) = op.get("deck") else {
+                if shared.replace(op).is_some() {
+                    return Err("Multiple drives on one part".into());
+                }
+                order.push(0);
+                continue;
+            };
+            let i = decks
+                .iter()
+                .position(|deck| deck == name)
+                .ok_or_else(|| format!("Unknown deck {name}"))?;
+            if !rest.contains(&i) {
+                return Err(format!("Multiple drives on deck {name}"));
+            }
+            rest.retain(|&row| row != i);
+            let mut own = subset(&[i], Some(op));
+            let moving = part["movingDeck"] == true
+                || part["movingDecks"]
+                    .as_array()
+                    .is_some_and(|list| list.contains(name));
+            if op["surface"] == "arc" {
+                if moving {
+                    return Err("An arc drive needs a fixed deck".into());
+                }
+            } else {
+                own["movingDeck"] = true.into();
+            }
+            let mut drive = Self::single(&own, limit)?;
+            drive.deck = name.as_str().unwrap_or("").into();
+            others.push(drive);
+            order.push(others.len());
+            if i == 0 {
+                lead = Some(others.len());
+            }
+        }
+        if shared.is_some()
+            && rest
+                .iter()
+                .any(|&i| {
+                    part["movingDeck"] != true
+                        && part["movingDecks"]
+                            .as_array()
+                            .is_some_and(|list| list.contains(&decks[i]))
+                })
+        {
+            return Err(
+                "A moving deck in a part with several decks needs a surfaceDrive of its own".into(),
+            );
+        }
+        if rest.first() == Some(&0) {
+            lead = Some(0);
+        }
+        let mut drive = Self::single(&subset(&rest, shared), limit)?;
+        drive.mixed = true;
+        drive.all_bodies =
+            serde_json::from_value(part["bodies"].clone()).map_err(|e| e.to_string())?;
+        drive.others = others;
+        drive.order = order;
+        drive.lead = lead;
+        Ok(drive)
+    }
+
+    fn single(part: &Value, limit: usize) -> Result<Self, String> {
         let mut plan = Plan::default();
         let mut surfaces = part["ops"]
             .as_array()
@@ -351,6 +461,11 @@ impl Drive {
             belt_span: None,
             moving: false,
             now: 0.,
+            deck: String::new(),
+            others: Vec::new(),
+            order: Vec::new(),
+            lead: None,
+            all_bodies: Vec::new(),
         })
     }
 
@@ -360,10 +475,14 @@ impl Drive {
         self.command = Input::bind(bus, driven, &cfg.command.name);
         self.release = Input::bind(bus, driven, &cfg.release);
         self.speed_input = Input::bind(bus, driven, &cfg.setpoint);
+        for drive in &mut self.others {
+            drive.bind_bus(bus, driven);
+        }
     }
 
     pub(super) fn bind_surface(&mut self, layout: &super::Layout) {
-        if matches!(self.config.mode, Mode::Surface { shape: 1, .. })
+        if self.others.is_empty()
+            && matches!(self.config.mode, Mode::Surface { shape: 1, .. })
             && let [body] = self.bodies[..]
         {
             self.belt_span = layout.belt_span(body);
@@ -382,12 +501,24 @@ impl Drive {
     }
 
     pub(super) fn bodies(&self) -> &[u32] {
-        &self.bodies
+        if self.others.is_empty() {
+            &self.bodies
+        } else {
+            &self.all_bodies
+        }
     }
 
     /// Flex feedback describes the entry deck. A case can be waiting on
-    /// a stopped section while the entry is still taking cases.
+    /// a stopped section while the entry is still taking cases. A deck with
+    /// a drive of its own also has its own speed.
     pub(super) fn zone_speed(&self, zone: usize) -> Option<f64> {
+        if !self.others.is_empty() {
+            let body = self.all_bodies.get(zone)?;
+            let owner = std::iter::once(self)
+                .chain(&self.others)
+                .find(|drive| drive.bodies.contains(body))?;
+            return Some(owner.speed.unwrap_or(0.) * owner.config.sign);
+        }
         if !matches!(self.config.mode, Mode::Flex { accumulate: true, .. }) {
             return None;
         }
@@ -411,6 +542,19 @@ impl Drive {
     /// A compatible motor continues its ramp. The new deck still needs its
     /// first speed publication even if the target did not change.
     pub(super) fn transfer_from(&mut self, old: &mut Self) -> bool {
+        if self.order != old.order || self.others.len() != old.others.len() {
+            return false;
+        }
+        for (next, prior) in self.others.iter_mut().zip(&mut old.others) {
+            if next.deck != prior.deck || !next.transfer_from(prior) {
+                return false;
+            }
+        }
+        if !self.others.is_empty()
+            && matches!((&self.config.mode, &old.config.mode), (Mode::Plain, Mode::Plain))
+        {
+            return true;
+        }
         let (Mode::Surface { shape, .. }, Mode::Surface { shape: prior, .. }) =
             (&self.config.mode, &old.config.mode)
         else {
@@ -510,6 +654,26 @@ impl Drive {
         Ok(())
     }
 
+    /// The drive of the nth surfaceDrive the script declares.
+    pub(super) fn motor(&mut self, n: usize) -> Option<&mut Self> {
+        match *self.order.get(n)? {
+            0 => Some(self),
+            i => self.others.get_mut(i - 1),
+        }
+    }
+
+    /// Turn a named drive's travel on its deck, counterclockwise from above.
+    pub(super) fn steer(&mut self, degrees: f64) {
+        if !self.deck.is_empty() && self.mounted.is_some() {
+            let angle = if degrees.is_finite() {
+                degrees.to_radians()
+            } else {
+                0.
+            };
+            self.forward = [libm::cos(angle), 0., -libm::sin(angle)];
+        }
+    }
+
     /// A mixed device publishes the ramp at its declaration and the encoder
     /// after all component writes. Contacts use that same ramp sample.
     pub(super) fn advance_surface(
@@ -570,10 +734,43 @@ impl Drive {
             e.pulse.set(&mut frame.tags, pulse);
             e.distance.set(&mut frame.tags, e.arena.travel_odo(e.slot));
         }
+        for drive in &mut self.others {
+            drive.publish_encoder(frame, dt);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn tick(
+        &mut self,
+        world: usize,
+        facets: &mut [[f64; 16]],
+        dt: f64,
+        bus: &mut Bus,
+        flex_mask: u16,
+        frame: &mut Frame,
+        rig: Option<&mut Rig>,
+        velocity: [f64; 3],
+        started: &mut Vec<u32>,
+    ) -> Result<(), String> {
+        self.drive_decks(
+            world, facets, dt, bus, flex_mask, frame, rig, velocity, started,
+        )?;
+        if self.others.is_empty() {
+            return Ok(());
+        }
+        let mut speed = (self.lead == Some(0)).then_some(frame.speed).flatten();
+        for (i, drive) in self.others.iter_mut().enumerate() {
+            drive.drive_decks(world, facets, dt, bus, 0, frame, None, [0.; 3], started)?;
+            if self.lead == Some(i + 1) {
+                speed = frame.speed;
+            }
+        }
+        frame.speed = Some(speed.unwrap_or(0.));
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn drive_decks(
         &mut self,
         world: usize,
         facets: &mut [[f64; 16]],
@@ -806,7 +1003,6 @@ impl Wake {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn run(drive: Value, deck: Value, ticks: usize) -> (Frame, [f64; 16]) {
         let mut d = Drive::new(

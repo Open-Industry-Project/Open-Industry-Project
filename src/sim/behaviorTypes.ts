@@ -41,7 +41,7 @@ export type CargoOp =
 
 /** One deck's own drive this tick (ctx.setDeckDrive): a speed along the deck's way, a world velocity, or a turn about a world point. */
 export type DeckDriveOut =
-  | { kind: 'speed'; speed: number }
+  | { kind: 'speed'; speed: number; heading?: number }
   | { kind: 'velocity'; vx: number; vy: number; vz: number }
   | { kind: 'arc'; cx: number; cz: number; omega: number }
 

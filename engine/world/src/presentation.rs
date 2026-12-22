@@ -238,9 +238,23 @@ impl Editor {
         let beams = self.beams_changed(world, layout_changed);
         // Compare the borrowed machine tables before allocating any JSON.
         // Most factories have many constant command and feedback columns.
-        const FIELDS: [&str; 5] = ["joints", "subPoses", "lamps", "displays", "values"];
-        fn columns(f: &crate::Frame) -> [&crate::frame::Fields; 5] {
-            [&f.joints, &f.sub_poses, &f.lamps, &f.displays, &f.values]
+        const FIELDS: [&str; 6] = [
+            "joints",
+            "subPoses",
+            "lamps",
+            "displays",
+            "values",
+            "copySpeeds",
+        ];
+        fn columns(f: &crate::Frame) -> [&crate::frame::Fields; 6] {
+            [
+                &f.joints,
+                &f.sub_poses,
+                &f.lamps,
+                &f.displays,
+                &f.values,
+                &f.copy_speeds,
+            ]
         }
         columns::tags(world, &mut self.records, header, self.tag_changes.as_mut());
         let mut rebuild = [layout_changed; FIELDS.len()];

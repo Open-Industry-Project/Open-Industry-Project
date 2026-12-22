@@ -137,6 +137,12 @@ impl Magazine {
         }
     }
 
+    /// The stored count, and whether a magazine that has reported is empty.
+    pub fn stock(&self) -> (usize, bool) {
+        let s = self.status();
+        (s.count, (s.started || self.stock.is_some()) && s.count == 0)
+    }
+
     fn settled(&self) -> bool {
         self.places.is_empty()
             || (self.phase == Phase::Idle
@@ -301,7 +307,7 @@ impl Magazine {
     fn read_state(&mut self) -> *const f64 {
         let s = self.status();
         let n = self.places.len();
-        let empty = (s.started || self.stock.is_some()) && s.count == 0;
+        let empty = self.stock().1;
         let full = n > 0 && s.count >= n;
         let front = self.queue.first().copied();
         let mut going = 0.;

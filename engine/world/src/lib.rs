@@ -175,10 +175,16 @@ impl Part {
             sensors.sink = d.sink_zone().map(str::to_owned);
         }
         sensors.bind(rig.as_deref());
+        if let Behavior::Device(d) = &mut behavior {
+            for zone in d.zones() {
+                sensors.collect_zone(zone)?;
+            }
+            d.set_floor(cfg["pos"][1].as_f64().unwrap_or(0.));
+        }
         if let Some(rig) = &mut rig {
             rig.bind_magazines(&id, &cfg["rig"], &mut sensors)?;
             if let Behavior::Device(d) = &mut behavior {
-                d.bind_grips(rig);
+                d.bind_grips(rig)?;
             }
             if let Some(drive) = &mut drive {
                 drive.bind_grip(rig);
@@ -552,6 +558,7 @@ impl World {
                 Behavior::Feed(slot) => self.cargo.step(*slot, bus, dt, frame)?,
                 Behavior::Device(d) => {
                     d.sense(readings, &readings.mouth, &self.cargo, bus, self.hz);
+                    d.receive_text(bus.link_tags(), &self.commands);
                     d.tick_attached(
                         frame,
                         dt,
@@ -562,7 +569,16 @@ impl World {
                         ),
                         bus,
                     )?;
-                    d.apply_cargo(&mut self.cargo)?;
+                    d.pose_rows(p.rig.as_deref_mut(), frame);
+                    if let Some(rig) = &mut p.rig {
+                        rig.drive_belts(
+                            world,
+                            &mut self.facets,
+                            &mut self.components.wake.started,
+                        )?;
+                        d.drive_vehicle(rig, dt, frame);
+                    }
+                    d.apply_cargo(&mut self.cargo, p.rig.as_deref())?;
                     if let Some(offset) = d.spawn.take() {
                         self.cargo.dispense_at(&p.id, [offset])?;
                     }
@@ -615,6 +631,9 @@ impl World {
                     }
                 }
                 _ => {}
+            }
+            if let Behavior::Device(d) = &mut p.behavior {
+                d.change_products(&p.id, &mut self.cargo)?;
             }
             if let Some(d) = &mut p.drive {
                 d.tick(

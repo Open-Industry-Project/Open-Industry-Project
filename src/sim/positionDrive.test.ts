@@ -36,9 +36,10 @@ function axisScene(script: string): SceneJSON {
 
 it.each([
   ['max: 1', 'max: 2', /limits/],
-  ['min: -1', 'min: 0.1', /span zero/],
+  ['min: -1', 'min: 1', /min below max/],
   ['number = 15', 'number = 0', /positive/],
   ['targetTagParam: "demand",', '', /targetFrom/],
+  ['speedParam: "speed"', 'speedParam: "speed", travelTimeParam: "speed"', /exactly one/],
   ['targetTagParam: "demand"', 'targetFrom: "arrived"', /REAL/],
 ] as const)('rejects invalid position drive field %s', (before, after, message) => {
   const result = validatePart(manifest, source.replace(before, after))

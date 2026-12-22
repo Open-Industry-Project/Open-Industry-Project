@@ -21,6 +21,8 @@ pub struct Frame {
     pub tags: Fields,
     pub joints: Fields,
     pub sub_poses: Fields,
+    /// The belt speed of each item of a row, by link.
+    pub copy_speeds: Fields,
     pub lamps: Fields,
     pub values: Fields,
     pub displays: Fields,

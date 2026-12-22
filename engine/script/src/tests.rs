@@ -735,3 +735,46 @@ fn passive_options_cannot_override_port_types_or_defaults() {
         assert_eq!(result["code"], "invalid_value");
     }
 }
+
+#[test]
+fn a_whole_number_remainder_makes_a_known_random_sequence() {
+    // The minimal standard generator reaches 1043618065 on step 10000 from a seed of 1.
+    let result = compile_json(
+        r#"oip Random {
+          output seed: real = "Seed";
+          fn draw(s: number) -> number {
+            return s * 16807 - floor(s * 16807 / 2147483647) * 2147483647;
+          }
+          state s: number = 1;
+          next s = draw(s);
+          write seed = s;
+        }"#,
+    );
+    let mut plan = bind(&result);
+    step(&mut plan, &[], &[16807.]);
+    step(&mut plan, &[], &[282475249.]);
+    for _ in 2..9999 {
+        plan.logic_step(0, 0.25).unwrap();
+    }
+    step(&mut plan, &[], &[1043618065.]);
+}
+
+#[test]
+fn atan2_covers_the_whole_circle() {
+    let mut plan = bind(&compile_json(
+        r#"oip Angle {
+          input y: real = "Y";
+          input x: real = "X";
+          output angle: real = "Angle";
+          write angle = atan2(y, x);
+        }"#,
+    ));
+    use std::f64::consts::{FRAC_PI_2, PI};
+    step(&mut plan, &[1., 0.], &[FRAC_PI_2]);
+    step(&mut plan, &[0., -1.], &[PI]);
+    step(&mut plan, &[-1., 0.], &[-FRAC_PI_2]);
+    let short = compile_json("oip T { output b: real = \"B\"; write b = floor(1, 2); }");
+    assert_eq!(short["code"], "type_mismatch");
+    let drawing_only = compile_json("oip T { output b: real = \"B\"; write b = ceil(1); }");
+    assert!(drawing_only["error"].is_string());
+}

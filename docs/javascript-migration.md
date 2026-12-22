@@ -39,6 +39,15 @@ to reopen the list when JavaScript is the reason for this mode.
 | Static rig without callbacks | Keep the rig in the manifest and use `oip Fixture { passive; }`. |
 | Persistent variables, edges and timers | Use `state`, `next`, `edge` and `timer` as in the [cycle counter](../examples/oip-script/cycle-counter/behavior.oips). |
 | Reading a beam and driving a conveyor | Combine physical components and local feedback as in the [accumulation conveyor](../examples/oip-script/accumulation-conveyor/behavior.oips). |
+| `ctx.zone`, `ctx.zoneAge`, `ctx.marked` | `zoneSensor`, one for each filter. See [cargo in a zone](part-authoring-guide.md#cargo-in-a-zone). |
+| `ctx.mark`, `ctx.dress`, `ctx.join`, `ctx.become` | `zoneMark`, `zoneDress`, `zoneJoin`, `zoneProduct`. |
+| `ctx.setDeckDrive`, or `ctx.setSurfaceSpeed` with a list | A `surfaceDrive` with `deck` for each belt. See [several belts](part-authoring-guide.md#several-belts-with-their-own-drives). |
+| `ctx.setSubPose` with an index | `rowPose`. See [moving the items of a row](part-authoring-guide.md#moving-the-items-of-a-row). |
+| `ctx.setSurfaceSpeed` and `ctx.setGrip` with an index | `rowPose` with `speedFrom` or `gripFrom`, in the same section. |
+| `ctx.setSubPose` without an index | Joints in the manifest, one `positionDrive` with `targetFrom` for each. Chain sliding and turning joints through `frame` links for a pose with several axes. Links, grips and beams on the moved link follow. The joint moves one step after the script writes its target. |
+| `ctx.drive`, `ctx.steer` | `vehicle`. See [driving the whole part](part-authoring-guide.md#driving-the-whole-part). |
+| `ctx.rng` | A `state` and `floor`. See [random numbers](part-authoring-guide.md#random-numbers). The numbers differ from the ones JavaScript drew. |
+| `ctx.readText`, `ctx.writeText` | `textMatch`, `textSource`. See [text tags](part-authoring-guide.md#text-tags). |
 | Generating links or visual meshes | Use [`geometry`](part-authoring-guide.md#parametric-rig-links) for links and [`draw`](part-authoring-guide.md#procedural-meshes) for meshes. |
 
 ## Convert with an AI assistant

@@ -54,7 +54,10 @@ fn declaration(mut script: Value, geo: &Value) -> Result<Value, String> {
     let mut grips = Vec::new();
     let mut names = Vec::new();
     for link in links {
-        if link["grip"].is_object() {
+        // A rowPose closes the grippers of a posable array, one by one.
+        if link["grip"].is_object()
+            && (link["array"]["posable"] != true || link["magazine"].is_object())
+        {
             grips.push(&link["name"]);
         }
         for lamp in link["lamps"].as_array().into_iter().flatten() {
@@ -75,7 +78,35 @@ fn declaration(mut script: Value, geo: &Value) -> Result<Value, String> {
                     "lamp" => lamps.contains(key.as_str()),
                     "joint" => names.iter().any(|n| **n == *key),
                     "gripper" => grips.iter().any(|n| **n == *key),
+                    "servo" => joints
+                        .iter()
+                        .any(|j| j["name"] == *key && j["servo"].is_object()),
+                    "magazine" => links
+                        .iter()
+                        .any(|l| l["name"] == *key && l["magazine"].is_object()),
+                    "row" => {
+                        let op = script["components"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|op| op["row"] == *key);
+                        let has = |field: &str| op.is_some_and(|op| op.get(field).is_some());
+                        // The script owns the whole pose of an item.
+                        links.iter().any(|l| {
+                            l["name"] == *key
+                                && l["array"]["posable"] == true
+                                && (!has("speedFrom") || l["conveys"] == true)
+                                && (!has("gripFrom") || l["grip"].is_object())
+                                && ["magazine", "beam", "zone", "aim"]
+                                    .iter()
+                                    .all(|k| l.get(*k).is_none())
+                        }) && !joints.iter().any(|j| j["link"] == *key)
+                    }
                     "loadCell" => links.iter().any(|l| l["name"] == *key && l[kind] == true),
+                    "link" => links.iter().any(|l| l["name"] == *key),
+                    "deck" => links
+                        .iter()
+                        .any(|l| l["name"] == *key && l["conveys"] == true),
                     "beam" | "zone" => links
                         .iter()
                         .any(|l| l["name"] == *key && l[kind].is_object()),
@@ -88,6 +119,12 @@ fn declaration(mut script: Value, geo: &Value) -> Result<Value, String> {
         }
     }
     let mut def = json!({"lamps":lamps,"joints":names,"grippers":grips});
+    // The binder accepts only the names the script uses.
+    for (kind, list) in [("servo", "servos"), ("magazine", "magazines")] {
+        if let Some(refs) = script["targets"][kind].as_object() {
+            def[list] = refs.keys().map(String::as_str).collect();
+        }
+    }
     for key in ["params", "components", "program", "bindings", "controller"] {
         if let Some(v) = script.get_mut(key) {
             def[key] = v.take();
@@ -159,7 +196,9 @@ fn unit_recipe(
             || (expected.is_number() && actual.is_number())
             || (expected.is_string() && actual.is_string());
         if !compatible {
-            return Err(format!("Unit load parameter {key} has an incompatible type"));
+            return Err(format!(
+                "Unit load parameter {key} has an incompatible type"
+            ));
         }
     }
     let id = pkg["id"].as_str().ok_or("Missing package id")?;
@@ -172,6 +211,36 @@ fn unit_recipe(
     row["parts"][0]["packageId"] = id.into();
     row["cargo"]["units"][0]["product"] = id.into();
     Ok(row)
+}
+
+/// What a part needs to make or hold one of a cargo recipe's product.
+pub(crate) fn product(template: &Value) -> Option<(String, Value)> {
+    let mut own;
+    let template = if template["productGeometry"].is_object() {
+        // A project's own cargo gets its body from its default parameters.
+        own = template.clone();
+        crate::contact_scene::configure(&mut own, &json!({"params":{}}), false)?;
+        &own
+    } else {
+        template
+    };
+    let cargo = &template["cargo"];
+    let mut spec = cargo["stock"][0]["spec"].as_object()?.clone();
+    spec.remove("owned");
+    spec.remove("partId");
+    let marks = &cargo["stock"][0]["marks"];
+    if marks.is_object() {
+        spec.insert("attributes".into(), marks.clone());
+    }
+    // A unit load starts as several bodies. Only a single item can replace one.
+    let single = cargo["stock"].as_array().map(Vec::len) == Some(1);
+    Some((
+        template["id"].as_str()?.to_owned(),
+        json!({
+            "spec":spec,"single":single,
+            "shapeRefs":cargo["shapeRefs"],"signature":template["signature"]
+        }),
+    ))
 }
 
 pub(crate) fn recipe(pkg: &Value, signature: &str, templates: &[Value]) -> Result<Value, String> {
@@ -229,9 +298,10 @@ pub(crate) fn recipe(pkg: &Value, signature: &str, templates: &[Value]) -> Resul
     if cargo {
         return crate::contact_scene::product_recipe(row, pkg, &script, geo);
     }
-    let spawns = script["components"]
-        .as_array()
-        .is_some_and(|ops| ops.iter().any(|op| op["kind"] == "spawner"));
+    let spawns = script["components"].as_array().is_some_and(|ops| {
+        ops.iter()
+            .any(|op| op["kind"] == "spawner" || op["kind"] == "zoneProduct")
+    });
     let magazines = geo["links"]
         .as_array()
         .is_some_and(|links| links.iter().any(|l| l.get("magazine").is_some()));
@@ -247,25 +317,36 @@ pub(crate) fn recipe(pkg: &Value, signature: &str, templates: &[Value]) -> Resul
     }
     if spawns || magazines {
         for template in templates {
-            if let Some(spec) = template["cargo"]["stock"][0]["spec"].as_object() {
-                let mut spec = spec.clone();
-                spec.remove("owned");
-                spec.remove("partId");
-                let key = template["id"].as_str().ok_or("Missing product name")?;
-                row["products"][key] = json!({
-                    "spec":spec,"shapeRefs":template["cargo"]["shapeRefs"],"signature":template["signature"]
-                });
+            if let Some((key, entry)) = product(template) {
+                row["products"][key] = entry;
             }
         }
     }
     if let Some(interface) = interface {
         row["scriptInterface"] = interface.into();
     }
+    let mut colors = Map::new();
+    for op in script["components"].as_array().into_iter().flatten() {
+        if op["kind"] != "zoneDress" {
+            continue;
+        }
+        let id = op["material"].as_str().unwrap_or("");
+        let material = pkg["materials"]
+            .as_array()
+            .and_then(|list| list.iter().find(|m| m["id"] == id))
+            .ok_or_else(|| format!("Unknown material {id}"))?;
+        if material["color"].is_array() {
+            colors.insert(id.into(), material["color"].clone());
+        }
+    }
     let drawn = geo["kind"] == "drawn";
     if drawn {
         row["draw"] = script["draw"].take();
     }
     row["declaration"] = declaration(script, &geo)?;
+    if !colors.is_empty() {
+        row["declaration"]["colors"] = colors.into();
+    }
     if let Some(kind) = row["declaration"]["controller"]["kind"].as_str()
         && !matches!(kind, "button" | "camera" | "scanner" | "agv")
     {
@@ -343,7 +424,42 @@ fn bind_ops(row: &Value, declaration: &Value, params: &Value) -> Result<Vec<Valu
             real.insert(values[key].as_str().unwrap().to_owned());
         }
     }
-    let ops = oip_components::bind(declaration, &values)?;
+    let mut ops = oip_components::bind(declaration, &values)?;
+    for op in ops.iter_mut().filter(|op| op["kind"] == "zoneDress") {
+        if let Some(color) = op["material"]
+            .as_str()
+            .and_then(|id| declaration["colors"].get(id))
+        {
+            op["color"] = color.clone();
+        }
+    }
+    for op in ops.iter_mut().filter(|op| op["kind"] == "servoDrive") {
+        let joint = row["geometry"]["joints"]
+            .as_array()
+            .and_then(|joints| joints.iter().find(|j| j["name"] == op["servo"]))
+            .ok_or_else(|| format!("Unknown servo {}", op["servo"]))?;
+        let motion = controls::servo_axis(joint, params)?;
+        if joint.get("mimic").is_some() || (op["velocity"] == true && motion["modulo"] == 0.) {
+            return Err(format!(
+                "Servo {} needs its own joint, and runTagParam needs one that wraps",
+                op["servo"]
+            ));
+        }
+        op["motion"] = motion;
+    }
+    // An axis the script leaves alone stands at its rest position. The logic
+    // row stays last.
+    for joint in row["geometry"]["joints"].as_array().into_iter().flatten() {
+        if !joint["servo"].is_object() || ops.iter().any(|op| op["servo"] == joint["name"]) {
+            continue;
+        }
+        let at = ops.len() - usize::from(ops.last().is_some_and(|op| op["kind"] == "logic"));
+        ops.insert(
+            at,
+            json!({"kind":"servoDrive","servo":joint["name"],"velocity":false,"tag":"","speed":0,
+                "scale":1,"speedScale":1,"motion":controls::servo_axis(joint, params)?}),
+        );
+    }
     for op in &ops {
         let collides = |key: &str| op[key].as_str().is_some_and(|tag| real.contains(tag));
         let conflict = match op["kind"].as_str() {
@@ -361,7 +477,22 @@ fn bind_ops(row: &Value, declaration: &Value, params: &Value) -> Result<Vec<Valu
                     op["max"].as_f64().unwrap(),
                 )?;
                 collides("inPositionTag")
+                    || collides("atMinTag")
+                    || collides("atMaxTag")
+                    || (op["command"] == true && collides("tag"))
             }
+            Some("servoDrive") => {
+                collides("inPositionTag")
+                    || collides("atSpeedTag")
+                    || (op["velocity"] == true && collides("tag"))
+            }
+            Some("zoneSensor") => collides("countTag") || collides("presentTag"),
+            Some("zoneMark") => collides("tag") || (op["type"] == "BOOL" && collides("setpoint")),
+            Some("textMatch") => {
+                collides("matchTag") || collides("indexTag") || collides("lengthTag")
+            }
+            Some("textSource") => collides("tag") || collides("source") || collides("target"),
+            Some("magazine") => collides("tag") || collides("countTag") || collides("emptyTag"),
             Some("jointActuator") if op.get("positionTag").is_some() => {
                 let stroke = op["stroke"].as_f64().ok_or("Missing actuator stroke")?;
                 check_travel(row, params, &op["joint"], stroke.min(0.), stroke.max(0.))?;
@@ -391,10 +522,33 @@ fn install_device(row: &mut Value, mut ops: Vec<Value>) -> Result<(), String> {
             row["cargo"]["shapeRefs"] = product["shapeRefs"].clone();
         }
     }
+    for op in &ops {
+        if op["kind"] == "zoneProduct" && op["product"] != "" {
+            let key = op["product"].as_str().ok_or("Missing changed product")?;
+            let product = row["products"]
+                .get(key)
+                .filter(|product| product["single"] == true)
+                .ok_or_else(|| format!("{key} is not a product cargo can turn into"))?
+                .clone();
+            row["cargo"]["changes"] = json!([{"id":"unit","spec":product["spec"]}]);
+            row["cargo"]["shapeRefs"]
+                .as_object_mut()
+                .ok_or("Missing product shapes")?
+                .append(
+                    product["shapeRefs"]
+                        .clone()
+                        .as_object_mut()
+                        .ok_or("Missing product shape")?,
+                );
+        }
+    }
     let device = &mut row["parts"][0];
     if ops.is_empty() {
         device["kind"] = "passive".into();
-    } else if ops.len() == 1 && ops[0]["kind"] == "surfaceDrive" && ops[0].get("runFrom").is_none()
+    } else if ops.len() == 1
+        && ops[0]["kind"] == "surfaceDrive"
+        && ops[0].get("runFrom").is_none()
+        && ops[0].get("deck").is_none()
     {
         let mut drive = ops.pop().unwrap();
         if let Some(mut encoder) = drive.get("encoder").cloned() {

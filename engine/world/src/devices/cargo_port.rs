@@ -109,18 +109,59 @@ impl CargoPort {
 impl Device {
     // Read the entire placement before applying writes in source order.
     // Rows stay valid until a dispenser or sink runs.
-    pub(crate) fn apply_cargo(&self, cargo: &mut crate::Cargo) -> Result<(), String> {
+    pub(crate) fn apply_cargo(
+        &mut self,
+        cargo: &mut crate::Cargo,
+        rig: Option<&Rig>,
+    ) -> Result<(), String> {
         for &i in &self.cargo_ports {
-            if let Operation::Cargo(port) = &self.components[i].op
-                && let Some((row, value)) = port.pending
-            {
-                if port.kind == 4 {
-                    cargo.set_mass(row, value)?;
-                } else {
-                    cargo.mark_hit(row, &port.mark, port.typed(value));
+            match &mut self.components[i].op {
+                Operation::Cargo(port) => {
+                    if let Some((row, value)) = port.pending {
+                        if port.kind == 4 {
+                            cargo.set_mass(row, value)?;
+                        } else {
+                            cargo.mark_hit(row, &port.mark, port.typed(value));
+                        }
+                    }
                 }
+                Operation::Zone(port) => port.apply(cargo, rig)?,
+                _ => (),
             }
         }
         Ok(())
+    }
+
+    /// Swapping a product moves cargo rows, so this runs after every effect
+    /// that uses rows.
+    pub(crate) fn change_products(
+        &mut self,
+        id: &str,
+        cargo: &mut crate::Cargo,
+    ) -> Result<(), String> {
+        for &i in &self.cargo_ports {
+            if let Operation::Zone(port) = &mut self.components[i].op {
+                port.change(id, cargo)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Dressing heights are measured from the part's origin, at height `y`.
+    pub(crate) fn set_floor(&mut self, y: f64) {
+        for component in &mut self.components {
+            if let Operation::Zone(port) = &mut component.op {
+                port.set_floor(y);
+            }
+        }
+    }
+
+    pub(crate) fn zones(&self) -> impl Iterator<Item = &str> {
+        self.cargo_ports
+            .iter()
+            .filter_map(|&i| match &self.components[i].op {
+                Operation::Zone(port) => Some(port.zone.as_str()),
+                _ => None,
+            })
     }
 }

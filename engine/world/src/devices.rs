@@ -5,7 +5,10 @@ use crate::frame::{Field, Fields, SinkFields};
 use crate::put;
 use crate::{Drive, Frame, Rig, Sensors, Tags, sensors::BeamSlot};
 use oip_kernel::Stroke;
-use oip_signals::devices::POSITION_DRIVE;
+use oip_signals::devices::{
+    MAGAZINE, POSITION_DRIVE, ROW_POSE, SERVO_DRIVE, TEXT_MATCH, TEXT_SOURCE, VEHICLE, ZONE_DRESS,
+    ZONE_JOIN, ZONE_MARK, ZONE_PRODUCT, ZONE_SENSOR,
+};
 use oip_signals::{
     builtin,
     devices::{AGAIN, CARGO_MARK, CARGO_MASS, CONTACT, LOAD_CELL, Plan, cargo_flags},
@@ -72,7 +75,12 @@ struct Component {
 #[derive(Clone)]
 enum Operation {
     Surface {
-        run_from: String,
+        /// The script's own run output, when it gives one.
+        run_from: Option<LocalPort>,
+        /// Its place among the part's drives.
+        motor: usize,
+        /// The direction of travel on the drive's own deck, in degrees.
+        angle: Target,
     },
     Logic(Box<Logic>),
     Light {
@@ -96,6 +104,27 @@ enum Operation {
     },
     Actuator(Box<Actuator>),
     Position(Box<PositionDrive>),
+    Servo(Box<ServoDrive>),
+    Magazine(Box<Stock>),
+    Zone(Box<ZonePort>),
+    Text(Box<TextPort>),
+    Row(Box<RowPose>),
+    Vehicle(Box<Vehicle>),
+}
+
+/// The script's outputs that place the items of one row.
+#[derive(Clone)]
+struct RowPose {
+    row: String,
+    index: usize,
+    /// The first output and the count, for each axis it commands.
+    axes: [Option<(usize, usize)>; 6],
+    /// PLC units per radian.
+    scale: f64,
+    speed: Option<(usize, usize)>,
+    grip: Option<(usize, usize)>,
+    /// Reports each item that holds a load.
+    holding: Vec<Field>,
 }
 
 #[derive(Clone)]
@@ -111,9 +140,23 @@ struct PositionDrive {
     min: f64,
     max: f64,
     speed: f64,
-    local: Option<LocalPort>,
+    /// A two-position command. False or undriven goes to `min`.
+    command: bool,
+    /// PLC units per joint unit.
+    scale: f64,
+    target: Target,
     position: Field,
     arrived: Field,
+    ends: [Field; 2],
+}
+
+/// The script's commands to one magazine of its rig.
+#[derive(Clone)]
+struct Stock {
+    link: String,
+    index: usize,
+    count: Field,
+    empty: Field,
 }
 
 #[derive(Clone)]
@@ -147,8 +190,16 @@ mod cargo_port;
 mod component;
 use cargo_port::CargoPort;
 mod panel;
+mod servo;
 mod transfer;
 use panel::Panel;
+use servo::{ServoDrive, Target};
+mod text_port;
+mod vehicle;
+use text_port::TextPort;
+use vehicle::Vehicle;
+mod zone_port;
+use zone_port::ZonePort;
 
 #[derive(Clone)]
 struct Presence {
@@ -180,6 +231,9 @@ pub struct Device {
     pub velocity: [f64; 3],
     pub mark_scanned: bool,
     cargo_ports: Box<[usize]>,
+    text_ports: Box<[usize]>,
+    row_ports: Box<[usize]>,
+    vehicle: Option<usize>,
     lens: BeamSlot,
     color: [f64; 3],
     has_source: bool,
@@ -201,7 +255,6 @@ struct LogicIo {
     physical: Vec<(usize, Physical, usize)>,
     local: HashMap<String, usize>,
     removed: bool,
-    run_from: Option<usize>,
     initial: Option<Fields>,
 }
 
@@ -316,7 +369,6 @@ impl Device {
         io.outputs.clear();
         io.previous.clear();
         io.local.clear();
-        io.run_from = None;
         io.row = self
             .components
             .iter()
@@ -334,23 +386,44 @@ impl Device {
             logic.bind_outputs(io, bus, (pure && reset).then_some(&mut initial));
         }
         for component in &mut self.components {
-            if let Operation::Surface { run_from: name } = &component.op
-                && !name.is_empty()
+            if let Operation::Surface {
+                run_from, angle, ..
+            } = &mut component.op
             {
-                io.run_from = Some(io.remember(name, &frame.tags));
+                if let Some(local) = run_from {
+                    local.bind(io, frame);
+                }
+                if let Target::Signal(local) = angle {
+                    local.bind(io, frame);
+                }
             }
-            if let Operation::Position(axis) = &mut component.op
-                && let Some(local) = &mut axis.local
-            {
+            let target = match &mut component.op {
+                Operation::Position(axis) => Some(&mut axis.target),
+                Operation::Servo(servo) => Some(&mut servo.target),
+                _ => None,
+            };
+            if let Some(Target::Signal(local)) = target {
                 local.bind(io, frame);
             }
-            if let Operation::Cargo(port) = &mut component.op {
-                port.bind(io, frame, bus, driven);
+            match &mut component.op {
+                Operation::Cargo(port) => port.bind(io, frame, bus, driven),
+                Operation::Zone(port) => port.bind(io, frame),
+                Operation::Text(port) => {
+                    for local in port.locals() {
+                        local.bind(io, frame);
+                    }
+                }
+                _ => (),
             }
             let Operation::Logic(logic) = &mut component.op else {
                 continue;
             };
             logic.bind_inputs(io, bus, driven, frame);
+        }
+        if let Some(row) = self.vehicle
+            && let Operation::Vehicle(vehicle) = &self.components[row].op
+        {
+            vehicle.start(io, frame);
         }
         if !io.outputs.is_empty() {
             io.initial = if !initial.is_empty() && reset {
@@ -517,7 +590,17 @@ impl Device {
             }
             _ => None,
         };
+        let ports = |wanted: fn(&Operation) -> bool| {
+            let rows = components.iter().enumerate();
+            rows.filter_map(|(i, c)| wanted(&c.op).then_some(i))
+                .collect()
+        };
         Ok(Self {
+            text_ports: ports(|op| matches!(op, Operation::Text(_))),
+            row_ports: ports(|op| matches!(op, Operation::Row(_))),
+            vehicle: components
+                .iter()
+                .position(|c| matches!(c.op, Operation::Vehicle(_))),
             presence,
             plan,
             sink,
@@ -526,7 +609,9 @@ impl Device {
             cargo_ports: components
                 .iter()
                 .enumerate()
-                .filter_map(|(i, c)| matches!(c.op, Operation::Cargo(_)).then_some(i))
+                .filter_map(|(i, c)| {
+                    matches!(c.op, Operation::Cargo(_) | Operation::Zone(_)).then_some(i)
+                })
                 .collect(),
             components,
             io: LogicIo::default(),
@@ -540,23 +625,93 @@ impl Device {
         })
     }
 
-    pub(super) fn bind_grips(&mut self, rig: &mut Rig) {
+    pub(super) fn bind_grips(&mut self, rig: &mut Rig) -> Result<(), String> {
         for component in &mut self.components {
+            if let Operation::Magazine(stock) = &mut component.op {
+                stock.index = rig
+                    .magazine_index(&stock.link)
+                    .ok_or_else(|| format!("Unknown magazine {}", stock.link))?;
+            }
+            if let Operation::Row(row) = &mut component.op {
+                row.index = rig
+                    .row_index(&row.row)
+                    .ok_or_else(|| format!("Unknown row {}", row.row))?;
+                if row.grip.is_some() {
+                    rig.bind_row_grips(row.index);
+                }
+            }
+            if let Operation::Vehicle(vehicle) = &mut component.op {
+                vehicle.mount(rig);
+            }
             if let Operation::Light { grip: Some(g), .. } = &mut component.op {
                 g.index = rig.bind_grip(&g.link);
             }
         }
+        Ok(())
     }
 
     pub(super) fn bind_sensors(&mut self, sensors: &Sensors) {
         let slot = sensors.slots(self.components.len());
         for component in &mut self.components {
             component.beam = slot(&component.beam_name);
+            if let Operation::Zone(port) = &mut component.op {
+                port.index = sensors.zone_index(&port.zone);
+            }
         }
         if let Some(panel) = &mut self.panel {
             panel.bind_sensors(sensors);
         }
         self.lens = slot("lens");
+    }
+
+    /// Text travels beside the bus, which carries numbers.
+    pub(super) fn receive_text(&mut self, links: &Tags, commands: &Tags) {
+        for &i in &self.text_ports {
+            if let Operation::Text(port) = &mut self.components[i].op {
+                port.receive(links, commands);
+            }
+        }
+    }
+
+    /// Runs after the script, so the items stand where this step put them.
+    pub(super) fn pose_rows(&mut self, rig: Option<&mut Rig>, frame: &mut Frame) {
+        let Some(rig) = rig else { return };
+        let last = self.components.len().saturating_sub(1);
+        for &i in &self.row_ports {
+            let Operation::Row(row) = &mut self.components[i].op else {
+                continue;
+            };
+            let outputs = self.plan.logic_outputs(last).unwrap_or(&[]);
+            let turned = row.axes[3..].iter().any(Option::is_some);
+            rig.pose_row(
+                row.index,
+                turned,
+                |item, axis| {
+                    let (first, count) = row.axes[axis]?;
+                    let value = *outputs.get(first + item).filter(|_| item < count)?;
+                    Some(if axis < 3 { value } else { value / row.scale })
+                },
+                frame,
+            );
+            let read = |(first, count): (usize, usize), item: usize| {
+                outputs
+                    .get(first + item)
+                    .filter(|_| item < count)
+                    .copied()
+                    .unwrap_or(0.)
+            };
+            if let Some(speed) = row.speed {
+                rig.run_belts(row.index, |item| read(speed, item), frame);
+            }
+            if let Some(grip) = row.grip {
+                for item in 0..grip.1.max(row.holding.len()) {
+                    let held = rig.grip_item(row.index, item, read(grip, item) != 0.);
+                    if let Some(tag) = row.holding.get_mut(item) {
+                        tag.set(&mut frame.tags, held);
+                    }
+                }
+            }
+        }
     }
 
     pub(super) fn sink_zone(&self) -> Option<&str> {
@@ -586,9 +741,22 @@ impl Device {
             self.color = sensors.color(i);
         }
         for &i in &self.cargo_ports {
+            let last = self.components.len() - 1;
             let c = &mut self.components[i];
-            if let Operation::Cargo(port) = &mut c.op {
-                port.sample(sensors.product(c.beam), cargo, bus, &self.io);
+            match &mut c.op {
+                Operation::Cargo(port) => {
+                    port.sample(sensors.product(c.beam), cargo, bus, &self.io)
+                }
+                Operation::Zone(port) => port.sample(
+                    sensors,
+                    cargo,
+                    [c.command, c.auxiliary],
+                    bus,
+                    &self.io,
+                    self.plan.logic_outputs(last).unwrap_or(&[]),
+                    hz,
+                ),
+                _ => (),
             }
         }
         let Some(row) = self.sink else { return };
@@ -682,30 +850,75 @@ impl Device {
         };
         let mut ran = false;
         let single = self.components.len() == 1;
+        let last = self.components.len().saturating_sub(1);
         for row in 0..self.components.len() {
             let (prior, rest) = self.components.split_at_mut(row);
             let component = &mut rest[0];
             let tag = &mut component.tag;
             let controlled = component.command.driven();
             if let Operation::Position(axis) = &mut component.op {
-                let target = if let Some(local) = &axis.local {
-                    local.value(&self.io)
-                } else if controlled {
-                    component.command.value(bus)
+                let target = if axis.command {
+                    if component.command.value(bus) != 0. {
+                        axis.max
+                    } else {
+                        axis.min
+                    }
                 } else {
-                    f64::NAN
+                    let outputs = self.plan.logic_outputs(last).unwrap_or(&[]);
+                    axis.target.read(component.command, bus, &self.io, outputs) / axis.scale
+                };
+                let speed = if component.auxiliary.bound() {
+                    component.auxiliary.value(bus).abs() / axis.scale
+                } else {
+                    axis.speed
                 };
                 let at = axis.axis.get(&frame.joints).map_or(0., number);
-                let (next, flags) = oip_signals::devices::position_drive(
-                    at, target, axis.min, axis.max, axis.speed, dt,
-                );
+                let (next, flags) =
+                    oip_signals::devices::position_drive(at, target, axis.min, axis.max, speed, dt);
                 axis.axis.set(&mut frame.joints, next);
-                axis.position.set(&mut frame.tags, next);
+                axis.position.set(&mut frame.tags, next * axis.scale);
                 axis.arrived.set(&mut frame.tags, flags & HIGH != 0);
+                axis.ends[0].set(&mut frame.tags, next <= axis.min);
+                axis.ends[1].set(&mut frame.tags, next >= axis.max);
+                continue;
+            }
+            if let Operation::Servo(servo) = &mut component.op {
+                let outputs = self.plan.logic_outputs(last).unwrap_or(&[]);
+                let command = servo.target.read(component.command, bus, &self.io, outputs);
+                let speed = component
+                    .auxiliary
+                    .bound()
+                    .then(|| component.auxiliary.value(bus));
+                servo.tick(command, speed, dt, frame);
+                continue;
+            }
+            if let Operation::Magazine(stock) = &mut component.op {
+                let rig = rig.as_deref_mut().ok_or("Missing component magazine")?;
+                let on = component.command.value(bus) != 0.;
+                if on && !component.on {
+                    rig.dispense(&stock.link);
+                }
+                component.on = on;
+                let (count, empty) = rig.magazine_stock(stock.index);
+                stock.count.set(&mut frame.tags, count as f64);
+                stock.empty.set(&mut frame.tags, empty);
                 continue;
             }
             if let Operation::Cargo(port) = &mut component.op {
                 port.publish(tag, frame);
+                continue;
+            }
+            if let Operation::Zone(port) = &mut component.op {
+                port.publish(frame);
+                continue;
+            }
+            if let Operation::Text(port) = &mut component.op {
+                let outputs = self.plan.logic_outputs(last).unwrap_or(&[]);
+                let beam = sensors.measure(component.beam);
+                port.publish(frame, component.command, &beam, bus, &self.io, outputs);
+                continue;
+            }
+            if let Operation::Row(_) | Operation::Vehicle(_) = &component.op {
                 continue;
             }
             if let Operation::LoadCell(index) = component.op {
@@ -721,16 +934,25 @@ impl Device {
                     .publish(frame, sink.total, sink.rate, sink.cycle);
                 continue;
             }
-            if component.code == SURFACE {
-                drive
+            if let Operation::Surface {
+                run_from,
+                motor,
+                angle,
+            } = &component.op
+            {
+                let outputs = self.plan.logic_outputs(last).unwrap_or(&[]);
+                let turn = angle.read(component.auxiliary, bus, &self.io, outputs);
+                let drive = drive
                     .as_deref_mut()
-                    .ok_or("Missing component drive")?
-                    .advance_surface(
-                        frame,
-                        dt,
-                        bus,
-                        self.io.run_from.map(|i| self.io.previous[i].1),
-                    );
+                    .and_then(|drive| drive.motor(*motor))
+                    .ok_or("Missing component drive")?;
+                drive.steer(turn);
+                drive.advance_surface(
+                    frame,
+                    dt,
+                    bus,
+                    run_from.as_ref().map(|local| local.value(&self.io)),
+                );
                 continue;
             }
             if let Operation::Logic(logic) = &component.op {

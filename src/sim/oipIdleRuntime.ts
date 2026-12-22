@@ -6,10 +6,11 @@ import { oipController } from '../core/parts/oipCompiler'
 import type { ParamValue, PartContext, Servo } from '../core/parts/partApi'
 import type { RigJoint } from '../core/parts/partPackage'
 import { instantiatePartScript, resolvePartParams } from '../core/parts/partScript'
-import { arrayInstanceDeltas, type PosableArraySpec, type RigParams, type SubPose } from '../core/rig/rigPose'
+import { arrayInstanceDeltas, posableRestPlaces, type PosableArraySpec, type RigParams, type SubPose } from '../core/rig/rigPose'
 import { createRobot, robotDeclOf, type RobotHost } from '../core/robot/robotController'
 import { clockRuntime } from '../core/signalModule'
 import { compileBuiltin } from './builtinRuntime'
+import { bindComponentLimits } from './componentLimits'
 import { componentReference } from './componentReference'
 import { DeviceRuntime, machine } from './deviceRuntime'
 import type { IdleBehaviorInstance } from './legacyJsCompat'
@@ -131,7 +132,8 @@ export function createOipIdleInstance(
 
     const rigJoints: RigJoint[] = jointsJson ? (JSON.parse(jointsJson) as RigJoint[]) : []
     const components = compileComponents(def, params, tagKey)
-    const reference = components && componentReference(components)
+    if (components) bindComponentLimits(components, rigJoints, params)
+    const reference = components && componentReference(components, row => posableRestPlaces(arraysJson, row, params as RigParams))
     const builtin = !components ? compileBuiltin(source, def, seedFrom(JSON.stringify(params)), params) : undefined
     if (!reference && !builtin) return null
     if (builtin?.kind === 'passive') {
@@ -280,9 +282,13 @@ export function createOipIdleInstance(
       wakeAt: () => {},
       spawn: () => {},
       despawn: () => {},
+      dispense: () => {},
+      magazine: () => null,
       mark: () => {},
       dress: () => {},
       join: () => {},
+      marked: () => 0,
+      become: () => {},
       drive: () => {},
       setSurfaceVelocity: () => {},
       setArcSurfaceVelocity: () => {},

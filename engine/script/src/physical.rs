@@ -116,8 +116,12 @@ impl<'a> Compiler<'a> {
                 Ok(())
             };
             match kind {
-                "surfaceDrive" | "transfer" => claim("surface", "deck")?,
-                "encoder" | "spawner" | "despawner" => claim("component", kind)?,
+                "surfaceDrive" | "transfer" => {
+                    claim("surface", row["deck"].as_str().unwrap_or("deck"))?
+                }
+                "encoder" | "spawner" | "despawner" | "zoneProduct" | "vehicle" => {
+                    claim("component", kind)?
+                }
                 _ => {}
             }
             if kind == "encoder" && !rows[..i].iter().any(|(_, c)| c["kind"] == "surfaceDrive") {
@@ -158,11 +162,16 @@ impl<'a> Compiler<'a> {
                 }
             }
             for key in [
+                "deck",
+                "row",
                 "beam",
                 "link",
                 "zone",
                 "joint",
+                "servo",
+                "magazine",
                 "gripper",
+                "rollLink",
                 "lamp",
                 "homeLamp",
                 "awayLamp",
@@ -173,10 +182,14 @@ impl<'a> Compiler<'a> {
                 if let Some(name) = row[key].as_str() {
                     let class = match key {
                         "link" => "loadCell",
+                        "rollLink" => "link",
                         _ if key.ends_with("Lamp") => "lamp",
                         _ => key,
                     };
-                    if matches!(class, "joint" | "gripper" | "lamp") {
+                    if matches!(
+                        class,
+                        "row" | "joint" | "servo" | "magazine" | "gripper" | "lamp"
+                    ) {
                         claim(class, name)?;
                     }
                     if targets[class][name].is_null() {

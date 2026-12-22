@@ -10,6 +10,8 @@ pub(super) const INPUT_RANGE: usize = 34;
 pub(super) const OUTPUT_RANGE: usize = 35;
 pub(super) const COMMIT_RANGE: usize = 36;
 pub(super) const INDEX: usize = 37;
+pub(super) const FLOOR: usize = 38;
+pub(super) const ATAN2: usize = 39;
 
 #[derive(Clone, Copy)]
 enum Bound<'a> {

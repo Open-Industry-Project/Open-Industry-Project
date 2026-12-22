@@ -175,7 +175,7 @@ impl Controller {
                 let [lift, piston, wheels @ ..] = &agv.joints;
                 let d = &mut agv.data;
                 let [x, _, z] = m.root.p;
-                let [fx, fy, fz] = m.fwd;
+                let [fx, _, fz] = m.fwd;
                 let execute = io.on(io.pins.execute);
                 let index = (io.read(io.pins.command) + 0.5).floor();
                 let command = if execute && d[6] == 0. && index >= 0. {
@@ -205,15 +205,7 @@ impl Controller {
                 }
                 put(&mut m.outputs.lamps, "beacon", d[28] != 0.);
                 out.push(Signal::flag(d[30] != 0.));
-                let mut drive = [16., x, z, fx, fy, fz, d[26], d[27]];
-                schedule::commands::commit(&mut drive, 1, io.dt);
-                m.dirty |= x != drive[1] || z != drive[2] || fx != drive[3] || fz != drive[5];
-                m.root.p = [drive[1], m.root.p[1], drive[2]];
-                m.fwd = [drive[3], 0., drive[5]];
-                let h = libm::atan2(-drive[5], drive[3]) / 2.;
-                m.root.q = [0., libm::sin(h), 0., libm::cos(h)];
-                m.outputs.pos = Some(m.root.p);
-                m.outputs.fwd = Some(m.fwd);
+                m.drive_root(d[26], d[27], io.dt);
             }
             Self::Wrapper(d, [arm, lift]) => {
                 let (level, trigger) = io.request(io.pins.start, d[4]);

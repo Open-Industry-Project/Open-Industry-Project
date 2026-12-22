@@ -103,7 +103,7 @@ pub const FLAG_HAS_ACCEL: u32 = 1;
 pub const FLAG_HAS_DECEL: u32 = 2;
 pub const FLAG_BUFFERED: u32 = 4;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AxisConfig {
     pub min: f64,
     pub max: f64,
@@ -287,6 +287,48 @@ struct Sample {
 }
 
 impl MotionAxis {
+    /// A powered-off axis at rest. The caller has checked the limits.
+    pub fn new(cfg: AxisConfig, position: f64) -> Self {
+        Self {
+            cfg,
+            x: position,
+            v: 0.0,
+            a: 0.0,
+            dec: cfg.max_decel,
+            state: AxisState::Disabled,
+            powered: false,
+            homed: false,
+            error: ERR_NONE,
+            cmd: 0,
+            done_cmd: 0,
+            next_id: 0,
+            queue: Vec::new(),
+            outcomes: Vec::new(),
+            mode: AxisMode::None,
+            plan: Vec::new(),
+            px: position,
+            pv: 0.0,
+            pa: 0.0,
+            t: 0.0,
+            goal: position,
+            homing: 0,
+            stop_held: false,
+        }
+    }
+
+    /// The position a program reads. A wrapping axis reports 0 to its modulo.
+    pub fn position(&self) -> f64 {
+        if self.cfg.modulo > 0.0 { wrap(self.x, self.cfg.modulo) } else { self.x }
+    }
+
+    /// At rest at the target of the last completed position move.
+    pub fn in_position(&self) -> bool {
+        self.v == 0.0
+            && matches!(self.state, AxisState::Standstill | AxisState::Disabled)
+            && (self.mode != AxisMode::Position
+                || (self.goal - self.x).abs() <= self.cfg.tolerance)
+    }
+
     fn sample(&self, t: f64) -> Sample {
         let (mut sx, mut sv, mut sa) = (self.px, self.pv, self.pa);
         let mut left = t;

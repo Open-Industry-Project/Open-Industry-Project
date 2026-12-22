@@ -13,13 +13,26 @@ pub(super) fn capabilities() -> Value {
         "syntax": "component <kind> { field: value, ... };",
         "rules": [
             "Use unquoted field names. Double-quote all names, including parameter and port references. Reference the declared identifier, not its current PLC tag.",
-            "Use one surfaceDrive or transfer. A drive defaults to linear. Only roller takes skewParam and requires it. Only arc takes innerRadiusParam and widthParam and requires both.",
+            "Use one surfaceDrive or transfer without a deck. In a rig with several conveying links, a surfaceDrive with deck: \"link\" drives that link alone, along the link's own length. angleTagParam or angleFrom turns that drive's direction while it runs, in degrees counterclockwise seen from above, as a pop-up wheel sorter does. The drive without a deck covers the links that have none of their own. A drive defaults to linear. Only roller takes skewParam and requires it. Only arc takes innerRadiusParam and widthParam and requires both.",
             "Use runTagParam for a PLC command or runFrom for a local bool output from the previous step. A drive cannot use both.",
-            "One encoder may follow a surfaceDrive. Supply distanceTagParam or pulseTagParam or both. Pulses require pitchParam. The default pitch unit is metres.",
+            "One encoder may follow a surfaceDrive and measures the nearest one above it. Supply distanceTagParam or pulseTagParam or both. Pulses require pitchParam. The default pitch unit is metres.",
             "A loadCell writes kilograms to a REAL output. A contact writes a BOOL for direct contact with loose cargo on any face. Both need a solid box link with loadCell enabled. Read the preceding sample with previous(output).",
             "cargoMark and cargoMass read the cargo hit by a beam before this part writes. validTagParam distinguishes a valid zero or false from an absent or incompatible value. For writes, use enableTagParam and valueTagParam or enableFrom and valueFrom. Match the value type to tagParam. cargoMass uses 0.01 to 2000 kg.",
             "Each joint and gripper has one writer. whenExtended names a preceding cylinder joint. Use at most one spawner and one despawner.",
-            "positionDrive follows targetTagParam or targetFrom at speedParam in metres or radians per second. Its limits must include zero. A clipped target never reports in position.",
+            "positionDrive moves a joint between min and max. Choose one target: targetTagParam, targetFrom (a local real output, which can have an empty tag) or commandTagParam (true moves to max, false or undriven to min). It starts at zero or the nearest limit and holds while a targetTagParam is undriven. A clipped target never reports in position.",
+            "positionDrive speed is speedParam in metres or radians per second, or the full travel in travelTimeParam seconds. A named speedTagParam replaces it. unit: \"deg\" gives the target, speed and position in degrees. min and max stay in joint units.",
+            "servoDrive runs a joint that has a servo in the manifest. runTagParam turns a wrapping servo at the signed speed. targetTagParam or targetFrom sends it to a position, the shortest way round if it wraps. Speeds are in radians or metres per second, or rpm with speedUnit: \"rpm\". unit: \"deg\" applies to the target, the position and the speed unless speedUnit is given.",
+            "magazine names a rig link with a magazine. Each rising edge of dispenseTagParam lets one item out. countTagParam and emptyTagParam report the stock.",
+            "zoneSensor counts the cargo in a rig zone. Narrow it with one of productParam (a product or a unit load, which counts once), cargo (\"box\", \"pallet\" or \"tote\") and markParam (cargo with that mark set). ageTagParam is the summed age in seconds, without markParam. An empty productParam or markParam counts everything.",
+            "zoneMark, zoneDress, zoneJoin and zoneProduct act on the cargo in a zone on every step their switch is true: enableTagParam, or enableFrom for a local bool output of the preceding step. They act after every zoneSensor has read, in source order, with zoneProduct last.",
+            "zoneMark sets a mark on every item: true, or valueTagParam, valueFrom or textParam. A joined load shares its marks. zoneJoin makes the lowest pallet and what rests on it one body, and leaves a joined load as it is.",
+            "zoneDress covers the load with a material of the manifest. topTagParam or topFrom, in metres above the part's origin, limits its height, and it only grows. id names the dressing and defaults to the material. rollLink, rollHeight and rollOffset draw the sheet from a roll on that link.",
+            "zoneProduct turns each loose item into the product named by productParam. It keeps its pose, speed, marks and age. Use one per part.",
+            "textMatch reads a string input. matchTagParam reports whether it equals textParam, or starts with or contains it with compare: \"prefix\" or \"contains\". indexTagParam takes textParam as a comma-separated list and reports the first entry that matches, counted from 0, or -1. lengthTagParam counts characters. Empty text matches only an empty tag.",
+            "textSource writes a string output, up to 1024 characters, from these in order: textParam, the string input textTagParam, the text a mark holds on the cargo at a beam, and numberFrom padded with zeros to digits. indexFrom picks one entry of a comma-separated textParam. The output is empty while enableTagParam or enableFrom is false. The script's logic cannot hold text.",
+            "rowPose moves each item of a posable array on its own. Each field names an array output of the script: element i places item i, in metres and radians (degrees with unit: \"deg\"), in the frame of the link's parent. Rotations are about X, then Y, then Z. An axis left out keeps the item's place in the row, and an item past the end of every array stays at rest. The items move on the step the script writes them.",
+            "A rowPose can also run a belt on each item and close a gripper on it. speedFrom gives the belt speed of item i in metres per second along the item's own X axis, on a link with conveys: true. gripFrom closes the gripper of item i, on a link with a grip. holdingTagParam names a bool array output that reports which items held a load at the end of the previous step.",
+            "vehicle drives the whole part over the floor. forwardFrom (metres per second) and turnFrom (radians per second, counterclockwise from above) name outputs of the script. Or name a point with xFrom and zFrom, in scene metres, and it turns to face the point at up to turnRateParam and drives there at up to speedParam. The speeds apply on the step the script writes them. xTagParam, zTagParam and headingTagParam report where it stands after the step, from the first step on. Zones and snap points stay where the part was placed.",
             "A gripper's holdingTagParam reports a load held at the end of the previous step.",
             "lampBank shows the driven INT or the rounded maskParam, limited to countParam lamps if given. With testSeconds, Use lights every enabled lamp briefly in hand mode.",
             "A jointActuator stroke object evaluates to endParam minus (startParam plus startOffset). Both start values default to zero."
@@ -41,7 +54,7 @@ pub(super) fn output_fields(kind: &str) -> impl Iterator<Item = &'static str> {
     schema::fields(kind)
         .into_iter()
         .flatten()
-        .filter(|field| matches!(field.ty, Type::Tag("out", _)))
+        .filter(|field| matches!(field.ty, Type::Tag("out", _) | Type::Cells(_)))
         .map(|field| field.name)
 }
 
@@ -133,18 +146,23 @@ impl Compiler<'_> {
                     ));
                 }
             }
-            "positionDrive" => {
-                if result.get("targetFrom").is_some() == result.get("targetTagParam").is_some() {
-                    return Err(kind.error(
-                        code::INVALID_TARGET,
-                        "Choose exactly one of targetFrom and targetTagParam",
-                    ));
-                }
-                let lo = result["min"].as_f64().unwrap();
-                let hi = result["max"].as_f64().unwrap();
-                if lo > 0. || hi < 0. || lo >= hi {
-                    return Err(kind.error(code::INVALID_VALUE, "Position limits must span zero"));
-                }
+            "positionDrive" | "servoDrive" => {
+                schema::motion(kind.text, &result)
+                    .map_err(|e| kind.error(code::INVALID_TARGET, e))?;
+            }
+            "zoneSensor" | "zoneMark" | "zoneDress" | "zoneJoin" | "zoneProduct" => {
+                schema::zone(kind.text, &result)
+                    .map_err(|e| kind.error(code::INVALID_TARGET, e))?;
+            }
+            "textMatch" | "textSource" => {
+                schema::text(kind.text, &result)
+                    .map_err(|e| kind.error(code::INVALID_TARGET, e))?;
+            }
+            "rowPose" => {
+                schema::row(&result).map_err(|e| kind.error(code::INVALID_TARGET, e))?;
+            }
+            "vehicle" => {
+                schema::vehicle(&result).map_err(|e| kind.error(code::INVALID_TARGET, e))?;
             }
             "surfaceDrive" => {
                 if result.get("runFrom").is_some() && result.get("runTagParam").is_some() {
@@ -154,6 +172,7 @@ impl Compiler<'_> {
                     ));
                 }
                 let surface = result["surface"].as_str().unwrap_or("linear");
+                schema::deck(&result).map_err(|e| kind.error(code::INVALID_TARGET, e))?;
                 for (key, owner) in [
                     ("skewParam", "roller"),
                     ("innerRadiusParam", "arc"),
@@ -280,7 +299,22 @@ impl Compiler<'_> {
                 }
                 Ok(json!(value))
             }
-            Tag(..) | From(_) | Param(_) | PositiveParam | RangeParam => {
+            Row(st) | Cells(st) => {
+                let name = tokens.next().string()?;
+                let id = Token {
+                    text: &name,
+                    offset: at.offset,
+                };
+                let port = self.parameter(id, "tag")?;
+                if port["dir"] != "out" || port["stType"] != st || port.get("length").is_none() {
+                    return Err(at.error(
+                        code::TYPE_MISMATCH,
+                        format!("Expected a {st} array output for '{}'", key.text),
+                    ));
+                }
+                Ok(json!(name))
+            }
+            Tag(..) | From(_) | Now(_) | Param(_) | PositiveParam | RangeParam => {
                 let name = tokens.next().string()?;
                 let id = Token {
                     text: &name,
@@ -305,7 +339,7 @@ impl Compiler<'_> {
                         )?;
                     }
                     Tag(dir, st) => self.port_ref(id, dir, st)?,
-                    From(st) => self.port_ref(id, "out", st)?,
+                    From(st) | Now(st) => self.port_ref(id, "out", st)?,
                     Param(kind) => {
                         self.parameter(id, kind)?;
                     }

@@ -2,6 +2,7 @@
 //! the compiled contract before installing those bindings on a placement.
 use serde_json::{Value, json};
 mod motion;
+pub(super) use motion::servo_axis;
 mod stations;
 
 fn controller_kind(template: &Value) -> Option<&str> {
@@ -149,10 +150,13 @@ pub(super) fn prepare(
     let keys = row["declaration"]["params"]
         .as_object()
         .ok_or("Missing parameter schema")?;
+    // The compiler has checked the parameters of an arm that names its joints.
+    let robot = &row["declaration"]["controller"]["definition"]["robot"];
     for key in template["defaults"]
         .as_object()
         .ok_or("Missing controller defaults")?
         .keys()
+        .filter(|_| !robot["joints"].is_array())
     {
         if !keys.contains_key(key) {
             return Err(format!("Controller {kind} requires parameter {key}"));
@@ -182,7 +186,7 @@ pub(super) fn prepare(
         }
         "wrapper" => row["cargo"]["wrappers"] = template["cargo"]["wrappers"].clone(),
         "gantry" => motion::validate_gantry(geo)?,
-        "robot" => motion::validate_robot(geo, &rig["robot"])?,
+        "robot" => motion::validate_robot(geo, robot, &rig["robot"])?,
         _ => return Err(format!("Unsupported controller {kind}")),
     }
     row["machine"] = true.into();

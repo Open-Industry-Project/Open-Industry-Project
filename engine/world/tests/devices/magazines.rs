@@ -17,6 +17,42 @@ fn project() -> Value {
 }
 
 #[test]
+fn a_dispense_tag_lets_one_item_out_on_each_rising_edge() {
+    let mut p = project();
+    p["packages"][0]["behavior"] = r#"oip Magazine {
+        param capacity: number = 2 { min: 1, max: 6, step: 1 };
+        input drop: bool = "Drop";
+        output count: int = "Count";
+        output empty: bool = "Empty";
+        component magazine { magazine: "mag", dispenseTagParam: "drop",
+            countTagParam: "count", emptyTagParam: "empty" };
+    }"#
+    .into();
+    let mut world = bind(&p);
+    world
+        .control(&json!({"type":"setDrivenTags","tags":["Drop"]}))
+        .unwrap();
+    let mut run = |drop: bool, ticks: usize| {
+        world
+            .control(&json!({"type":"setTags","tags":{"Drop":drop}}))
+            .unwrap();
+        for _ in 0..ticks {
+            world.step().unwrap();
+        }
+        let tags = &world.frames().next().unwrap().1.tags;
+        (tags["Count"].as_f64().unwrap(), tags["Empty"] == true)
+    };
+    // The magazine starts full. Holding the tag TRUE lets out no second item.
+    assert_eq!(run(false, 90), (2., false));
+    assert_eq!(run(true, 180), (1., false));
+    assert_eq!(run(false, 60), (1., false));
+    assert_eq!(run(true, 180), (0., true));
+    // Both items lie below the shaft, one on the other: nothing was removed.
+    assert_eq!(world.products(), 2);
+    assert!(world.motion().all(|(_, pose)| pose[1] < 1.));
+}
+
+#[test]
 fn selected_product_and_its_settings_shape_the_generated_stock() {
     let mut p = project();
     let package = &mut p["packages"][0];

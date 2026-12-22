@@ -29,13 +29,22 @@ pub(super) fn gantry(row: &mut Value, geo: &Value, p: &Value) -> Result<(), Stri
     let mut axes = json!({});
     for j in joints(geo)? {
         let name = j["name"].as_str().ok_or("Missing gantry axis name")?;
+        axes[name] = servo_axis(j, p)?;
+    }
+    row["parts"][0]["rig"]["axes"] = axes;
+    Ok(())
+}
+
+/// The motion settings and rest position of one servo joint.
+pub(in crate::project::oip) fn servo_axis(j: &Value, p: &Value) -> Result<Value, String> {
+    let name = &j["name"];
         let [lo, hi] = rig::joint_limits(j, p)?;
         let servo = &j["servo"];
         let positive = |key: &str| {
             servo[key]
                 .as_f64()
                 .filter(|n| *n > 0.)
-                .ok_or_else(|| format!("Invalid {key} for gantry servo {name}"))
+                .ok_or_else(|| format!("Invalid {key} for servo {name}"))
         };
         let max_v = positive("maxVelocity")?;
         let accel = positive("maxAccel")?;
@@ -53,26 +62,44 @@ pub(super) fn gantry(row: &mut Value, geo: &Value, p: &Value) -> Result<(), Stri
         if let Some(rest) = j.get("rest") {
             let key = rest["param"]
                 .as_str()
-                .ok_or("Missing gantry rest parameter")?;
+                .ok_or("Missing servo rest parameter")?;
             position = p[key]
                 .as_f64()
-                .ok_or_else(|| format!("Missing gantry rest parameter {key}"))?
+                .ok_or_else(|| format!("Missing servo rest parameter {key}"))?
                 * rest["scale"].as_f64().unwrap_or(1.)
                 + rest["add"].as_f64().unwrap_or(0.);
         }
         if modulo == 0. {
             position = position.clamp(lo, hi);
         }
-        axes[name] = json!({"min":lo,"max":hi,"maxVelocity":max_v,"maxAccel":accel,"maxDecel":decel,
-            "limitDecel":decel,"modulo":modulo,"tolerance":1e-6,"homingTicks":0,"position":position});
-    }
-    row["parts"][0]["rig"]["axes"] = axes;
-    Ok(())
+        Ok(json!({"min":lo,"max":hi,"maxVelocity":max_v,"maxAccel":accel,"maxDecel":decel,
+            "limitDecel":decel,"modulo":modulo,"tolerance":1e-6,"homingTicks":0,"position":position}))
 }
 
-pub(super) fn validate_robot(geo: &Value, reference: &Value) -> Result<(), String> {
-    let arm = reference["joints"].as_array().ok_or("Missing robot axes")?;
+pub(super) fn validate_robot(geo: &Value, decl: &Value, reference: &Value) -> Result<(), String> {
     let joints = joints(geo)?;
+    if let Some(names) = decl["joints"].as_array() {
+        for name in names {
+            let joint = joints
+                .iter()
+                .find(|j| j["name"] == *name)
+                .ok_or_else(|| format!("Controller robot requires joint {name}"))?;
+            if joint.get("servo").is_some() || joint.get("mimic").is_some() {
+                return Err(format!(
+                    "Robot joint {name} cannot be a servo or follow another joint"
+                ));
+            }
+        }
+        if let Some(tool) = decl.get("tool")
+            && !geo["links"]
+                .as_array()
+                .is_some_and(|links| links.iter().any(|l| l["name"] == *tool))
+        {
+            return Err(format!("Controller robot requires link {tool}"));
+        }
+        return Ok(());
+    }
+    let arm = reference["joints"].as_array().ok_or("Missing robot axes")?;
     let axes = joints
         .iter()
         .filter(|j| j["cosmetic"] != true && j.get("mimic").is_none());
@@ -100,14 +127,20 @@ fn round_limit(x: f64) -> f64 {
 }
 
 pub(super) fn robot(row: &mut Value, geo: &Value, p: &Value, decl: &Value) -> Result<(), String> {
-    let scale = p["scale"]
-        .as_f64()
-        .filter(|n| *n > 0.)
-        .ok_or("Invalid robot scale")?;
-    if !matches!(p["tool"].as_str(), Some("none" | "gripper" | "vacuum"))
-        || ["toolSizeX", "toolSizeZ"]
-            .iter()
-            .any(|k| p[*k].as_f64().is_none_or(|v| v <= 0.))
+    let scale = match &p["scale"] {
+        Value::Null if decl["joints"].is_array() => 1.,
+        value => value
+            .as_f64()
+            .filter(|n| *n > 0.)
+            .ok_or("Invalid robot scale")?,
+    };
+    let hand = &decl["hand"];
+    let own_hand = hand.is_object() && p["tool"] == "hand";
+    if decl["tool"].is_string()
+        && (!(own_hand || matches!(p["tool"].as_str(), Some("none" | "gripper" | "vacuum")))
+            || ["toolSizeX", "toolSizeZ"]
+                .iter()
+                .any(|k| p[*k].as_f64().is_none_or(|v| v <= 0.)))
     {
         return Err("Invalid robot tool or dimensions".into());
     }
@@ -122,26 +155,50 @@ pub(super) fn robot(row: &mut Value, geo: &Value, p: &Value, decl: &Value) -> Re
             .ok_or_else(|| format!("Missing robot link {name}"))
     };
     let joints = joints(geo)?;
-    let arm: Vec<_> = joints
-        .iter()
-        .enumerate()
-        .filter(|(_, j)| j["cosmetic"] != true && j.get("mimic").is_none())
-        .collect();
+    // Waypoint columns follow the declared order. The catalog arm uses its rig's order.
+    let arm: Vec<_> = if let Some(names) = decl["joints"].as_array() {
+        names
+            .iter()
+            .filter_map(|name| joints.iter().enumerate().find(|(_, j)| j["name"] == *name))
+            .collect()
+    } else {
+        joints
+            .iter()
+            .enumerate()
+            .filter(|(_, j)| j["cosmetic"] != true && j.get("mimic").is_none())
+            .collect()
+    };
     let n = arm.len();
-    let grip = &decl["gripJoint"];
     let mut data = vec![0.; 14 + 7 * n];
-    data[10] = grip["open"].as_f64().ok_or("Missing robot open position")?;
-    data[11] = grip["closed"]
-        .as_f64()
-        .ok_or("Missing robot closed position")?;
+    data[6] = f64::from(own_hand);
+    for (at, grip) in [(10, &decl["gripJoint"]), (12, &hand["gripJoint"])] {
+        if grip.is_object() {
+            data[at] = grip["open"].as_f64().ok_or("Missing robot open position")?;
+            data[at + 1] = grip["closed"]
+                .as_f64()
+                .ok_or("Missing robot closed position")?;
+        }
+    }
     let mut names = Vec::new();
     let mut plan = vec![0.; 21];
-    plan[0] = index(&decl["gripper"])?;
+    // The grip point is the hand's or gripper's link, or the rig's own tool frame without one.
+    let gripper = if own_hand { &hand["gripper"] } else { &decl["gripper"] };
+    let last = &arm.last().ok_or("Missing robot joints")?.1["link"];
+    let end = [gripper, &geo["tool"], last];
+    plan[0] = index(end.into_iter().find(|l| l.is_string()).unwrap_or(last))?;
     plan[1] = scale;
     plan[5] = 1e-4;
     plan[6] = 1e-4;
-    plan[7] = index(&decl["tool"])?;
-    plan[9] = -1.;
+    // An app tool hangs along -Y of its mount. The rig's own tool frame points along +Z.
+    if !own_hand && decl["tool"].is_string() {
+        plan[7] = index(&decl["tool"])?;
+        plan[9] = -1.;
+    } else if geo["tool"].is_string() {
+        plan[7] = index(&geo["tool"])?;
+        plan[10] = 1.;
+    } else {
+        plan[7] = f64::NAN;
+    }
     plan[14] = f64::NAN;
     let mut remap = vec![f64::NAN; joints.len()];
     for (column, &(i, joint)) in arm.iter().enumerate() {
@@ -174,7 +231,7 @@ pub(super) fn robot(row: &mut Value, geo: &Value, p: &Value, decl: &Value) -> Re
         plan.extend([index(&joint["link"])?, f64::from(!prismatic), lo, hi]);
         plan.extend(axis);
     }
-    // The job solver sees only the six taught columns. Other joint values
+    // The job solver sees only the taught columns. Other joint values
     // use seed zero, while negative sources keep their mimic dependency.
     let mut packed: Vec<u32> =
         serde_json::from_value(rig["plan"].clone()).map_err(|_| "Invalid robot plan")?;
@@ -201,7 +258,8 @@ pub(super) fn robot(row: &mut Value, geo: &Value, p: &Value, decl: &Value) -> Re
     contact_scene::robot_jobs(&mut table, p, n).ok_or("Invalid robot jobs")?;
     let pattern = contact_scene::robot_pattern(p).ok_or("Invalid robot pattern")?;
     rig["robot"] = json!({"table":table,"joints":names,"solver":{"data":solver,"links":links.len(),"pattern":pattern},
-        "toolJoint":grip["name"],"tool":decl["gripper"],"lamp":decl["lamp"]});
+        "toolJoint":decl["gripJoint"]["name"],"handJoint":hand["gripJoint"]["name"],
+        "tool":decl["gripper"],"hand":hand["gripper"],"lamp":decl["lamp"]});
     if scale != 1. {
         if rig["count"] != 0
             || row["layout"]["bodies"]

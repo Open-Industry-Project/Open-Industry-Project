@@ -108,7 +108,7 @@ impl Program {
             let mut cost = 1;
             let valid = match op {
                 0 | 1 => dst < n && a < self.inputs && b <= 1,
-                2..=16 | 22..=30 => dst < n && a < n && b < n && c < n,
+                2..=16 | 22..=30 | 38 | 39 => dst < n && a < n && b < n && c < n,
                 17..=19 => dst < n && a < n && b < self.fields && c < n,
                 20 => dst < self.fields && a < n,
                 21 => dst < self.outputs && a < n,

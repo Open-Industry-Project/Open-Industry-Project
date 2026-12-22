@@ -186,6 +186,12 @@ fn bind_package(
 // original machine. Resolve both against the same unmodified templates.
 fn install_packages(catalog: &mut Vec<Value>, local: Vec<Value>) {
     let original = catalog.len();
+    // Each recipe was built from the templates alone, so give those that make
+    // products the project's own as well.
+    let products: Vec<_> = local
+        .iter()
+        .filter_map(oip::product)
+        .collect();
     for row in local {
         if let Some(slot) = catalog[..original]
             .iter_mut()
@@ -194,6 +200,11 @@ fn install_packages(catalog: &mut Vec<Value>, local: Vec<Value>) {
             *slot = row;
         } else {
             catalog.push(row);
+        }
+    }
+    for row in catalog.iter_mut() {
+        if let Some(list) = row.get_mut("products").and_then(Value::as_object_mut) {
+            list.extend(products.iter().cloned());
         }
     }
 }
@@ -294,7 +305,7 @@ fn packages(plan: &mut Value, project: &Value) -> Result<Value, String> {
             .into_iter()
             .flatten()
         {
-            if component["kind"] != "spawner" {
+            if component["kind"] != "spawner" && component["kind"] != "zoneProduct" {
                 continue;
             }
             let param = component["productParam"]

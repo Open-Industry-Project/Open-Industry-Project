@@ -265,6 +265,22 @@ impl Assembly {
                 for copy in rig["copies"].as_array_mut()? {
                     shift(&mut copy["id"], self.body_count)?;
                 }
+                for owner in rig
+                    .get_mut("rows")
+                    .and_then(Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                {
+                    for belt in owner
+                        .get_mut("belts")
+                        .and_then(Value::as_array_mut)
+                        .into_iter()
+                        .flatten()
+                    {
+                        shift(&mut belt[0], self.body_count)?;
+                        shift(&mut belt[1], self.slots)?;
+                    }
+                }
             }
             self.parts.push(device);
         }
@@ -297,6 +313,16 @@ impl Assembly {
                     _ => (),
                 }
                 self.cargo[kind].as_array_mut()?.push(binding);
+            }
+        }
+        if let Some(changes) = cargo["changes"].as_array_mut() {
+            for mut change in changes.drain(..) {
+                change["id"] = id.into();
+                let list = &mut self.cargo["changes"];
+                if list.is_null() {
+                    *list = json!([]);
+                }
+                list.as_array_mut()?.push(change);
             }
         }
         let stock = cargo["stock"].as_array_mut()?;

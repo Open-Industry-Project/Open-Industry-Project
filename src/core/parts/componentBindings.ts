@@ -124,7 +124,10 @@ export function compileComponents(def: PartDefinition, params: Record<string, Pa
     const schema = hostCopy(def.params) ?? {}
     tags = Object.keys(schema).filter(name => schema[name]?.type === 'tag')
     definition = { params: schema, components, joints: hostCopy(def.joints), lamps: hostCopy(def.lamps),
-      grippers: hostCopy(def.grippers), bindings: script?.bindings,
+      grippers: hostCopy(def.grippers),
+      ...(script && { servos: hostCopy(def.servos),
+        magazines: components?.flatMap(c => 'magazine' in c ? [c.magazine] : []) }),
+      bindings: script?.bindings,
       program: portOnly ? portDeclaration(portOnly) : script?.program }
   }
   const resolved = { ...params }

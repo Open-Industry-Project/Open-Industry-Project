@@ -425,3 +425,34 @@ fn metadata_accepts_bounded_literal_values_only() {
         code::LIMIT
     );
 }
+
+#[test]
+fn zone_components_need_one_switch_and_consistent_options() {
+    let ports = r#"input on: bool = "On"; input level: real = "Level"; output n: int = "N";
+        output age: real = "Age"; param key: string = "seen"; "#;
+    let compile = |component: &str| script(&format!("{ports}{component}"));
+    let ok = checked(
+        r#"input on: bool = "On"; param key: string = "seen";
+        component zoneMark { zone: "field", markParam: "key", enableTagParam: "on" };"#,
+    );
+    assert_eq!(ok[0]["zone"], "field");
+    for component in [
+        r#"component zoneJoin { zone: "field" };"#,
+        r#"component zoneSensor { zone: "field", productParam: "key" };"#,
+        r#"component zoneSensor { zone: "field", productParam: "key", markParam: "key", countTagParam: "n" };"#,
+        r#"component zoneSensor { zone: "field", markParam: "key", ageTagParam: "age" };"#,
+        r#"component zoneMark { zone: "field", markParam: "key", enableTagParam: "on", valueTagParam: "level", textParam: "key" };"#,
+        r#"component zoneDress { zone: "field", material: "film", enableTagParam: "on", rollLink: "roll" };"#,
+        r#"component zoneDress { zone: "field", material: "film", enableTagParam: "on", rollOffset: [0, 0, 0] };"#,
+    ] {
+        let result = compile(component);
+        assert_eq!(
+            result["code"],
+            code::INVALID_TARGET,
+            "{component}: {result}"
+        );
+    }
+    let twice =
+        r#"component zoneProduct { zone: "field", productParam: "key", enableTagParam: "on" };"#;
+    assert_eq!(compile(&twice.repeat(2))["code"], code::DUPLICATE);
+}

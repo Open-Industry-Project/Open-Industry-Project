@@ -41,7 +41,7 @@ export function compileDrive(source: string, p: Record<string, ParamValue>,
   key: (name: string) => string, real: ReadonlyMap<string, unknown>, ops?: readonly ComponentOp[]): DriveSpec | undefined {
   if (ops) {
     const op = ops[0]
-    if (ops.length !== 1 || op?.kind !== 'surfaceDrive' || op.runFrom || real.has(op.run) || real.has(op.running)) return
+    if (ops.length !== 1 || op?.kind !== 'surfaceDrive' || op.deck || op.runFrom || real.has(op.run) || real.has(op.running)) return
     return { ...op, travel: op.encoder && { ...op.encoder, speed: 0 } }
   }
   const surface = surfaceOf(source)

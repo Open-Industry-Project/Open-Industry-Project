@@ -166,7 +166,12 @@ pub(crate) fn jobs(table: &mut Value, p: &Value, n: usize) -> Option<()> {
     .iter()
     .enumerate()
     {
-        write(words, i, p[*key].as_f64()?)?;
+        let value = match p[*key].as_f64() {
+            // An arm that carries only its own hand has no tool size.
+            None if *key == "toolSizeX" && p[*key].is_null() => f64::NAN,
+            value => value?,
+        };
+        write(words, i, value)?;
     }
     for (i, key) in ["commandTag", "resetTag", "faultTag"].iter().enumerate() {
         write(words, 7 + i, f64::from(!p[*key].as_str()?.is_empty()))?;

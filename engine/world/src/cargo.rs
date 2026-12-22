@@ -92,6 +92,9 @@ pub(super) struct Spec {
     pub(super) shape: Option<String>,
     #[serde(skip)]
     pub(super) placement_ref: Option<Box<Value>>,
+    /// The marks a new item of a project's product starts with.
+    #[serde(default)]
+    attributes: Option<Box<Tags>>,
     half: [f64; 3],
     pub(super) kind: u32,
     pub(super) caps: u32,
@@ -217,6 +220,8 @@ struct Config {
     units: Vec<loads::Unit>,
     feeds: Vec<Feed>,
     dispensers: Vec<Source>,
+    #[serde(default)]
+    changes: Vec<Change>,
     grips: Vec<grips::Grip>,
 }
 
@@ -227,6 +232,14 @@ pub(super) enum Holder {
     Pin = 1,
     Pilot = 2,
     Grip = 3,
+}
+
+/// The product a part turns cargo into.
+#[derive(Clone, Deserialize)]
+struct Change {
+    id: String,
+    #[serde(deserialize_with = "shared_spec")]
+    spec: Arc<Spec>,
 }
 
 struct Release {
@@ -325,6 +338,7 @@ pub struct Cargo {
     feeds: Vec<Feed>,
     feed_rows: HashMap<String, usize>,
     dispensers: HashMap<String, Source>,
+    changes: HashMap<String, Change>,
     hands: grips::Hands,
     units: Vec<loads::Unit>,
     layout_changed: bool,
@@ -343,6 +357,7 @@ impl Cargo {
     pub(crate) fn has_part_binding(&self, id: &str) -> bool {
         self.feed_rows.contains_key(id)
             || self.dispensers.contains_key(id)
+            || self.changes.contains_key(id)
             || self.wrappers.contains_key(id)
             || self.hands.has_part(id)
             || self.units.iter().any(|u| u.id.as_deref() == Some(id))
@@ -431,6 +446,14 @@ impl Cargo {
                 .map(|mut s| {
                     Arc::make_mut(&mut s.spec).origin = Some(s.id.clone());
                     (s.id.clone(), s)
+                })
+                .collect(),
+            changes: c
+                .changes
+                .into_iter()
+                .map(|mut change| {
+                    Arc::make_mut(&mut change.spec).origin = Some(change.id.clone());
+                    (change.id.clone(), change)
                 })
                 .collect(),
             hands: grips::Hands::new(c.grips),
@@ -941,7 +964,7 @@ impl Source {
             floor,
             half: self.spec.half,
             color: self.spec.color.unwrap_or([1.; 3]),
-            marks: None,
+            marks: self.spec.attributes.as_deref().cloned().map(Arc::new),
         }
     }
 
@@ -972,18 +995,7 @@ impl Source {
         ]
         .map(|x| x as f32);
         let spec = self.spec.as_ref();
-        let body = if let Some(shell) = &spec.shell {
-            shell.create(world, pose, [0.; 6], spec, release.half)
-        } else {
-            make_body(
-                world,
-                pose,
-                spec.mass,
-                spec.friction,
-                restitution,
-                [(None, spec, release.half)],
-            )
-        };
+        let body = loose_body(world, pose, [0.; 6], spec, release.half, restitution);
         if body == 0 {
             return Err(format!("Invalid cargo collider for {}", self.id));
         }
@@ -999,6 +1011,36 @@ impl Source {
         item.marks = release.marks;
         Ok(item)
     }
+}
+
+/// One body for a loose product, moving at `velocity`. Zero means it failed.
+fn loose_body(
+    world: usize,
+    pose: [f32; 7],
+    velocity: [f32; 6],
+    spec: &Spec,
+    half: [f64; 3],
+    restitution: f32,
+) -> u32 {
+    if let Some(shell) = &spec.shell {
+        return shell.create(world, pose, velocity, spec, half);
+    }
+    let body = make_body(
+        world,
+        pose,
+        spec.mass,
+        spec.friction,
+        restitution,
+        [(None, spec, half)],
+    );
+    if body != 0 && velocity != [0.; 6] {
+        scratch(world, &velocity);
+        if !physics::change(world, body, 7, 0.) {
+            physics::remove_body(world, body);
+            return 0;
+        }
+    }
+    body
 }
 
 fn make_body<'a>(

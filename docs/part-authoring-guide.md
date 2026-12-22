@@ -344,6 +344,7 @@ binding rules. All angles passed to trigonometry and rotations are in radians.
 | Operation | Meaning |
 |---|---|
 | `sqrt(x)`, `sin(x)`, `cos(x)` | Square root (zero for a negative input), sine and cosine. |
+| `floor(x)`, `atan2(y, x)` | The next whole number down, and the angle of the point (x, y) from -π to π. |
 | `vec3(x, y, z)`, `quat(x, y, z, w)` | A vector and a quaternion with the scalar last. Access components with `.x`, `.y`, `.z` and, on a quaternion, `.w`. |
 | `mat3(a, b, c)` | Three vector rows. `m[1][2]` is the second row's third element. |
 | `add(a, b)`, `sub(a, b)`, `scale(a, k)` | Component arithmetic on matching vectors, matrices or quaternions. The scale factor is a number. |
@@ -691,10 +692,49 @@ component positionDrive { joint: "index", min: 0, max: 4.712389, speedParam: "sp
   targetTagParam: "demand", positionTagParam: "actual", inPositionTagParam: "reached" };
 ```
 
-The joint starts at zero. It follows the target at a bounded speed, holds when
-undriven and reports incomplete for out-of-range commands. For a local target
-replace `targetTagParam` with `targetFrom` naming a REAL output. Local feedback
-uses the last completed step. A repeated box on the moving link follows the
+The joint starts at zero, or at the nearer limit when `min` to `max` leaves zero
+out. It follows the target at a bounded speed, holds when undriven and reports
+incomplete for out-of-range commands. For a local target replace `targetTagParam`
+with `targetFrom`, naming a REAL output this script writes. That output's own tag
+may be left empty.
+Local feedback uses the last completed step.
+
+Other `positionDrive` options:
+
+- `travelTimeParam` in place of `speedParam`: the seconds a move from `min` to `max` takes.
+- `speedTagParam`: a REAL input that sets the speed while it is wired.
+- `commandTagParam` in place of a target: a BOOL input. TRUE goes to `max`, FALSE to `min`.
+- `atMinTagParam` and `atMaxTagParam`: BOOL outputs for the two ends.
+- `unit: "deg"`: target, speed and position in degrees. `min` and `max` stay in radians.
+
+A joint with a `servo` in the manifest takes a `servoDrive`, which keeps to the
+servo's own speed and acceleration:
+
+```text
+param rpm: number = 60;
+input run: bool = "Run";
+input speed: real = "" { setpointFor: "rpm" };
+output fast: bool = "AtSpeed";
+component servoDrive { servo: "spindle", speedParam: "rpm", speedUnit: "rpm",
+  runTagParam: "run", speedTagParam: "speed", atSpeedTagParam: "fast" };
+```
+
+`runTagParam` spins a servo that wraps (one with `modulo`), and a negative speed
+turns it the other way. To send a servo to a position use `targetTagParam` or
+`targetFrom` instead, with `positionTagParam` and `inPositionTagParam`. A servo
+that wraps turns the shortest way round.
+
+A magazine node lets one item out on each rising edge of its dispense input:
+
+```text
+input dispense: bool = "Dispense";
+output count: int = "Count";
+output empty: bool = "Empty";
+component magazine { magazine: "stack", dispenseTagParam: "dispense",
+  countTagParam: "count", emptyTagParam: "empty" };
+```
+
+An edge that arrives during a dispense is counted and served after it. A repeated box on the moving link follows the
 joint. A single non-repeated conveying box or frame can also move with a joint.
 Use a linear or roller surface and provide clearance throughout the stroke.
 Automatic fixed seam cuts do not follow moving machinery.
@@ -733,6 +773,38 @@ Only loose, independent rigid products accept changes from 0.01 through
 2000 kg. Invalid writes leave the body unchanged. A mass update assumes
 uniform density and preserves shape, pose, velocity and product identity.
 
+### Cargo in a zone
+
+Name a link with a `zone` in the manifest. The zone holds cargo by its centre, or by any part of it with
+`"counts": "overlap"`.
+
+```text
+input wrap: bool = "Wrap";
+input height: real = "Height" { unit: "m" };
+input done: bool = "Done";
+output loads: int = "Loads";
+output wrapped: int = "Wrapped";
+param key: string = "wrapped";
+component zoneSensor { zone: "table", cargo: "pallet", countTagParam: "loads" };
+component zoneSensor { zone: "table", markParam: "key", countTagParam: "wrapped" };
+component zoneDress { zone: "table", material: "film", enableTagParam: "wrap", topTagParam: "height" };
+component zoneJoin { zone: "table", enableTagParam: "done" };
+component zoneMark { zone: "table", markParam: "key", enableTagParam: "done" };
+```
+
+| Component | What it does |
+|---|---|
+| `zoneSensor` | Reports `countTagParam` (INT), `presentTagParam` (BOOL) and `ageTagParam` (REAL, the summed age in seconds). Narrow it with one of `productParam`, `cargo` (`"box"`, `"pallet"` or `"tote"`) or `markParam`. The age is not available with `markParam` |
+| `zoneMark` | Sets a mark on each item in the zone: true, the text of `textParam`, or the number or BOOL of `valueTagParam` or `valueFrom` |
+| `zoneDress` | Fits a see-through sleeve in a manifest `material` round the load. `topTagParam` or `topFrom` stops it at a height above the part's origin. The sleeve grows and does not shrink. `rollLink` with `rollHeight` draws the web from a roll |
+| `zoneJoin` | Makes the load one rigid unit load |
+| `zoneProduct` | Turns each item into the product `productParam` names, where it stands, with its marks and age. A part can have one |
+
+The load is the lowest pallet in the zone and everything resting on it. Each effect acts on every step its
+`enableTagParam` or `enableFrom` is true. A `...From` field names a local output and uses its value from the
+preceding step. The sensors read before the effects, so a sensor sees a change on the next step. The product
+changes last.
+
 ### Weighing a load
 
 Set `"loadCell": true` on a single solid box link in the manifest. The same link
@@ -753,6 +825,122 @@ Use `previous(raw)` in local logic to read the last sample, initially zero.
 The [checkweigher](checkweigher.md) uses photoeyes to exclude shared loads and
 averages a stable interval before grading each case. The [pallet scale](pallet-scale.md)
 uses two independent cells on one part to check balance before releasing a load.
+
+### Several belts with their own drives
+
+A rig can have several links with `"conveys": true`. Name one in `deck` to give it a drive of its own. It runs along
+the link's local +X, and a negative speed runs it back. The drive without a `deck` covers the links left over.
+
+```text
+param line: number = 0.5;
+param spur: number = 0.6;
+input turn: real = "Turn" { unit: "deg" };
+component surfaceDrive { speedParam: "line" };
+component surfaceDrive { deck: "centre", speedParam: "line", angleTagParam: "turn" };
+component surfaceDrive { deck: "spur", speedParam: "spur" };
+```
+
+`angleTagParam`, or `angleFrom` for a local output, turns the direction of travel while the drive runs, as a pop-up
+wheel sorter does. The angle is in degrees, counterclockwise seen from above. A part has one encoder, which measures
+the nearest drive above it in the script.
+
+### Moving the items of a row
+
+Set `"posable": true` in a link's `array` in the manifest and `rowPose` places each item on its own: the slats of a
+sorter, the carriers of a loop, a bank of lifts.
+
+```text
+param speed: number = 0.4;
+state travel: number = 0;
+output x: [real; 12] = "";
+output y: [real; 12] = "";
+next travel = travel + speed * dt();
+for i in 0..len(x) {
+  write x[i] = 2 * cos((travel + i * 0.5) / 2);
+  write y[i] = 0.5 + 0.4 * sin((travel + i * 0.5) / 2);
+}
+component rowPose { row: "slat", xFrom: "x", yFrom: "y" };
+```
+
+Element `i` of each array places item `i`, in metres in the frame of the link's parent. `rxFrom`, `ryFrom` and
+`rzFrom` turn it about X, then Y, then Z, in radians or in degrees with `unit: "deg"`. An axis left out keeps the
+item's place in the row. An item past the end of every array stays at rest. The items move on the step the script
+writes them, and they push and carry cargo. The link cannot also have a joint, magazine, gripper, conveyor, beam,
+zone or aim. Leave the outputs' tags empty unless the PLC needs the positions.
+
+An item can carry a belt or a gripper of its own, as on a cross-belt sorter or a row of suction cups.
+
+```text
+component rowPose { row: "carrier", xFrom: "x", speedFrom: "belt" };
+component rowPose { row: "cup", yFrom: "height", gripFrom: "close", holdingTagParam: "holding" };
+```
+
+`speedFrom` runs the belt of item `i` in metres per second along the item's own X axis, wherever the item has turned.
+The link needs `conveys: true`. `gripFrom` closes the gripper of item `i` while its element is true. The link needs a
+`grip`. `holdingTagParam` names a bool array output of the part. The component writes it, and element `i` is true when
+item `i` held a load at the end of the preceding step. An item past the end of these arrays stands still and stays
+open.
+
+### Driving the whole part
+
+`vehicle` moves the part over the floor with everything on it. The script sets two speeds, or a point to go to.
+
+```text
+output speed: real = "";
+output turn: real = "";
+output x: real = "Cart_X";
+write speed = previous(x) < 4 ? 0.5 : 0;
+write turn = 0;
+component vehicle { forwardFrom: "speed", turnFrom: "turn", xTagParam: "x" };
+```
+
+`forwardFrom` is in metres per second along the way the part faces, and `turnFrom` in radians per second,
+counterclockwise seen from above, or degrees with `unit: "deg"`. The part takes those speeds at once, so ramp them in
+the script. To steer to a point, give `xFrom` and `zFrom` in scene metres with `speedParam` and `turnRateParam`
+instead. The part turns toward the point, drives as it comes to face it and stops on it.
+
+`xTagParam`, `zTagParam` and `headingTagParam` report where the part stands after the step, so `previous(x)` is where
+the step starts, also on the first one. The part's zones and snap points stay where it was placed.
+
+### Random numbers
+
+A script has no random function. It gets a sequence from a `state`, so every run repeats and each placement can have
+its own seed.
+
+```text
+param seed: number = 1 { min: 1 };
+state s: number = 0;
+fn draw(v: number) -> number { return v * 16807 - floor(v * 16807 / 2147483647) * 2147483647; }
+next s = draw(s > 0 ? s : seed);
+```
+
+`s / 2147483647` is then between 0 and 1. Draw only on the steps that use a number, with a condition in `next`, if the
+sequence must not depend on how long the part waits.
+
+### Text tags
+
+The script's logic has numbers and booleans only. Two components handle a `string` port.
+
+```text
+param lanes: string = "north, south, east";
+param prefix: string = "LOT-";
+input route: string = "Route";
+output lane: int = "Lane";
+output code: string = "Code";
+output serial: dint = "";
+component textMatch { tagParam: "route", textParam: "lanes", indexTagParam: "lane" };
+component textSource { tagParam: "code", textParam: "prefix", numberFrom: "serial", digits: 5 };
+```
+
+`textMatch` compares a string input. `matchTagParam` reports whether it equals `textParam`, or starts with or contains
+it with `compare: "prefix"` or `compare: "contains"`. `indexTagParam` reads `textParam` as a comma-separated list and
+reports the first entry that matches, counted from 0, or -1. `lengthTagParam` reports the length. Use
+`previous(lane)` to act on the answer.
+
+`textSource` writes a string output by joining, in order, `textParam`, the string input `textTagParam`, the text a
+mark holds on the cargo at a beam (`beam` with `markParam`) and `numberFrom` padded with zeros to `digits`.
+`indexFrom` picks one entry of a comma-separated `textParam`. The output is empty while `enableTagParam` or
+`enableFrom` is false, and holds at most 1024 characters.
 
 ### Reusing a catalog controller or drawing
 
@@ -787,8 +975,8 @@ point to the declaration with an unknown name or missing field.
 
 The controller names are `agv`, `gantry`, `robot`, `camera`, `boxFeed`, `palletFeed`,
 `dispenser`, `wrapper`, `button`, `scanner`, `turntable` and `flex`. The scanner can
-publish a `string` output. General logic ports retain the numeric and boolean types
-above. Controller ports follow the controller's own signature.
+publish a `string` output. Logic keeps the numeric and boolean types above, and
+[components](#text-tags) handle text. Controller ports follow the controller's own signature.
 
 ### Combining devices and logic
 
@@ -832,8 +1020,12 @@ Use `runTagParam` for a PLC run input instead of `runFrom`.
 | Lamp, two-position joint, safety gate, transfer | `indicator`, `jointActuator`, `gate`, `transfer` |
 | Cylinder and grip | `cylinder`, `gripper` |
 | Cargo source and sink | `spawner`, `despawner` |
+| Cargo in a zone | `zoneSensor`, `zoneMark`, `zoneDress`, `zoneJoin`, `zoneProduct` |
+| Text to and from the PLC | `textMatch`, `textSource` |
+| The items of a row | `rowPose` |
+| The whole part, over the floor | `vehicle` |
 
-Only one drive or transfer may own the surface. Each joint, gripper, lamp and
+Only one drive or transfer may own the surface, or each [belt](#several-belts-with-their-own-drives) of a rig with several. Each joint, gripper, lamp and
 output has one writer. A `whenExtended` interlock names an earlier cylinder.
 A compatible script save keeps drive speed, encoder travel, joint position and
 named logic state. Changing physical dimensions rebuilds the affected bodies.
@@ -3389,6 +3581,12 @@ definePart({
   react(ctx) { ctx.robot.step() },
 })
 ```
+
+`joints` names the rig joints in waypoint column order, from 1 to 32. `jointSpeeds`, `jointAccels`, `waypoints` and
+`pose` have one column per joint. The other fields are optional and described below. The compiler lists any parameter
+that is missing, and `npm run check-part -- --capabilities` lists them all under `controllers.kinds.robot`. Without
+braces, `controller robot;` is the six-axis catalog arm and expects its joint and link names. A JavaScript part
+declares the same fields as `robot` in `definePart` and calls `ctx.robot.step()`.
 
 - The controller owns the robot's **jobs**: programs of steps taught in the Inspector (Move to a waypoint, stopping
   or blending through it, at a percent of the joint speed; Move by index; Move in pattern; Grip on or off; Wait; Wait for an input; Set an output). The PLC picks a job by number on

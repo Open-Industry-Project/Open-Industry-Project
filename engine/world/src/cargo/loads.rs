@@ -17,10 +17,23 @@ pub(super) struct Unit {
 }
 
 #[derive(Deserialize, Serialize, Clone, PartialEq)]
-struct Material {
+pub(crate) struct Material {
     id: String,
+    #[serde(default = "grey")]
     color: [f64; 3],
     opacity: f64,
+}
+
+fn grey() -> [f64; 3] {
+    [0.8; 3]
+}
+
+/// Where the sheet of a dressing leaves its roll. `offset` is the foot of the
+/// roll in the frame of its link.
+pub(crate) struct Roll {
+    pub pose: oip_motion::rig::Pose,
+    pub offset: [f64; 3],
+    pub height: f64,
 }
 
 #[derive(Clone, Deserialize)]
@@ -174,25 +187,34 @@ impl Cargo {
     }
 
     pub fn wrap(&mut self, _id: &str, join: bool, rows: &[usize]) -> Result<(), String> {
-        if join
-            && let Some((anchor, n, d)) = self.zone_load(rows)
-            && n > 0
-        {
-            let mut members = vec![anchor];
-            members.extend(d[6..6 + n].iter().map(|&r| r as usize));
-            self.join(&members)?;
-            for &row in &members {
+        if join {
+            for row in self.join_load(rows)? {
                 self.boxes[row].mark("wrapped");
-            }
-            let base = &mut self.boxes[anchor];
-            if base.anchor != 0 && base.load.is_none() && base.spec.caps & LOAD_BASE != 0 {
-                base.load = self.load_types.get(&base.spec.product).cloned();
-            }
-            if self.layout_changed {
-                self.sample()?;
             }
         }
         Ok(())
+    }
+
+    /// Joins the load in a zone and returns its rows. A load that is already
+    /// one body keeps it, so a switch held on does not rebuild it every step.
+    pub(crate) fn join_load(&mut self, rows: &[usize]) -> Result<Vec<usize>, String> {
+        let Some((anchor, n, d)) = self.zone_load(rows).filter(|(_, n, _)| *n > 0) else {
+            return Ok(Vec::new());
+        };
+        let mut members = vec![anchor];
+        members.extend(d[6..6 + n].iter().map(|&r| r as usize));
+        let joined = self.boxes[anchor].anchor;
+        if joined == 0 || members.iter().any(|&row| self.boxes[row].anchor != joined) {
+            self.join(&members)?;
+        }
+        let base = &mut self.boxes[anchor];
+        if base.anchor != 0 && base.load.is_none() && base.spec.caps & LOAD_BASE != 0 {
+            base.load = self.load_types.get(&base.spec.product).cloned();
+        }
+        if self.layout_changed {
+            self.sample()?;
+        }
+        Ok(members)
     }
 
     pub fn dress(
@@ -202,10 +224,38 @@ impl Cargo {
         pose: Option<oip_motion::rig::Pose>,
         rows: &[usize],
     ) {
-        let Some((anchor, count, d)) = self.zone_load(rows) else {
+        let Some(machine) = self.wrappers.get(id) else {
             return;
         };
-        let Some(machine) = self.wrappers.get_mut(id) else {
+        let film = Material {
+            id: "film".into(),
+            color: machine.color,
+            opacity: 0.42,
+        };
+        let limit = machine.height + top;
+        let mut previous = machine.previous;
+        let roll = pose.map(|pose| Roll {
+            pose,
+            offset: [-0.115, 0.03, 0.],
+            height: 0.5,
+        });
+        self.dress_load(&film, limit, roll, &mut previous, rows);
+        if let Some(machine) = self.wrappers.get_mut(id) {
+            machine.previous = previous;
+        }
+    }
+
+    /// Fits a dressing to the load in a zone, up to the height `limit`.
+    /// `travel` is the place of the roll on the preceding step.
+    pub(crate) fn dress_load(
+        &mut self,
+        material: &Material,
+        limit: f64,
+        roll: Option<Roll>,
+        travel: &mut Option<[f64; 2]>,
+        rows: &[usize],
+    ) {
+        let Some((anchor, count, d)) = self.zone_load(rows) else {
             return;
         };
         let base = &self.boxes[anchor];
@@ -215,7 +265,7 @@ impl Cargo {
         let previous = self
             .dressings
             .iter_mut()
-            .find(|f| f.anchor == base.id && f.material.id == "film");
+            .find(|f| f.anchor == base.id && f.material.id == material.id);
         let mut bounds = [0.; 12];
         bounds[..6].copy_from_slice(&d[..6]);
         if let Some(old) = &previous {
@@ -224,15 +274,16 @@ impl Cargo {
         }
         let root = geo::Pose::read(&base.pose.map(f64::from));
         if !self.geometry.command(Group::Geometry, &mut bounds, || {
-            geo::grow_dressing(machine.height + top - root.p[1], previous.is_some())
+            geo::grow_dressing(limit - root.p[1], previous.is_some())
         }) {
             return;
         }
-        let web = pose.and_then(|p| {
+        let web = roll.and_then(|roll| {
+            let p = roll.pose;
             // Travel in the anchor frame also covers a rotating load.
-            let [x, y0, z] = geo::add(p.p, geo::apply(p.q, [-0.115, 0.03, 0.]));
+            let [x, y0, z] = geo::add(p.p, geo::apply(p.q, roll.offset));
             let [u, _, v] = geo::apply(geo::conj(root.q), [x - root.p[0], 0., z - root.p[2]]);
-            let [last_u, last_v] = machine.previous.replace([u, v])?;
+            let [last_u, last_v] = travel.replace([u, v])?;
             if u == last_u && v == last_v {
                 return None;
             }
@@ -245,7 +296,7 @@ impl Cargo {
                 from: [x, z],
                 to: [root.p[0] + a, root.p[2] + b],
                 y0,
-                y1: y0 + 0.5,
+                y1: y0 + roll.height,
             })
         });
         let min = geo::vec(&bounds);
@@ -255,14 +306,9 @@ impl Cargo {
             old.max = max;
             old.web = web;
         } else {
-            let material = Material {
-                id: "film".into(),
-                color: machine.color,
-                opacity: 0.42,
-            };
             self.dressings.push(Dressing {
                 anchor: base.id,
-                material,
+                material: material.clone(),
                 min,
                 max,
                 web,
@@ -271,11 +317,69 @@ impl Cargo {
     }
 
     pub(super) fn clear_webs(&mut self) {
-        if !self.wrappers.is_empty() {
-            for dressing in &mut self.dressings {
-                dressing.web = None;
-            }
+        for dressing in &mut self.dressings {
+            dressing.web = None;
         }
+    }
+
+    /// Turns loose cargo into the product bound to part `id`, where it stands.
+    /// Pieces of a load and held items stay as they are.
+    pub(crate) fn change(&mut self, id: &str, items: &[u32]) -> Result<(), String> {
+        let Some(change) = self.changes.get(id) else {
+            return Ok(());
+        };
+        let spec = Arc::clone(&change.spec);
+        for &item in items {
+            let Some(row) = self.by_id(item) else {
+                continue;
+            };
+            let old = &self.boxes[row];
+            if old.spec.product == spec.product
+                || old.anchor != 0
+                || old.grip_slot != 0
+                || old.holder != Holder::Loose
+            {
+                continue;
+            }
+            if !physics::body_state(self.world, old.body) {
+                return Err("Missing body of a changed product".into());
+            }
+            let state = read(self.world, 13);
+            let mut marks = spec.attributes.as_deref().cloned().unwrap_or_default();
+            if let Some(own) = &old.marks {
+                marks.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
+            }
+            let (pose, born) = (old.pose, old.born_step);
+            self.remove_indices([row])?;
+            let body = loose_body(
+                self.world,
+                pose,
+                state[7..13].try_into().unwrap(),
+                &spec,
+                spec.half,
+                self.restitution,
+            );
+            if body == 0 {
+                return Err(format!("Invalid cargo collider for {id}"));
+            }
+            let [hx, hy, hz] = spec.half;
+            let new = physics::cargo_add(self.world, hx, hy, hz);
+            if new == 0 {
+                physics::remove_body(self.world, body);
+                return Err("Cargo id limit reached".into());
+            }
+            let mut item = Product::loose(new, body, Arc::clone(&spec));
+            item.pose = pose;
+            item.born_step = born;
+            item.marks = (!marks.is_empty()).then(|| Arc::new(marks));
+            self.parcels.add(&item);
+            self.boxes.push(item);
+            self.layout_changed = true;
+        }
+        if self.layout_changed {
+            self.sample()?;
+        }
+        Ok(())
     }
 
     fn join(&mut self, rows: &[usize]) -> Result<(), String> {

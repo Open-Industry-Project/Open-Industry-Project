@@ -433,7 +433,7 @@ export class ComponentPlan {
         const bound = schedule.bound(row)
         data[at + 2] = bound ? Number(forced && schedule.bit(row)) : -1
         if (bound && !forced) continue
-        const hit = live!.beams?.[op.beam]
+        const hit = live!.beams?.[op.beam!]
         data[at + 3] = Number(op.kind === 'curtain' && !!op.muting && schedule.auxiliary(row) !== 0)
         data[at + 4] = +!!hit?.hit
         data[at + 5] = hit?.distance ?? 0
@@ -696,7 +696,7 @@ export class ComponentPlan {
         if (single) write(out, publish ? tag : '', value)
         else if (tag) changed = this.store(row, tag, publish ? value : undefined) || changed
       }
-      const lamp = op.lamp
+      const lamp = 'lamp' in op ? op.lamp : undefined
       if (lamp && lamps[lamp] !== lit) {
         if (single) lamps = this.switches[row]![Number(lit)]!
         else {

@@ -221,7 +221,7 @@ struct Body<'a> {
     joints: Vec<(Token<'a>, Tokens<'a>)>,
     lamps: Vec<(Token<'a>, Tokens<'a>)>,
     passive: Option<Token<'a>>,
-    controller: Option<Token<'a>>,
+    controller: Option<(Token<'a>, Option<Value>)>,
     drawing: Option<Token<'a>>,
     draw: Option<(Token<'a>, Tokens<'a>)>,
     unit: Option<(Token<'a>, Tokens<'a>)>,
@@ -285,7 +285,13 @@ impl<'a> Compiler<'a> {
                 continue;
             }
             if keyword.text == "controller" {
-                if body.controller.replace(tokens.name()?).is_some() {
+                let kind = tokens.name()?;
+                let arm = if tokens.peek().text == "{" {
+                    Some(controllers::arm(kind, &mut tokens)?)
+                } else {
+                    None
+                };
+                if body.controller.replace((kind, arm)).is_some() {
                     return Err(keyword.error(code::DUPLICATE, "Only one controller is allowed"));
                 }
                 tokens.expect(";")?;
@@ -494,18 +500,12 @@ impl<'a> Compiler<'a> {
         let order = std::mem::take(&mut script.order);
         let controller = script
             .controller
-            .map(|at| self.controller(at, &script))
+            .take()
+            .map(|(at, arm)| self.controller(at, arm, &script))
             .transpose()?;
         let physical = if controller.is_some() {
             None
         } else {
-            for &port in &script.ports {
-                if self.params[port.text]["stType"] == "STRING" {
-                    return Err(
-                        port.error(code::TYPE_MISMATCH, "String ports require a controller")
-                    );
-                }
-            }
             self.physical(source, &mut script)?
         };
         let logic = !script.writes.is_empty()
@@ -686,6 +686,9 @@ impl<'a> Compiler<'a> {
                     format!("Expected an output for write '{}'", id.text),
                 ));
             };
+            if self.params[id.text]["stType"] == "STRING" {
+                return Err(id.error(code::TYPE_MISMATCH, io::TEXT_PORT));
+            }
             if let Some(&ty) = self.io.arrays.get(id.text) {
                 let mut tokens = body;
                 let value = self.expr(&mut tokens, 0, 0)?;
@@ -788,7 +791,13 @@ impl<'a> Compiler<'a> {
         } else if self.code.len() == limits::INSTRUCTIONS * 5 {
             return Err(at.error(code::LIMIT, "Logic exceeds the instruction budget"));
         }
-        self.code.extend([op as usize, dst, a, b, c]);
+        // The scan has its own numbers for these. The enum's are taken there.
+        let word = match op {
+            Op::Floor if self.draw.is_none() => scan::FLOOR,
+            Op::Atan2 if self.draw.is_none() => scan::ATAN2,
+            _ => op as usize,
+        };
+        self.code.extend([word, dst, a, b, c]);
         Ok(())
     }
 

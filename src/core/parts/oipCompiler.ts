@@ -13,8 +13,13 @@ interface Blueprint {
   bindings: { slot: number; key: string; positive: boolean }[]
 }
 
+/** Components of OIP Script only. The frozen JavaScript declarations do not have them. */
+type OipComponent = PartComponent | { kind: 'servoDrive'; servo: string } | { kind: 'magazine'; magazine: string }
+  | { kind: 'zoneSensor' | 'zoneMark' | 'zoneDress' | 'zoneJoin' | 'zoneProduct'; zone: string }
+  | { kind: 'textMatch' | 'textSource' | 'vehicle' } | { kind: 'rowPose'; row: string }
+
 interface Physical {
-  components: PartComponent[]
+  components: OipComponent[]
 }
 
 interface Controller {
@@ -60,7 +65,7 @@ export function compileOipScript(source: string): CompiledPartScript {
     drawKey: program && JSON.stringify(program),
     // The app supplies a named drawing. A copy of the part can have other links and materials than the drawing names.
     meshes: result.draw?.meshes,
-    hasIdlePose: !!result.controller || result.components?.some(c => 'joint' in c || c.kind === 'lampBank' || c.kind === 'curtain'),
+    hasIdlePose: !!result.controller || result.components?.some(c => 'joint' in c || 'servo' in c || c.kind === 'lampBank' || c.kind === 'curtain' || c.kind === 'rowPose'),
     geometry: result.geometry,
     targets: result.targets,
     factory(definePart) {
@@ -71,10 +76,12 @@ export function compileOipScript(source: string): CompiledPartScript {
       }
       if (result.unit) def.unit = hostCopy(result.unit)
       if (result.components) {
-        const components = def.components = hostCopy(result.components)
-        const joints: string[] = [], lamps: string[] = [], grippers: string[] = [], hands: string[] = []
+        const components = hostCopy(result.components)
+        def.components = components as PartComponent[]
+        const joints: string[] = [], servos: string[] = [], lamps: string[] = [], grippers: string[] = [], hands: string[] = []
         for (const c of components) {
           if ('joint' in c) joints.push(c.joint)
+          if ('servo' in c) servos.push(c.servo)
           if ('gripper' in c) grippers.push(c.gripper)
           if ('lamp' in c && c.lamp) lamps.push(c.lamp)
           if (c.kind === 'lampBank') {
@@ -89,6 +96,7 @@ export function compileOipScript(source: string): CompiledPartScript {
           if ('activeParam' in c && c.activeParam) hands.push(c.activeParam)
         }
         if (joints.length) def.joints = joints
+        if (servos.length) def.servos = servos
         if (lamps.length) def.lamps = lamps
         if (grippers.length) def.grippers = grippers
         if (hands.length) def.interactive = true

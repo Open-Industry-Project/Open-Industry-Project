@@ -168,8 +168,10 @@ impl Bodies {
                     return Err("Unsupported rig array shape".into());
                 }
                 let magazine = l["magazine"].is_object();
-                let moving = magazine || fk.moving[i];
-                let deltas = if magazine {
+                // Each copy of a posable array has a place of its own.
+                let posed = magazine || array["posable"] == true;
+                let moving = posed || fk.moving[i];
+                let deltas = if posed {
                     params.deltas(array)?
                 } else {
                     params.copies(array)?
@@ -191,15 +193,8 @@ impl Bodies {
                     if moving {
                         row["poses"][id - 1]["copy"] = true.into();
                     }
-                    if magazine {
-                        let at = bodies.offsets.len();
-                        row["parts"][0]["rig"]["copies"]
-                            .as_array_mut()
-                            .ok_or("Missing copy table")?
-                            .push(json!({"name":fk.names[i],"id":id,"row":bodies.count(),"at":at,"instance":instance}));
-                        bodies.mounts.extend([i, id, 2, at]);
-                        bodies.offsets.extend(delta);
-                        bodies.offsets.extend(IDENTITY.q);
+                    if posed {
+                        bodies.posed(row, fk.names[i], [i, id, instance], delta)?;
                     } else if moving {
                         // A fixed offset follows its link from the first sweep.
                         // Only independently posed copies need the magazine table.
@@ -245,14 +240,21 @@ impl Bodies {
                     .push(json!([id, 0, 0]));
             }
         }
-        if let Some(i) = deck {
-            if links[i + 1..].iter().any(|l| l["conveys"] == true)
-                || !links[i]["array"].is_null()
+        let decks: Vec<usize> = (0..links.len())
+            .filter(|&i| links[i]["conveys"] == true && links[i]["array"]["posable"] != true)
+            .collect();
+        for (i, link) in links.iter().enumerate() {
+            if link["conveys"] == true && link["array"]["posable"] == true {
+                bodies.belts(row, link, params, fk, i)?;
+            }
+        }
+        for &i in &decks {
+            if !links[i]["array"].is_null()
                 || !matches!(links[i]["shape"]["kind"].as_str(), Some("box" | "frame"))
             {
-                return Err("Expected one non-repeated box or frame conveyor".into());
+                return Err("Expected non-repeated box or frame conveyors".into());
             }
-            bodies.deck(row, &links[i], params, fk, i)?;
+            bodies.deck(row, &links[i], params, fk, i, decks.len() == 1)?;
         }
         let mut cells = Vec::new();
         for (i, link) in links
@@ -290,14 +292,7 @@ impl Bodies {
         Ok(bodies)
     }
 
-    fn deck(
-        &mut self,
-        row: &mut Value,
-        link: &Value,
-        params: Param,
-        fk: &Bindings,
-        i: usize,
-    ) -> Result<(), String> {
+    fn belt_shape(row: &Value, link: &Value, params: Param) -> Result<Shape, String> {
         let mut shape = Shape::new(link, params)?;
         let surface = &row["conveyor"];
         if surface["bed"].as_str().is_some_and(|n| n != "straight") {
@@ -311,21 +306,111 @@ impl Bodies {
             _ if surface["surface"] == "belt" => 0.7,
             _ => 0.35,
         };
+        Ok(shape)
+    }
+
+    /// Each item of the row is a deck that the script places and drives.
+    fn belts(
+        &mut self,
+        row: &mut Value,
+        link: &Value,
+        params: Param,
+        fk: &Bindings,
+        i: usize,
+    ) -> Result<(), String> {
+        if !matches!(link["shape"]["kind"].as_str(), Some("box" | "frame")) {
+            return Err("Expected box or frame conveyors".into());
+        }
+        if !params.shown(&link["showParam"]) {
+            return Ok(());
+        }
+        let shape = Self::belt_shape(row, link, params)?;
+        let pose = fk.poses[i];
+        let mut belts = Vec::new();
+        for (instance, delta) in params.deltas(&link["array"])?.into_iter().enumerate() {
+            let offset = rotate(pose.q, delta);
+            let p = std::array::from_fn(|j| pose.p[j] + offset[j]);
+            let id = self.push(row, Pose { p, ..IDENTITY }, &shape, true, Some(fk.names[i]))?;
+            row["poses"][id - 1] =
+                json!({"origin":pose.p, "rotation":pose.q, "delta":delta, "copy":true});
+            self.posed(row, fk.names[i], [i, id, instance], delta)?;
+            let facets = row["layout"]["facets"]
+                .as_array_mut()
+                .ok_or("Missing facet table")?;
+            let slot = facets.len();
+            facets.push(json!([1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0]));
+            row["layout"]["decks"]
+                .as_array_mut()
+                .ok_or("Missing deck table")?
+                .push(json!([id, slot, 1]));
+            belts.push(json!([id, slot]));
+        }
+        let rows = row["parts"][0]["rig"]
+            .get_mut("rows")
+            .and_then(Value::as_array_mut);
+        let own = rows
+            .and_then(|rows| rows.iter_mut().find(|r| r["name"] == fk.names[i]))
+            .ok_or("Missing row of belts")?;
+        own["belts"] = belts.into();
+        Ok(())
+    }
+
+    /// A copy that moves on its own takes its pose from the copy table.
+    fn posed(
+        &mut self,
+        row: &mut Value,
+        name: &str,
+        [link, id, instance]: [usize; 3],
+        delta: Vec3,
+    ) -> Result<(), String> {
+        let at = self.offsets.len();
+        row["parts"][0]["rig"]["copies"]
+            .as_array_mut()
+            .ok_or("Missing copy table")?
+            .push(json!({"name":name,"id":id,"row":self.count(),"at":at,"instance":instance}));
+        self.mounts.extend([link, id, 2, at]);
+        self.offsets.extend(delta);
+        self.offsets.extend(IDENTITY.q);
+        Ok(())
+    }
+
+    fn deck(
+        &mut self,
+        row: &mut Value,
+        link: &Value,
+        params: Param,
+        fk: &Bindings,
+        i: usize,
+        single: bool,
+    ) -> Result<(), String> {
+        let shape = Self::belt_shape(row, link, params)?;
         let pose = fk.poses[i];
         let moving = fk.moving[i];
         let id = self.push(row, pose, &shape, moving, Some(fk.names[i]))?;
         if moving {
             self.mounts.extend([i, id, 0, 0]);
         }
+        let facets = row["layout"]["facets"]
+            .as_array_mut()
+            .ok_or("Missing facet table")?;
+        let slot = facets.len();
+        facets.push(json!([1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0]));
         row["layout"]["decks"]
             .as_array_mut()
             .ok_or("Missing deck table")?
-            .push(json!([id, 0, 1]));
-        row["layout"]["facets"] = json!([[1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0]]);
+            .push(json!([id, slot, 1]));
         let part = &mut row["parts"][0];
-        part["bodies"] = json!([id]);
-        part["slots"] = json!([[0]]);
-        part["rig"]["conveyLinks"] = json!([fk.names[i]]);
+        append(&mut part["bodies"], id.into());
+        append(&mut part["slots"], json!([slot]));
+        append(&mut part["rig"]["conveyLinks"], fk.names[i].into());
+        if moving && !single {
+            append(&mut part["movingDecks"], fk.names[i].into());
+            append(
+                &mut part["deckPlan"],
+                json!([0, null, null, null, null, null, null]),
+            );
+            return Ok(());
+        }
         if moving {
             // Both the incline and the joint rotation come from the body pose.
             part["movingDeck"] = true.into();
@@ -334,15 +419,18 @@ impl Bodies {
             return Ok(());
         }
         let tangent = (fk.incline != 0.).then(|| (libm::cos(fk.incline), libm::sin(fk.incline)));
-        part["deckPlan"] = json!([[
-            1,
-            null,
-            null,
-            null,
-            null,
-            tangent.map(|t| t.0),
-            tangent.map(|t| t.1)
-        ]]);
+        append(
+            &mut part["deckPlan"],
+            json!([
+                1,
+                null,
+                null,
+                null,
+                null,
+                tangent.map(|t| t.0),
+                tangent.map(|t| t.1)
+            ]),
+        );
         if row["conveyor"]["bed"] == "straight" && row["ends"].as_array().is_none_or(Vec::is_empty)
         {
             let axis = rotate(pose.q, [1., 0., 0.]);
@@ -362,6 +450,13 @@ impl Bodies {
             }));
         }
         Ok(())
+    }
+}
+
+fn append(list: &mut Value, item: Value) {
+    match list.as_array_mut() {
+        Some(rows) => rows.push(item),
+        None => *list = json!([item]),
     }
 }
 

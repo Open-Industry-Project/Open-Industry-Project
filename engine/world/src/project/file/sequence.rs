@@ -167,9 +167,14 @@ fn check_inputs<'a>(plan: &'a Value, intervals: &[Interval], offset: usize) -> R
                 add(&op["enable"], false);
                 add(&op["value"], op["type"] != "BOOL");
             }
+            Some("zoneMark") => {
+                add(&op["tag"], false);
+                add(&op["setpoint"], op["type"] != "BOOL");
+            }
             Some("distance" | "color" | "loadCell" | "contact") => (),
             _ => {
                 add(&op["setpoint"], true);
+                add(&op["angle"], true);
                 add(&op["muting"], false);
                 add(&op["run"], false);
                 add(&op["tag"], op["kind"] == "lampBank");
@@ -212,7 +217,7 @@ impl Placement {
     fn isolated(&self) -> bool {
         self.world.contact.is_some()
             && self.world.parts.len() == 1
-            && ["stock", "feeds", "dispensers", "wrappers", "grips", "units"]
+            && ["stock", "feeds", "dispensers", "changes", "wrappers", "grips", "units"]
                 .into_iter()
                 .all(|field| {
                     self.layout.cargo[field]

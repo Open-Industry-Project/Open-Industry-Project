@@ -7,6 +7,9 @@ use super::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+pub(super) const TEXT_PORT: &str =
+    "The script's logic has no text values. Read a string port with a textMatch component and write one with textSource";
+
 struct Tag<'a> {
     at: Token<'a>,
     st: &'static str,
@@ -38,7 +41,7 @@ impl<'a> Compiler<'a> {
         tokens.expect(":")?;
         let array = tokens.take("[");
         let ty = tokens.next();
-        let st = if !input && !array && ty.text == "string" {
+        let st = if !array && ty.text == "string" {
             "STRING"
         } else if let Some(&(_, st)) = PORT_TYPES.iter().find(|(name, _)| *name == ty.text) {
             st
@@ -49,6 +52,8 @@ impl<'a> Compiler<'a> {
             ));
         };
         let bit = st == "BOOL";
+        // Components read text inputs. They take no slot of the script.
+        let text = input && st == "STRING";
         let mut port = json!({"tag":id.text, "type":st});
         let n = if array {
             tokens.expect(";")?;
@@ -64,7 +69,7 @@ impl<'a> Compiler<'a> {
         };
         let side = usize::from(!input);
         let index = self.io.widths[side];
-        self.io.widths[side] += n;
+        self.io.widths[side] += if text { 0 } else { n };
         if self.io.widths[side] > [limits::INPUTS, limits::OUTPUTS][side] {
             return Err(id.error(
                 code::LIMIT,
@@ -102,7 +107,9 @@ impl<'a> Compiler<'a> {
         }
         let dir = if input {
             self.symbols.insert(id.text, Symbol::Input(index, bit));
-            self.inputs.push(port);
+            if !text {
+                self.inputs.push(port);
+            }
             "in"
         } else {
             self.symbols.insert(id.text, Symbol::Output(index, bit));
@@ -166,6 +173,9 @@ impl<'a> Compiler<'a> {
         if spec["dir"] != "out" {
             return Err(id.error(code::INVALID_TARGET, "previous requires an output port"));
         }
+        if spec["stType"] == "STRING" {
+            return Err(id.error(code::TYPE_MISMATCH, TEXT_PORT));
+        }
         let bit = spec["stType"] == "BOOL";
         let index = if let Some(&index) = self.io.previous.get(id.text) {
             index
@@ -198,6 +208,9 @@ impl<'a> Compiler<'a> {
         tokens: &mut Tokens<'a>,
         depth: u8,
     ) -> Result<Val> {
+        if self.params[at.text]["stType"] == "STRING" {
+            return Err(at.error(code::TYPE_MISMATCH, TEXT_PORT));
+        }
         let Some(mut ty) = self.io.arrays.get(at.text).copied() else {
             return Ok(if driven {
                 self.calc(at, super::Op::Driven, true, index, 0, 0)?

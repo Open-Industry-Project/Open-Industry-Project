@@ -23,6 +23,17 @@ impl Component {
             "logic" => LOGIC,
             "jointActuator" => JOINT,
             "positionDrive" => POSITION_DRIVE,
+            "servoDrive" => SERVO_DRIVE,
+            "magazine" => MAGAZINE,
+            "zoneSensor" => ZONE_SENSOR,
+            "zoneMark" => ZONE_MARK,
+            "zoneDress" => ZONE_DRESS,
+            "zoneJoin" => ZONE_JOIN,
+            "zoneProduct" => ZONE_PRODUCT,
+            "textMatch" => TEXT_MATCH,
+            "textSource" => TEXT_SOURCE,
+            "rowPose" => ROW_POSE,
+            "vehicle" => VEHICLE,
             "gate" => GATE,
             "transfer" => TRANSFER,
             "curtain" => CURTAIN,
@@ -85,9 +96,35 @@ impl Component {
                 None => LogicTemplate::parse(spec)?.start(plan, row)?,
             }),
             SURFACE => Operation::Surface {
-                run_from: key(spec, "runFrom").into(),
+                run_from: Some(key(spec, "runFrom"))
+                    .filter(|name| !name.is_empty())
+                    .map(LocalPort::new),
+                motor: previous.iter().filter(|c| c.code == SURFACE).count(),
+                angle: Target::field(spec, "angle"),
             },
             CARGO_MARK | CARGO_MASS => Operation::Cargo(Box::new(CargoPort::new(spec)?)),
+            ZONE_SENSOR | ZONE_MARK | ZONE_DRESS | ZONE_JOIN | ZONE_PRODUCT => {
+                Operation::Zone(Box::new(ZonePort::new(spec)?))
+            }
+            TEXT_MATCH | TEXT_SOURCE => Operation::Text(Box::new(TextPort::new(spec))),
+            ROW_POSE => Operation::Row(Box::new(RowPose {
+                row: key(spec, "row").into(),
+                index: 0,
+                axes: Deserialize::deserialize(&spec["axes"])
+                    .map_err(|e| format!("Row axes: {e}"))?,
+                scale: number(&spec["scale"]),
+                speed: Deserialize::deserialize(&spec["speed"])
+                    .map_err(|e| format!("Row speeds: {e}"))?,
+                grip: Deserialize::deserialize(&spec["grip"])
+                    .map_err(|e| format!("Row grips: {e}"))?,
+                holding: match spec["holding"][0].as_str() {
+                    Some(tag) if !tag.is_empty() => (0..spec["holding"][1].as_u64().unwrap_or(0))
+                        .map(|i| Field::from(format!("{tag}[{i}]")))
+                        .collect(),
+                    _ => Vec::new(),
+                },
+            })),
+            VEHICLE => Operation::Vehicle(Box::new(Vehicle::new(spec)?)),
             LOAD_CELL | CONTACT => {
                 let name = key(spec, "link");
                 let index = cells
@@ -144,7 +181,17 @@ impl Component {
                 speed: number(&spec["speed"]),
                 position: field("positionTag"),
                 arrived: field("inPositionTag"),
-                local: spec["targetFrom"].as_str().map(LocalPort::new),
+                ends: [field("atMinTag"), field("atMaxTag")],
+                command: spec["command"] == true,
+                scale: spec["scale"].as_f64().unwrap_or(1.),
+                target: Target::new(spec),
+            })),
+            SERVO_DRIVE => Operation::Servo(Box::new(ServoDrive::new(spec)?)),
+            MAGAZINE => Operation::Magazine(Box::new(Stock {
+                link: key(spec, "magazine").into(),
+                index: 0,
+                count: field("countTag"),
+                empty: field("emptyTag"),
             })),
             JOINT | CYLINDER | GATE | TRANSFER => Operation::Actuator(Box::new(Actuator {
                 joint: field("joint"),
@@ -171,10 +218,11 @@ impl Component {
             tag: field("tag"),
             auxiliary_name: key(
                 spec,
-                if code == CURTAIN {
-                    "muting"
-                } else {
-                    "setpoint"
+                match code {
+                    SURFACE => "angle",
+                    CURTAIN => "muting",
+                    POSITION_DRIVE | SERVO_DRIVE => "speedTag",
+                    _ => "setpoint",
                 },
             )
             .into(),

@@ -39,6 +39,12 @@ export interface PartDeclarations {
   componentReports?: string[]
   componentBeams?: string[]
   componentLoadCells?: string[]
+  componentMagazines?: string[]
+  componentDecks?: string[]
+  componentRows?: { row: string; belts: boolean; grips: boolean }[]
+  componentVehicle?: boolean
+  componentLinks?: string[]
+  componentMaterials?: string[]
   joints: string[]
   grippers: string[]
   lamps: string[]
@@ -74,7 +80,7 @@ export function finishPartValidation(
   diagnostics: PartDiagnostic[],
 ): ValidatePartResult {
   const geo = manifest.geometry
-  function missing(ref: 'beam' | 'loadCell' | 'joint' | 'lamp' | 'gripper' | 'zone', name: string, message: string) {
+  function missing(ref: 'beam' | 'loadCell' | 'joint' | 'lamp' | 'gripper' | 'zone' | 'servo' | 'magazine' | 'link' | 'deck' | 'row', name: string, message: string) {
     const location = oip?.targets?.[ref]?.[name]
     diagnostics.push({ kind: 'rig', message, ...(location && { code: 'unknown_' + ref, ...location }) })
   }
@@ -94,6 +100,32 @@ export function finishPartValidation(
     if (geo.kind !== 'rig' || !geo.links.some(l => l.name === link && l.loadCell))
       missing('loadCell', link, 'Component references an unknown load cell "' + link + '"')
   }
+  for (const link of decl.componentMagazines ?? []) {
+    if (geo.kind !== 'rig' || !geo.links.some(l => l.name === link && l.magazine))
+      missing('magazine', link, 'Component references an unknown magazine "' + link + '"')
+  }
+  for (const link of decl.componentDecks ?? []) {
+    if (geo.kind !== 'rig' || !geo.links.some(l => l.name === link && l.conveys))
+      missing('deck', link, 'Component references an unknown conveying link "' + link + '"')
+  }
+  if (decl.componentVehicle && geo.kind !== 'rig')
+    diagnostics.push({ kind: 'rig', message: 'A vehicle needs rig geometry' })
+  for (const { row: link, belts, grips } of decl.componentRows ?? []) {
+    const row = geo.kind === 'rig' ? geo.links.find(l => l.name === link) : undefined
+    if (geo.kind !== 'rig' || !row?.array?.posable)
+      missing('row', link, 'Component references an unknown posable array "' + link + '"')
+    else if (row.magazine || row.beam || row.zone || row.aim || geo.joints.some(j => j.link === link))
+      missing('row', link, 'rowPose needs a posable array without a joint, magazine, beam, zone or aim: "' + link + '"')
+    if (belts && row && !row.conveys) missing('row', link, 'speedFrom needs conveys: true on "' + link + '"')
+    if (grips && row && !row.grip) missing('row', link, 'gripFrom needs a grip on "' + link + '"')
+  }
+  for (const link of decl.componentLinks ?? []) {
+    if (geo.kind !== 'rig' || !geo.links.some(l => l.name === link)) missing('link', link, 'Component references an unknown link "' + link + '"')
+  }
+  for (const material of decl.componentMaterials ?? []) {
+    if (!manifest.materials?.some(m => m.id === material))
+      diagnostics.push({ kind: 'rig', message: 'Component references an unknown material "' + material + '"' })
+  }
   const jointNames = geo.kind === 'rig' ? new Set(geo.joints.map((j) => j.name)) : new Set<string>()
   const linkNames = geo.kind === 'rig' ? new Set(geo.links.map((l) => l.name)) : new Set<string>()
   for (const link of new Set(oip?.meshes?.map(m => m.link))) {
@@ -112,10 +144,10 @@ export function finishPartValidation(
   }
   const servoNames = geo.kind === 'rig' ? new Set(geo.joints.filter((j) => j.servo).map((j) => j.name)) : new Set<string>()
   for (const sv of decl.servos) {
-    if (!servoNames.has(sv)) diagnostics.push({ kind: 'rig', message: jointNames.has(sv) ? `declared servo "${sv}" is a rig joint without \`servo\`: give the joint a servo in the manifest, or command it through ctx.joints` : `declared servo "${sv}" is not a rig joint` })
+    if (!servoNames.has(sv)) missing('servo', sv, jointNames.has(sv) ? `declared servo "${sv}" is a rig joint without \`servo\`: give the joint a servo in the manifest, or ${oip ? 'move it with a positionDrive' : 'command it through ctx.joints'}` : `declared servo "${sv}" is not a rig joint`)
   }
   for (const j of decl.joints) {
-    if (servoNames.has(j)) diagnostics.push({ kind: 'rig', message: `joint "${j}" is a servo: drive it through ctx.servos.${j}, not ctx.joints (a servo poses its own joint, and a direct write is ignored)` })
+    if (servoNames.has(j)) diagnostics.push({ kind: 'rig', message: oip ? `joint "${j}" is a servo: move it with a servoDrive component` : `joint "${j}" is a servo: drive it through ctx.servos.${j}, not ctx.joints (a servo poses its own joint, and a direct write is ignored)` })
   }
   for (const l of decl.lamps) {
     if (!lampNames.has(l)) missing('lamp', l, `declared lamp "${l}" is not a rig lamp (an entry of a link's \`lamps\`, named or taking the link's name, or of a drawn submesh's \`lamps\`)`)

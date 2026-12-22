@@ -15,6 +15,8 @@ fn rejects_invalid_operands_before_scanning() {
         [29., 1., 0., 0., 0.],
         [30., 0., 0., 1., 0.],
         [31., 0., 0., 0., 0.],
+        [38., 0., 1., 0., 0.],
+        [39., 0., 0., 1., 0.],
     ] {
         let mut code = vec![0., 1., 0.];
         code.extend(bad);
@@ -35,6 +37,9 @@ fn unary_math_matches_the_motion_kernel_and_keeps_results_finite() {
     assert_eq!(run(29., -0.).to_bits(), (-0_f64).to_bits());
     assert_eq!(run(29., 1e300).to_bits(), 0xbfea2c16b010e385);
     assert_eq!(run(30., std::f64::consts::PI), -1.);
+    assert_eq!(run(38., -1.25), -2.);
+    // Both operands are the same register, so the direction is 45 degrees.
+    assert_eq!(run(39., 2.), std::f64::consts::FRAC_PI_4);
 }
 
 #[test]

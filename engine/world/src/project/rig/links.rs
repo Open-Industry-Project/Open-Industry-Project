@@ -104,6 +104,28 @@ fn dependency_order(parents: &[Option<usize>], name: &str) -> Result<Vec<usize>,
     Ok(order)
 }
 
+// How the pose kernel holds a joint's value: 0 clamps it to the limits, 1
+// takes it as it is, 2 repeats it from min to max.
+const TURNS: f64 = 1.;
+const SLIDES: f64 = 2.;
+
+/// A revolute joint with a wrapping servo turns without end.
+fn turns(joint: &Value) -> bool {
+    joint["type"] == "revolute" && joint["servo"]["modulo"].as_f64().is_some_and(|m| m > 0.)
+}
+
+/// A joint geared to an endless one turns with it, unless it slides or its
+/// limits span less than a turn. Those start again at min, one pitch at a time.
+fn geared(joint: &Value) -> f64 {
+    let span = joint["max"].as_f64().unwrap_or(0.) - joint["min"].as_f64().unwrap_or(0.);
+    let pitch = span > 0. && span < std::f64::consts::TAU - 1e-9;
+    if joint["type"] == "revolute" && !pitch {
+        TURNS
+    } else {
+        SLIDES
+    }
+}
+
 // A joint may follow one declared later, including in another branch
 // of the rig. Resolve the entire chain once in the drive table.
 fn leader_order(
@@ -137,10 +159,13 @@ fn leader_order(
         }
     }
     let mut positions = vec![0; commands.len()];
-    let mut ordered = Vec::with_capacity(commands.len());
+    let mut ordered: Vec<[f64; 8]> = Vec::with_capacity(commands.len());
     for i in dependency_order(&leaders, "mimic")? {
         let mut command = commands[i];
         if let Some(leader) = leaders[i] {
+            if command[6] == 0. && ordered[positions[leader]][6] == TURNS {
+                command[6] = geared(&joints[command[1] as usize]);
+            }
             command[1] = -1. - positions[leader] as f64;
         }
         positions[i] = ordered.len();
@@ -153,15 +178,6 @@ pub(super) fn bind<'a>(
     geo: &'a Value,
     links: &'a [Value],
     params: Param,
-) -> Result<Bindings<'a>, String> {
-    bind_for(geo, links, params, "")
-}
-
-pub(super) fn bind_for<'a>(
-    geo: &'a Value,
-    links: &'a [Value],
-    params: Param,
-    controller: &str,
 ) -> Result<Bindings<'a>, String> {
     let joints = geo["joints"].as_array().ok_or("Expected rig joints")?;
     let names_of_links = names(links)?;
@@ -180,8 +196,7 @@ pub(super) fn bind_for<'a>(
     };
     let mut joint_of = vec![None; links.len()];
     for (i, joint) in joints.iter().enumerate() {
-        if (joint.get("servo").is_some()
-            && (controller != "gantry" || joint.get("mimic").is_some()))
+        if (joint.get("servo").is_some() && joint.get("mimic").is_some())
             || joint_of[index(&joint["link"])?].replace(i).is_some()
         {
             return Err("Unsupported joint binding".into());
@@ -262,7 +277,8 @@ pub(super) fn bind_for<'a>(
                 return Err("Missing joint axis".into());
             }
             let [lo, hi] = limits(joint, params)?;
-            commands.push([at as f64, j as f64, 1., 0., lo, hi, 0., 0.]);
+            let held = if turns(joint) { TURNS } else { 0. };
+            commands.push([at as f64, j as f64, 1., 0., lo, hi, held, 0.]);
         }
         instructions.push(entry);
     }

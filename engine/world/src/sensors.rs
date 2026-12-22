@@ -98,7 +98,7 @@ struct Zone {
     #[serde(skip)]
     watching: Option<Vec<u32>>,
     #[serde(skip)]
-    magazine_rows: Option<Vec<usize>>,
+    collected: Option<Vec<usize>>,
     #[serde(skip)]
     role: ZoneRole,
     #[serde(skip)]
@@ -503,14 +503,25 @@ impl Sensors {
             (beam.origin, beam.dir) = rig.ray(ray);
         }
     }
-    pub(super) fn bind_magazine_zone(&mut self, name: &str) -> Result<usize, String> {
+    pub(super) fn collect_zone(&mut self, name: &str) -> Result<usize, String> {
         let i = self
             .zones
             .iter()
             .position(|z| z.name == name)
-            .ok_or_else(|| format!("Missing magazine zone {name}"))?;
-        self.zones[i].magazine_rows.get_or_insert_default();
+            .ok_or_else(|| format!("Missing zone {name}"))?;
+        self.zones[i].collected.get_or_insert_default();
         Ok(i)
+    }
+
+    /// The collected zone of that name, for a device bound after collect_zone.
+    pub(super) fn zone_index(&self, name: &str) -> Option<usize> {
+        self.zones
+            .iter()
+            .position(|z| z.name == name && z.collected.is_some())
+    }
+
+    pub(super) fn zone_rows(&self, zone: usize) -> &[usize] {
+        self.zones[zone].collected.as_deref().unwrap_or(&[])
     }
 
     pub(super) fn magazine_contains(
@@ -520,7 +531,7 @@ impl Sensors {
         loose: bool,
         cargo: &Cargo,
     ) -> bool {
-        zone.and_then(|i| self.zones[i].magazine_rows.as_deref())
+        zone.and_then(|i| self.zones[i].collected.as_deref())
             .is_some_and(|rows| {
                 rows.iter().any(|&i| {
                     let item = &cargo.boxes[i];
@@ -608,7 +619,7 @@ impl Sensors {
                 if let Some(ids) = &mut z.watching {
                     ids.clear();
                 }
-                if let Some(ids) = &mut z.magazine_rows {
+                if let Some(ids) = &mut z.collected {
                     ids.clear();
                 }
                 // Test each candidate once even when several consumers
@@ -625,7 +636,7 @@ impl Sensors {
                     if let Some(ids) = &mut z.watching {
                         ids.push(item.id);
                     }
-                    if let Some(ids) = &mut z.magazine_rows {
+                    if let Some(ids) = &mut z.collected {
                         ids.push(r);
                     }
                     if z.outlet {

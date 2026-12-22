@@ -1,7 +1,14 @@
 //! Specialized controllers use the same parameter and rig names on every placement.
 //! Check those names before the simulation binds the Rust implementation.
+use super::components::{array, record};
+use super::lex::Tokens;
+use super::physical::rig_name;
 use super::{Body, Compiler, Result, Token, code};
 use serde_json::{Value, json};
+
+/// The parameters that size and draw the app's own tools on an arm.
+const TOOL: &str = "tool toolSizeX toolSizeZ cupPitchX cupPitchZ cupMarginX cupMarginZ cupsEnabled";
+const ARM_JOINTS: usize = 32;
 
 struct Controller {
     name: &'static str,
@@ -230,9 +237,113 @@ pub(super) fn capabilities() -> Value {
             .map(|(k, v)| (k.to_string(), Value::from(v)))
             .collect::<serde_json::Map<_, _>>()
             .into();
+        if c.name == "robot" {
+            binding["arm"] = json!({
+                "syntax": "controller robot { joints: [\"base\", \"slide\"], gripper: \"tcp\", gripJoint: { name: \"finger\", open: 0.03, closed: 0 } };",
+                "fields": {
+                    "joints": "Rig joints in waypoint column order, from 1 to 32. Turning joints use degrees and sliding joints millimetres.",
+                    "gripper": "The link whose grip holds the load. Its origin is the point a straight move follows.",
+                    "gripJoint": "The joint that opens and closes with the grip, in metres or radians.",
+                    "lamp": "A lamp lit while the grip is closed.",
+                    "tool": "The link that carries the app's vacuum plate or clamp, along its -Y. Requires the tool parameters.",
+                    "hand": "The arm's own hand on the same flange: { gripper, gripJoint }. The tool parameter then also takes hand. Requires tool."
+                },
+                "rules": "Give jointSpeeds, jointAccels, waypoints and pose one column per joint. scale is optional. Leave the tool parameters out when the arm has no tool link."
+            });
+        }
         out[c.name] = binding;
     }
     out
+}
+
+fn grip_joint(owner: Token, tokens: &mut Tokens) -> Result<Value> {
+    let joint = record(tokens, |key, t| match key.text {
+        "name" => Ok(json!(rig_name(t.next())?)),
+        "open" | "closed" => Ok(json!(t.signed_number()?)),
+        _ => Err(unknown(key)),
+    })?;
+    require(owner, &joint, &["name", "open", "closed"])?;
+    Ok(joint)
+}
+
+fn unknown(key: Token) -> super::Error {
+    key.error(
+        code::UNKNOWN_NAME,
+        format!("Unknown robot field '{}'", key.text),
+    )
+}
+
+fn require(owner: Token, value: &Value, fields: &[&str]) -> Result<()> {
+    match fields.iter().find(|f| value.get(**f).is_none()) {
+        Some(field) => Err(owner.error(
+            code::INVALID_TARGET,
+            format!("{} requires '{field}'", owner.text),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Read the joints and hand of an arm other than the catalog's.
+pub(super) fn arm(at: Token, tokens: &mut Tokens) -> Result<Value> {
+    if at.text != "robot" {
+        return Err(at.error(
+            code::INVALID_TARGET,
+            format!("Controller '{}' takes no settings", at.text),
+        ));
+    }
+    let arm = record(tokens, |key, t| match key.text {
+        "joints" => array(t, |t| Ok(json!(rig_name(t.next())?))),
+        "gripper" | "lamp" | "tool" => Ok(json!(rig_name(t.next())?)),
+        "gripJoint" => grip_joint(key, t),
+        "hand" => {
+            let hand = record(t, |part, t| match part.text {
+                "gripper" => Ok(json!(rig_name(t.next())?)),
+                "gripJoint" => grip_joint(part, t),
+                _ => Err(unknown(part)),
+            })?;
+            require(key, &hand, &["gripper", "gripJoint"])?;
+            Ok(hand)
+        }
+        _ => Err(unknown(key)),
+    })?;
+    require(at, &arm, &["joints"])?;
+    if arm.get("hand").is_some() {
+        require(at, &arm, &["tool"])?;
+    }
+    if arm.get("tool").is_some() {
+        require(at, &arm, &["gripper"])?;
+    }
+    let mut joints: Vec<&Value> = arm["joints"].as_array().unwrap().iter().collect();
+    if !(1..=ARM_JOINTS).contains(&joints.len()) {
+        return Err(at.error(
+            code::INVALID_VALUE,
+            format!("A robot needs 1 to {ARM_JOINTS} joints"),
+        ));
+    }
+    joints.extend(arm["gripJoint"].get("name"));
+    joints.extend(arm["hand"]["gripJoint"].get("name"));
+    for (i, name) in joints.iter().enumerate() {
+        if joints[..i].contains(name) {
+            return Err(at.error(code::DUPLICATE, format!("Robot joint {name} is used twice")));
+        }
+    }
+    Ok(arm)
+}
+
+fn arm_definition(arm: Value) -> Value {
+    let mut joints = arm["joints"].as_array().unwrap().clone();
+    let grips = [&arm["gripJoint"], &arm["hand"]["gripJoint"]];
+    joints.extend(grips.iter().filter_map(|j| j.get("name").cloned()));
+    let grippers: Vec<_> = [arm.get("gripper"), arm["hand"].get("gripper")]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut definition = json!({"joints":joints,"grippers":grippers});
+    if let Some(lamp) = arm.get("lamp") {
+        definition["lamps"] = json!([lamp]);
+    }
+    definition["robot"] = arm;
+    definition
 }
 
 impl Compiler<'_> {
@@ -250,7 +361,12 @@ impl Compiler<'_> {
         })
     }
 
-    pub(super) fn controller(&self, at: Token, script: &Body) -> Result<Value> {
+    pub(super) fn controller(
+        &self,
+        at: Token,
+        arm: Option<Value>,
+        script: &Body,
+    ) -> Result<Value> {
         let Some(controller) = CONTROLLERS.iter().find(|c| c.name == at.text) else {
             return Err(at.error(
                 code::UNKNOWN_NAME,
@@ -269,7 +385,19 @@ impl Compiler<'_> {
                 "A controller owns the part's behavior",
             ));
         }
+        let columns = arm
+            .as_ref()
+            .map(|a| format!("numberList:{}", a["joints"].as_array().unwrap().len()));
+        let tools = arm.as_ref().is_none_or(|a| a.get("tool").is_some());
         for (name, ty) in controller.signature() {
+            if !tools && TOOL.split(' ').any(|t| t == name) {
+                continue;
+            }
+            let ty = match &columns {
+                Some(_) if name == "scale" && !self.params.contains_key(name) => continue,
+                Some(columns) if ty == "numberList:6" => columns,
+                _ => ty,
+            };
             if !self.matches_param(name, ty) {
                 return Err(at.error(
                     code::TYPE_MISMATCH,
@@ -298,7 +426,31 @@ impl Compiler<'_> {
         {
             return Err(at.error(code::INVALID_VALUE, "Provide at least one default waypoint"));
         }
-        Ok(controller.binding())
+        let mut binding = controller.binding();
+        if let Some(arm) = arm {
+            if tools {
+                self.tool_choices(at, arm.get("hand").is_some())?;
+            }
+            binding["definition"] = arm_definition(arm);
+        }
+        Ok(binding)
+    }
+
+    /// Only an arm with a hand of its own can choose it.
+    fn tool_choices(&self, at: Token, hand: bool) -> Result<()> {
+        let spec = &self.params["tool"];
+        let choices = spec["options"].as_array().into_iter().flatten();
+        for value in choices.map(|o| &o["value"]).chain([&spec["default"]]) {
+            if !matches!(value.as_str(), Some("none" | "vacuum" | "gripper"))
+                && !(hand && value == "hand")
+            {
+                return Err(at.error(
+                    code::INVALID_VALUE,
+                    format!("This robot has no tool {value}"),
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -353,6 +505,73 @@ mod tests {
             script("output label: string = \"Label\"; write label = 0;")["code"],
             code::TYPE_MISMATCH
         );
+    }
+
+    /// Every parameter a robot reads, for an arm of `n` joints.
+    fn arm_script(n: usize, tools: bool, controller: &str) -> String {
+        let robot = CONTROLLERS.iter().find(|c| c.name == "robot").unwrap();
+        let mut body = String::new();
+        for (name, ty) in robot.signature() {
+            if name == "scale" || (!tools && TOOL.split(' ').any(|t| t == name)) {
+                continue;
+            }
+            body += &match ty.split_once(':') {
+                Some(("numberList", arity)) => {
+                    let arity = if arity == "6" { n } else { arity.parse().unwrap() };
+                    format!("param {name}: numberList = [] {{ arity: {arity} }};")
+                }
+                Some((dir, st)) => format!("{dir}put {name}: {} = \"\";", st.to_lowercase()),
+                None if ty == "boolean" => format!("param {name}: bool = true;"),
+                None if ty == "number" => format!("param {name}: number = 1;"),
+                None if ty == "enum" => format!(
+                    "param {name}: enum = \"none\" {{ options: [{{ value: \"none\", label: \"None\" }}] }};"
+                ),
+                None => format!("param {name}: {ty} = \"\";"),
+            };
+        }
+        body + controller
+    }
+
+    #[test]
+    fn an_arm_declares_its_own_joints_and_hand() {
+        let slide = r#"controller robot { joints: ["turn", "reach"], gripper: "tip",
+            gripJoint: { name: "jaw", open: 0.03, closed: -0.01 } };"#;
+        let compiled = script(&arm_script(2, false, slide));
+        assert_eq!(
+            compiled["controller"]["definition"],
+            json!({"joints":["turn","reach","jaw"],"grippers":["tip"],"robot":{
+                "joints":["turn","reach"],"gripper":"tip","gripJoint":{"name":"jaw","open":0.03,"closed":-0.01}}}),
+            "{compiled}"
+        );
+        // A row holds one column per joint.
+        assert_eq!(
+            script(&arm_script(3, false, slide))["code"],
+            code::TYPE_MISMATCH
+        );
+        let hand = r#"hand: { gripper: "tip", gripJoint: { name: "jaw", open: 1, closed: 0 } }"#;
+        let handed = format!(
+            r#"controller robot {{ joints: ["turn"], gripper: "cup", tool: "mount", {hand} }};"#
+        );
+        let compiled = script(&arm_script(1, true, &handed));
+        assert_eq!(compiled["controller"]["definition"]["grippers"], json!(["cup", "tip"]));
+        let source = arm_script(1, true, &handed).replace(r#""none""#, r#""hand""#);
+        assert!(script(&source)["controller"].is_object());
+        let other = arm_script(1, true, r#"controller robot { joints: ["turn"], gripper: "cup", tool: "mount" };"#);
+        assert!(script(&other)["controller"].is_object());
+        assert_eq!(
+            script(&other.replace(r#""none""#, r#""hand""#))["code"],
+            code::INVALID_VALUE
+        );
+        for (declaration, code) in [
+            (r#"controller robot { gripper: "tip" };"#, code::INVALID_TARGET),
+            (r#"controller robot { joints: [] };"#, code::INVALID_VALUE),
+            (r#"controller robot { joints: ["a", "a"] };"#, code::DUPLICATE),
+            (r#"controller robot { joints: ["a"], reach: 3 };"#, code::UNKNOWN_NAME),
+            (r#"controller robot { joints: ["a"], tool: "mount" };"#, code::INVALID_TARGET),
+            (r#"controller camera { joints: ["a"] };"#, code::INVALID_TARGET),
+        ] {
+            assert_eq!(script(declaration)["code"], code, "{declaration}");
+        }
     }
 
     #[test]

@@ -5,35 +5,14 @@ import { oipController } from '../core/parts/oipCompiler'
 import type { ParamSchema, ParamValue } from '../core/parts/partApi'
 import type { PackageManifest } from '../core/parts/partPackage'
 import { compilePartScript, instantiatePartScript, resolvePartParams } from '../core/parts/partScript'
-import { jointLimits, type RigParams } from '../core/rig/rigPose'
 import { createRobot, robotDeclOf } from '../core/robot/robotController'
+import { bindComponentLimits } from './componentLimits'
 import { tagKey } from './tagBindings'
 import { finishPartValidation, type PartDeclarations, type PartDiagnostic, type ValidatePartResult } from './validatePartCore'
 
 function names(v: unknown): string[] {
   const c = hostCopy(v)
   return Array.isArray(c) ? c.filter((x): x is string => typeof x === 'string') : []
-}
-
-function checkComponentLimits(components: readonly ComponentOp[], manifest: PackageManifest, params: Record<string, ParamValue>): void {
-  const rigJoints = manifest.geometry.kind === 'rig' ? manifest.geometry.joints : []
-  for (const op of components) {
-    if (op.kind === 'positionDrive') {
-      const joint = rigJoints.find(j => j.name === op.axis)
-      if (!joint) continue
-      const [lo, hi] = jointLimits(joint, params as RigParams)
-      if (joint.mimic || op.min < lo || op.max > hi)
-        throw Error(`Position drive for joint "${op.axis}" requires independent travel within its limits [${lo}, ${hi}]`)
-      continue
-    }
-    if (op.kind !== 'jointActuator' || !op.positionTag) continue
-    const joint = rigJoints.find(j => j.name === op.joint)
-    if (!joint) continue
-    if (joint.mimic) throw Error(`Joint "${op.joint}" follows "${joint.mimic.joint}" and cannot provide actuator position feedback`)
-    const [lo, hi] = jointLimits(joint, params as RigParams)
-    if (Math.min(0, op.stroke) < lo || Math.max(0, op.stroke) > hi)
-      throw Error(`Position feedback for joint "${op.joint}" requires travel from 0 to ${op.stroke} within its limits [${lo}, ${hi}]`)
-  }
 }
 
 function checkController(kind: string, params: Record<string, ParamValue>): void {
@@ -84,7 +63,7 @@ export function validateOipPart(manifest: PackageManifest, behaviorSource: strin
   let components: ComponentOp[] | undefined
   try {
     components = compileComponents(def, resolved, tagKey)
-    if (components) checkComponentLimits(components, manifest, resolved)
+    if (components) bindComponentLimits(components, rigJoints, resolved)
     const robotDecl = robotDeclOf(def.robot)
     if (robotDecl) createRobot(robotDecl, rigJoints)
     if (controller) checkController(controller, resolved)
@@ -102,6 +81,7 @@ export function validateOipPart(manifest: PackageManifest, behaviorSource: strin
         reported.add(r.speedParam)
         if (r.fpmSpeedParam) reported.add(r.fpmSpeedParam)
       }
+      if (r.kind === 'servoDrive') reported.add(r.speedParam)
       if ('hand' in r && r.hand) reported.add(r.hand)
       if (r.kind === 'lampBank' && r.maskParam) reported.add(r.maskParam)
     }
@@ -116,11 +96,17 @@ export function validateOipPart(manifest: PackageManifest, behaviorSource: strin
   const decl: PartDeclarations = {
     ...(components ? {
       componentGrips: components.flatMap(r => r.kind === 'gripper' ? [r.gripper] : []),
-      componentZones: components.flatMap(r => r.kind === 'despawner' ? [r.zone] : []),
-      componentBeams: components.flatMap(r => 'beam' in r ? [r.beam] : []),
+      componentZones: components.flatMap(r => 'zone' in r ? [r.zone] : []),
+      componentLinks: components.flatMap(r => r.kind === 'zoneDress' && r.roll ? [r.roll.link] : []),
+      componentMaterials: components.flatMap(r => r.kind === 'zoneDress' ? [r.material] : []),
+      componentBeams: components.flatMap(r => 'beam' in r && r.beam ? [r.beam] : []),
       componentLoadCells: components.flatMap(r => r.kind === 'loadCell' || r.kind === 'contact' ? [r.link] : []),
       componentReports: components.flatMap(r => r.kind === 'surfaceDrive' || r.kind === 'transfer'
-        ? r.fpmSpeedParam ? [r.speedParam, r.fpmSpeedParam] : [r.speedParam] : []),
+        ? r.fpmSpeedParam ? [r.speedParam, r.fpmSpeedParam] : [r.speedParam] : r.kind === 'servoDrive' ? [r.speedParam] : []),
+      componentDecks: components.flatMap(r => r.kind === 'surfaceDrive' && r.deck ? [r.deck] : []),
+      componentRows: components.flatMap(r => r.kind === 'rowPose' ? [{ row: r.row, belts: !!r.speed, grips: !!r.grip }] : []),
+      componentVehicle: components.some(r => r.kind === 'vehicle'),
+      componentMagazines: components.flatMap(r => r.kind === 'magazine' ? [r.magazine] : []),
     } : controllerReports ? { componentReports: controllerReports } : {}),
     joints: names(def.joints),
     grippers: names(def.grippers),

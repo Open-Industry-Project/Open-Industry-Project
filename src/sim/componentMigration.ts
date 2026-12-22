@@ -50,6 +50,10 @@ function rows(before: readonly ComponentOp[], after: readonly ComponentOp[]) {
       data[at + 1] = name(op.axis)
       data[at + 2] = op.min
       data[at + 3] = op.max
+    } else if (op.kind === 'servoDrive') {
+      data[at + 1] = name(op.servo)
+    } else if (op.kind === 'magazine') {
+      data[at + 1] = name(op.magazine)
     } else if (op.kind === 'gripper') {
       data[at + 1] = name(op.gripper)
     } else if (op.kind === 'logic') {

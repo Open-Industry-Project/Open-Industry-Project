@@ -2,7 +2,7 @@
 //! Names are request-local IDs. Zero is reserved for a missing name.
 
 // Codes from src/core/parts/componentDefinition.ts.
-use crate::devices::POSITION_DRIVE;
+use crate::devices::{MAGAZINE, POSITION_DRIVE, SERVO_DRIVE, ZONE_PRODUCT};
 const DRIVE: u8 = 0;
 const JOINT: u8 = 4;
 const GATE: u8 = 5;
@@ -24,6 +24,7 @@ fn state_fields(kind: u8, width: usize) -> usize {
         DRIVE => 3,                              // surface, direction
         JOINT | GATE | TRANSFER | CYLINDER => 5, // joint, stroke, hand, initial
         POSITION_DRIVE => 4,                     // joint and limits
+        SERVO_DRIVE | MAGAZINE => 2,             // servo or magazine
         SOURCE | SINK => 3,                      // product and interval, or zone and product filter
         LOGIC => 2,                              // name
         LAMP_BANK => width,                      // test duration and ordered lamp names
@@ -63,9 +64,8 @@ fn match_rows(before: &mut [f64], after: &mut [f64], width: usize) {
 fn outputs(rows: &[f64], width: usize) -> impl Iterator<Item = &[f64]> {
     rows.chunks_exact(width)
         .filter_map(|row| match row[0] as u8 {
-            DRIVE | JOINT | GATE | TRANSFER | CYLINDER | GRIPPER | POSITION_DRIVE => {
-                Some(&row[..2])
-            }
+            DRIVE | JOINT | GATE | TRANSFER | CYLINDER | GRIPPER | POSITION_DRIVE
+            | SERVO_DRIVE | MAGAZINE => Some(&row[..2]),
             _ => None,
         })
 }
@@ -100,7 +100,7 @@ pub(super) fn plan(mode: u32, data: &mut [f64]) -> i32 {
         || n > rows.len() / width
         || rows.chunks_exact(width).any(|row| {
             let kind = row[0] as u8;
-            kind > crate::devices::CONTACT || f64::from(kind) != row[0]
+            kind > ZONE_PRODUCT || f64::from(kind) != row[0]
         })
     {
         return -1;

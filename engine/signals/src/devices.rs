@@ -21,6 +21,17 @@ const LOGIC: u8 = 13;
 const LAMP_BANK: u8 = 14;
 pub const LOAD_CELL: u8 = 15;
 pub const POSITION_DRIVE: u8 = 16;
+pub const SERVO_DRIVE: u8 = 20;
+pub const MAGAZINE: u8 = 21;
+pub const ZONE_SENSOR: u8 = 22;
+pub const ZONE_MARK: u8 = 23;
+pub const ZONE_DRESS: u8 = 24;
+pub const ZONE_JOIN: u8 = 25;
+pub const ZONE_PRODUCT: u8 = 26;
+pub const TEXT_MATCH: u8 = 27;
+pub const TEXT_SOURCE: u8 = 28;
+pub const ROW_POSE: u8 = 29;
+pub const VEHICLE: u8 = 30;
 pub const CARGO_MARK: u8 = 17;
 pub const CARGO_MASS: u8 = 18;
 pub const CONTACT: u8 = 19;
@@ -33,16 +44,24 @@ const MUTING: u32 = 16;
 pub const AGAIN: u32 = 32;
 const FPM: f64 = 0.00508;
 
-/// An undriven axis holds. A PLC REAL can round a travel limit slightly outward.
+/// An undriven axis holds inside its limits. A PLC REAL can round a travel limit
+/// slightly outward, so arrival allows the precision a REAL loses.
 pub fn position_drive(at: f64, target: f64, lo: f64, hi: f64, speed: f64, dt: f64) -> (f64, u32) {
+    let at = crate::math::limit(at, lo, hi);
     if !target.is_finite() {
         return (at, 0);
     }
     let goal = crate::math::limit(target, lo, hi);
-    let next = crate::math::approach(at, goal, speed * dt);
+    // Rounding can leave the last step a hair short of the goal.
+    let step = speed * dt;
+    let next = if (goal - at).abs() <= step * 1.001 {
+        goal
+    } else {
+        crate::math::approach(at, goal, step)
+    };
     let flags = if next != goal {
         AGAIN
-    } else if target == goal || target == f64::from(goal as f32) {
+    } else if (target - goal).abs() <= 1e-6 * target.abs().max(1.) {
         HIGH
     } else {
         0

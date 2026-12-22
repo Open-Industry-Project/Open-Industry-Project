@@ -117,6 +117,8 @@ pub fn capabilities() -> String {
             "pi": "pi is the number 3.141592653589793, unless the script declares the name itself.",
             "sin": "sin(angle) uses radians.",
             "cos": "cos(angle) uses radians.",
+            "atan2": "atan2(y, x) gives the angle of a direction in radians, from -pi to pi.",
+            "floor": "floor(x) rounds down to a whole number. The remainder of a / b is a - floor(a / b) * b, and floor(x + 0.5) rounds to the nearest.",
             "abs": "abs(value) gives the magnitude of a number.",
             "min": "min(a, b) gives the smaller number.",
             "max": "max(a, b) gives the larger number.",

@@ -95,7 +95,8 @@ fn row(p: &Part, sparse: bool) -> [Column<'_>; 11] {
         image(&f.tags, sparse),
         image(&f.joints, sparse && p.drive.is_some() && p.rig.is_none()),
         image(&f.sub_poses, sparse),
-        Column::Null,
+        // Null in a part without such belts, as in the browser's recordings.
+        image(&f.copy_speeds, true),
         image(&f.lamps, sparse),
         image(&f.values, sparse),
         image(&f.displays, sparse),

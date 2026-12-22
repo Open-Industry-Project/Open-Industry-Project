@@ -18,8 +18,16 @@ impl<'a> Placement<'a> {
     }
 
     fn velocity(&mut self, c: &Value) -> Result<(bool, Speed<'a>)> {
-        if std::mem::replace(&mut self.surface, true) {
-            return Err("Only one surfaceDrive or transfer per part".into());
+        let deck = match c.get("deck") {
+            None => "",
+            Some(value) => super::name(value).ok_or("Invalid deck name")?,
+        };
+        if !self.surfaces.insert(deck.to_owned()) {
+            return Err(if deck.is_empty() {
+                "Only one surfaceDrive or transfer without a deck per part".into()
+            } else {
+                format!("Multiple drives on deck {deck}")
+            });
         }
         let metric = self.speed(c)?;
         if let Some(fpm) = c.get("fpm") {
@@ -42,6 +50,7 @@ impl<'a> Placement<'a> {
                 .filter(|s| matches!(*s, "linear" | "roller" | "arc"))
                 .ok_or("Invalid drive surface")?,
         };
+        super::schema::deck(c)?;
         let (fpm, speed) = self.velocity(c)?;
         for (key, owner) in [
             ("skewParam", "roller"),
@@ -75,6 +84,11 @@ impl<'a> Placement<'a> {
             "velocity":self.optional_tag(&c["velocityTagParam"],"out","REAL")?,
             "sign":if self.switch(&c["reverseParam"])? {-1} else {1},
             "cos":libm::cos(angle),"sin":libm::sin(angle),"radius":radius});
+        if let Some(deck) = c.get("deck") {
+            row["deck"] = deck.clone();
+            row["angle"] = self.optional_tag(&c["angleTagParam"], "in", "REAL")?.into();
+            self.local(&mut row, c, "angle", "REAL")?;
+        }
         if let Some(key) = c.get("runFrom") {
             row["runFrom"] = self.tag(key, "out", "BOOL")?.into();
         }

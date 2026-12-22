@@ -20,7 +20,7 @@ struct Param<'a>(&'a Value);
 
 impl Param<'_> {
     fn grip(self, link: &Value, grip: &Value) -> Result<Value, String> {
-        if (link.get("array").is_some() && !link["magazine"].is_object()) || !grip.is_object() {
+        if (link.get("array").is_some() && link["array"]["posable"] != true) || !grip.is_object() {
             return Err("Expected one gripper on a rig link".into());
         }
         let (half, offset, reach) = if let Some(zone) = grip.get("zone") {
@@ -226,6 +226,38 @@ impl Param<'_> {
     }
 }
 
+/// The rows whose items a script can place one by one.
+fn bind_rows(row: &mut Value, links: &[Value], params: Param, incline: f64) -> Result<(), String> {
+    let mut rows = Vec::new();
+    for link in links {
+        if link["array"]["posable"] != true || link.get("magazine").is_some() {
+            continue;
+        }
+        if incline != 0. {
+            return Err("Unsupported moving array on an inclined rig".into());
+        }
+        let quat = links::rotation(link, params)?;
+        let rest = params.tuple(link, "offset", "offsetParams", false)?;
+        let places = if params.shown(&link["showParam"]) {
+            params.deltas(&link["array"])?
+        } else {
+            Vec::new()
+        };
+        let places: Vec<Vec3> = places
+            .into_iter()
+            .map(|delta| {
+                let d = rotate(quat, delta);
+                std::array::from_fn(|i| rest[i] + d[i])
+            })
+            .collect();
+        rows.push(json!({"name":link["name"],"rest":rest,"quat":quat,"places":places}));
+    }
+    if !rows.is_empty() {
+        row["parts"][0]["rig"]["rows"] = rows.into();
+    }
+    Ok(())
+}
+
 pub(crate) fn station_links(
     geometry: &Value,
     params: &Value,
@@ -264,12 +296,20 @@ pub(super) fn assemble(geometry: &Value, params: &Value, row: &mut Value) -> Res
     }
     let params = Param(params);
     let links = geometry["links"].as_array().ok_or("Expected rig links")?;
-    let fk = links::bind_for(geometry, links, params, role)?;
+    let mut fk = links::bind(geometry, links, params)?;
+    // A vehicle carries every link with it.
+    if row["parts"][0]["ops"]
+        .as_array()
+        .is_some_and(|ops| ops.iter().any(|op| op["kind"] == "vehicle"))
+    {
+        fk.moving.fill(true);
+    }
     row["parts"][0]["rig"] = json!({
         "kind":role,"params":params.0,"pos":[0,0,0],"fwd":[1,0,0],"rotation":[0,0,0,1],
         "scale":1,"inclineRad":fk.incline,"links":fk.names,"joints":fk.joints,"plan":fk.plan,"copies":[]
     });
     magazines::bind(row, links, params)?;
+    bind_rows(row, links, params, fk.incline)?;
     let bodies = Bodies::bind(row, links, params, &fk)?;
     for link in links {
         if let Some(grip) = link.get("grip") {

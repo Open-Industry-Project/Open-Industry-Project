@@ -112,16 +112,28 @@ impl Placement<'_> {
     pub(super) fn validate<'a>(&'a self) -> Result<()> {
         let mut references = Vec::new();
         let mut types = HashMap::new();
+        // An array port of a component is read element by element.
+        let mut cells = Vec::new();
+        for op in self.rows.iter().filter(|op| op["holding"][0] != "") {
+            let Some(tag) = op["holding"][0].as_str() else {
+                continue;
+            };
+            let n = super::array_length(&op["holding"][1])?;
+            cells.extend((0..n).map(|i| Value::from(format!("{tag}[{i}]"))));
+        }
         let mut outputs = HashMap::new();
-        let mut output = |name: &'a Value, ty: &'a str| {
+        let mut output = |name: &Value, ty: &'a str| {
             if let Some(tag) = name.as_str().filter(|s| !s.is_empty()) {
                 outputs
-                    .entry(tag)
+                    .entry(tag.to_owned())
                     .and_modify(|entry| *entry = None)
                     .or_insert(Some(ty));
             }
         };
 
+        for tag in &cells {
+            output(tag, "BOOL");
+        }
         // Read physical ports from the declarations. The encoder's fields
         // have already been folded into the drive in the bound rows.
         for c in self.def["components"].as_array().into_iter().flatten() {
@@ -148,6 +160,16 @@ impl Placement<'_> {
                         } else {
                             ty
                         };
+                        let slotted = matches!(key.as_str(), "targetFrom" | "angleFrom")
+                            || kind.starts_with("zone")
+                            || kind == "textSource";
+                        if slotted
+                            && matches!(field, schema::Type::From(_))
+                            && self.params[param] == ""
+                        {
+                            // Placement::local has bound the script's output slot.
+                            continue;
+                        }
                         if matches!(field, schema::Type::From(_)) {
                             references.push((&self.params[param], ty));
                         } else {

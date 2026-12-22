@@ -3,6 +3,7 @@
 mod controllers;
 mod magazines;
 mod ports;
+mod rows;
 #[cfg(test)]
 mod tests;
 
@@ -40,6 +41,8 @@ struct Grip {
     port: GripPort,
     link: usize,
     copy: Option<usize>,
+    /// The row that owns the copy. A magazine's copies have none.
+    row: Option<usize>,
     closed: bool,
     held: bool,
     revision: u64,
@@ -106,6 +109,7 @@ impl Mechanism {
             port: GripPort::default(),
             link,
             copy,
+            row: None,
             closed: false,
             held: false,
             revision: 0,
@@ -130,6 +134,21 @@ impl Mechanism {
         self.dirty |= grip.closed != on;
         grip.closed = on;
         grip.held
+    }
+
+    /// Drive the whole rig along its heading and turn it, in m/s and rad/s.
+    fn drive_root(&mut self, forward: f64, turn: f64, dt: f64) {
+        let [x, y, z] = self.root.p;
+        let [fx, fy, fz] = self.fwd;
+        let mut drive = [16., x, z, fx, fy, fz, forward, turn];
+        oip_signals::schedule::commands::commit(&mut drive, 1, dt);
+        self.dirty |= x != drive[1] || z != drive[2] || fx != drive[3] || fz != drive[5];
+        self.root.p = [drive[1], y, drive[2]];
+        self.fwd = [drive[3], 0., drive[5]];
+        let h = libm::atan2(-drive[5], drive[3]) / 2.;
+        self.root.q = [0., libm::sin(h), 0., libm::cos(h)];
+        self.outputs.pos = Some(self.root.p);
+        self.outputs.fwd = Some(self.fwd);
     }
 
     fn magazine_offset(&self, copy: usize) -> [f64; 3] {
@@ -271,6 +290,7 @@ pub struct Rig {
     controller: Controller,
     joint_columns: Vec<usize>,
     magazines: Vec<magazines::Magazine>,
+    rows: Vec<rows::Row>,
     used: bool,
     pins: Option<Box<Ports>>,
     params: Value,
@@ -284,6 +304,8 @@ pub struct Rig {
     moved_last: bool,
     initial: bool,
     settled: u8,
+    /// A script drives the whole rig.
+    mobile: bool,
 }
 
 impl Rig {
@@ -300,7 +322,9 @@ impl Rig {
     }
 
     pub(super) fn can_move(&self) -> bool {
-        !self.mechanism.joints.is_empty() || !matches!(self.controller, Controller::External)
+        self.mobile
+            || !self.mechanism.joints.is_empty()
+            || !matches!(self.controller, Controller::External)
     }
 
     pub(super) fn motion_links(&self) -> Option<&[[f64; 7]]> {
@@ -372,10 +396,11 @@ impl Rig {
             magazine_rest,
             heights: vec![f64::NAN; count],
         };
-        Ok(Self {
+        let mut rig = Self {
             controller: Controller::new(v, &mut mechanism)?,
             joint_columns: Vec::new(),
             magazines: Vec::new(),
+            rows: Vec::new(),
             used: false,
             pins: None,
             params: v["params"].clone(),
@@ -389,7 +414,10 @@ impl Rig {
             moved_last: false,
             initial: true,
             settled: 0,
-        })
+            mobile: false,
+        };
+        rig.bind_rows(v)?;
+        Ok(rig)
     }
 
     #[cfg(test)]
@@ -521,6 +549,26 @@ impl Rig {
             }
         }
     }
+    /// Where the rig stands, and the direction it faces.
+    pub(super) fn mount(&mut self) -> ([f64; 3], [f64; 3]) {
+        self.mobile = true;
+        (self.mechanism.root.p, self.mechanism.fwd)
+    }
+
+    pub(super) fn drive_base(
+        &mut self,
+        forward: f64,
+        turn: f64,
+        dt: f64,
+        frame: &mut Frame,
+    ) -> ([f64; 3], [f64; 3]) {
+        let m = &mut self.mechanism;
+        m.drive_root(forward, turn, dt);
+        frame.pos = m.outputs.pos;
+        frame.fwd = m.outputs.fwd;
+        (m.root.p, m.fwd)
+    }
+
     pub(super) fn bind_grip(&mut self, name: &str) -> GripIndex {
         self.mechanism.bind_grip(name)
     }
@@ -607,7 +655,9 @@ impl Rig {
         for i in 0..m.grips.len() {
             let g = &m.grips[i];
             let mut pose = self.poses[g.link];
-            if let Some(copy) = g.copy {
+            if let (Some(row), Some(copy)) = (g.row, g.copy) {
+                pose = pose.compose(self.rows[row].local[copy]);
+            } else if let Some(copy) = g.copy {
                 let p = m.magazine_offset(copy).map(|x| x * m.scale);
                 pose = pose.compose(Pose { p, ..IDENTITY });
             }

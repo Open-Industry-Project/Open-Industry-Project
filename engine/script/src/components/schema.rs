@@ -14,6 +14,12 @@ pub(super) enum Type {
     Lamps,
     Tag(&'static str, &'static str),
     From(&'static str),
+    /// An array output of the script.
+    Row(&'static str),
+    /// A scalar output of the script, read after the script has run.
+    Now(&'static str),
+    /// An array output that the component writes.
+    Cells(&'static str),
     Param(&'static str),
     PositiveParam,
     RangeParam,
@@ -72,6 +78,169 @@ pub(super) fn cargo_write(c: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Every zone effect has one switch and at most one value, so a missing
+/// field cannot act on cargo unasked.
+pub(super) fn zone(kind: &str, c: &Value) -> Result<(), &'static str> {
+    let count = |keys: &[&str]| keys.iter().filter(|key| c.get(**key).is_some()).count();
+    if kind == "zoneSensor" {
+        if count(&["countTagParam", "presentTagParam", "ageTagParam"]) == 0 {
+            return Err("A zoneSensor needs countTagParam, presentTagParam or ageTagParam");
+        }
+        // Both runtimes keep a zone's totals by product, by kind and by mark,
+        // and the ages of the first two.
+        if count(&["productParam", "cargo", "markParam"]) > 1 {
+            return Err("Choose at most one of productParam, cargo and markParam");
+        }
+        if c.get("markParam").is_some() && c.get("ageTagParam").is_some() {
+            return Err("ageTagParam cannot be used with markParam");
+        }
+        return Ok(());
+    }
+    if count(&["enableTagParam", "enableFrom"]) != 1 {
+        return Err("Choose exactly one of enableTagParam and enableFrom");
+    }
+    if count(&["valueTagParam", "valueFrom", "textParam"]) > 1 {
+        return Err("Choose at most one of valueTagParam, valueFrom and textParam");
+    }
+    if count(&["topTagParam", "topFrom"]) > 1 {
+        return Err("Choose at most one of topTagParam and topFrom");
+    }
+    if c.get("rollLink").is_some() != c.get("rollHeight").is_some()
+        || c.get("rollOffset").is_some() && c.get("rollLink").is_none()
+    {
+        return Err("Supply rollLink and rollHeight together. rollOffset needs both");
+    }
+    Ok(())
+}
+
+/// Text components name what they compare or send, so none can be silent.
+pub(super) fn text(kind: &str, c: &Value) -> Result<(), &'static str> {
+    let has = |key: &str| c.get(key).is_some();
+    if kind == "textMatch" {
+        if !["matchTagParam", "indexTagParam", "lengthTagParam"]
+            .iter()
+            .any(|key| has(key))
+        {
+            return Err("A textMatch needs matchTagParam, indexTagParam or lengthTagParam");
+        }
+        if (has("matchTagParam") || has("indexTagParam")) != has("textParam") {
+            return Err("matchTagParam and indexTagParam need textParam to compare with");
+        }
+        return Ok(());
+    }
+    if !["textParam", "textTagParam", "beam", "numberFrom"]
+        .iter()
+        .any(|key| has(key))
+    {
+        return Err("A textSource needs textParam, textTagParam, beam or numberFrom");
+    }
+    if has("beam") != has("markParam") {
+        return Err("Supply beam and markParam together");
+    }
+    if has("indexFrom") && !has("textParam") {
+        return Err("indexFrom picks from the list in textParam");
+    }
+    if has("digits") && !has("numberFrom") {
+        return Err("digits needs numberFrom");
+    }
+    if has("enableTagParam") && has("enableFrom") {
+        return Err("Choose at most one of enableTagParam and enableFrom");
+    }
+    Ok(())
+}
+
+pub(super) const AXES: [&str; 6] = ["xFrom", "yFrom", "zFrom", "rxFrom", "ryFrom", "rzFrom"];
+
+pub(super) fn row(c: &Value) -> Result<(), &'static str> {
+    let has = |key: &str| c.get(key).is_some();
+    if !AXES.iter().any(|key| has(key)) && !has("speedFrom") && !has("gripFrom") {
+        return Err(
+            "A rowPose needs at least one of xFrom, yFrom, zFrom, rxFrom, ryFrom, rzFrom, speedFrom and gripFrom",
+        );
+    }
+    if has("holdingTagParam") && !has("gripFrom") {
+        return Err("holdingTagParam needs gripFrom");
+    }
+    if c.get("unit").is_some() && AXES[3..].iter().all(|key| c.get(*key).is_none()) {
+        return Err("unit needs rxFrom, ryFrom or rzFrom");
+    }
+    Ok(())
+}
+
+/// A vehicle takes its speeds from the script, or a point to steer to.
+pub(super) fn vehicle(c: &Value) -> Result<(), &'static str> {
+    let count = |keys: &[&str]| keys.iter().filter(|key| c.get(**key).is_some()).count();
+    let speeds = count(&["forwardFrom", "turnFrom"]);
+    let point = count(&["xFrom", "zFrom", "speedParam", "turnRateParam"]);
+    if (speeds, point) != (2, 0) && (speeds, point) != (0, 4) {
+        return Err(
+            "A vehicle needs forwardFrom and turnFrom, or xFrom, zFrom, speedParam and turnRateParam",
+        );
+    }
+    Ok(())
+}
+
+/// A drive for one deck runs along it, or at an angle to it.
+pub(super) fn deck(c: &Value) -> Result<(), &'static str> {
+    let has = |key: &str| c.get(key).is_some();
+    if has("deck") && c["surface"] == "roller" {
+        return Err(
+            "A drive with a deck takes angleTagParam or angleFrom instead of a roller surface",
+        );
+    }
+    if (has("angleTagParam") || has("angleFrom")) && (!has("deck") || c["surface"] == "arc") {
+        return Err("angleTagParam and angleFrom need a linear drive with a deck");
+    }
+    if has("angleTagParam") && has("angleFrom") {
+        return Err("Choose at most one of angleTagParam and angleFrom");
+    }
+    Ok(())
+}
+
+/// Rules a field table cannot express. The compiler and the binder both apply them.
+pub(super) fn motion(kind: &str, c: &Value) -> Result<(), &'static str> {
+    let has = |key: &str| c.get(key).is_some();
+    let targets = [
+        "targetTagParam",
+        "targetFrom",
+        "commandTagParam",
+        "runTagParam",
+    ]
+    .iter()
+    .filter(|key| has(key))
+    .count();
+    if kind == "positionDrive" {
+        if targets != 1 {
+            return Err("Choose exactly one of targetTagParam, targetFrom and commandTagParam");
+        }
+        if has("speedParam") == has("travelTimeParam") {
+            return Err("Choose exactly one of speedParam and travelTimeParam");
+        }
+        let limit = |key: &str| c[key].as_f64().unwrap_or(f64::NAN);
+        if !matches!(
+            limit("min").partial_cmp(&limit("max")),
+            Some(std::cmp::Ordering::Less)
+        ) {
+            return Err("Position limits need a min below max");
+        }
+    } else {
+        if targets != 1 {
+            return Err("Choose exactly one of runTagParam, targetTagParam and targetFrom");
+        }
+        if has("runTagParam") {
+            if ["positionTagParam", "inPositionTagParam", "unit"]
+                .iter()
+                .any(|key| has(key))
+            {
+                return Err("A servoDrive with runTagParam reports atSpeedTagParam only");
+            }
+        } else if has("atSpeedTagParam") {
+            return Err("atSpeedTagParam needs runTagParam");
+        }
+    }
+    Ok(())
+}
+
 pub(super) const UNIT: &[Field] = &[
     opt("joinWhen", BOOL),
     opt("pieces", Object(&[req("pallet", Name), req("case", Name)])),
@@ -109,6 +278,9 @@ const KINDS: &[(&str, &[Field])] = &[
     (
         "surfaceDrive",
         &[
+            opt("deck", Rig),
+            opt("angleTagParam", SETPOINT),
+            opt("angleFrom", From("REAL")),
             opt("surface", Choice(&["linear", "roller", "arc"])),
             opt("skewParam", NUM),
             opt("innerRadiusParam", NUM),
@@ -220,13 +392,44 @@ const KINDS: &[(&str, &[Field])] = &[
         "positionDrive",
         &[
             req("joint", Rig),
-            req("speedParam", PositiveParam),
+            opt("speedParam", PositiveParam),
+            opt("travelTimeParam", PositiveParam),
+            opt("speedTagParam", SETPOINT),
             req("min", Number),
             req("max", Number),
+            opt("unit", Choice(&["deg"])),
+            opt("commandTagParam", COMMAND),
             opt("targetTagParam", SETPOINT),
             opt("targetFrom", From("REAL")),
             opt("positionTagParam", REAL),
             opt("inPositionTagParam", BIT),
+            opt("atMinTagParam", BIT),
+            opt("atMaxTagParam", BIT),
+        ],
+    ),
+    (
+        "servoDrive",
+        &[
+            req("servo", Rig),
+            req("speedParam", NUM),
+            opt("speedTagParam", SETPOINT),
+            opt("speedUnit", Choice(&["rpm"])),
+            opt("unit", Choice(&["deg"])),
+            opt("runTagParam", COMMAND),
+            opt("atSpeedTagParam", BIT),
+            opt("targetTagParam", SETPOINT),
+            opt("targetFrom", From("REAL")),
+            opt("positionTagParam", REAL),
+            opt("inPositionTagParam", BIT),
+        ],
+    ),
+    (
+        "magazine",
+        &[
+            req("magazine", Rig),
+            req("dispenseTagParam", COMMAND),
+            opt("countTagParam", INT),
+            opt("emptyTagParam", BIT),
         ],
     ),
     (
@@ -316,6 +519,120 @@ const KINDS: &[(&str, &[Field])] = &[
             opt("cycleTagParam", REAL),
         ],
     ),
+    (
+        "zoneSensor",
+        &[
+            req("zone", Rig),
+            opt("productParam", Param("string")),
+            opt("cargo", Choice(&["box", "pallet", "tote"])),
+            opt("markParam", Param("string")),
+            opt("countTagParam", INT),
+            opt("presentTagParam", BIT),
+            opt("ageTagParam", REAL),
+        ],
+    ),
+    (
+        "zoneMark",
+        &[
+            req("zone", Rig),
+            req("markParam", Param("string")),
+            opt("enableTagParam", COMMAND),
+            opt("enableFrom", From("BOOL")),
+            opt("valueTagParam", Tag("in", SCALAR)),
+            opt("valueFrom", From(SCALAR)),
+            opt("textParam", Param("string")),
+        ],
+    ),
+    (
+        "zoneDress",
+        &[
+            req("zone", Rig),
+            req("material", Name),
+            opt("id", Name),
+            opt("opacityParam", NUM),
+            opt("enableTagParam", COMMAND),
+            opt("enableFrom", From("BOOL")),
+            opt("topTagParam", SETPOINT),
+            opt("topFrom", From("REAL")),
+            opt("rollLink", Rig),
+            opt("rollHeight", Positive),
+            opt("rollOffset", Offset),
+        ],
+    ),
+    (
+        "zoneJoin",
+        &[
+            req("zone", Rig),
+            opt("enableTagParam", COMMAND),
+            opt("enableFrom", From("BOOL")),
+        ],
+    ),
+    (
+        "zoneProduct",
+        &[
+            req("zone", Rig),
+            req("productParam", Param("string")),
+            opt("enableTagParam", COMMAND),
+            opt("enableFrom", From("BOOL")),
+        ],
+    ),
+    (
+        "textMatch",
+        &[
+            req("tagParam", Tag("in", "STRING")),
+            opt("textParam", Param("string")),
+            opt("compare", Choice(&["exact", "prefix", "contains"])),
+            opt("matchTagParam", BIT),
+            opt("indexTagParam", INT),
+            opt("lengthTagParam", INT),
+        ],
+    ),
+    (
+        "textSource",
+        &[
+            req("tagParam", Tag("out", "STRING")),
+            opt("textParam", Param("string")),
+            opt("indexFrom", From("INT")),
+            opt("textTagParam", Tag("in", "STRING")),
+            opt("beam", Rig),
+            opt("markParam", Param("string")),
+            opt("numberFrom", From("DINT")),
+            opt("digits", Positive),
+            opt("enableTagParam", COMMAND),
+            opt("enableFrom", From("BOOL")),
+        ],
+    ),
+    (
+        "rowPose",
+        &[
+            req("row", Rig),
+            opt("xFrom", Row("REAL")),
+            opt("yFrom", Row("REAL")),
+            opt("zFrom", Row("REAL")),
+            opt("rxFrom", Row("REAL")),
+            opt("ryFrom", Row("REAL")),
+            opt("rzFrom", Row("REAL")),
+            opt("unit", Choice(&["deg"])),
+            opt("speedFrom", Row("REAL")),
+            opt("gripFrom", Row("BOOL")),
+            opt("holdingTagParam", Cells("BOOL")),
+        ],
+    ),
+    (
+        "vehicle",
+        &[
+            opt("forwardFrom", Now("REAL")),
+            opt("turnFrom", Now("REAL")),
+            opt("xFrom", Now("REAL")),
+            opt("zFrom", Now("REAL")),
+            opt("speedParam", NUM),
+            opt("turnRateParam", NUM),
+            opt("unit", Choice(&["deg"])),
+            opt("xTagParam", REAL),
+            opt("zTagParam", REAL),
+            opt("headingTagParam", REAL),
+        ],
+    ),
 ];
 
 pub(super) fn fields(kind: &str) -> Option<&'static [Field]> {
@@ -331,6 +648,11 @@ fn describe(ty: Type) -> Value {
         Lamps => json!("array of 1 to 16 lamp names, low bit first"),
         Tag(dir, st) => json!(format!("{dir} {st} port")),
         From(ty) => json!(format!("local {ty} output from the preceding step")),
+        Row(ty) => json!(format!("local {ty} array output, one element per item")),
+        Now(ty) => json!(format!(
+            "local {ty} output, read on the step that writes it"
+        )),
+        Cells(ty) => json!(format!("out {ty} array port, one element per item")),
         Param("boolean") => json!("bool parameter"),
         Param(kind) => json!(format!("{kind} parameter")),
         PositiveParam => json!("positive number parameter"),

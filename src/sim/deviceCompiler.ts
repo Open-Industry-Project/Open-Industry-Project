@@ -88,9 +88,14 @@ export function compileDevice(source: string, def: PartDefinition, p: Record<str
     }
   }
   if (!ops || ops.some(op => {
+    // The indexed plan covers a plain position drive and one drive for the part. The reference runner takes the rest.
+    if (op.kind === 'surfaceDrive' && op.deck) return true
+    if (op.kind === 'textMatch' || op.kind === 'textSource' || op.kind === 'rowPose' || op.kind === 'vehicle') return true
+    if (op.kind === 'servoDrive' || op.kind === 'magazine' || (op.kind !== 'despawner' && 'zone' in op)) return true
     if (op.kind === 'logic' || op.kind === 'lampBank' || op.kind === 'loadCell' || op.kind === 'contact' || 'enable' in op) return false
     if (op.kind === 'surfaceDrive') return real.has(op.run) || real.has(op.running)
-    if (op.kind === 'positionDrive') return real.has(op.inPositionTag)
+    if (op.kind === 'positionDrive') return real.has(op.inPositionTag) || op.command || op.scale !== undefined ||
+      op.targetSlot !== undefined || !!(op.speedTag ?? op.atMinTag ?? op.atMaxTag)
     if (op.kind === 'gripper' && op.holdingTag && real.has(op.holdingTag)) return true
     if (op.kind === 'curtain' && real.has(op.muting)) return true
     return op.kind !== 'distance' && op.kind !== 'color' && real.has(op.tag)

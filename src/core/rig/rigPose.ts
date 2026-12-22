@@ -1172,6 +1172,8 @@ export interface PosableArraySpec {
   magazine?: NonNullable<RigLink['magazine']>
   offset?: Vec3Tuple
   offsetParams?: SizeParamRef[]
+  /** any other row: how its link rests in its parent's frame, for an axis its script does not command */
+  rest?: Pick<RigLink, 'offset' | 'offsetParams' | 'rotation' | 'rotationParams' | 'quat'>
   /** a magazine link: its rest rotation, which its copies keep */
   quat?: Quat
   /** a magazine link: the centre of its grip zone in the link's frame, when not the link's origin. An item
@@ -1219,9 +1221,23 @@ export function posableArraysJson(geometry: { kind: string; links?: readonly Rig
       name: l.name,
       array: l.array!,
       ...(l.showParam ? { showParam: l.showParam } : {}),
-      ...(l.magazine ? { magazine: l.magazine, offset: l.offset, ...(l.offsetParams ? { offsetParams: l.offsetParams } : {}), ...restOf(l) } : {}),
+      ...(l.magazine ? { magazine: l.magazine, offset: l.offset, ...(l.offsetParams ? { offsetParams: l.offsetParams } : {}), ...restOf(l) }
+        : { rest: { offset: l.offset, offsetParams: l.offsetParams, rotation: l.rotation, rotationParams: l.rotationParams, quat: l.quat } }),
     }))
   return specs.length ? JSON.stringify(specs) : undefined
+}
+
+/** Where each copy of a posable array rests, in the frame of its link's parent. */
+export function posableRestPlaces(arraysJson: string | undefined, name: string, params: RigParams): Vec3[] {
+  const spec = arraysJson ? (JSON.parse(arraysJson) as PosableArraySpec[]).find(a => a.name === name) : undefined
+  if (!spec?.rest) return []
+  const link = { name, shape: { kind: 'frame' }, ...spec.rest } as RigLink
+  const at = resolvedOffset(link.offset, link.offsetParams, params)
+  const quat = restQuatOf(link, params)
+  return arrayInstanceDeltas(spec.array, params, undefined, spec.showParam).map(d => {
+    const r = qApply(quat, d)
+    return [at[0] + r[0], at[1] + r[1], at[2] + r[2]]
+  })
 }
 
 /** A mesh or frame link's declared collision box (its full size), or undefined: `collision: { box }` on the link. */

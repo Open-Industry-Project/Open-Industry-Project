@@ -411,7 +411,7 @@ impl SceneEdits {
         if !assembly.parts.is_empty()
             || assembly.slots != 0
             || assembly.stock != 0
-            || ["feeds", "dispensers", "wrappers", "grips", "units"]
+            || ["feeds", "dispensers", "changes", "wrappers", "grips", "units"]
                 .iter()
                 .any(|k| {
                     assembly.cargo[*k]

@@ -22,6 +22,9 @@ type Result<T> = std::result::Result<T, String>;
 // A ceiling on materialized storage. Port counts and operands use u32.
 const SLOTS: usize = 1 << 20;
 
+const DEGREES: f64 = 180. / std::f64::consts::PI;
+const RPM: f64 = 30. / std::f64::consts::PI;
+
 fn array_length(value: &Value) -> Result<usize> {
     value
         .as_u64()
@@ -63,14 +66,16 @@ struct Placement<'a> {
     params: &'a Value,
     rows: Vec<Value>,
     joints: HashSet<String>,
+    magazines: HashSet<String>,
     cylinders: HashMap<String, usize>,
     grippers: HashSet<String>,
     logic: HashSet<String>,
     drive: Option<usize>,
     encoder: bool,
-    surface: bool,
+    surfaces: HashSet<String>,
     source: bool,
     sink: bool,
+    changer: bool,
 }
 
 impl<'a> Placement<'a> {
@@ -80,14 +85,16 @@ impl<'a> Placement<'a> {
             params,
             rows: Vec::new(),
             joints: HashSet::new(),
+            magazines: HashSet::new(),
             cylinders: HashMap::new(),
             grippers: HashSet::new(),
             logic: HashSet::new(),
             drive: None,
             encoder: false,
-            surface: false,
+            surfaces: HashSet::new(),
             source: false,
             sink: false,
+            changer: false,
         }
     }
 
@@ -361,24 +368,323 @@ impl<'a> Placement<'a> {
 
     fn position_drive(&mut self, c: &Value) -> Result<Value> {
         let axis = self.command(c)?;
-        let speed = self.numeric(&c["speedParam"])?;
+        schema::motion("positionDrive", c)?;
         let (min, max) = (number(&c["min"])?, number(&c["max"])?);
-        if speed <= 0. || min > 0. || max < 0. || min >= max {
-            return Err(format!(
-                "Expected positive speed and limits spanning zero for {axis}"
-            ));
+        // PLC units per joint unit. Only the bound tags and speedParam use them.
+        let scale = if c["unit"] == "deg" { DEGREES } else { 1. };
+        let speed = match c.get("travelTimeParam") {
+            Some(key) => (max - min) / self.numeric(key)?,
+            None => self.numeric(&c["speedParam"])? / scale,
+        };
+        if !(speed > 0. && speed.is_finite()) {
+            return Err(format!("Expected a positive speed for {axis}"));
         }
-        if c.get("targetTagParam").is_some() == c.get("targetFrom").is_some() {
-            return Err("Choose exactly one of targetFrom and targetTagParam".into());
-        }
+        let command = c.get("commandTagParam").is_some();
+        let tag = if command {
+            self.tag(&c["commandTagParam"], "in", "BOOL")?
+        } else {
+            self.optional_tag(&c["targetTagParam"], "in", "REAL")?
+        };
         let mut row = json!({
-            "kind":"positionDrive", "axis":axis, "min":min, "max":max, "speed":speed,
-            "tag":self.optional_tag(&c["targetTagParam"], "in", "REAL")?,
+            "kind":"positionDrive", "axis":axis, "min":min, "max":max, "speed":speed, "tag":tag,
             "positionTag":self.optional_tag(&c["positionTagParam"], "out", "REAL")?,
             "inPositionTag":self.optional_tag(&c["inPositionTagParam"], "out", "BOOL")?
         });
-        if let Some(key) = c.get("targetFrom") {
-            row["targetFrom"] = self.tag(key, "out", "REAL")?.into();
+        // Absent options keep the row of a plain drive small and unchanged.
+        if command {
+            row["command"] = true.into();
+        }
+        if scale != 1. {
+            row["scale"] = scale.into();
+        }
+        for (field, key, dir, ty) in [
+            ("speedTag", "speedTagParam", "in", "REAL"),
+            ("atMinTag", "atMinTagParam", "out", "BOOL"),
+            ("atMaxTag", "atMaxTagParam", "out", "BOOL"),
+        ] {
+            let tag = self.optional_tag(&c[key], dir, ty)?;
+            if !tag.is_empty() {
+                row[field] = tag.into();
+            }
+        }
+        self.target(&mut row, c)?;
+        Ok(row)
+    }
+
+    /// A local target follows its named signal. A target with an empty tag has
+    /// no signal, so the drive reads the script's own output slot.
+    fn target(&self, row: &mut Value, c: &Value) -> Result<()> {
+        self.local(row, c, "target", "REAL")
+    }
+
+    /// Fills `<field>From` or `<field>Slot`.
+    fn local(&self, row: &mut Value, c: &Value, field: &str, ty: &str) -> Result<()> {
+        let from = format!("{field}From");
+        let Some(key) = c.get(&from) else {
+            return Ok(());
+        };
+        let tag = self.tag(key, "out", ty)?;
+        if !tag.is_empty() {
+            row[from] = tag.into();
+            return Ok(());
+        }
+        let mut slot = 0;
+        for port in self.def["program"]["outputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if port["tag"] == *key {
+                row[format!("{field}Slot")] = slot.into();
+                return Ok(());
+            }
+            slot += port
+                .get("length")
+                .map(array_length)
+                .transpose()?
+                .unwrap_or(1);
+        }
+        Err(format!(
+            "{from} with an empty tag must be written by this script"
+        ))
+    }
+
+    fn servo_drive(&mut self, c: &Value) -> Result<Value> {
+        let servo = self.declared(&c["servo"], "servo")?;
+        if !self.joints.insert(servo.to_owned()) {
+            return Err(format!("Multiple components command servo {servo}"));
+        }
+        schema::motion("servoDrive", c)?;
+        let scale = if c["unit"] == "deg" { DEGREES } else { 1. };
+        let velocity = c.get("runTagParam").is_some();
+        let mut row = json!({
+            "kind":"servoDrive", "servo":servo, "velocity":velocity,
+            "tag":if velocity {
+                self.tag(&c["runTagParam"], "in", "BOOL")?
+            } else {
+                self.optional_tag(&c["targetTagParam"], "in", "REAL")?
+            },
+            "speed":self.numeric(&c["speedParam"])?, "speedParam":c["speedParam"],
+            "speedTag":self.optional_tag(&c["speedTagParam"], "in", "REAL")?,
+            "scale":scale, "speedScale":if c["speedUnit"] == "rpm" { RPM } else { scale },
+            "atSpeedTag":self.optional_tag(&c["atSpeedTagParam"], "out", "BOOL")?,
+            "positionTag":self.optional_tag(&c["positionTagParam"], "out", "REAL")?,
+            "inPositionTag":self.optional_tag(&c["inPositionTagParam"], "out", "BOOL")?
+        });
+        self.target(&mut row, c)?;
+        Ok(row)
+    }
+
+    fn magazine(&mut self, c: &Value) -> Result<Value> {
+        let link = self.declared(&c["magazine"], "magazine")?;
+        if !self.magazines.insert(link.to_owned()) {
+            return Err(format!("Multiple components command magazine {link}"));
+        }
+        Ok(json!({
+            "kind":"magazine", "magazine":link,
+            "tag":self.tag(&c["dispenseTagParam"], "in", "BOOL")?,
+            "countTag":self.optional_tag(&c["countTagParam"], "out", "INT")?,
+            "emptyTag":self.optional_tag(&c["emptyTagParam"], "out", "BOOL")?
+        }))
+    }
+
+    fn string(&self, c: &Value, key: &str) -> Result<&'a str> {
+        match c.get(key) {
+            Some(key) => Ok(self.param(key, "string")?.as_str().unwrap()),
+            None => Ok(""),
+        }
+    }
+
+    fn text(&self, kind: &str, c: &Value) -> Result<Value> {
+        schema::text(kind, c)?;
+        if kind == "textMatch" {
+            return Ok(json!({
+                "kind":kind, "tag":"", "source":self.tag(&c["tagParam"], "in", "STRING")?,
+                "text":self.string(c, "textParam")?,
+                "compare":c["compare"].as_str().unwrap_or("exact"),
+                "matchTag":self.optional_tag(&c["matchTagParam"], "out", "BOOL")?,
+                "indexTag":self.optional_tag(&c["indexTagParam"], "out", "INT")?,
+                "lengthTag":self.optional_tag(&c["lengthTagParam"], "out", "INT")?
+            }));
+        }
+        let digits = c.get("digits").map(number).transpose()?.unwrap_or(1.);
+        if digits.fract() != 0. || !(1. ..=16.).contains(&digits) {
+            return Err("digits must be a whole number from 1 to 16".into());
+        }
+        let switched = c.get("enableTagParam").is_some() || c.get("enableFrom").is_some();
+        let mut row = json!({
+            "kind":kind, "tag":self.optional_tag(&c["enableTagParam"], "in", "BOOL")?,
+            "switched":switched, "target":self.tag(&c["tagParam"], "out", "STRING")?,
+            "source":self.optional_tag(&c["textTagParam"], "in", "STRING")?,
+            "text":self.string(c, "textParam")?, "listed":c.get("indexFrom").is_some(),
+            "mark":self.string(c, "markParam")?,
+            "numbered":c.get("numberFrom").is_some(), "digits":digits
+        });
+        if let Some(beam) = c.get("beam") {
+            row["beam"] = name(beam).ok_or("Invalid text beam")?.into();
+        }
+        self.local(&mut row, c, "enable", "BOOL")?;
+        self.local(&mut row, c, "index", "INT")?;
+        self.local(&mut row, c, "number", "DINT")?;
+        Ok(row)
+    }
+
+    /// The first of the script's output slots that hold a field, and the length of an array.
+    fn written(&self, c: &Value, field: &str) -> Result<(usize, Option<usize>)> {
+        let mut slot = 0;
+        for port in self.def["program"]["outputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let length = port.get("length").map(array_length).transpose()?;
+            if port["tag"] == c[field] {
+                return Ok((slot, length));
+            }
+            slot += length.unwrap_or(1);
+        }
+        Err(format!("{field} must be written by this script"))
+    }
+
+    /// The slots of the script's outputs that hold each command, one per item.
+    fn row_pose(&self, c: &Value) -> Result<Value> {
+        schema::row(c)?;
+        let cells = |field: &str| -> Result<Value> {
+            if c.get(field).is_none() {
+                return Ok(Value::Null);
+            }
+            let (slot, length) = self.written(c, field)?;
+            let n = length.ok_or_else(|| format!("{field} needs an array output"))?;
+            Ok(json!([slot, n]))
+        };
+        let axes = schema::AXES
+            .iter()
+            .map(|field| cells(field))
+            .collect::<Result<Vec<_>>>()?;
+        let mut row = json!({
+            "kind":"rowPose", "row":name(&c["row"]).ok_or("Invalid row name")?, "tag":"",
+            "axes":axes, "scale":if c["unit"] == "deg" { DEGREES } else { 1. }
+        });
+        for (key, field) in [("speed", "speedFrom"), ("grip", "gripFrom")] {
+            if c.get(field).is_some() {
+                row[key] = cells(field)?;
+            }
+        }
+        if let Some(holding) = c.get("holdingTagParam") {
+            let tag = self.tag_value(holding, "out", "BOOL")?;
+            let length = &self.def["params"][holding.as_str().unwrap_or("")]["length"];
+            row["holding"] = json!([tag, array_length(length)?]);
+        }
+        Ok(row)
+    }
+
+    fn vehicle(&self, c: &Value) -> Result<Value> {
+        schema::vehicle(c)?;
+        let steer = c.get("xFrom").is_some();
+        let fields = if steer {
+            ["xFrom", "zFrom"]
+        } else {
+            ["forwardFrom", "turnFrom"]
+        };
+        let mut commands = [0; 2];
+        for (slot, field) in commands.iter_mut().zip(fields) {
+            let (first, length) = self.written(c, field)?;
+            if length.is_some() {
+                return Err(format!("{field} needs an output of one value"));
+            }
+            *slot = first;
+        }
+        let scale = if c["unit"] == "deg" { DEGREES } else { 1. };
+        Ok(json!({
+            "kind":"vehicle", "tag":"", "steer":steer, "commands":commands, "scale":scale,
+            "speed":self.optional_number(&c["speedParam"], 0.)?.abs(),
+            "turnRate":self.optional_number(&c["turnRateParam"], 0.)?.abs() / scale,
+            "xTag":self.optional_tag(&c["xTagParam"], "out", "REAL")?,
+            "zTag":self.optional_tag(&c["zTagParam"], "out", "REAL")?,
+            "headingTag":self.optional_tag(&c["headingTagParam"], "out", "REAL")?
+        }))
+    }
+
+    /// Zone effects share one row shape: `tag` switches the effect and
+    /// `setpoint` carries its value, or a local output supplies either.
+    fn zone(&mut self, kind: &str, c: &Value) -> Result<Value> {
+        schema::zone(kind, c)?;
+        let zone = name(&c["zone"]).ok_or("Invalid component zone")?;
+        let text = |key: &str| -> Result<&str> {
+            match c.get(key) {
+                Some(key) => Ok(self.param(key, "string")?.as_str().unwrap()),
+                None => Ok(""),
+            }
+        };
+        if kind == "zoneSensor" {
+            return Ok(json!({
+                "kind":kind, "zone":zone, "tag":"",
+                "product":text("productParam")?, "cargo":c["cargo"].as_str().unwrap_or(""),
+                "mark":text("markParam")?,
+                "countTag":self.optional_tag(&c["countTagParam"], "out", "INT")?,
+                "presentTag":self.optional_tag(&c["presentTagParam"], "out", "BOOL")?,
+                "ageTag":self.optional_tag(&c["ageTagParam"], "out", "REAL")?
+            }));
+        }
+        let mut row = json!({
+            "kind":kind, "zone":zone,
+            "tag":self.optional_tag(&c["enableTagParam"], "in", "BOOL")?, "setpoint":""
+        });
+        self.local(&mut row, c, "enable", "BOOL")?;
+        match kind {
+            "zoneMark" => {
+                let mark = name(self.param(&c["markParam"], "string")?)
+                    .filter(|key| !key.trim().is_empty())
+                    .ok_or("Expected a nonempty cargo mark name")?;
+                row["mark"] = mark.into();
+                if c.get("textParam").is_some() {
+                    row["text"] = text("textParam")?.into();
+                }
+                for (key, dir) in [("valueTagParam", "in"), ("valueFrom", "out")] {
+                    let Some(port) = c.get(key) else { continue };
+                    let ty = self.def["params"][port.as_str().unwrap_or("")]["stType"]
+                        .as_str()
+                        .filter(|s| schema::scalar(s))
+                        .ok_or("Expected BOOL, INT, DINT or REAL for a cargo mark")?;
+                    row["type"] = ty.into();
+                    if dir == "in" {
+                        row["setpoint"] = self.tag(port, dir, ty)?.into();
+                    } else {
+                        self.local(&mut row, c, "value", ty)?;
+                    }
+                }
+            }
+            "zoneDress" => {
+                let material = name(&c["material"]).ok_or("Invalid dressing material")?;
+                row["material"] = material.into();
+                row["id"] = c
+                    .get("id")
+                    .map_or(Some(material), name)
+                    .ok_or("Invalid dressing id")?
+                    .into();
+                row["opacity"] = self
+                    .optional_number(&c["opacityParam"], 0.42)?
+                    .clamp(0.01, 1.)
+                    .into();
+                row["limited"] =
+                    (c.get("topTagParam").is_some() || c.get("topFrom").is_some()).into();
+                row["setpoint"] = self.optional_tag(&c["topTagParam"], "in", "REAL")?.into();
+                self.local(&mut row, c, "top", "REAL")?;
+                if let Some(link) = c.get("rollLink") {
+                    row["roll"] = json!({
+                        "link":name(link).ok_or("Invalid roll link")?,
+                        "height":number(&c["rollHeight"])?,
+                        "offset":c.get("rollOffset").cloned().unwrap_or_else(|| json!([0, 0, 0]))
+                    });
+                }
+            }
+            "zoneProduct" => {
+                if std::mem::replace(&mut self.changer, true) {
+                    return Err("Only one zoneProduct per part".into());
+                }
+                row["product"] = self.param(&c["productParam"], "string")?.clone();
+            }
+            _ => (),
         }
         Ok(row)
     }
@@ -406,6 +712,14 @@ impl<'a> Placement<'a> {
             "lampBank" => self.bank(c)?,
             "jointActuator" | "cylinder" => self.actuator(kind, c)?,
             "positionDrive" => self.position_drive(c)?,
+            "servoDrive" => self.servo_drive(c)?,
+            "magazine" => self.magazine(c)?,
+            "zoneSensor" | "zoneMark" | "zoneDress" | "zoneJoin" | "zoneProduct" => {
+                self.zone(kind, c)?
+            }
+            "textMatch" | "textSource" => self.text(kind, c)?,
+            "rowPose" => self.row_pose(c)?,
+            "vehicle" => self.vehicle(c)?,
             "gripper" => {
                 let key = self.declared(&c["gripper"], "gripper")?;
                 if !self.grippers.insert(key.to_owned()) {

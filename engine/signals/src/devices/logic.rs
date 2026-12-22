@@ -205,6 +205,8 @@ fn scan(
                 continue;
             }
             37 => (subscript(r[a], b).unwrap_or(b) * c) as f64,
+            38 => r[a].floor(),
+            39 => libm::atan2(r[a], r[b]),
             _ => unreachable!(),
         };
         r[dst] = if value.is_finite() { value } else { 0. };
@@ -255,6 +257,19 @@ impl Plan {
         }
         new.restore(old.fields());
         true
+    }
+
+    /// A drive can read an output before the replacement program first runs.
+    pub fn copy_logic_outputs(&mut self, index: usize, before: &Self) {
+        let Some(old) = before.logic_outputs(index) else {
+            return;
+        };
+        if let Some(new) = self.rows.get_mut(index).and_then(|row| row.logic.as_mut()) {
+            let at = new.program.inputs;
+            if new.io.len() - at == old.len() {
+                new.io[at..].copy_from_slice(old);
+            }
+        }
     }
 
     pub fn bind_image(&mut self, index: usize, image: &LogicImage) -> bool {

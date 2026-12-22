@@ -48,6 +48,9 @@ impl Device {
             for (next, old) in self.components.iter_mut().zip(&prior.components) {
                 next.on = old.on;
                 next.position = old.position;
+                if let (Operation::Servo(servo), Operation::Servo(prev)) = (&mut next.op, &old.op) {
+                    servo.carry(prev);
+                }
             }
         }
         // Keep the completed output image while paused, then retire old names
@@ -76,7 +79,7 @@ impl Device {
             if next.code != prior.code {
                 return Ok(false);
             }
-            match (&next.op, &prior.op) {
+            match (&mut next.op, &prior.op) {
                 (Operation::Logic(logic), Operation::Logic(prev)) => {
                     let (Some(a), Some(b)) = (logic.script(), prev.script()) else {
                         return Ok(false);
@@ -88,12 +91,24 @@ impl Device {
                         return Err("Mismatched OIP state layout".into());
                     }
                     if retain_feedback {
+                        self.plan.copy_logic_outputs(i, &old.plan);
                         logic.restore_feedback(&mut self.io, &previous.tags);
                     }
                 }
-                (Operation::Surface { run_from }, Operation::Surface { .. }) => {
-                    if retain_feedback && let Some(slot) = self.io.run_from {
-                        self.io.previous[slot].1 = signal(&previous.tags, run_from);
+                (
+                    Operation::Surface {
+                        run_from, angle, ..
+                    },
+                    Operation::Surface { .. },
+                ) => {
+                    let turn = match angle {
+                        Target::Signal(local) => Some(&*local),
+                        _ => None,
+                    };
+                    for local in run_from.as_ref().into_iter().chain(turn) {
+                        if retain_feedback {
+                            self.io.previous[local.slot].1 = signal(&previous.tags, &local.name);
+                        }
                     }
                 }
                 (Operation::Position(axis), Operation::Position(prev)) => {
@@ -104,7 +119,20 @@ impl Device {
                     if let Some(value) = previous.joints.get(name) {
                         frame.joints.insert(name.clone(), value.clone());
                     }
-                    if retain_feedback && let Some(local) = &axis.local {
+                    if retain_feedback && let Target::Signal(local) = &axis.target {
+                        self.io.previous[local.slot].1 = signal(&previous.tags, &local.name);
+                    }
+                }
+                (Operation::Servo(servo), Operation::Servo(prev)) => {
+                    if !servo.same_axis(prev) {
+                        return Ok(false);
+                    }
+                    servo.carry(prev);
+                    let name = key(&after["ops"][i], "servo");
+                    if let Some(value) = previous.joints.get(name) {
+                        frame.joints.insert(name.to_owned(), value.clone());
+                    }
+                    if retain_feedback && let Target::Signal(local) = &servo.target {
                         self.io.previous[local.slot].1 = signal(&previous.tags, &local.name);
                     }
                 }
@@ -128,6 +156,14 @@ impl Device {
                         }
                     }
                 }
+                (Operation::Text(port), _) => {
+                    if retain_feedback {
+                        for local in port.locals() {
+                            self.io.previous[local.slot].1 = signal(&previous.tags, &local.name);
+                        }
+                    }
+                }
+                (Operation::Row(_), _) => {}
                 // Recompute sensors and lamps from the new bindings on the next tick.
                 (Operation::Beam { .. } | Operation::LoadCell(_), _) => {}
                 (Operation::Light { grip: None, .. }, _) => {}

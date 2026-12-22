@@ -1,6 +1,6 @@
 import { CargoGeometry, geometry } from '../core/cargoGeometry'
 import type { DriveOp } from '../core/parts/componentProgram'
-import { qApply } from '../core/rig/rigPose'
+import { qApply, qMul } from '../core/rig/rigPose'
 import type { BehaviorOutput, DeckDriveOut } from './embeddedBehavior'
 import type { DriveBatch } from './driveBatch'
 import type { LinearDrive } from './conveyorFacets'
@@ -78,7 +78,9 @@ function writeRows(b: BehaviorRecord, out?: Commands, data?: Float64Array, offse
       d[o+10] = entry.dir.z
     } else if (b.deckBodies?.[i] && (own?.kind === 'speed' || out?.deckSpeed !== undefined)) {
       d[o+7] = Track.Hinged
-      d.set(b.deckBodies[i]!.rotation, o + 8)
+      const q = b.deckBodies[i]!.rotation
+      const turn = own?.kind === 'speed' && own.heading ? own.heading / 2 : 0
+      d.set(turn ? qMul(q, [0, Math.sin(turn), 0, Math.cos(turn)]) : q, o + 8)
     } else d[o+7] = Track.Flat
     d[o+12] = entry.tan?.x ?? NaN
     d[o+13] = entry.tan?.y ?? NaN

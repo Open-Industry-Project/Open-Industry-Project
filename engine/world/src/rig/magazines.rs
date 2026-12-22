@@ -132,12 +132,12 @@ impl Rig {
                 outlet: b
                     .outlet
                     .as_deref()
-                    .map(|name| sensors.bind_magazine_zone(name))
+                    .map(|name| sensors.collect_zone(name))
                     .transpose()?,
                 intake: b
                     .intake
                     .as_deref()
-                    .map(|name| sensors.bind_magazine_zone(name))
+                    .map(|name| sensors.collect_zone(name))
                     .transpose()?,
                 held: vec![0; n],
                 closed: vec![0; n],
@@ -155,6 +155,15 @@ impl Rig {
 
     pub(crate) fn magazine_names(&self) -> impl Iterator<Item = &str> {
         self.magazines.iter().map(|m| m.name.as_str())
+    }
+
+    pub(crate) fn magazine_index(&self, link: &str) -> Option<usize> {
+        self.magazines.iter().position(|m| m.name == link)
+    }
+
+    /// The count and the empty flag the last step left.
+    pub(crate) fn magazine_stock(&self, index: usize) -> (usize, bool) {
+        self.magazines[index].runtime.stock()
     }
 
     pub(crate) fn dispense(&mut self, link: &str) -> bool {

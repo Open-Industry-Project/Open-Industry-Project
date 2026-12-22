@@ -40,7 +40,7 @@ class DirectMotion extends RampColumns {
     return stroke
   }
 
-  drive(ctx: PartContext, op: DriveOp, last: number, outputs?: BehaviorOutput['tags']) {
+  drive(ctx: PartContext, op: DriveOp, last: number, outputs?: BehaviorOutput['tags'], degrees = 0) {
     const { numbers } = this.kernel
     const gated = op.runFrom || (op.run && ctx.tagDriven(op.run))
     if (gated) numbers[0] = Number(op.runFrom ? !!outputs?.[op.runFrom] : ctx.readTag(op.run))
@@ -56,12 +56,12 @@ class DirectMotion extends RampColumns {
     r.speed[0] = last
     this.advance(false, ctx.dt)
     if (this.active[0]) ctx.again()
-    publishDrive(ctx, op, r.speed[0]!)
+    publishDrive(ctx, op, r.speed[0]!, degrees)
     return r.speed[0]!
   }
 }
 
-function publishDrive(ctx: PartContext, op: DriveOp, current: number) {
+function publishDrive(ctx: PartContext, op: DriveOp, current: number, degrees: number) {
   const sample = geometry.data(4)
   sample[0] = current
   sample[1] = op.sign
@@ -82,6 +82,10 @@ function publishDrive(ctx: PartContext, op: DriveOp, current: number) {
   deck[6] = ctx.position.z
   const kind = op.surface === 'arc' ? 3 : op.surface === 'roller' ? 2 : 1
   geometry.wasm.deck_drive(kind, speed, op.cos, op.sin, op.radius)
+  if (op.deck) {
+    const own = { speed, heading: Number.isFinite(degrees) ? degrees * Math.PI / 180 : 0 }
+    return ctx.setDeckDrive(op.deck, op.surface === 'arc' ? { arc: { center: { x: deck[5]!, z: deck[6]! }, omega: deck[7]! } } : own)
+  }
   if (op.surface === 'arc') ctx.setArcSurfaceVelocity({ center: { x: deck[5]!, z: deck[6]! }, omega: deck[7]! })
   else ctx.setSurfaceVelocity({ x: deck[2]!, y: deck[3]!, z: deck[4]! })
 }

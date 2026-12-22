@@ -14,7 +14,7 @@ import { hostCopy } from '../core/hostCopy'
 import { bindTagParams, tagKey } from './tagBindings'
 import { instantiatePartScript, resolvePartParams } from '../core/parts/partScript'
 import { Rng } from '../core/rng'
-import { arrayInstanceDeltas, copyGripName, jointLimits, type PosableArraySpec, type RigParams, type SubPose } from '../core/rig/rigPose'
+import { arrayInstanceDeltas, copyGripName, posableRestPlaces, type PosableArraySpec, type RigParams, type SubPose } from '../core/rig/rigPose'
 import { buildMagazines, type Magazine, type MagazineIo } from './magazines'
 import type { RigGeometry, RigJoint } from '../core/parts/partPackage'
 import { robotSlotSolver } from '../core/robot/robotPattern'
@@ -26,6 +26,7 @@ import { advanceMotion, captureServo } from '../core/motionRows'
 import { buildServos, servoHandle } from './partServos'
 import { ConveyorLatch, type Interlocks } from './conveyorState'
 import { compileComponents, type ComponentOp } from '../core/parts/componentProgram'
+import { bindComponentLimits } from './componentLimits'
 import { componentReference } from './componentReference'
 import type { compileDevice, DeviceSpec } from './deviceCompiler'
 import { MAX_TAG_TEXT } from './compiledReaders'
@@ -202,7 +203,7 @@ export class PartTags {
 
 /** Both the indexed and reference paths carry the same declared drive. */
 export function hasLinearSurfaceDrive(handle: number): boolean {
-  return instances.get(handle)?.components?.some(op => op.kind === 'surfaceDrive' && op.surface !== 'arc') ?? false
+  return instances.get(handle)?.components?.some(op => op.kind === 'surfaceDrive' && op.surface !== 'arc' && !op.deck) ?? false
 }
 
 export function hasComponentProgram(handle: number): boolean {
@@ -313,7 +314,9 @@ function deckDriveOf(d: unknown): DeckDriveOut | null {
   if (given !== 1) return null
   if (o.speed !== undefined) {
     const s = finiteOrUndef(o.speed)
-    return s === undefined ? null : { kind: 'speed', speed: s }
+    // Radians on the deck. Only the OIP Script reference runner gives one.
+    const heading = finiteOrUndef((d as { heading?: unknown }).heading)
+    return s === undefined ? null : { kind: 'speed', speed: s, ...(heading && { heading }) }
   }
   if (o.velocity !== undefined) {
     const vx = finiteOrUndef(o.velocity?.x)
@@ -431,28 +434,10 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     const params = resolvePartParams(captured.params, JSON.parse(paramsJson) as Record<string, ParamValue>)
     const components = copy ? copy.components.map(op => ({ ...op })) : compileComponents(captured, params, tagKey)
     const rigJoints = rigJointsOf(jointsJson)
-    // The feedback tag uses this tick's stroke. Reject a placement whose rig
-    // would clamp it to a different position.
-    if (components) for (const op of components) {
-      if (op.kind === 'positionDrive') {
-        const joint = rigJoints.find(j => j.name === op.axis)
-        if (!joint) continue
-        const [lo, hi] = jointLimits(joint, params as RigParams)
-        if (joint.mimic || op.min < lo || op.max > hi)
-          throw Error(`Position drive for joint "${op.axis}" requires independent travel within its limits [${lo}, ${hi}]`)
-        continue
-      }
-      if (op.kind !== 'jointActuator' || !op.positionTag) continue
-      const joint = rigJoints.find(j => j.name === op.joint)
-      if (!joint) continue
-      if (joint.mimic) throw Error(`Joint "${op.joint}" follows "${joint.mimic.joint}" and cannot provide actuator position feedback`)
-      const [lo, hi] = jointLimits(joint, params as RigParams)
-      if (Math.min(0, op.stroke) < lo || Math.max(0, op.stroke) > hi)
-        throw Error(`Position feedback for joint "${op.joint}" requires travel from 0 to ${op.stroke} within its limits [${lo}, ${hi}]`)
-    }
+    if (components) bindComponentLimits(components, rigJoints, params)
     if (copies && !copy && components && !captured.dispose && !captured.geometry && !captured.robot)
       copies.byParams.set(paramsJson, { def: copies.oip ?? hostCopy(captured), components })
-    const reference = components && componentReference(components)
+    const reference = components && componentReference(components, row => posableRestPlaces(arraysJson, row, params as RigParams))
     const def: PartDefinition = reference ? { ...captured, react: reference } : captured
     const handle = nextHandle++
     const seed = seedFrom(JSON.stringify(params))
@@ -1090,7 +1075,7 @@ export function declarations(handle: number): { componentGrips?: string[]; compo
     ...(inst.components ? {
       componentGrips: inst.components.flatMap(r => r.kind === 'gripper' ? [r.gripper] : []),
       componentZones: inst.components.flatMap(r => r.kind === 'despawner' ? [r.zone] : []),
-      componentBeams: inst.components.flatMap(r => 'beam' in r ? [r.beam] : []),
+      componentBeams: inst.components.flatMap(r => 'beam' in r && r.beam ? [r.beam] : []),
       componentLoadCells: inst.components.flatMap(r => r.kind === 'loadCell' || r.kind === 'contact' ? [r.link] : []),
       componentReports: inst.components.flatMap(r => r.kind === 'surfaceDrive' || r.kind === 'transfer'
         ? r.fpmSpeedParam ? [r.speedParam, r.fpmSpeedParam] : [r.speedParam] : []),
