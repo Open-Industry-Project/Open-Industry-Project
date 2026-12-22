@@ -86,7 +86,7 @@ fn registered() -> Option<PathBuf> {
     None
 }
 
-const WINDOWS_ONLY: &str = "ADS goes through TwinCAT's router, which runs on Windows";
+pub(super) const WINDOWS_ONLY: &str = "ADS goes through TwinCAT's router, which runs on Windows";
 
 fn load() -> Result<Api, String> {
     // A test must not reach the TwinCAT of the computer it runs on.

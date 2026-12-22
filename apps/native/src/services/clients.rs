@@ -292,9 +292,15 @@ mod tests {
             ("opcuaServer", json!({"port":4843,"network":false})),
         ] {
             let refused = call(&page, &rx, op, "open", options);
+            // ADS needs Windows, and elsewhere it says so without asking the person.
+            if op == "ads" && !cfg!(windows) {
+                assert_eq!(refused["error"], ads::WINDOWS_ONLY);
+                continue;
+            }
             assert_eq!(refused["denied"], true, "{op}: {refused}");
         }
-        assert_eq!(PERSON.lock().unwrap().1, 4);
+        let asked = if cfg!(windows) { 4 } else { 3 };
+        assert_eq!(PERSON.lock().unwrap().1, asked);
         let open = |link| json!({"call":"open","n":link,"options":{"link":link,"gateway":"127.0.0.1","path":""}});
         {
             // Another question is on screen while this link opens and closes.
@@ -303,6 +309,6 @@ mod tests {
             page.client_command("eip", &json!({"call":"close","n":6,"options":{"link":5}}));
         }
         assert_eq!(answer(&rx, 5)["error"], CANCELLED);
-        assert_eq!(PERSON.lock().unwrap().1, 4);
+        assert_eq!(PERSON.lock().unwrap().1, asked);
     }
 }

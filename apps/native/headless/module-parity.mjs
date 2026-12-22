@@ -201,7 +201,9 @@ export async function hosts(vite, exe, targets = process.env.OIP_HOSTS === 'nati
   return { compare, each, native, old, fixture, build, script, runsOf, plain, sceneOf, load }
 }
 
-const clang = [process.env.OIP_CLANG, 'C:/Program Files/LLVM/bin/clang.exe', '/usr/bin/clang'].find(f => f && existsSync(f))
+// Apple's clang is at /usr/bin/clang and has no wasm32 target.
+const targetsWasm = file => /^\s*wasm32\s/m.test(execFileSync(file, ['--print-targets'], { encoding: 'utf8' }))
+const clang = [process.env.OIP_CLANG, 'C:/Program Files/LLVM/bin/clang.exe', '/usr/bin/clang'].find(f => f && existsSync(f) && targetsWasm(f))
 export const canBuildC = !!clang
 
 export function buildC(code) {
