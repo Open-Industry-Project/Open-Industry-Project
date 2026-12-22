@@ -71,7 +71,8 @@ function build() {
         console.log(file, 'signed by', signFile(path))
       }
     }
-    if (!windows) for (const file of ['open-industry-project', 'oip-headless']) chmodSync(join(folder, file), 0o755)
+    // The .deb keeps the folder's mode, and mkdtemp makes one that only its owner can open. Installed, that is root.
+    if (!windows) for (const path of [folder, join(folder, 'open-industry-project'), join(folder, 'oip-headless')]) chmodSync(path, 0o755)
     execFileSync(process.execPath, [cli, windows ? '--win' : '--linux', '--x64', '--prepackaged', folder,
       '--publish', 'never', '--config', 'builder.cjs'], {
       cwd: packaging, stdio: 'inherit',
