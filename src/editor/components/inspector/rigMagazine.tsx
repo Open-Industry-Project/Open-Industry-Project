@@ -4,6 +4,7 @@
 // other node and moves with the node it stands under (a shaft on a lifting unit). The host runs it, so the part
 // needs no code: Dispense tag writes the behavior that wires it to a PLC. Loaded with the rig-node editor.
 
+import { isOipScript } from '../../../core/parts/oipSource'
 import type { SdkPart } from '../../../core/types'
 import { productSize } from '../../../core/heldStock'
 import { isCargoPackage, MAGAZINE_OUTS } from '../../../core/parts/partPackage'
@@ -13,6 +14,12 @@ import { DEFAULT_MAGAZINE_CAPACITY, isHandEditedPanelScript, MAX_MAGAZINE_CAPACI
 import type { EditorController } from '../../controller'
 import { BoolRow, Fold, NumberField } from './fields'
 import { defineMessages, t } from '../../../core/i18n'
+
+/** The lines that ask the magazine `link` for an item, in the language the part's script is written in. */
+const codeFor = (link: string, behavior: string): string =>
+  isOipScript(behavior)
+    ? `input dispense: bool = "";\noutput count: int = "";\ncomponent magazine { magazine: ${JSON.stringify(link)},\n  dispenseTagParam: "dispense", countTagParam: "count" };`
+    : `step(ctx) {\n  if (true) ctx.dispense(${JSON.stringify(link)})\n  const count = ctx.magazine(${JSON.stringify(link)}).count\n},`
 
 const M = defineMessages('inspector.rigMagazine', {
   title: 'Magazine',
@@ -66,7 +73,7 @@ const M = defineMessages('inspector.rigMagazine', {
   plcAlso: 'Stored product, Capacity and the starting amount (Stock) are also set on the placed part.',
   plcReplace: 'This part has its own behavior script. Dispense tag writes a new one in its place, and placed copies lose the values and tag names of its params. Setting PLC control back to None brings your script back, but not those values. Continue?',
   plcReplaceEdited: 'You have edited the script the Part Editor wrote for this part. Changing PLC control writes it again without your edits. Undo brings them back. Continue?',
-  codeHint: 'Without PLC control, the behavior asks for an item with these lines. Replace true with your condition:',
+  codeHint: 'Without PLC control, the behavior asks for an item with these lines:',
   remove: 'Remove magazine',
 })
 
@@ -286,7 +293,7 @@ export function MagazineSection({
             {t(M.codeHint)}
           </p>
           {/* i18n-ok: behavior code, as the script spells it */}
-          <pre className="rig-code" data-testid="magazine-code">{`step(ctx) {\n  if (true) ctx.dispense(${JSON.stringify(link.name)})\n  const count = ctx.magazine(${JSON.stringify(link.name)}).count\n},`}</pre>
+          <pre className="rig-code" data-testid="magazine-code">{codeFor(link.name, getPackage(part.packageId)?.behavior ?? '')}</pre>
         </>
       )}
       <div className="rig-script-actions">

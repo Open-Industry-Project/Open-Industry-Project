@@ -2398,7 +2398,7 @@ The Part Editor writes the same carving for you. Import the model onto a node (*
    every cargo body in the area when it closes, so keep the area close to the size of what is gripped. Its
    **PLC control** has **None**, where the behavior closes it with `ctx.setGrip(name, on)`, and **Grip tag**, which
    writes the behavior as a joint's PLC control does (the same script and `// oip-panel` line, so a part can have
-   both): a BOOL `Grip` tag in (TRUE takes the cargo in the area, FALSE lets it go) and a BOOL `Holding` tag out.
+   both; a part with only grip areas gets OIP Script): a BOOL `Grip` tag in (TRUE takes the cargo in the area, FALSE lets it go) and a BOOL `Holding` tag out.
    The script is written again when the node is renamed, and without the grip area when the area or its node is
    removed. A node that already has a `grip` shows the same section, and a size a param sets (`sizeParams`,
    `radiusParams`) is read-only there.
@@ -3577,12 +3577,15 @@ program is then data the Inspector edits and the line graph reads (where it pick
 script that moves the joints itself does not give. `check-part` notes a part whose script moves a gripper through
 two or more joints and declares no robot.
 
-```js
-definePart({
-  robot: { gripper: 'gripper', lamp: 'vacuumLamp' },
-  params: { /* waypoints, jobs, speed, accel, commandTag, indexTag, executeTag, doneTag ... */ },
-  react(ctx) { ctx.robot.step() },
-})
+```text
+oip Loader {
+  // speed, accel, waypoints, jobs, commandTag, indexTag, executeTag, doneTag and the other robot parameters
+  controller robot {
+    joints: ["base", "reach"],
+    gripper: "tcp",
+    gripJoint: { name: "finger", open: 0.03, closed: 0 }
+  };
+}
 ```
 
 `joints` names the rig joints in waypoint column order, from 1 to 32. `jointSpeeds`, `jointAccels`, `waypoints` and

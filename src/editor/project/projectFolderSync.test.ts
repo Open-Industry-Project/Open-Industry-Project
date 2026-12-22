@@ -505,7 +505,7 @@ describe('live edits to part scripts', () => {
     return { ...opened, reads, notify: watch.mock.calls[0]![1], disconnect }
   }
 
-  it('writes exactly one behavior file when a blank part takes PLC controls and returns to OIP', async () => {
+  it('writes exactly one behavior file when a blank part takes PLC controls and gives them up', async () => {
     const manifest = manifestOfPackage(part(first))
     if (manifest.geometry.kind !== 'rig') throw Error('Expected a rig')
     manifest.geometry.joints = [{ name: 'lift', link: 'body', type: 'prismatic', axis: [0, 1, 0], min: 0, max: 1 }]
@@ -517,8 +517,8 @@ describe('live edits to part scripts', () => {
     expect(shell.text(ROOT, script)).toBe(EMPTY_OIP_PART)
     expect(setJointPlcControl(ec, first, 'lift', { mode: 'twoPositions', time: 1 })).toBe(true)
     await syncFolderNow()
-    expect(shell.paths(ROOT)).not.toContain(script)
-    expect(shell.text(ROOT, path(first))).toContain('definePart(')
+    expect(shell.paths(ROOT)).not.toContain(path(first))
+    expect(shell.text(ROOT, script)).toContain('positionDrive { joint: "lift"')
     expect(setJointPlcControl(ec, first, 'lift', null)).toBe(true)
     await syncFolderNow()
     expect(shell.paths(ROOT)).not.toContain(path(first))

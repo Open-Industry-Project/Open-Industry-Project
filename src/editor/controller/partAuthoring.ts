@@ -40,6 +40,7 @@ const M = defineMessages('partAuthoring', {
   jointStays: 'Joint not removed',
   declined: 'The script of this part uses “{name}”. Rename it again and let the script be changed too.',
   inUse: 'The script of this part does not work without “{name}”. {reason}',
+  noControl: 'PLC control not changed',
   noCompiler: 'The script compiler did not load. Check the connection and try again.',
 })
 
@@ -55,6 +56,7 @@ export function editRigLink(
 ): void {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig' || pkg.scriptLinks?.includes(linkName)) return
+  if ((patch.grip === null || patch.magazine) && afterCompiler(ec, pkg, t(M.noControl), () => editRigLink(ec, packageId, linkName, patch))) return
   const links = pkg.geometry.links.map((l): RigLink => {
     if (l.name !== linkName) return l
     const next: RigLink = { ...l }
@@ -77,7 +79,13 @@ export function editRigLink(
   const edited = { ...pkg, geometry: { ...pkg.geometry, links } }
   // a grip area taken away goes out of a panel-written script with it, and a magazine's stored product is that
   // script's default
-  ec.store.commitPackage('Edit node', patch.grip === null || patch.magazine ? withJointPlcScript(edited) : edited, { coalesceKey: `rig:${packageId}:${linkName}` })
+  const next = patch.grip === null || patch.magazine ? withJointPlcScript(edited) : edited
+  const reason = patch.grip === null ? brokenBy(pkg, next) : undefined
+  if (reason !== undefined) {
+    ec.store.showSaveNotice(t(M.noControl), t(M.inUse, { name: linkName, reason }))
+    return
+  }
+  ec.store.commitPackage('Edit node', next, { coalesceKey: `rig:${packageId}:${linkName}` })
 }
 
 export function setRigLinkHidden(ec: AuthoringDeps, packageId: string, linkName: string, hidden: boolean): void {
@@ -93,9 +101,10 @@ export function setRigLinkHidden(ec: AuthoringDeps, packageId: string, linkName:
   ec.store.commitPackage(hidden ? 'Hide node' : 'Show node', { ...pkg, geometry: { ...pkg.geometry, links } })
 }
 
-/** Make an edit that checks the script of an OIP Script part once the compiler is loaded. False when it is loaded. */
+/** Make an edit that checks the script of an OIP Script part, or has the panel write its script again, once the
+ *  compiler is loaded. False when it is loaded. */
 function afterCompiler(ec: AuthoringDeps, pkg: PartPackage, title: string, edit: () => void): boolean {
-  if (scriptCompilerReady() || !isOipScript(pkg.behavior)) return false
+  if (scriptCompilerReady() || (!isOipScript(pkg.behavior) && !readJointPlcConfig(pkg.behavior))) return false
   void prepareScriptCompiler().then(edit, () => ec.store.showSaveNotice(title, t(M.noCompiler)))
   return true
 }
@@ -350,6 +359,7 @@ export function mergeRigPiece(ec: AuthoringDeps, packageId: string, linkName: st
   const out = mergedGeometry(pkg.geometry, linkName)
   if (!out) return false
   if (pkg.scriptLinks?.some(name => !out.geometry.links.some(l => l.name === name))) return false
+  if (afterCompiler(ec, pkg, t(M.noControl), () => mergeRigPiece(ec, packageId, linkName))) return true
   ec.store.commitPackage('Merge node back', withJointPlcScript({ ...pkg, geometry: out.geometry }))
   const focused = ec.store.getState().focusedPartId
   if (focused) ec.store.selectRigNode(focused, out.select)
@@ -426,7 +436,7 @@ export function setRigJoint(
 ): void {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return
-  if (!joint && afterCompiler(ec, pkg, t(M.jointStays), () => setRigJoint(ec, packageId, linkName, null))) return
+  if ((!joint || readJointPlcConfig(pkg.behavior)) && afterCompiler(ec, pkg, t(joint ? M.noControl : M.jointStays), () => setRigJoint(ec, packageId, linkName, joint))) return
   const all = pkg.geometry.joints
   const existing = all.find((j) => j.link === linkName)
   let joints: RigJoint[] = all.filter((j) => j.link !== linkName)
@@ -484,6 +494,16 @@ function panelPackage(pkg: PartPackage, config: JointPlcConfig): PartPackage | n
   return null
 }
 
+/** The confirm to replace a script holds only for the script it was given for, which can change while the compiler loads. */
+const sameScript = (pkg: PartPackage) => () => getPackage(pkg.id)?.behavior === pkg.behavior
+
+/** Make a change of the panel's controls once the compiler is loaded, which checks the script it writes. False when it is. */
+function afterPanelCompiler(ec: AuthoringDeps, edit: () => void): boolean {
+  if (scriptCompilerReady()) return false
+  void prepareScriptCompiler().then(edit, () => ec.store.showSaveNotice(t(M.noControl), t(M.noCompiler)))
+  return true
+}
+
 function canWritePlcBehavior(pkg: PartPackage, confirmReplace?: () => boolean): boolean {
   return !pkg.scriptLinks?.length && (isReplaceableBehavior(pkg.behavior) || confirmReplace?.() === true)
 }
@@ -496,6 +516,7 @@ export function setGripPlcControl(ec: AuthoringDeps, packageId: string, linkName
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return false
   if (!canWritePlcBehavior(pkg, confirmReplace)) return false
+  if (afterPanelCompiler(ec, () => setGripPlcControl(ec, packageId, linkName, on, sameScript(pkg)))) return true
   const config = { ...readJointPlcConfig(pkg.behavior) }
   const at = gripConfigKey(linkName)
   // a grip area already driven keeps its key stem, so its placed copies' tag names stay bound
@@ -554,6 +575,7 @@ function withMagazinePlc(pkg: PartPackage, linkName: string, capacity: number | 
 export function addMagazine(ec: AuthoringDeps, packageId: string, parentLinkName: string, part: string): void {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return
+  if (canWritePlcBehavior(pkg) && afterPanelCompiler(ec, () => addMagazine(ec, packageId, parentLinkName, part))) return
   const links = pkg.geometry.links
   let name = 'magazine'
   for (let n = 2; links.some((l) => l.name === name); n++) name = `magazine-${n}`
@@ -586,6 +608,7 @@ export function setMagazinePlcControl(ec: AuthoringDeps, packageId: string, link
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return false
   if (!canWritePlcBehavior(pkg, confirmReplace)) return false
+  if (afterPanelCompiler(ec, () => setMagazinePlcControl(ec, packageId, linkName, capacity, sameScript(pkg)))) return true
   const next = withMagazinePlc(pkg, linkName, capacity)
   if (!next) return false
   ec.store.commitPackage('PLC control', next, { coalesceKey: `plc:${packageId}:${magazineConfigKey(linkName)}` })
@@ -596,6 +619,7 @@ export function setMagazinePlcControl(ec: AuthoringDeps, packageId: string, link
 export function removeMagazine(ec: AuthoringDeps, packageId: string, linkName: string): void {
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig' || !canDeleteRigNode(pkg.geometry, linkName, pkg.scriptLinks)) return
+  if (afterCompiler(ec, pkg, t(M.noControl), () => removeMagazine(ec, packageId, linkName))) return
   const off = !isHandEditedPanelScript(pkg.behavior) && readJointPlcConfig(pkg.behavior)?.[magazineConfigKey(linkName)] ? withMagazinePlc(pkg, linkName, null) : pkg
   const base = off ?? pkg
   if (base.geometry.kind !== 'rig') return
@@ -603,7 +627,13 @@ export function removeMagazine(ec: AuthoringDeps, packageId: string, linkName: s
   const remove = rigSubtree(base.geometry, linkName)
   const links = base.geometry.links.filter((l) => !remove.has(l.name))
   const joints = base.geometry.joints.filter((j) => !remove.has(j.link))
-  ec.store.commitPackage('Remove magazine', withJointPlcScript({ ...base, geometry: { ...base.geometry, links, joints } }))
+  const edited = withJointPlcScript({ ...base, geometry: { ...base.geometry, links, joints } })
+  const reason = brokenBy(pkg, edited)
+  if (reason !== undefined) {
+    ec.store.showSaveNotice(t(M.notDeleted), t(M.inUse, { name: linkName, reason }))
+    return
+  }
+  ec.store.commitPackage('Remove magazine', edited)
   const focused = ec.store.getState().focusedPartId
   const parent = pkg.geometry.links.find((l) => l.name === linkName)?.parent
   if (focused && parent) ec.store.selectRigNode(focused, parent)
@@ -623,6 +653,7 @@ export function setJointPlcControl(
   const pkg = getPackage(packageId)
   if (!pkg || pkg.geometry.kind !== 'rig') return false
   if (!canWritePlcBehavior(pkg, confirmReplace)) return false
+  if (afterPanelCompiler(ec, () => setJointPlcControl(ec, packageId, jointName, mode, sameScript(pkg)))) return true
   const config = { ...readJointPlcConfig(pkg.behavior) }
   const key = config[jointName]?.key
   if (mode === null) delete config[jointName]

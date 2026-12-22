@@ -228,16 +228,18 @@ describe('a grip area', () => {
   afterEach(() => void unregisterPackage(ID))
 
   // a store that registers what is committed, as the editor's does, and records the node selected
-  const deps = (): { ec: AuthoringDeps; selected: () => string | null } => {
+  const deps = (): { ec: AuthoringDeps; selected: () => string | null; notices: string[] } => {
+    const notices: string[] = []
     let selected: string | null = null
     const ec = {
       store: {
         commitPackage: (_label: string, pkg: PartPackage) => void registerPackage(pkg),
         getState: () => ({ focusedPartId: 'p1', selectedRigNode: selected ? { partId: 'p1', linkName: selected } : null, scene: { parts: [{ id: 'p1', type: 'part', packageId: ID, params: {} }] } }),
         selectRigNode: (_part: string, link: string) => void (selected = link),
+        showSaveNotice: (title: string) => void notices.push(title),
       },
     } as unknown as AuthoringDeps
-    return { ec, selected: () => selected }
+    return { ec, selected: () => selected, notices }
   }
   const link = (name: string) => {
     const g = getPackage(ID)!.geometry
@@ -292,7 +294,7 @@ describe('a grip area', () => {
     expect(asked).toBe(0)
     // the same param keys, so the tag names on placed copies stay bound
     expect(readJointPlcConfig(getPackage(ID)!.behavior)).toEqual({ [gripConfigKey('cup')]: { mode: 'grip', key: 'gripGrip' } })
-    expect(getPackage(ID)!.behavior).toContain('grippers: ["cup"]')
+    expect(getPackage(ID)!.behavior).toContain('gripper: "cup"')
     expect(validatePart(manifestOfPackage(getPackage(ID)!), getPackage(ID)!.behavior).diagnostics).toEqual([])
     editRigLink(ec, ID, 'cup', { grip: null })
     expect(link('cup')?.grip).toBeUndefined()
@@ -310,7 +312,7 @@ describe('a grip area', () => {
     expect(renameRigNode(ec, ID, 'magazine', 'stack', () => (asked++, true))).toBe(true)
     expect(asked).toBe(0)
     // the script asks the new name for an item, under the same param keys, so placed copies stay bound
-    expect(getPackage(ID)!.behavior).toContain('magazine(ctx, "stack",')
+    expect(getPackage(ID)!.behavior).toContain('component magazine { magazine: "stack"')
     expect(readJointPlcConfig(getPackage(ID)!.behavior)?.[magazineConfigKey('stack')]).toMatchObject({ mode: 'magazine', capacity: 4 })
     expect(Object.keys(getPackage(ID)!.params)).toEqual(keys)
     expect(link('stack')?.array?.count).toBe(keys.find((k) => k.endsWith('Capacity')))
@@ -326,7 +328,7 @@ describe('a grip area', () => {
     // it is the part's own script: replaced only when that is confirmed
     expect(setMagazinePlcControl(ec, ID, 'magazine', 4, () => false)).toBe(false)
     expect(setMagazinePlcControl(ec, ID, 'magazine', 4, () => true)).toBe(true)
-    expect(getPackage(ID)!.behavior).toContain('magazine(ctx, "magazine",')
+    expect(getPackage(ID)!.behavior).toContain('component magazine { magazine: "magazine"')
     expect(isReplaceableBehavior(getPackage(ID)!.behavior)).toBe(true)
     // an edit of the node writes the script again, and the kept script stays in it
     editRigLink(ec, ID, 'magazine', { offset: [0, 0.1, 0] })
@@ -338,26 +340,28 @@ describe('a grip area', () => {
 
   it('a script the panel wrote and the author then edited is left alone, and a PLC control asks before it replaces it', () => {
     register()
-    const { ec } = deps()
+    const { ec, notices } = deps()
     addMagazine(ec, ID, 'hand', 'oip.box')
     setMagazinePlcControl(ec, ID, 'magazine', 4, () => true)
     const written = getPackage(ID)!
     expect(isHandEditedPanelScript(written.behavior)).toBe(false)
-    const mine = written.behavior.replace('    const p = ctx.params', "    const p = ctx.params\n    ctx.report('mine', 1)")
+    const mine = written.behavior.replace('Capacity: number = 4', 'Capacity: number = 5')
     expect(mine).not.toBe(written.behavior)
     registerPackage({ ...written, behavior: mine })
     expect(isHandEditedPanelScript(mine)).toBe(true)
-    // edits of the node, a rename the author does not want written into the script, and Remove magazine keep it
+    // moving the node keeps it. A rename the author does not want written into the script, and Remove magazine, are
+    // not made: the script names the node, and would not work without it
     editRigLink(ec, ID, 'magazine', { offset: [0, 0.1, 0] })
     expect(getPackage(ID)!.behavior).toBe(mine)
-    expect(renameRigNode(ec, ID, 'magazine', 'stack', () => false)).toBe(true)
+    expect(renameRigNode(ec, ID, 'magazine', 'stack', () => false)).toBe(false)
     expect(getPackage(ID)!.behavior).toBe(mine)
     let asked = 0
-    expect(setMagazinePlcControl(ec, ID, 'stack', null, () => (asked++, false))).toBe(false)
+    expect(setMagazinePlcControl(ec, ID, 'magazine', null, () => (asked++, false))).toBe(false)
     expect(asked).toBe(1)
-    removeMagazine(ec, ID, 'stack')
+    removeMagazine(ec, ID, 'magazine')
     expect(getPackage(ID)!.behavior).toBe(mine)
-    expect(link('stack')).toBeUndefined()
+    expect(link('magazine')).toBeDefined()
+    expect(notices).toHaveLength(2)
   })
 
   it('a renamed zone node stays the outlet and the intake of the magazine that names it', () => {

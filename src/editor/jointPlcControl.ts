@@ -13,6 +13,8 @@
 //     that says it holds cargo.
 //   Dispense tag (a magazine node, RigLink.magazine): a BOOL tag whose rising edge lets one item out, an INT count
 //     and a BOOL empty tag, and the two params a placed copy sets: the capacity and the stored product.
+// The script is OIP Script, one component per control. A JavaScript script an older version of the panel wrote is
+// still read by its config line, and the next change of a control writes it again as OIP Script with the same params.
 
 import type { RigJoint, RigLink } from '../core/parts/partPackage'
 import { EMPTY_OIP_PART } from '../core/parts/oipSource'
@@ -172,7 +174,7 @@ export function isReplaceableBehavior(behavior: string): boolean {
   return code === EMPTY_SCRIPT
 }
 
-/** Whether a joint can take Two positions: a spinning (servo) joint is posed by the host, not by ctx.setJoint. A
+/** Whether a joint can take Two positions: a spinning (servo) joint is moved by its servo, not by a position drive. A
  *  joint with param-driven limits is left out, since the script writes min and max as numbers and a placed copy's
  *  params can narrow them. */
 export function canTwoPositions(joint: RigJoint): boolean {
@@ -275,226 +277,7 @@ export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, jo
   const keys = jointPlcKeys(live)
   // one joint or grip area: plain labels. Several: each label names its joint, or its grip area's node.
   const label = (name: string, text: string): string => JSON.stringify(names.length > 1 ? `${nodeOf(name, live[name]!.mode)}: ${text}` : text)
-  const params: string[] = []
-  const calls: string[] = []
-  const posed = names.filter((n) => live[n]!.mode === 'twoPositions')
-  const spun = names.filter((n) => live[n]!.mode === 'spin')
-  // Position: a servo is sent to the target, a joint with limits is moved to it by the script
-  const isServo = (n: string): boolean => !!joints.find((x) => x.name === n)?.servo
-  const sent = names.filter((n) => live[n]!.mode === 'position' && isServo(n))
-  const moved = names.filter((n) => live[n]!.mode === 'position' && !isServo(n))
-  const gripped = names.filter((n) => live[n]!.mode === 'grip').map(gripLinkOf)
-  const stocked = names.filter((n) => live[n]!.mode === 'magazine').map(magLinkOf)
-  for (const name of names) {
-    const k = keys[name]!
-    const c = live[name]!
-    if (c.mode === 'grip') {
-      params.push(
-        `    ${k.close}: { type: 'tag', dir: 'in', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'Grip')},`,
-        `      desc: 'TRUE closes the gripper: it takes the cargo in its grip area. FALSE lets it go. Empty: it stays open.' },`,
-        `    ${k.holding}: { type: 'tag', dir: 'out', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'Holding')},`,
-        `      desc: 'TRUE while the gripper holds cargo.' },`,
-      )
-      calls.push(`    grip(ctx, ${JSON.stringify(gripLinkOf(name))}, p.${k.close}, p.${k.holding})`)
-      continue
-    }
-    if (c.mode === 'magazine') {
-      const link = links.find((x) => x.name === magLinkOf(name))!
-      const capacity = Math.max(1, Math.min(MAX_MAGAZINE_CAPACITY, Math.round(c.capacity)))
-      params.push(
-        `    ${k.product}: { type: 'string', product: true, settings: '${k.productSettings}', default: ${JSON.stringify(link.magazine!.part)}, group: 'Magazine', label: ${label(name, 'Stored product')},`,
-        `      desc: 'The cargo part the magazine holds, from the parts in the project. Fill places this product in every position.' },`,
-        `    ${k.productSettings}: { type: 'string', hidden: true, default: '', label: ${label(name, 'Product settings')} },`,
-        `    ${k.capacity}: { type: 'number', default: ${num(capacity)}, min: 1, max: ${MAX_MAGAZINE_CAPACITY}, step: 1, group: 'Magazine', label: ${label(name, 'Capacity')},`,
-        `      desc: 'How many items a full magazine holds.' },`,
-        `    ${k.dispense}: { type: 'tag', dir: 'in', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'Dispense (rising edge)')},`,
-        `      desc: 'Each rising edge lets ONE item out. An edge during a dispense is counted and served after it.' },`,
-        `    ${k.count}: { type: 'tag', dir: 'out', stType: 'INT', default: '', group: 'Comms', label: ${label(name, 'Count')},`,
-        `      desc: 'How many items are in the magazine.' },`,
-        `    ${k.empty}: { type: 'tag', dir: 'out', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'Empty')},`,
-        `      desc: 'TRUE while the magazine holds nothing.' },`,
-      )
-      calls.push(`    magazine(ctx, ${JSON.stringify(magLinkOf(name))}, p.${k.dispense}, p.${k.count}, p.${k.empty})`)
-      continue
-    }
-    const j = joints.find((x) => x.name === name)!
-    if (c.mode === 'twoPositions') {
-      const unit = j.type === 'revolute' ? 'rad' : 'm'
-      params.push(
-        `    ${k.toB}: { type: 'tag', dir: 'in', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'Command (to B)')},`,
-        `      desc: 'TRUE moves to B (${num(j.max)} ${unit}), FALSE moves back to A (${num(j.min)} ${unit}). Empty: stays at A.' },`,
-        `    ${k.atA}: { type: 'tag', dir: 'out', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'At A')},`,
-        `      desc: 'TRUE while the joint is at A.' },`,
-        `    ${k.atB}: { type: 'tag', dir: 'out', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'At B')},`,
-        `      desc: 'TRUE while the joint is at B.' },`,
-        `    ${k.time}: { type: 'number', default: ${num(c.time)}, min: 0.05, max: 60, step: 0.1, label: ${label(name, 'Stroke time (s)')},`,
-        `      desc: 'Time to travel from A to B, and back.' },`,
-      )
-      calls.push(`    twoPositions(ctx, ${JSON.stringify(name)}, ${num(j.min)}, ${num(j.max)}, p.${k.toB}, p.${k.atA}, p.${k.atB}, p.${k.time})`)
-    } else if (c.mode === 'position' && !j.servo) {
-      // the PLC's values are metres, or degrees for a joint that turns: scale is PLC units per joint unit
-      const turns = j.type === 'revolute'
-      const unit = turns ? 'deg' : 'm'
-      const scale = turns ? 180 / Math.PI : 1
-      params.push(
-        `    ${k.target}: { type: 'tag', dir: 'in', stType: 'REAL', default: '', group: 'Comms', label: ${label(name, `Target (${unit})`)},`,
-        `      desc: 'The position the PLC asks for, ${num(j.min * scale)} to ${num(j.max * scale)} ${unit}; one outside is held at the limit. Empty: it stays still.' },`,
-        `    ${k.speed}: { type: 'tag', dir: 'in', stType: 'REAL', default: '', group: 'Comms', label: ${label(name, `Speed (${unit}/s)`)},`,
-        `      desc: 'The speed the PLC asks for, in ${unit}/s. Empty: the speed the Travel time below gives.' },`,
-        `    ${k.actual}: { type: 'tag', dir: 'out', stType: 'REAL', default: '', group: 'Comms', label: ${label(name, `Actual (${unit})`)},`,
-        `      desc: 'The position the joint is at, in ${unit}.' },`,
-        `    ${k.inPosition}: { type: 'tag', dir: 'out', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'In position')},`,
-        `      desc: 'TRUE while the joint is at the target.' },`,
-        `    ${k.time}: { type: 'number', default: ${num(c.time ?? DEFAULT_STROKE_TIME)}, min: 0.05, max: 60, step: 0.1, label: ${label(name, 'Travel time (s)')},`,
-        `      desc: 'Time to travel from Min to Max: the speed of a move when no speed tag is wired.' },`,
-      )
-      calls.push(`    moveTo(ctx, ${JSON.stringify(name)}, ${num(j.min)}, ${num(j.max)}, ${num(scale)}, p.${k.target}, p.${k.speed}, p.${k.actual}, p.${k.inPosition}, p.${k.time})`)
-    } else if (c.mode === 'position') {
-      const maxRpm = Math.round((j.servo!.maxVelocity / RPM) * 1000) / 1000
-      params.push(
-        `    ${k.target}: { type: 'tag', dir: 'in', stType: 'REAL', default: '', group: 'Comms', label: ${label(name, 'Target (deg)')},`,
-        `      desc: 'The angle the PLC asks for, in degrees. The joint turns to it the shortest way round. Empty: it stays still.' },`,
-        `    ${k.speed}: { type: 'tag', dir: 'in', stType: 'REAL', default: '', group: 'Comms', label: ${label(name, 'Speed (rpm)')}, setpointFor: '${k.rpm}',`,
-        `      desc: 'The speed the PLC asks for, in rpm, up to ${num(maxRpm)}. Empty: the Speed below.' },`,
-        `    ${k.actual}: { type: 'tag', dir: 'out', stType: 'REAL', default: '', group: 'Comms', label: ${label(name, 'Actual (deg)')},`,
-        `      desc: 'The angle the joint is at, in degrees, 0 to 360.' },`,
-        `    ${k.inPosition}: { type: 'tag', dir: 'out', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'In position')},`,
-        `      desc: 'TRUE while the joint stands still at the target.' },`,
-        `    ${k.rpm}: { type: 'number', default: ${num(maxRpm)}, min: 1, max: ${num(maxRpm)}, step: 10, label: ${label(name, 'Speed (rpm)')},`,
-        `      desc: 'The speed when no speed tag is wired.' },`,
-      )
-      // the speed in force, which the copy's Speed field shows while the PLC sets it (the speed tag's setpointFor)
-      calls.push(`    ctx.report('${k.rpm}', position(ctx, ${JSON.stringify(name)}, ${num(j.servo!.maxVelocity)}, p.${k.target}, p.${k.speed}, p.${k.actual}, p.${k.inPosition}, p.${k.rpm}))`)
-    } else {
-      // the joint's own speed is the most it runs at: a servo refuses a velocity past its maximum
-      const maxRpm = Math.round((j.servo!.maxVelocity / RPM) * 1000) / 1000
-      params.push(
-        `    ${k.run}: { type: 'tag', dir: 'in', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'Run')},`,
-        `      desc: 'TRUE spins the joint, FALSE stops it. Empty: it stays still.' },`,
-        `    ${k.speed}: { type: 'tag', dir: 'in', stType: 'REAL', default: '', group: 'Comms', label: ${label(name, 'Speed (rpm)')}, setpointFor: '${k.rpm}',`,
-        `      desc: 'The speed the PLC asks for, in rpm, up to ${num(maxRpm)}; negative turns the other way. Empty: the Speed below.' },`,
-        `    ${k.atSpeed}: { type: 'tag', dir: 'out', stType: 'BOOL', default: '', group: 'Comms', label: ${label(name, 'At speed')},`,
-        `      desc: 'TRUE while the joint runs at the speed asked for.' },`,
-        `    ${k.rpm}: { type: 'number', default: ${num(maxRpm)}, min: 1, max: ${num(maxRpm)}, step: 10, label: ${label(name, 'Speed (rpm)')},`,
-        `      desc: 'The speed when no speed tag is wired.' },`,
-      )
-      // the speed in force, which the copy's Speed field shows while the PLC sets it (the speed tag's setpointFor)
-      calls.push(`    ctx.report('${k.rpm}', spin(ctx, ${JSON.stringify(name)}, ${num(j.servo!.maxVelocity)}, p.${k.run}, p.${k.speed}, p.${k.atSpeed}, p.${k.rpm}))`)
-    }
-  }
-  const helpers: string[] = []
-  if (posed.length > 0) {
-    helpers.push(
-      `// Moves a joint between A (min) and B (max) at a constant speed while the command tag says so, and reports`,
-      `// the end it is at. ctx.joints holds the position this script last commanded.`,
-      `function twoPositions(ctx, joint, a, b, toB, atA, atB, time) {`,
-      `  const goB = toB ? ctx.readTag(toB) : false`,
-      `  const now = Math.min(b, Math.max(a, ctx.joints[joint]))`,
-      `  const target = goB ? b : a`,
-      `  const stepSize = ((b - a) / Math.max(time, 0.05)) * ctx.dt`,
-      `  // within one step (plus rounding) of the end: land on it exactly, so At A / At B turn on`,
-      `  const next = Math.abs(target - now) <= stepSize * 1.001 ? target : now + Math.sign(target - now) * stepSize`,
-      `  ctx.setJoint(joint, next)`,
-      `  if (atA) ctx.writeTag(atA, next <= a)`,
-      `  if (atB) ctx.writeTag(atB, next >= b)`,
-      `}`,
-      ``,
-    )
-  }
-  if (spun.length > 0) {
-    helpers.push(
-      `// Runs a spinning joint's servo at the speed asked for while the run tag is TRUE, and stops it otherwise. The`,
-      `// speed is the speed tag's when one is wired, else the placed copy's own, held to the joint's maximum (rad/s).`,
-      `// Returns the speed asked for, in rpm.`,
-      `function spin(ctx, joint, max, run, speedTag, atSpeed, rpm) {`,
-      `  const s = ctx.servos[joint]`,
-      `  s.power(true)`,
-      `  const on = run ? ctx.readTag(run) === true : false`,
-      `  const asked = speedTag ? ctx.readNumber(speedTag) : rpm`,
-      `  const w = on && Number.isFinite(asked) ? Math.max(-max, Math.min(max, (asked * Math.PI) / 30)) : 0`,
-      `  s.moveVelocity(w)`,
-      `  if (atSpeed) ctx.writeTag(atSpeed, w !== 0 && Math.abs(s.velocity - w) <= Math.abs(w) * 0.02)`,
-      `  return asked`,
-      `}`,
-      ``,
-    )
-  }
-  if (moved.length > 0) {
-    helpers.push(
-      `// Moves a joint to the position the target tag holds at a constant speed, and reports where it is and whether`,
-      `// it is at the target. a and b are the joint's limits in its own unit (m or rad), and scale turns that unit`,
-      `// into the PLC's (m or degrees). The speed is the speed tag's when one is wired, else the limits' distance in`,
-      `// the travel time. ctx.joints holds the position this script last commanded.`,
-      `function moveTo(ctx, joint, a, b, scale, target, speedTag, actual, inPosition, time) {`,
-      `  const now = Math.min(b, Math.max(a, ctx.joints[joint]))`,
-      `  const asked = target ? ctx.readNumber(target) / scale : NaN`,
-      `  const goal = Number.isFinite(asked) ? Math.min(b, Math.max(a, asked)) : now`,
-      `  const speed = speedTag ? Math.abs(ctx.readNumber(speedTag)) / scale : (b - a) / Math.max(time, 0.05)`,
-      `  const stepSize = (Number.isFinite(speed) ? speed : 0) * ctx.dt`,
-      `  // within one step (plus rounding) of the goal: land on it exactly, so In position turns on`,
-      `  const next = Math.abs(goal - now) <= stepSize * 1.001 ? goal : now + Math.sign(goal - now) * stepSize`,
-      `  ctx.setJoint(joint, next)`,
-      `  if (actual) ctx.writeNumber(actual, next * scale)`,
-      `  // A target outside the limits is never reached. The margin is what a REAL loses: a PLC's 0.2 is 0.2000000030,`,
-      `  // which is past a limit of 0.2 by less than this.`,
-      `  if (inPosition) ctx.writeTag(inPosition, Math.abs(next - asked) <= 1e-6 * Math.max(1, Math.abs(asked)))`,
-      `}`,
-      ``,
-    )
-  }
-  if (sent.length > 0) {
-    helpers.push(
-      `// Sends a spinning joint's servo to the angle the target tag holds, in degrees, the shortest way round, and`,
-      `// reports the angle it is at and whether it stands still there. The speed is the speed tag's when one is wired,`,
-      `// else the placed copy's own, held to the joint's maximum (max, rad/s). A move is sent once per new target, and`,
-      `// again when the speed changes during it, so the servo runs its own ramp. lastTarget and lastSpeed hold what`,
-      `// each joint was last sent. Returns the speed asked for, in rpm.`,
-      `const lastTarget = {}`,
-      `const lastSpeed = {}`,
-      `function position(ctx, joint, max, target, speedTag, actual, inPosition, rpm) {`,
-      `  const s = ctx.servos[joint]`,
-      `  s.power(true)`,
-      `  const deg = target ? ctx.readNumber(target) : NaN`,
-      `  const asked = speedTag ? ctx.readNumber(speedTag) : rpm`,
-      `  const w = Math.min(max, (Math.abs(asked) * Math.PI) / 30)`,
-      `  const fresh = deg !== lastTarget[joint] || (w !== lastSpeed[joint] && !s.inPosition)`,
-      `  // no move at a speed of 0. A refused move (a negative code) is sent again on the next tick.`,
-      `  if (Number.isFinite(deg) && w > 0 && fresh && s.moveAbsolute((deg * Math.PI) / 180, { velocity: w }) > 0) {`,
-      `    lastTarget[joint] = deg`,
-      `    lastSpeed[joint] = w`,
-      `  }`,
-      `  if (actual) ctx.writeNumber(actual, (s.position * 180) / Math.PI)`,
-      `  // a target not yet sent (a speed of 0, a refused move) is not reached, though the joint stands still`,
-      `  if (inPosition) ctx.writeTag(inPosition, deg === lastTarget[joint] && s.inPosition)`,
-      `  return asked`,
-      `}`,
-      ``,
-    )
-  }
-  if (gripped.length > 0) {
-    helpers.push(
-      `// Closes a gripper while its tag is TRUE, and reports whether it holds cargo (as of the tick before).`,
-      `function grip(ctx, link, close, holding) {`,
-      `  ctx.setGrip(link, close ? ctx.readTag(close) === true : false)`,
-      `  if (holding) ctx.writeTag(holding, ctx.measured.grips[link] === true)`,
-      `}`,
-      ``,
-    )
-  }
-  if (stocked.length > 0) {
-    helpers.push(
-      `// Asks a magazine node for one item on each rising edge of its tag, and reports what it holds. The magazine`,
-      `// itself is run by the host: the stored items are real cargo, and they move with the node.`,
-      `function magazine(ctx, link, dispense, count, empty) {`,
-      `  if (dispense && ctx.rising(dispense)) ctx.dispense(link)`,
-      `  const m = ctx.magazine(link)`,
-      `  if (count) ctx.writeNumber(count, m ? m.count : 0)`,
-      `  if (empty) ctx.writeTag(empty, m ? m.empty : false)`,
-      `}`,
-      ``,
-    )
-  }
-  const text = [
+  const header = [
     `// ${partName} - written by the Part Editor (PLC control of a joint, a grip area or a magazine). Changing a PLC`,
     `// control, a joint's limits, a grip area or a magazine there writes this script again. Once you edit it here,`,
     `// the Part Editor leaves it alone, and asks before a PLC control replaces it.`,
@@ -503,21 +286,98 @@ export function jointPlcBehavior(rawPartName: string, config: JointPlcConfig, jo
     // in a script too, and JSON leaves them as they are
     ...(previous ? [`${PREVIOUS_PREFIX}${JSON.stringify(previous).replace(/[\u2028\u2029]/g, (c) => (c === '\u2028' ? '\\u2028' : '\\u2029'))}`] : []),
     ``,
-    ...helpers,
-    `definePart({`,
-    `  params: {`,
-    ...params,
-    `  },`,
-    ...(posed.length + moved.length > 0 ? [`  joints: ${JSON.stringify(names.filter((n) => posed.includes(n) || moved.includes(n)))},`] : []),
-    ...(spun.length + sent.length > 0 ? [`  servos: ${JSON.stringify(names.filter((n) => spun.includes(n) || sent.includes(n)))},`] : []),
-    ...(gripped.length > 0 ? [`  grippers: ${JSON.stringify(gripped)},`] : []),
-    `  step(ctx) {`,
-    `    const p = ctx.params`,
-    ...calls,
-    `  },`,
-    `})`,
-  ].join('\n')
-  return `${text}\n${SUM_PREFIX}${sumOf(text)}\n`
+  ]
+  const signed = (lines: string[]): string => {
+    const text = lines.join('\n')
+    return `${text}\n${SUM_PREFIX}${sumOf(text)}\n`
+  }
+  const field = (head: string, values: string): string => `  ${head} { ${values} };`
+  /** a tag of the Comms group */
+  const tag = (dir: 'input' | 'output', key: string, type: 'bool' | 'int' | 'real', text: string, desc: string, more = ''): string =>
+    field(`${dir} ${key}: ${type} = ""`, `group: "Comms", label: ${text},${more}\n    desc: ${JSON.stringify(desc)}`)
+  const rows: string[] = []
+  for (const name of names) {
+    const k = keys[name]!
+    const c = live[name]!
+    if (c.mode === 'grip') {
+      rows.push(
+        tag('input', k.close, 'bool', label(name, 'Grip'), 'TRUE closes the gripper: it takes the cargo in its grip area. FALSE lets it go. Empty: it stays open.'),
+        tag('output', k.holding, 'bool', label(name, 'Holding'), 'TRUE while the gripper holds cargo.'),
+        `  component gripper { gripper: ${JSON.stringify(gripLinkOf(name))}, tagParam: "${k.close}", holdingTagParam: "${k.holding}" };`,
+      )
+      continue
+    }
+    if (c.mode === 'magazine') {
+      const link = links.find((x) => x.name === magLinkOf(name))!
+      const capacity = Math.max(1, Math.min(MAX_MAGAZINE_CAPACITY, Math.round(c.capacity)))
+      rows.push(
+        field(`param ${k.product}: string = ${JSON.stringify(link.magazine!.part)}`, `product: true, settings: "${k.productSettings}", group: "Magazine", label: ${label(name, 'Stored product')},\n    desc: "The cargo part the magazine holds, from the parts in the project. Fill places this product in every position."`),
+        field(`param ${k.productSettings}: string = ""`, `hidden: true, label: ${label(name, 'Product settings')}`),
+        field(`param ${k.capacity}: number = ${num(capacity)}`, `min: 1, max: ${MAX_MAGAZINE_CAPACITY}, step: 1, group: "Magazine", label: ${label(name, 'Capacity')},\n    desc: "How many items a full magazine holds."`),
+        tag('input', k.dispense, 'bool', label(name, 'Dispense (rising edge)'), 'Each rising edge lets ONE item out. An edge during a dispense is counted and served after it.'),
+        tag('output', k.count, 'int', label(name, 'Count'), 'How many items are in the magazine.'),
+        tag('output', k.empty, 'bool', label(name, 'Empty'), 'TRUE while the magazine holds nothing.'),
+        `  component magazine { magazine: ${JSON.stringify(magLinkOf(name))}, dispenseTagParam: "${k.dispense}",`,
+        `    countTagParam: "${k.count}", emptyTagParam: "${k.empty}" };`,
+      )
+      continue
+    }
+    const j = joints.find((x) => x.name === name)!
+    // the limits go in as the joint has them: a rounded one could lie outside the joint's travel
+    const drive = `  component positionDrive { joint: ${JSON.stringify(name)}, min: ${j.min}, max: ${j.max}, travelTimeParam: "${k.time}",`
+    const maxRpm = j.servo ? Math.round((j.servo.maxVelocity / RPM) * 1000) / 1000 : 0
+    // the joint's own speed is the most it runs at
+    const rpm = field(`param ${k.rpm}: number = ${num(maxRpm)}`, `min: 1, max: ${num(maxRpm)}, step: 10, label: ${label(name, 'Speed (rpm)')},\n    desc: "The speed when no speed tag is wired."`)
+    // the copy's Speed field shows the speed in force while the PLC sets it
+    const setpoint = ` setpointFor: "${k.rpm}",`
+    if (c.mode === 'twoPositions') {
+      const unit = j.type === 'revolute' ? 'rad' : 'm'
+      rows.push(
+        tag('input', k.toB, 'bool', label(name, 'Command (to B)'), `TRUE moves to B (${num(j.max)} ${unit}), FALSE moves back to A (${num(j.min)} ${unit}). Empty: stays at A.`),
+        tag('output', k.atA, 'bool', label(name, 'At A'), 'TRUE while the joint is at A.'),
+        tag('output', k.atB, 'bool', label(name, 'At B'), 'TRUE while the joint is at B.'),
+        field(`param ${k.time}: number = ${num(c.time)}`, `min: 0.05, max: 60, step: 0.1, label: ${label(name, 'Stroke time (s)')},\n    desc: "Time to travel from A to B, and back."`),
+        drive,
+        `    commandTagParam: "${k.toB}", atMinTagParam: "${k.atA}", atMaxTagParam: "${k.atB}" };`,
+      )
+    } else if (c.mode === 'position' && !j.servo) {
+      // the PLC's values are metres, or degrees for a joint that turns
+      const turns = j.type === 'revolute'
+      const unit = turns ? 'deg' : 'm'
+      const scale = turns ? 180 / Math.PI : 1
+      rows.push(
+        tag('input', k.target, 'real', label(name, `Target (${unit})`), `The position the PLC asks for, ${num(j.min * scale)} to ${num(j.max * scale)} ${unit}; one outside is held at the limit. Empty: it stays still.`),
+        tag('input', k.speed, 'real', label(name, `Speed (${unit}/s)`), `The speed the PLC asks for, in ${unit}/s. Empty: the speed the Travel time below gives.`),
+        tag('output', k.actual, 'real', label(name, `Actual (${unit})`), `The position the joint is at, in ${unit}.`),
+        tag('output', k.inPosition, 'bool', label(name, 'In position'), 'TRUE while the joint is at the target.'),
+        field(`param ${k.time}: number = ${num(c.time ?? DEFAULT_STROKE_TIME)}`, `min: 0.05, max: 60, step: 0.1, label: ${label(name, 'Travel time (s)')},\n    desc: "Time to travel from Min to Max: the speed of a move when no speed tag is wired."`),
+        drive,
+        `    ${turns ? 'unit: "deg", ' : ''}targetTagParam: "${k.target}", speedTagParam: "${k.speed}",`,
+        `    positionTagParam: "${k.actual}", inPositionTagParam: "${k.inPosition}" };`,
+      )
+    } else if (c.mode === 'position') {
+      rows.push(
+        tag('input', k.target, 'real', label(name, 'Target (deg)'), 'The angle the PLC asks for, in degrees. The joint turns to it the shortest way round. Empty: it stays still.'),
+        tag('input', k.speed, 'real', label(name, 'Speed (rpm)'), `The speed the PLC asks for, in rpm, up to ${num(maxRpm)}. Empty: the Speed below.`, setpoint),
+        tag('output', k.actual, 'real', label(name, 'Actual (deg)'), 'The angle the joint is at, in degrees, 0 to 360.'),
+        tag('output', k.inPosition, 'bool', label(name, 'In position'), 'TRUE while the joint stands still at the target.'),
+        rpm,
+        `  component servoDrive { servo: ${JSON.stringify(name)}, speedParam: "${k.rpm}", speedUnit: "rpm", unit: "deg",`,
+        `    targetTagParam: "${k.target}", speedTagParam: "${k.speed}",`,
+        `    positionTagParam: "${k.actual}", inPositionTagParam: "${k.inPosition}" };`,
+      )
+    } else {
+      rows.push(
+        tag('input', k.run, 'bool', label(name, 'Run'), 'TRUE spins the joint, FALSE stops it. Empty: it stays still.'),
+        tag('input', k.speed, 'real', label(name, 'Speed (rpm)'), `The speed the PLC asks for, in rpm, up to ${num(maxRpm)}; negative turns the other way. Empty: the Speed below.`, setpoint),
+        tag('output', k.atSpeed, 'bool', label(name, 'At speed'), 'TRUE while the joint runs at the speed asked for.'),
+        rpm,
+        `  component servoDrive { servo: ${JSON.stringify(name)}, speedParam: "${k.rpm}", speedUnit: "rpm",`,
+        `    runTagParam: "${k.run}", speedTagParam: "${k.speed}", atSpeedTagParam: "${k.atSpeed}" };`,
+      )
+    }
+  }
+  return signed([...header, `oip PanelControl {`, ...rows, `}`])
 }
 
 /**

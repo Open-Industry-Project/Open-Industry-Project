@@ -34,7 +34,7 @@ const M = defineMessages('inspector.rig', {
   closeScene: 'Close Part Editor: back to the full scene',
   openScene: 'Open Part Editor',
   openSceneRig: 'Open Part Editor: its {links} nodes and {joints} joints become rows in the Scene dock',
-  editBehavior: "Edit Behavior: the part's script, which drives it while the simulation runs (ctx.setJoint, params, sensors…)",
+  editBehavior: "Edit Behavior: the part's script, which drives it while the simulation runs (joints, params, sensors…)",
   partEditor: 'Part Editor',
   more: 'More part actions',
   viewOnly: 'View only: editing is disabled on this link',

@@ -25,6 +25,18 @@ Support for `behavior.js` parts ends on **February 1, 2027** (`JS_PARTS_END` in 
    - `eslint.config.js` bans `src/editor/**` and non-quarantined `src/sim/` OIP/adapter modules from importing `embeddedBehavior`, `legacyJsCompatImpl`, `world`, `worker`, `nativePlan.worker`, `frameWire`, or `cargoWire`.
    - `src/sim/jsSdkQuarantine.test.ts` checks the static import graph, OIP idle-pose and validation parity across all shipped catalog parts, and compatibility routing.
 
+## No-code Part Editor controls
+
+`src/editor/jointPlcControl.ts` writes OIP Script for every PLC control mode: `positionDrive` for a joint with limits, `servoDrive` for one that spins, `gripper` and `magazine`. A saved part may still hold a JavaScript script an older version of the panel wrote. It runs in compatibility mode until a panel control or a node it drives is changed, which writes the script again as OIP Script with the same params. Reading its `// oip-panel` line needs no JavaScript, so that conversion can outlive the JavaScript runtime.
+
+## Imported robots
+
+The URDF import (`src/core/robot/robotPart.ts`) writes OIP Script: `controller robot { ... }` names the arm's joints, gripper, lamp, tool and hand. A robot saved with the JavaScript the import used to write is converted where stored parts are read (`src/core/robot/savedRobot.ts`, called by `upgradeStoredPackage`, the project folder reader, part files, folder imports and the parts shelf). The converter reads the declaration and parameters as JSON from the generated text and never runs it, so it can outlive the JavaScript runtime. A project folder keeps its `behavior.js` until the part is edited in the app. A script edited by hand does not match and stays JavaScript.
+
+## Catalog parts in older projects
+
+An unedited copy of a catalog part that shipped as JavaScript is replaced with today's version when its project is read ([part sources](part-sources.md#catalog-parts-saved-as-javascript)). The table of fingerprints outlives the recordings it is made from. The retired stacking bin (`oip.klt-bin`) has no part to give way to, so `savedRobot.ts` writes its script as OIP Script.
+
 ## Separate Seam That Stays After Retirement
 
 External compiled PLC controller modules (`docs/controller-module.md`, `project.module`) are independent of `behavior.js` and run in the Rust world. These stay:

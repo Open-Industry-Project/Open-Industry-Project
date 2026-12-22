@@ -4,6 +4,7 @@ import { subscribePartDiagnostics } from '../core/parts/partDiagnostics'
 import { getPackage, onPackagesChanged } from '../core/parts/partRegistry'
 import { behaviorOnlyChange } from '../core/parts/partReload'
 import type { AuthorableShapeKind } from './rigTree'
+import { prepareScriptCompiler } from '../core/parts/oipBackend'
 import { prepareLegacyJsCompat } from '../sim/legacyJsCompat'
 import type { IdleUseSession } from '../sim/idlePose'
 import type { PartDiagnostic } from '../sim/validatePart'
@@ -632,7 +633,9 @@ export class EditorController {
     if (this.store.getState().running) this.stop()
     if (pe) this.store.exitPartFocus() // switch sessions: close the current one (drops its scene) first
     if (!this.store.enterPackageEdit(packageId)) return false
-    void prepareLegacyJsCompat().catch(() => {})
+    void prepareScriptCompiler().catch(() => {})
+    // a panel-written script also keeps the JavaScript script it replaced, which PLC control None checks and puts back
+    if (/\bdefinePart\b/.test(getPackage(packageId)?.behavior ?? '')) void prepareLegacyJsCompat().catch(() => {})
     const partId = this.store.getState().packageEdit?.partId
     // a product base or a fixture opens on the part itself, where its assembly is edited (inspector/assembly.tsx);
     // any other part opens on its root node, where its geometry is
@@ -1130,7 +1133,7 @@ export class EditorController {
   }
 
   /** Author mode: add, edit, or remove (null) the joint that drives a link; the behavior commands it by name
-   *  via ctx.setJoint, and the name stays stable across edits so those references stay valid. Applied live. */
+   *  via its name, and the name stays stable across edits so those references stay valid. Applied live. */
   setRigJoint(packageId: string, linkName: string, joint: Parameters<typeof authoringOps.setRigJoint>[3]): void {
     authoringOps.setRigJoint(this, packageId, linkName, joint)
   }

@@ -127,11 +127,11 @@ const M = defineMessages('inspector.rigNode', {
   scriptedHint: 'A {kind} node is built and sized by the part script. Pick another kind above to replace it with a primitive you can edit here.',
   joint: 'Joint',
   name: 'Name',
-  jointNameTip: "The name the behavior script drives this joint by: ctx.setJoint('{name}', value), or ctx.joints.{name} = value.",
+  jointNameTip: "The name the behavior script drives this joint by, for example joint: \"{name}\" in a component.",
   jointNameFixed: "The behavior script uses “{name}”, so it can't be renamed here. Change it in the script first (Edit Behavior…), then here.",
   jointNamePlc: "PLC control drives “{name}”, so it can't be renamed here. Set PLC control to None, rename it, then set PLC control again.",
   jointNameFreeTip:
-    "The name the behavior script drives this joint by: ctx.setJoint('{name}', value), or ctx.joints.{name} = value. The script doesn't use it yet, so it can be renamed freely.",
+    "The name the behavior script drives this joint by, for example joint: \"{name}\" in a component. The script doesn't use it yet, so it can be renamed freely.",
   jointNeedsName: 'A joint needs a name.',
   jointNameTaken: 'Another joint is already called “{name}”.',
   typeTip:
@@ -192,7 +192,7 @@ const M = defineMessages('inspector.rigNode', {
   plcHint: 'A is Min and B is Max. On each placed copy, the Comms fields name the PLC variables: Command (to B) is a BOOL the program writes, At A and At B are BOOLs it reads. Example names: ToB, AtA, AtB, or Main.ToB for one inside a program on an external PLC.',
   plcReplace: 'This part has its own behavior script. Two positions writes a new one in its place. Undo brings yours back. Continue?',
   removeJoint: 'Remove joint',
-  addJointTip: 'Make this node articulated: add a joint the behavior script drives with ctx.setJoint(name, …)',
+  addJointTip: 'Make this node articulated: add a joint the behavior script drives by its name',
   addJoint: 'Add joint',
   node: 'Node',
   newNodeTip: 'The type of the next child node. “Add child node” below uses it.',
@@ -635,8 +635,8 @@ export function RigNodePanel({
   const revolute = joint?.type === 'revolute'
   const addJoint = (): void => controller?.setRigJoint(part.packageId, link.name, { type: 'revolute', axis: [0, 1, 0], min: -Math.PI / 2, max: Math.PI / 2 })
   const removeJoint = (): void => controller?.setRigJoint(part.packageId, link.name, null)
-  // Spins endlessly: a revolute servo that wraps a full turn (servo.modulo), run at a speed by the behavior with
-  // ctx.servos.<name>.moveVelocity. Its min / max must cover 0 to the turn, and the host poses it, not ctx.joints.
+  // Spins endlessly: a revolute servo that wraps a full turn (servo.modulo), run at a speed by the behavior's
+  // servoDrive. Its min / max must cover 0 to the turn.
   const TURN = 2 * Math.PI
   const spinning = revolute && joint?.servo?.modulo !== undefined
   const editJoint = (patch: { type?: 'revolute' | 'prismatic'; axis?: [number, number, number]; min?: number; max?: number; servo?: RigServo | null }): void => {

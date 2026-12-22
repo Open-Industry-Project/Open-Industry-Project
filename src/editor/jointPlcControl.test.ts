@@ -3,9 +3,12 @@ import type { RigJoint, RigLink } from '../core/parts/partPackage'
 import type { PackageManifest } from '../sim/buildPackage'
 import { validatePart } from '../sim/validatePart'
 import type { BehaviorInput, BehaviorOutput } from '../sim/behaviorTypes'
-import { stepSnapshot, testPart } from '../sim/fixtures/behavior'
+import { stepSnapshot as snapshot, testPart } from '../sim/fixtures/behavior'
 import { EMPTY_OIP_PART, behaviorFileName } from '../core/parts/oipSource'
 import { canGripTag, canMagazineTag, canSpin, canTwoPositions, gripConfigKey, isReplaceableBehavior, jointPlcBehavior, jointPlcKeys, magazineConfigKey, magazineTagOf, nextPanelScript, readJointPlcConfig, readPreviousScript } from './jointPlcControl'
+
+/** One tick with every tag it names driven by the PLC. */
+const stepSnapshot = (h: number, input: BehaviorInput, dt: number) => snapshot(h, { ...input, driven: input.tags }, dt)
 
 const feed: RigJoint = { name: 'feed', link: 'head', type: 'prismatic', axis: [0, -1, 0], min: 0, max: 0.05 }
 const arm: RigJoint = { name: 'Motors-joint', link: 'Motors', type: 'revolute', axis: [0, 1, 0], min: -1, max: 1 }
@@ -107,10 +110,21 @@ describe('jointPlcControl', () => {
     for (const source of [EMPTY_OIP_PART, EMPTY_OIP_PART.replace(/\n/g, '\r\n'), 'definePart({ params: {}, step(ctx) {}, })']) {
       expect(isReplaceableBehavior(source)).toBe(true)
       const controlled = nextPanelScript(source, 'Drill', { feed: { mode: 'twoPositions', time: 1 } }, [feed])
-      expect(behaviorFileName(controlled)).toBe('behavior.js')
+      expect(behaviorFileName(controlled)).toBe('behavior.oips')
       const edited = nextPanelScript(controlled, 'Drill', { feed: { mode: 'twoPositions', time: 2 } }, [feed])
       expect(nextPanelScript(edited, 'Drill', {}, [feed])).toBe(source)
     }
+  })
+
+  it('writes a JavaScript script of an older version again as OIP Script, with the same params', () => {
+    const old = '// oip-panel {"feed":{"mode":"twoPositions","time":2,"key":"infeed"}}\ndefinePart({ params: {}, step(ctx) {} })\n'
+    expect(isReplaceableBehavior(old)).toBe(true)
+    const written = nextPanelScript(old, 'Drill', readJointPlcConfig(old)!, [feed])
+    expect(behaviorFileName(written)).toBe('behavior.oips')
+    const { package: pkg, diagnostics } = validatePart(manifest([feed]), written)
+    expect(diagnostics).toEqual([])
+    expect(Object.keys(pkg!.params)).toEqual(['infeedToB', 'infeedAtA', 'infeedAtB', 'infeedTime'])
+    expect(pkg!.params.infeedTime).toMatchObject({ default: 2 })
   })
 
   it('ramps to B in the stroke time while the command is TRUE, reports the ends, and comes back', () => {
@@ -199,7 +213,7 @@ describe('jointPlcControl: Grip tag', () => {
     expect(res.diagnostics).toEqual([])
     expect(res.package!.params.gripHandClose).toMatchObject({ type: 'tag', dir: 'in', stType: 'BOOL', group: 'Comms' })
     expect(res.package!.params.gripHandHolding).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL' })
-    expect(source).toContain('grippers: ["hand"]')
+    expect(behaviorFileName(source)).toBe('behavior.oips')
     expect(readJointPlcConfig(source)).toEqual({ 'grip:hand': { mode: 'grip', key: 'gripHand' } })
     expect(isReplaceableBehavior(source)).toBe(true)
   })
@@ -289,21 +303,22 @@ describe('jointPlcControl: Position', () => {
     expect(params.tableJointRpm).toMatchObject({ type: 'number', default: 60, max: 60 })
     expect(params.tableJointActual).toMatchObject({ type: 'tag', dir: 'out', stType: 'REAL', label: 'Actual (deg)' })
     expect(params.tableJointInPosition).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL' })
-    expect(source).toContain('servos: ["Table-joint"]')
+    expect(source).toContain('servoDrive { servo: "Table-joint"')
     expect(readJointPlcConfig(source)).toEqual({ 'Table-joint': { mode: 'position', key: 'tableJoint' } })
   })
 
   it('stays when the joint stops spinning, moved by the script then, and builds beside Spin and Two positions', () => {
     const stopped = jointPlcBehavior('Drill', config, [{ ...table, servo: undefined }])
     expect(readJointPlcConfig(stopped)).toEqual({ 'Table-joint': { mode: 'position', key: 'tableJoint' } })
-    expect(stopped).toContain('joints: ["Table-joint"]')
+    expect(stopped).toContain('positionDrive { joint: "Table-joint"')
     expect(validatePart(manifest([{ ...table, servo: undefined }]), stopped).diagnostics).toEqual([])
     const spindle: RigJoint = { ...table, name: 'Bit-joint', link: 'Motors' }
     const joints = [feed, spindle, table]
     const source = jointPlcBehavior('Drill', { feed: { mode: 'twoPositions', time: 1 }, 'Bit-joint': { mode: 'spin' }, ...config }, joints)
     const res = validatePart(manifest(joints), source)
     expect(res.diagnostics).toEqual([])
-    expect(source).toContain('servos: ["Bit-joint","Table-joint"]')
+    expect(source).toContain('servoDrive { servo: "Bit-joint"')
+    expect(source).toContain('servoDrive { servo: "Table-joint"')
     expect(Object.keys(res.package!.params)).toEqual(expect.arrayContaining(['feedToB', 'bitJointRun', 'tableJointTarget']))
   })
 
@@ -401,8 +416,8 @@ describe('jointPlcControl: Position on a joint with limits', () => {
     expect(params.feedActual).toMatchObject({ type: 'tag', dir: 'out', stType: 'REAL', label: 'Actual (m)' })
     expect(params.feedInPosition).toMatchObject({ type: 'tag', dir: 'out', stType: 'BOOL' })
     expect(params.feedTime).toMatchObject({ type: 'number', default: 0.5, label: 'Travel time (s)' })
-    expect(source).toContain('joints: ["feed"]')
-    expect(source).not.toContain('servos:')
+    expect(source).toContain('positionDrive { joint: "feed"')
+    expect(source).not.toContain('servoDrive')
     expect(readJointPlcConfig(source)).toEqual({ feed: { mode: 'position', time: 0.5, key: 'feed' } })
     const turning = validatePart(manifest([arm]), jointPlcBehavior('Drill', { 'Motors-joint': { mode: 'position', time: 1 } }, [arm]))
     expect(turning.diagnostics).toEqual([])
@@ -413,10 +428,10 @@ describe('jointPlcControl: Position on a joint with limits', () => {
     const joints = [feed, arm, spin]
     const source = jointPlcBehavior('Drill', { ...config, 'Motors-joint': { mode: 'twoPositions', time: 1 }, bit: { mode: 'position' } }, joints)
     expect(validatePart(manifest(joints), source).diagnostics).toEqual([])
-    expect(source).toContain('joints: ["feed","Motors-joint"]')
-    expect(source).toContain('servos: ["bit"]')
+    for (const joint of ['feed', 'Motors-joint']) expect(source).toContain(`positionDrive { joint: "${joint}"`)
+    expect(source).toContain('servoDrive { servo: "bit"')
     const spun = jointPlcBehavior('Drill', { 'Motors-joint': { mode: 'position', time: 1 } }, [{ ...arm, min: 0, max: 2 * Math.PI, servo: spin.servo }])
-    expect(spun).toContain('servos: ["Motors-joint"]')
+    expect(spun).toContain('servoDrive { servo: "Motors-joint"')
     expect(jointPlcBehavior('Drill', config, [{ ...feed, maxParam: { param: 'stroke' } }])).not.toContain('oip-panel')
   })
 
