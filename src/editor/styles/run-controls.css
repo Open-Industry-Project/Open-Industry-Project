@@ -329,9 +329,9 @@
   white-space: normal;
 }
 
-/* On an upright phone the badge and Share share the room right of the run buttons, and with its number the badge
-   would push those buttons off centre. So it keeps only the glyph there. The rate is one tap away in the panel, and
-   the aria-label carries it either way. A phone on its side is wider than this and has room for both. */
+/* On an upright phone the badge takes its room from the project name (styles/mobile.css), and with its number it would
+   leave the name too little. So it keeps only the glyph there. The rate is one tap away in the panel, and the
+   aria-label carries it either way. A phone on its side is wider than this and has room for both. */
 @media (max-width: 560px) {
   .speed-short-rate {
     display: none;

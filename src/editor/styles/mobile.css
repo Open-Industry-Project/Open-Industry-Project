@@ -75,26 +75,51 @@
   max-width: 100%;
 }
 
-/* Play, Pause and Stop sit on the bar's centre. The name's group has a set width that ends where they start, and
-   the status chips (running slow, the PLC link, forces) come after them, so a chip that appears during a run does
-   not move them under a finger. The name gives up width only when the right side runs out. */
+/* The project button fills what the other buttons leave, so the row has no hole at any width. The status chips
+   (running slow, the PLC link, forces) take their room from it, on its side of the run buttons, so a chip that
+   appears during a run does not move Play, Pause or Stop under a finger. Buttons are sized for a finger. */
 .app.phone .toolbar {
-  --run-button: 30px;
+  --toolbar-control: 36px;
+  --run-button: 40px;
   --bar-gap: 6px;
   justify-content: flex-start;
   gap: var(--bar-gap);
 }
 
-/* the three buttons overlap by a pixel at each of their two seams */
-.app.phone .toolbar-left {
-  flex: 0 1 calc(50% - (3 * var(--run-button) - 2px) / 2 - var(--bar-gap));
+/* the replay timeline, which only a narrow desktop window can show here, keeps its own size */
+.app.phone .rec-strip {
+  --toolbar-control: 28px;
 }
 
-.app.phone .toolbar-right {
+.app.phone .toolbar-left {
+  flex: 1 1 0;
+}
+
+.app.phone .toolbar-left > * {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.app.phone .project-button {
+  width: 100%;
+  padding-inline: 6px;
+}
+
+.app.phone .project-button > svg:last-child {
   margin-inline-start: auto;
 }
 
-.app.phone .toolbar .run-transport > .run-button {
+.app.phone .toolbar-run > :not(.run-transport, .rec-controls) {
+  order: -1;
+}
+
+.app.phone .toolbar-right {
+  gap: var(--bar-gap);
+}
+
+.app.phone .toolbar .run-transport > .run-button,
+.app.phone .toolbar :is(.share-button, .overflow-button) {
+  justify-content: center;
   width: var(--run-button);
   min-width: 0;
   padding-inline: 0;
@@ -107,9 +132,23 @@
   display: none;
 }
 
+/* On its side a phone has room to spare, so the project button keeps to its name and Play, Pause and Stop sit on the
+   bar's centre, with the chips after them. The three buttons overlap by a pixel at each of their two seams. */
 @media (orientation: landscape) and (max-height: 560px) {
-  .app.phone .toolbar {
-    --run-button: 40px;
+  .app.phone .toolbar-left {
+    flex: 0 1 calc(50% - (3 * var(--run-button) - 2px) / 2 - var(--bar-gap));
+  }
+
+  .app.phone .toolbar-left > * {
+    flex: 0 1 auto;
+  }
+
+  .app.phone .toolbar-run > :not(.run-transport, .rec-controls) {
+    order: 0;
+  }
+
+  .app.phone .toolbar-right {
+    margin-inline-start: auto;
   }
 }
 
@@ -118,9 +157,9 @@
   .app.phone .toolbar {
     padding-left: max(6px, env(safe-area-inset-left));
     padding-right: max(6px, env(safe-area-inset-right));
+    --run-button: 36px;
     --bar-gap: 3px;
   }
-  .app.phone .toolbar-right { gap: 2px; }
   .app.phone .project-button { padding-inline: 3px; gap: 3px; }
 }
 
@@ -180,14 +219,9 @@
   display: none;
 }
 
-/* Share/Invite goes icon-only, and no wider than the "⋯" beside it: with the running-slow badge showing, a wider
-   one would push the run buttons off centre */
+/* Share/Invite goes icon-only */
 .app.phone .share-label {
   display: none;
-}
-
-.app.phone .share-button {
-  padding-inline: 8px;
 }
 
 /* the "⋯" ends the row */
