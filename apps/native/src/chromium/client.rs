@@ -266,6 +266,7 @@ wrap_browser_process_handler! {
         // Left alone, Chromium opens a window of its own for the second start.
         fn on_already_running_app_relaunch(&self, command: Option<&mut CommandLine>, directory: Option<&CefString>) -> i32 {
             let mut paths = Vec::new();
+            let mut link = None;
             let base = directory.map(|d| PathBuf::from(d.to_string())).filter(|p| !p.as_os_str().is_empty());
             let resolve = |raw: String| {
                 let path = PathBuf::from(raw);
@@ -285,12 +286,14 @@ wrap_browser_process_handler! {
                 let mut list = CefStringList::new();
                 cmd.arguments(Some(&mut list));
                 for arg in list {
-                    if !arg.is_empty() {
+                    if crate::link::is_link(&arg) {
+                        link = crate::link::Link::parse(&arg);
+                    } else if !arg.is_empty() {
                         paths.push(resolve(arg));
                     }
                 }
             }
-            let _ = self.events.send_event(Notice::Relaunched(paths));
+            let _ = self.events.send_event(Notice::Relaunched(paths, link));
             1
         }
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {

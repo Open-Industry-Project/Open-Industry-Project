@@ -3,6 +3,7 @@
 mod chromium;
 mod host;
 mod http;
+mod link;
 mod placement;
 mod platform;
 mod project_files;
@@ -42,6 +43,7 @@ struct Options {
     bench: Option<PathBuf>,
     project: Option<PathBuf>,
     open_targets: Vec<PathBuf>,
+    link: Option<link::Link>,
     dev: Option<SocketAddr>,
     placement: placement::Placement,
     dist: Option<PathBuf>,
@@ -53,9 +55,14 @@ impl Options {
         let mut bench = None;
         let mut project = None;
         let mut open_targets = Vec::new();
+        let mut link = None;
         let mut dev_url = env::var("OIP_DEV_URL").ok();
         let mut args = env::args().skip(1);
         while let Some(flag) = args.next() {
+            if link::is_link(&flag) {
+                link = link::Link::parse(&flag);
+                continue;
+            }
             if !flag.starts_with('-') {
                 let raw = PathBuf::from(&flag);
                 let resolved = if raw.is_absolute() {
@@ -113,6 +120,7 @@ impl Options {
             bench,
             project,
             open_targets,
+            link,
             dev,
             dist,
         })
@@ -166,7 +174,8 @@ impl Options {
     /// Chromium's folder, with the projects that the editor keeps itself.
     fn profile(&self) -> Result<PathBuf> {
         let path = match &self.bench {
-            Some(dir) => dir.join(format!("profile-{}", std::process::id())),
+            // A test starts the app a second time on the profile of the first.
+            Some(dir) => dir.join(env::var("OIP_BENCH_PROFILE").unwrap_or_else(|_| format!("profile-{}", std::process::id()))),
             None => platform::app_data_dir()?.join("NativeCEF"),
         };
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
@@ -174,9 +183,17 @@ impl Options {
         Ok(path)
     }
 
+    /// A person's own start of a staged build, not a test or a development server.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn installed(&self) -> bool {
+        self.bench.is_none() && self.dev.is_none()
+            && env::current_exe().is_ok_and(|exe| exe.with_file_name("dist").is_dir())
+    }
+
     fn url(&self, app: &str) -> String {
-        let scene = if self.project.is_some() { "native" } else { "demo" };
-        format!("{app}?scene={scene}&webgpu{}", if self.bench.is_some() { "&hook&gfx=high" } else { "" })
+        let scene = if self.project.is_some() { "scene=native" } else { "scene=demo" };
+        let opens = self.link.as_ref().map(|link| link.query.as_str()).filter(|query| !query.is_empty()).unwrap_or(scene);
+        format!("{app}?{opens}&webgpu{}", if self.bench.is_some() { "&hook&gfx=high" } else { "" })
     }
 }
 

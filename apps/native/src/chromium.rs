@@ -16,9 +16,9 @@ mod overlay;
 pub(crate) mod overlay_unix;
 mod vsync;
 
-use crate::{Options, Result};
+use crate::{Options, Result, link::Link};
 use cef::{
-    Browser, DragData, DragOperationsMask, ImplBrowser, ImplBrowserHost, ImplJsdialogCallback, JsdialogCallback, Rect,
+    Browser, DragData, DragOperationsMask, ImplBrowser, ImplBrowserHost, ImplFrame, ImplJsdialogCallback, JsdialogCallback, Rect,
     args::Args,
 };
 use client::{Bounds, Ui, View};
@@ -57,7 +57,7 @@ enum Notice {
     Opened(Browser, Arc<View>),
     Closed(i32),
     Flushed { serial: i32, saved: bool },
-    Relaunched(Vec<PathBuf>),
+    Relaunched(Vec<PathBuf>, Option<Link>),
     /// A program began to follow the run, or stopped.
     Followed,
     DisplayChanged,
@@ -109,6 +109,8 @@ struct Shell {
     pending_chrome: HashSet<String>,
     /// Files to open that arrived before the editor's browser did.
     pending_open: Vec<PathBuf>,
+    /// A link to open once the page has saved.
+    pending_link: Option<Link>,
     failure: Option<String>,
     crashed: Option<Instant>,
     serial: i32,
@@ -309,6 +311,7 @@ impl Shell {
             },
         );
         self.open_pending();
+        self.load_link();
         if self.quitting {
             host.close_browser(1);
         } else {
@@ -340,6 +343,29 @@ impl Shell {
         }
     }
 
+    /// Load the editor again at what a link names. The page saves first, as before it closes.
+    fn follow(&mut self, link: Link) {
+        if link.query.is_empty() { return; }
+        let Some(state) = self.editor() else {
+            // No page yet. It starts at the link.
+            if self.main.is_none() { self.options.link = Some(link); } else { self.pending_link = Some(link); }
+            return;
+        };
+        let url = state.browser.main_frame().map(|frame| bridge::text(frame.url())).unwrap_or_default();
+        // The window is closing if it waits for the page and no link does.
+        if link.is_open(&url) || self.flushing && self.pending_link.is_none() { return; }
+        self.pending_link = Some(link);
+        self.flush();
+    }
+
+    fn load_link(&mut self) {
+        let Some(link) = self.pending_link.take() else { return };
+        self.options.link = Some(link);
+        let Some(state) = self.editor() else { return };
+        let url = self.options.url(&format!("{}/app/", state.view.host.origin));
+        if let Some(frame) = state.browser.main_frame() { frame.load_url(Some(&url.as_str().into())); }
+    }
+
     fn ask(&self, window: &Window, text: &str, choice: bool, warning: bool) -> bool {
         // Nobody answers in a benchmark.
         if let Some(dir) = &self.options.bench { return std::fs::write(dir.join("asked.txt"), text).is_ok(); }
@@ -347,7 +373,11 @@ impl Shell {
     }
 
     fn confirm_exit(&self) -> bool {
-        let text = "Project writes are still pending or failed. Close anyway and lose unsaved changes?";
+        self.confirm_loss("Close")
+    }
+
+    fn confirm_loss(&self, action: &str) -> bool {
+        let text = &format!("Project writes are still pending or failed. {action} anyway and lose unsaved changes?");
         self.main.as_ref().is_none_or(|window| self.ask(window, text, true, true))
     }
 
@@ -410,6 +440,7 @@ impl Shell {
             if let Some(host) = state.browser.host() { host.close_browser(1); }
         } else if self.crashed.replace(Instant::now()).is_none_or(|last| last.elapsed() > Duration::from_secs(30)) {
             self.flushing = false;
+            self.pending_link = None;
             state.browser.reload();
         } else if self.failure.replace(reason).is_none() {
             self.quit();
@@ -449,16 +480,19 @@ impl ApplicationHandler<Notice> for Shell {
             Notice::Flushed { serial, saved } if self.flushing && !self.quitting && serial == self.serial => {
                 self.flushing = false;
                 self.flush_deadline = None;
-                if saved || self.failure.is_some() || self.confirm_exit() { self.quit(); }
+                if self.pending_link.is_some() && self.failure.is_none() {
+                    if saved || self.confirm_loss("Open the link") { self.load_link(); } else { self.pending_link = None; }
+                } else if saved || self.failure.is_some() || self.confirm_exit() { self.quit(); }
             }
             Notice::Flushed { .. } => {}
-            Notice::Relaunched(paths) => if !self.quitting {
+            Notice::Relaunched(paths, link) => if !self.quitting {
                 if let Some(window) = &self.main {
                     window.set_minimized(false);
                     window.focus_window();
                 }
                 self.pending_open.extend(paths);
                 self.open_pending();
+                if let Some(link) = link { self.follow(link); }
             },
             Notice::Followed | Notice::DisplayChanged => {
                 if let Some(error) = self.windows.values_mut().find_map(|state| state.place(&self.vsync).err()) {
@@ -650,6 +684,7 @@ fn languages(bench: bool) -> Vec<String> {
 fn run(sandbox: *mut u8) -> Result<i32> {
     #[cfg(windows)]
     if sandbox.is_null() { return Err("CEF requires its Windows sandbox bootstrap".into()); }
+    crate::link::check(env::args())?;
     let args = Args::new();
     cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     let mut application = client::Application::new(None);
@@ -657,6 +692,8 @@ fn run(sandbox: *mut u8) -> Result<i32> {
     if exit >= 0 { return Ok(exit); }
 
     let options = Options::read()?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if options.installed() { crate::link::register(); }
     crate::platform::disable_power_throttling();
     let profile = options.profile()?;
     let bench = options.bench.is_some();
@@ -668,7 +705,7 @@ fn run(sandbox: *mut u8) -> Result<i32> {
     {
         mac::install_cr_app_protocol();
         let proxy = events.create_proxy();
-        mac::on_open_files(move |paths| { let _ = proxy.send_event(Notice::Relaunched(paths)); });
+        mac::on_open(move |paths, link| { let _ = proxy.send_event(Notice::Relaunched(paths, link)); });
     }
     let mut application = client::Application::new(Some(events.create_proxy()));
     let languages = languages(bench);
@@ -699,7 +736,7 @@ fn run(sandbox: *mut u8) -> Result<i32> {
     }
     let mut shell = Shell {
         options, vsync: vsync::Vsync::new(), main_frame: None, main: None, events: events.create_proxy(), windows: HashMap::new(),
-        pending_chrome: HashSet::new(), pending_open: Vec::new(),
+        pending_chrome: HashSet::new(), pending_open: Vec::new(), pending_link: None,
         failure: None, crashed: None, serial: 0, flushing: false, flush_deadline: None,
         #[cfg(target_os = "macos")]
         pump_at: None,

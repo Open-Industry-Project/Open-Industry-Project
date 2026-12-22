@@ -1,7 +1,7 @@
 //! Optional desktop transports. A page owns one event stream and all of its grants.
 //! The private host checks the origin and launch capability before dispatch.
 mod clients;
-mod live;
+pub(crate) mod live;
 mod mcp;
 mod model;
 mod plc;

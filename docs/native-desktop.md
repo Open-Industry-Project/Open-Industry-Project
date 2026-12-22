@@ -147,6 +147,25 @@ A second launch brings the first window forward and exits. With `--project`,
 it reports that the app is already running. The test runner uses an
 ephemeral port and a fresh profile.
 
+### Links from the browser
+
+The website's **Open in Desktop App** opens an `openindustry://open` link
+([desktopLink.ts](../src/editor/desktop/desktopLink.ts)). In a shared project the app joins the same project.
+Otherwise the browser puts its project in a private document on the collaboration server, and the app asks before it
+imports a copy. A running app saves the open project, then loads the editor again at the link. A second start hands
+its link to the first.
+
+Any web page can fire such a link, so [link.rs](../apps/native/src/link.rs) accepts only the ids that Share makes, and a
+collaboration server's address. It refuses a command line on which a link is followed by other arguments.
+
+| | What registers `openindustry` |
+| --- | --- |
+| Windows | The [installer](../apps/native/packaging/installer.nsh) or the [MSIX manifest](../scripts/native-package.mjs). A staged build that was not installed gets no links. |
+| Linux | The `.deb`. An AppImage or a staged build does it itself at each start: a desktop entry in `~/.local/share/applications` and `xdg-mime`. |
+| macOS | `CFBundleURLTypes` in the [app bundle](../scripts/lib/nativeCef.mjs). |
+
+`e2e/verify-native-links.mjs` runs the button's code in a browser and gives the links to the app.
+
 ### Chromium
 
 The [cef crate](https://github.com/tauri-apps/cef-rs) supplies the bindings. Its

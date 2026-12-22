@@ -254,6 +254,8 @@ test('update descriptors require an explicit signer, HTTPS and matching identity
   const appx = manifest(settings(args))
   assert.ok(appx.includes('<uap:FileType>.oip</uap:FileType>'))
   assert.ok(appx.includes('<uap:FileType>.oippart</uap:FileType>'))
+  // Unquoted, a link could carry arguments of its own (apps/native/src/link.rs).
+  assert.ok(appx.includes('<uap3:Protocol Name="openindustry" Parameters="&quot;%1&quot;">'))
 })
 
 function packageFixture(t) {

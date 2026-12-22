@@ -65,8 +65,9 @@ export function manifest({ version, publisher }) {
   return `<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  IgnorableNamespaces="uap uap3 rescap">
   <Identity Name="${name}" Publisher="${xml(publisher)}" Version="${version}" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Open Industry Project Native</DisplayName>
@@ -98,6 +99,11 @@ export function manifest({ version, publisher }) {
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="openindustry" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Open Industry Project</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
       </Extensions>
     </Application>
   </Applications>

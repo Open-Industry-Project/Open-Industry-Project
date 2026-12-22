@@ -1,6 +1,7 @@
 //! Attach Chromium's CrAppControlProtocol methods to winit's NSApplication class
 //! so CEF's macOS initialization check passes without replacing winit's delegate.
-//! Finder's open requests reach that delegate through a method added to its class.
+//! Open requests from Finder and links from a browser reach that delegate through a method added to its class.
+use crate::link::Link;
 use objc2::{
     ffi::{self, objc_getProtocol},
     msg_send,
@@ -65,15 +66,16 @@ pub(super) fn install_cr_app_protocol() {
     }
 }
 
-type OpenFiles = Box<dyn Fn(Vec<PathBuf>)>;
+type Open = Box<dyn Fn(Vec<PathBuf>, Option<Link>)>;
 
 thread_local! {
     // AppKit calls the delegate on the main thread only.
-    static OPEN_FILES: RefCell<Option<OpenFiles>> = const { RefCell::new(None) };
+    static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
 }
 
 unsafe extern "C-unwind" fn open_urls(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject, urls: *mut AnyObject) {
     let mut paths = Vec::new();
+    let mut link = None;
     // SAFETY: AppKit passes an NSArray of NSURL that lives through the call.
     unsafe {
         let count: usize = msg_send![urls, count];
@@ -81,6 +83,13 @@ unsafe extern "C-unwind" fn open_urls(_this: *mut AnyObject, _cmd: Sel, _app: *m
             let url: *mut AnyObject = msg_send![urls, objectAtIndex: at];
             let file: bool = msg_send![url, isFileURL];
             if !file {
+                let address: *mut AnyObject = msg_send![url, absoluteString];
+                if !address.is_null() {
+                    let text: *const c_char = msg_send![address, UTF8String];
+                    if !text.is_null() {
+                        link = CStr::from_ptr(text).to_str().ok().and_then(Link::parse).or(link);
+                    }
+                }
                 continue;
             }
             let path: *const c_char = msg_send![url, fileSystemRepresentation];
@@ -89,20 +98,20 @@ unsafe extern "C-unwind" fn open_urls(_this: *mut AnyObject, _cmd: Sel, _app: *m
             }
         }
     }
-    if !paths.is_empty() {
-        OPEN_FILES.with_borrow(|open| {
+    if !paths.is_empty() || link.is_some() {
+        OPEN.with_borrow(|open| {
             if let Some(open) = open {
-                open(paths);
+                open(paths, link);
             }
         });
     }
 }
 
-/// Report the files and folders that Finder asks the app to open.
+/// Report the files and folders that Finder asks the app to open, and the links a browser hands it.
 /// Call after the event loop is built and before it runs, since the request that
 /// started the app arrives while AppKit finishes launching.
-pub(super) fn on_open_files(open: impl Fn(Vec<PathBuf>) + 'static) {
-    OPEN_FILES.set(Some(Box::new(open)));
+pub(super) fn on_open(open: impl Fn(Vec<PathBuf>, Option<Link>) + 'static) {
+    OPEN.set(Some(Box::new(open)));
     let (Some(app_class), Some(defaults_class), Some(string_class), Some(dictionary_class)) = (
         AnyClass::get(c"NSApplication"),
         AnyClass::get(c"NSUserDefaults"),

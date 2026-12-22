@@ -14,12 +14,13 @@ function clean(dir) {
   }
 }
 
-export async function openNative({ dir, size, exe, scale = 1, project }) {
+export async function openNative({ dir, size, exe, scale = 1, project, link }) {
   clean(dir)
   const port = await freePort()
   const endpoint = 'http://127.0.0.1:' + port
   const args = ['--bench', dir, '--width', String(size.width), '--height', String(size.height)]
   if (project) args.push('--project', project)
+  if (link) args.push(link)
   const child = ownSpawn(exe, args, { stdio: 'inherit', windowsHide: true, env: { ...process.env,
     OIP_CEF_DEBUG_PORT: String(port), OIP_CEF_SCALE: String(scale) } })
   child.on('exit', () => spawnedPids.delete(child.pid))

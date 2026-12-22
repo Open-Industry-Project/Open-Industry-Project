@@ -181,6 +181,13 @@ function macInfoPlist(shortVersion, bundleVersion) {
   <dict>
     <key>MallocNanoZone</key><string>0</string>
   </dict>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>org.openindustryproject.native</string>
+      <key>CFBundleURLSchemes</key><array><string>openindustry</string></array>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
