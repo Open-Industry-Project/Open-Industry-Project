@@ -8,6 +8,7 @@
 
 import type { EditorController } from '../controller'
 import { defineMessages, t } from '../../core/i18n'
+import { prepareScriptCompiler } from '../../core/parts/oipBackend'
 import { UrdfError } from '../../core/urdf'
 import { XacroError, xacroArgChoices } from '../../core/xacro'
 import type { UrdfRigNote } from '../../core/urdfRig'
@@ -135,7 +136,8 @@ export async function newPartFromUrdf(
       const { switches } = await readRobotDescription(files, root, args)
       if (Object.keys(switches).length > 0) return { packageId: null, message: '', switches }
     }
-    result = await importUrdf(files, root, args, signal)
+    // the part's behavior is OIP Script, which a session with only catalog parts has not loaded the compiler for
+    ;[result] = await Promise.all([importUrdf(files, root, args, signal), prepareScriptCompiler()])
   } catch (e) {
     if (e instanceof ImportCancelled) return { packageId: null, message: '', cancelled: true }
     if (e instanceof XacroError) {

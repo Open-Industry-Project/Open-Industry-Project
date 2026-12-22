@@ -1,4 +1,5 @@
 import { isOipScript } from './oipSource'
+import { convertSavedScript } from '../robot/savedRobot'
 import { wasmCompiler } from './oipWasm'
 import { builtInScript } from './oipBuiltins.generated'
 
@@ -23,7 +24,8 @@ export async function scriptCapabilities(): Promise<Record<string, unknown>> {
 /** A package can supply source but never a cached program. A fork with even
  * one character changed must pass through the compiler again. */
 export function uncachedOipScript(source: string): boolean {
-  return isOipScript(source) && builtInScript(source) === undefined
+  // a saved robot or bin becomes OIP Script as it loads
+  return isOipScript(source) ? builtInScript(source) === undefined : convertSavedScript(source) !== null
 }
 
 export function hasUncachedScripts(packages?: readonly { behavior?: unknown }[]): boolean {

@@ -105,6 +105,7 @@ try {
   await page.goto(url)
   result = await page.evaluate(
     async ([prefix, keys, root, args, id, toolAxis]) => {
+      await (await import('/src/core/wasmStore.ts')).prepareCoreWasm()
       const imp = await import('/src/editor/urdfImport.ts')
       const { XacroError, xacroArgChoices } = await import('/src/core/xacro.ts')
       const { splitAssetFiles, bytesToBase64 } = await import('/src/core/parts/partAssets.ts')

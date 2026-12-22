@@ -16,6 +16,7 @@
 import type { Zippable } from 'fflate'
 import { isZipData } from '../project/projectArchive'
 import { behaviorFileName, readBehaviorSource } from './oipSource'
+import { currentBehavior } from '../robot/savedRobot'
 import { isPartAssetPath, joinAssetFiles, splitAssetFiles } from './partAssets'
 import type { SplitOptions } from './partAssets'
 import { manifestOfPackage } from './partPackage'
@@ -80,5 +81,5 @@ export async function oippartBytesToFolder(bytes: Uint8Array): Promise<{ manifes
   if ('error' in behavior) return behavior
   const joined = joinAssetFiles(strFromU8(manifest), (p) => (isPartAssetPath(p) ? at(p) : undefined))
   if (joined.error !== undefined) return { error: joined.error }
-  return { manifestJson: joined.manifestJson, behaviorJs: behavior.source }
+  return { manifestJson: joined.manifestJson, behaviorJs: currentBehavior(behavior.source) }
 }

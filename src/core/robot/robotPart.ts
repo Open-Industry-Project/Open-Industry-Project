@@ -1,8 +1,8 @@
-// An imported URDF arm declares its parameters and calls ctx.robot.step().
-// The host binds those parameters to the shared Rust controller.
+// An imported URDF arm is an OIP Script that declares its joints and parameters for the shared Rust controller.
 
 import type { ParamSchema } from '../parts/partApi'
 import { LINE_BLEND_MM, LINE_SPEED_MM, ROBOT_IO_COUNT, ROBOT_OP, robotUnit, type RobotDecl, type RobotJoint } from './robotController'
+import { robotScript } from './robotScript'
 import { ROBOT_TOOL_DEFAULTS } from './robotTools'
 
 const ON_OFF = [
@@ -157,25 +157,12 @@ export function robotParams(joints: readonly RobotJoint[], opts: RobotPartOption
   return params as ParamSchema
 }
 
-/** The behavior of a robot part: its declaration, its params, and a step() that runs the host's controller. */
+/** The OIP Script of a robot part: its settings, and the arm the app's controller drives with them. */
 export function robotBehavior(partName: string, decl: RobotDecl, joints: readonly RobotJoint[], opts: RobotPartOptions = {}): string {
   // the name goes into a // comment, so a line break in it would end the comment
   const name = partName.replace(/[\r\n\u2028\u2029]+/g, ' ')
-  const driven = [...(decl.joints ?? []), ...(decl.gripJoint ? [decl.gripJoint.name] : [])]
-  const lines = [
+  return robotScript(partName, [
     `// ${name} - a robot. The controller is the app's: it runs the jobs and waypoints set in the Inspector, takes the`,
     `// PLC's job number and Execute, and moves the arm. This script declares the robot and the settings it reads.`,
-    `definePart({`,
-    `  joints: ${JSON.stringify(driven)},`,
-    ...(decl.gripper || decl.hand ? [`  grippers: ${JSON.stringify([decl.gripper, decl.hand?.gripper].filter((g) => g !== undefined))},`] : []),
-    ...(decl.lamp ? [`  lamps: ${JSON.stringify([decl.lamp])},`] : []),
-    `  robot: ${JSON.stringify(decl)},`,
-    `  params: ${JSON.stringify(robotParams(joints, opts), null, 2).replace(/\n/g, '\n  ')},`,
-    `  step(ctx) {`,
-    `    ctx.robot.step()`,
-    `  },`,
-    `})`,
-    ``,
-  ]
-  return lines.join('\n')
+  ], decl, robotParams(joints, opts))
 }

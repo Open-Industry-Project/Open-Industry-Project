@@ -1,5 +1,6 @@
 // Agent tools for robots: forward/inverse kinematics with clearance checking, and URDF/xacro import helper.
 
+import { prepareScriptCompiler } from '../../core/parts/oipBackend'
 import { robotLoadOf } from '../../core/checkLayout'
 import { getPackage } from '../../core/parts/partRegistry'
 import type { Vec3 } from '../../core/rig/rigPose'
@@ -101,6 +102,7 @@ export async function runImportRobot(ctx: AgentToolContext, args: Record<string,
   let result: Awaited<ReturnType<typeof importUrdf>>
   try {
     result = await importUrdf(files, file.root ?? file.name, xacroArgs, undefined, toolAxis as UrdfToolAxis | undefined)
+    await prepareScriptCompiler()
   } catch (e) {
     if (e instanceof XacroError) {
       const choose = xacroArgChoices(e, [...files.keys()])

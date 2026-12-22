@@ -1,8 +1,10 @@
 // Upgrades from older stored package formats to PACKAGE_FORMAT, and the retired kinds a stored package may still
 // name: each loads with its links dropped for a grace period.
 
-import { PACKAGE_FORMAT, type PackageUpgrade, type PartOrigin } from './partPackage'
+import { PACKAGE_FORMAT, type PackageUpgrade, type PartOrigin, type PartPackage } from './partPackage'
 import { programRowsFromOne } from './programRows'
+import { convertSavedScript } from '../robot/savedRobot'
+import { stampSdk } from './partSdk'
 
 /** How long a retired kind keeps loading after its retirement reaches main. Covers an autosave or a file that
  *  someone opens rarely. */
@@ -205,7 +207,17 @@ export function upgradeStoredPackage<T>(raw: T, upgrades: Readonly<Record<number
   if (exposes) repairs.push(`retired exposes (a scoped cell's public tags) dropped`)
   const { pkg: snapped, dropped: snapKinds } = dropRetiredSnapKinds(unexposed)
   if (snapKinds.length > 0) repairs.push(`retired ${snapKinds.join(' and ')} dropped`)
-  return { pkg: dropServoRamps(snapped) as T, repairs }
+  return { pkg: savedAsScript(dropServoRamps(snapped)) as T, repairs }
+}
+
+/** An imported robot saved with generated JavaScript, or the retired stacking bin, as OIP Script. Nothing about it
+ *  changes, so it is not a repair. The input itself for any other package. */
+function savedAsScript<T>(raw: T): T {
+  const pkg = raw as unknown as PartPackage | null
+  const robot = typeof pkg?.behavior === 'string' ? convertSavedScript(pkg.behavior) : null
+  if (!robot || pkg?.format !== PACKAGE_FORMAT) return raw
+  const next = { ...pkg, ...robot }
+  return (pkg.sdk ? stampSdk(next) : next) as unknown as T
 }
 
 /** A stored package with its servo joints' `ramp` / `maxJerk` removed. Older parts can carry them, and every servo move

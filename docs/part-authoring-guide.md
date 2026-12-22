@@ -2214,6 +2214,9 @@ one GLB, a node per link, drawn by that link (`node`).
   takes the hand off: the hand's links are `showParam: 'tool=hand'` (`robot.hand` in the declaration), and the app's
   tool mounts on the link the hand was fixed to. A hand that is part of the arm's last moving link cannot come off,
   so that arm keeps only its hand.
+  The behavior is OIP Script. A robot imported when the import still wrote JavaScript becomes the same OIP Script when
+  its project, part file or room is opened ([savedRobot.ts](../src/core/robot/savedRobot.ts)), with its settings and
+  tags. One whose script was edited by hand stays as it is.
 - **Ready pose**: an arm idles in a ready pose, also its Home waypoint. When the folder holds an SRDF for the robot
   (MoveIt's `.srdf`, its `<robot name>` the URDF's, or the only one) with a `group_state` named `home` (else
   `ready`) that gives every arm joint a value, that pose is the ready pose. Otherwise an arm of revolute joints gets
@@ -3649,7 +3652,7 @@ declares the same fields as `robot` in `definePart` and calls `ctx.robot.step()`
   from where the arm stands, and a Wait starts its time again. This is how a robot controller keeps its place in a
   program through an E-stop. An Execute for another job starts that job instead, for a program that sends the arm
   home first. `stoppedTag` tells a stop from a failed step.
-- **A pause the part owns** (a door switch in the robot's base that only holds it) goes in as
+- **A pause the part owns** (a door switch in the robot's base that only holds it) goes in, in a JavaScript part, as
   `ctx.robot.step({ hold: ctx.params.doorOpen })`. A held robot acts as it does with Enable off, and carries on when
   the hold drops. An E-stop on the robot's own control box latches, so give it to the `stopTag` circuit instead.
 - **A Move goes to the angle taught.** A joint with more than a turn of range ends on the turn the waypoint names,
@@ -3680,7 +3683,7 @@ declares the same fields as `robot` in `definePart` and calls `ctx.robot.step()`
   hang it under the tool on every move made with the grip closed. When a product reaches the conveyor the robot picks
   from, that product is checked instead, so the payload is what a robot taught before its line has a feed is checked
   with. A 0 in any column sets none.
-- `robot: true` drives every joint that is not a servo, cosmetic or mimic, in rig order. An object names the `joints`
+- The declaration names the `joints`
   (the waypoint columns), the `gripper` link a Grip step closes, a `lamp` lit while it holds, and a `gripJoint` (a
   finger) that opens and closes with the grip.
 - **Tools**: `tool` in the declaration names the link the app draws the robot's tool on, the one its `tool` param
@@ -3697,8 +3700,8 @@ declares the same fields as `robot` in `definePart` and calls `ctx.robot.step()`
   robot carries all of it.
 - **A hand of its own**: `hand: { gripper, gripJoint }` is a second gripper and finger, the arm's own, used in place
   of `gripper` and `gripJoint` while the `tool` param is `'hand'` (which it must offer). The hand's links take
-  `showParam: 'tool=hand'`, so picking a tool takes the hand off, and the grip point the pose gizmo's IK and the
-  agent's teaching read follows the tool carried. The tool's lamp stays dark while the hand grips.
+  `showParam: 'tool=hand'`, so picking a tool takes the hand off. An arm with a `hand` also declares
+  `tool`. The grip point the pose gizmo's IK and the agent's teaching read follows the tool carried. The tool's lamp stays dark while the hand grips.
 - The six-axis robot is the reference; a URDF import makes one of these for any arm.
 
 ### The PLC handshake pattern

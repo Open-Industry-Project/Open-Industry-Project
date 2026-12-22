@@ -147,8 +147,7 @@ Its outputs are `Line_Busy` and `Line_Count`.
   `extras.oip` is refused. Exit 1 = the model could not be read as written (each problem names the node and the
   field), or `check-part` found problems.
 - **`npm run import-urdf -- <robot-folder> [--root <description>] [--arg name=value]... [--out <part-folder>]`** - a
-  URDF or xacro robot to a part folder through the app?s importer. Passive imports use `behavior.oips` and
-  robot arms with custom control use `behavior.js`. The CLI runs in a
+  URDF or xacro robot to a part folder through the app?s importer, with its behavior in `behavior.oips`. The CLI runs in a
   headless browser on the dev server, since COLLADA meshes and their images need its decoders. `--root` is the
   description's path inside the folder when there are several. `--arg` sets a xacro argument and repeats, and a
   failed expansion names the argument and the values it can take. `--id` (default `user.<robot name>`), `--force`
