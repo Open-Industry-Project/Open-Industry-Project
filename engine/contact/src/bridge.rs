@@ -804,6 +804,10 @@ pub extern "C" fn cargo_clear(
 #[cfg_attr(not(feature = "embedded"), unsafe(no_mangle))]
 pub extern "C" fn grid(world: usize, revision: f64, changed: i32) -> bool {
     with(world, |s| {
+        // New geometry can add, remove or reorder soft parcels.
+        if changed < 0 {
+            s.sensors.shells.clear();
+        }
         let delta = (changed >= 0).then(|| &s.factory.changes()[..changed as usize]);
         s.sensors.grid.update(s.factory.packed(), revision, delta)
     })

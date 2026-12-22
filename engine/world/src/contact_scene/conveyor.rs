@@ -86,7 +86,27 @@ pub(crate) fn field(recipe: &Value, key: &str) -> bool {
         {
             true
         }
-        Some(BELT) => matches!(key, "height" | "segments" | "guardOpenings"),
+        Some(BELT) => matches!(
+            key,
+            "height"
+                | "segments"
+                | "guardOpenings"
+                // The rest only change the drawing.
+                | "frameRails"
+                | "beltColor"
+                | "beltTexture"
+                | "legs"
+                | "tailLeg"
+                | "tailLegOffset"
+                | "tailLegClearance"
+                | "headLeg"
+                | "headLegOffset"
+                | "headLegClearance"
+                | "middleLegs"
+                | "legSpacing"
+                | "exclusionStart"
+                | "exclusionEnd"
+        ),
         Some(ROLLER) => matches!(
             key,
             "length" | "tiltDeg" | "skew" | "frameHeight" | "guardOpenings"

@@ -310,3 +310,36 @@ fn independent_branches_from_one_snapshot_diverge_accurately() {
     );
     assert_ne!(running.checkpoint().unwrap(), stopped.checkpoint().unwrap());
 }
+
+#[test]
+fn photo_eye_sees_every_soft_parcel_a_feed_releases() {
+    // The belt's leg settings only change its drawing, so the scene still compiles.
+    let mut world = compile(json!([
+        {"id":"belt","type":"part","packageId":"oip.belt-conveyor","position":[0,1,0],"rotationY":0,
+            "params":{"segments":[[4,0]],"standHeight":1,"headLegOffset":0.95,"middleLegs":false}},
+        {"id":"placed","type":"part","packageId":"oip.box","position":[0,0.16,4],"rotationY":0,
+            "params":{"cargoModel":"softParcel","height":0.3,"mass":2}},
+        {"id":"feed","type":"part","packageId":"oip.box-spawner","position":[0.5,1.42,0],"rotationY":0,
+            "params":{"boxesPerMinute":20,"height":0.3,"mass":2,"productSettings":"{\"cargoModel\":\"softParcel\"}"}},
+        {"id":"eye","type":"part","packageId":"oip.diffuse-sensor","position":[2.5,1,-0.8],"rotationY":0,
+            "params":{"tag":"Seen","maxRange":1.6}}
+    ]));
+    let mut arrivals = Vec::new();
+    let mut blocked = false;
+    for step in 0..600 {
+        world.step().unwrap();
+        let state = world.state().unwrap();
+        let eye = state["parts"].as_array().unwrap().iter().find(|p| p[0] == "eye").unwrap();
+        let seen = eye[1]["Seen"] == true;
+        if seen && !blocked {
+            arrivals.push(step);
+        }
+        blocked = seen;
+    }
+    // One leaves every three seconds. The first exists before the eye's first
+    // reading, so only the later ones show that new parcels reach it.
+    assert!(arrivals.len() >= 3, "arrivals {arrivals:?}");
+    for pair in arrivals.windows(2) {
+        assert!((175..=185).contains(&(pair[1] - pair[0])), "arrivals {arrivals:?}");
+    }
+}
