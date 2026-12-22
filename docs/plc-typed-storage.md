@@ -357,6 +357,13 @@ host. The [browser Apply test](../e2e/verify-plc-apply.mjs)
 checks retained state, ladder edges and a manual write on the simulation
 and PLC workers.
 
+### Depth limits
+
+The compiler walks expressions and statements recursively and stops at a fixed depth. One expression can chain
+about 60 operations, such as a list of `OR` terms. Brackets, calls and statements can nest 48 levels, and each `NOT`
+counts as one. A program past a limit gets an error at the token that passed it, with the way round it. The parser
+finds that place again only when a build failed and no other error was found.
+
 ### Compiler and execution audit
 
 The [audit](../scripts/audit-plc-compiler.mjs) extracts distinct ST literals

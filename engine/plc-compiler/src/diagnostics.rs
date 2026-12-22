@@ -1038,6 +1038,26 @@ pub(crate) const CONFIGURATION: u32 = 1 << 31;
 const UNSUPPORTED: u32 = 1 << 30;
 
 fn marked(source: &[u16]) -> Vec<Diagnostic> {
+    let issues = established(source);
+    if !issues.is_empty() || source.len() > crate::incremental::MAX_DOCUMENT {
+        return issues;
+    }
+    let mut tokens = Vec::new();
+    lexer::lex(source, &mut tokens);
+    let Some(deep) = parser::too_deep(source, &tokens) else {
+        return issues;
+    };
+    let [_, offset, end, line, column] = tokens.as_chunks::<STRIDE>().0[deep.at];
+    vec![Diagnostic {
+        offset,
+        line,
+        column,
+        length: (end - offset).max(1),
+        message: deep.message.into(),
+    }]
+}
+
+fn established(source: &[u16]) -> Vec<Diagnostic> {
     if source.len() > crate::incremental::MAX_DOCUMENT {
         return Vec::new();
     }
@@ -1383,6 +1403,36 @@ mod tests {
             s.split_once("Missing").unwrap().0.encode_utf16().count() as u32
         );
         assert_eq!(d[2].message, "AND mixes BOOL and non-BOOL operands");
+    }
+    #[test]
+    fn a_depth_limit_names_itself_and_its_place() {
+        let head = "VAR x: DINT; b: BOOL; END_VAR\n";
+        let chain = |n: usize| {
+            let terms: Vec<_> = (0..n).map(|i| format!("(x >= {i} AND x < 9)")).collect();
+            format!("{head}b := {};", terms.join("\n OR "))
+        };
+        let nots = |n: usize| format!("{head}b := {}b{};", "NOT (".repeat(n), ")".repeat(n));
+        let ifs = |n: usize| {
+            format!("{head}{}x := 1;{}", "IF b THEN\n".repeat(n), " END_IF;".repeat(n))
+        };
+        // The last size that compiles, and the line the next one is reported on.
+        for (text, most, line, words) in [
+            (&chain as &dyn Fn(usize) -> String, 62, 64, "too long"),
+            (&nots, 24, 2, "nested too deep"),
+            (&ifs, 48, 51, "statements are nested too deep"),
+        ] {
+            let units = |n| text(n).encode_utf16().collect::<Vec<_>>();
+            assert!(crate::Compiler::default().compile(&units(most)).is_some());
+            assert!(diagnose(&units(most)).is_empty());
+            assert!(crate::Compiler::default().compile(&units(most + 1)).is_none());
+            let found = diagnose(&units(most + 1));
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].message.contains(words), "{found:?}");
+            assert_eq!(found[0].line, line);
+        }
+        // A mistake that was found is reported alone.
+        let wrong = messages(&chain(40).replace("x >= 3 ", "Missing >= 3 "));
+        assert_eq!(wrong, ["undeclared variable 'Missing'"]);
     }
     #[test]
     fn undeclared_qualified_enum_reports_diagnostic() {

@@ -18,6 +18,18 @@ pub(crate) const DECL: u32 = 1 << 30;
 pub(crate) const FLAGS: u32 = STMT | DECL;
 pub(crate) const SHIFT: u32 = 24;
 const MAX_DEPTH: usize = 48;
+/// The later passes walk an expression recursively and stop at this height.
+const MAX_HEIGHT: usize = 64;
+
+/// The first place a program passes a depth limit, as a token index.
+#[derive(Clone, Copy)]
+pub(crate) struct TooDeep {
+    pub at: usize,
+    pub message: &'static str,
+}
+const LONG: &str = "this expression is too long here. An expression can chain about 60 operations, so assign part of it to a variable first";
+const NESTED: &str = "this expression is nested too deep here. Brackets and calls can nest 48 levels, and each NOT counts as one, so assign part of it to a variable first";
+const STATEMENTS: &str = "statements are nested too deep here. They can nest 48 levels, so move the inner ones to a function block or a CASE";
 
 #[repr(u32)]
 #[derive(Clone, Copy)]
@@ -63,6 +75,7 @@ struct Parser<'a> {
     record: usize,
     nodes: &'a mut Vec<u32>,
     lists: Vec<u32>,
+    deep: Option<TooDeep>,
 }
 
 #[derive(Default)]
@@ -106,6 +119,20 @@ pub fn parse(
     out: &mut Vec<u32>,
     cache: Option<(&mut Cache, usize, usize)>,
 ) -> usize {
+    read(source, tokens, out, cache).0
+}
+
+/// Asked only about a program that did not compile and has no other error.
+pub(crate) fn too_deep(source: &[u16], tokens: &[u32]) -> Option<TooDeep> {
+    read(source, tokens, &mut Vec::new(), None).1
+}
+
+fn read(
+    source: &[u16],
+    tokens: &[u32],
+    out: &mut Vec<u32>,
+    cache: Option<(&mut Cache, usize, usize)>,
+) -> (usize, Option<TooDeep>) {
     out.clear();
     let end = tokens
         .as_chunks::<STRIDE>()
@@ -116,7 +143,7 @@ pub fn parse(
         if let Some((cached, _, _)) = cache {
             *cached = Cache::default();
         }
-        return 0;
+        return (0, None);
     };
     let count = end + 1;
     if let Some((old, _, _)) = &cache {
@@ -131,6 +158,7 @@ pub fn parse(
         record: 0,
         nodes: out,
         lists: Vec::new(),
+        deep: None,
     };
     // A failed attempt discards its nodes and keeps the advanced cursor.
     // Even a file of incomplete nested blocks is read only once.
@@ -176,14 +204,19 @@ pub fn parse(
             parser.at = parser.at.max(start + 1);
         }
     }
+    let deep = parser.deep;
     if let Some((old, _, _)) = cache {
         old.count = count;
         old.words.clone_from(out);
     }
-    reused
+    (reused, deep)
 }
 
 impl Parser<'_> {
+    fn limit(&mut self, at: usize, message: &'static str) {
+        self.deep.get_or_insert(TooDeep { at, message });
+    }
+
     fn kind(&self, at: usize) -> u32 {
         self.tokens.get(at * STRIDE).copied().unwrap_or(EOF)
     }
@@ -269,6 +302,7 @@ impl Parser<'_> {
 
     fn expr(&mut self, min: u8, depth: usize) -> Option<Expr> {
         if depth > MAX_DEPTH {
+            self.limit(self.at, NESTED);
             return None;
         }
         let start = self.at;
@@ -324,6 +358,9 @@ impl Parser<'_> {
             self.at += 1;
             let right = self.expr(priority + 1, depth + 1)?;
             let height = 1 + left.height.max(right.height);
+            if height > MAX_HEIGHT {
+                self.limit(op, LONG);
+            }
             if height > 256 {
                 return None;
             }
@@ -456,6 +493,7 @@ impl Parser<'_> {
 
     fn statement(&mut self, depth: usize) -> Option<Id> {
         if depth > MAX_DEPTH {
+            self.limit(self.at, STATEMENTS);
             return None;
         }
         let start = self.at;

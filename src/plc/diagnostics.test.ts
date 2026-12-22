@@ -26,6 +26,17 @@ describe('diagnostics (non-throwing editor front-end)', () => {
     expect(d!.length).toBe('Missing'.length) // squiggle covers the whole identifier
   })
 
+  it('says which limit an over-long expression passed, and where', () => {
+    const terms = Array.from({ length: 70 }, (_, i) => `(x = ${i})`)
+    const src = `VAR x : DINT; b : BOOL; END_VAR\nb := ${terms.join('\n OR ')};`
+    const found = diagnostics(src)
+    expect(found).toHaveLength(1)
+    expect(found[0]!.message).toContain('too long')
+    expect(src.slice(found[0]!.pos.offset, found[0]!.pos.offset + 2)).toBe('OR')
+    expect(found[0]!.pos.line).toBeGreaterThan(60)
+    expect(() => compile(src)).toThrow('too long')
+  })
+
   it('reports a type error', () => {
     const src = 'VAR Count : INT; Flag : BOOL; END_VAR\nFlag := Count AND TRUE;'
     const [d] = diagnostics(src)
