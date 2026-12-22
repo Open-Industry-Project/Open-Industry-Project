@@ -124,16 +124,30 @@ fn fold(
     Some(if sign == 0 { n } else { -n })
 }
 
+/// Whether the word at `i` is the construct it spells. All of these are variable names too.
+fn construct(src: &[u16], rows: &[[u32; STRIDE]], words: &[String], i: usize) -> bool {
+    match words[i].as_str() {
+        "LADDER" | "FBD" => lexer::opens_sheet(src, rows, i),
+        "REF" => words.get(i + 1).is_some_and(|w| w == "("),
+        "METHOD" | "INTERFACE" | "EXTENDS" | "REF_TO" => {
+            rows.get(i + 1)
+                .is_some_and(|r| matches!(r[0], lexer::IDENT | lexer::KW))
+                && !lexer::before_operator(src, rows, i)
+        }
+        _ => true,
+    }
+}
+
 // A CONSTANT external can borrow a writable global for read access in
 // one POU. The qualifier cannot be folded to the initial value, as a
 // different POU can write the same cell before it is read.
 fn external_reads(src: &[u16], rows: &[[u32; STRIDE]], words: &[String]) -> Option<Vec<u16>> {
-    if words.iter().any(|w| {
+    if words.iter().enumerate().any(|(i, w)| {
         w.starts_with(PREFIX)
             || matches!(
                 w.as_str(),
                 "VAR_IN_OUT" | "REF" | "REF_TO" | "VAR_ACCESS" | "LADDER" | "FBD"
-            )
+            ) && construct(src, rows, words, i)
     }) {
         return None;
     }
@@ -216,7 +230,8 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
     let mut scopes = vec![scope; rows.len()];
     // The address pass enforces read-only bindings for outer constants.
     // A function must not see a constant from its caller's local scope.
-    let references = words.iter().any(|w| w == "REF_TO");
+    let references =
+        (0..words.len()).any(|i| words[i] == "REF_TO" && construct(src, rows, &words, i));
     let mut function = false;
     let config = words
         .iter()
@@ -235,7 +250,7 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
                 scope = 1;
             }
             "FUNCTION" | "END_FUNCTION" => return None,
-            "REF" if !references => return None,
+            "REF" if !references && construct(src, rows, &words, i) => return None,
             "CONSTANT"
                 if references && (function || scope != 1 || i == 0 || words[i - 1] != "VAR") =>
             {
@@ -247,7 +262,7 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
             || matches!(
                 key,
                 "VAR_IN_OUT" | "METHOD" | "LADDER" | "FBD" | "EXTENDS" | "INTERFACE"
-            )
+            ) && construct(src, rows, &words, i)
         {
             if key == "VAR_IN_OUT" && words.iter().any(|w| w == "CONSTANT") {
                 crate::diagnostics::record_span(0, 1, 1, 1, false, || {

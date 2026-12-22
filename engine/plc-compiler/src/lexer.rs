@@ -21,6 +21,59 @@ pub fn eq_ascii(text: &[u16], upper: &[u8]) -> bool {
             .all(|(&ch, &expected)| ch < 128 && (ch as u8).to_ascii_uppercase() == expected)
 }
 
+/// Whether the token after `i` is a keyword that only follows a complete operand.
+/// The word at `i` is then a variable: STEP, LADDER, EXTENDS and other words that open a
+/// declaration or a diagram are not reserved, and `CASE Step OF` reads one.
+pub(crate) fn before_operator(source: &[u16], rows: &[[u32; STRIDE]], i: usize) -> bool {
+    rows.get(i + 1).is_some_and(|r| {
+        r[0] == KW
+            && [
+                b"OF".as_slice(),
+                b"TO",
+                b"BY",
+                b"DO",
+                b"THEN",
+                b"AND",
+                b"OR",
+                b"XOR",
+                b"MOD",
+                b"END_REPEAT",
+            ]
+            .iter()
+            .any(|key| eq_ascii(&source[r[1] as usize..r[2] as usize], key))
+    })
+}
+
+/// Whether LADDER or FBD at `i` can open a diagram, rather than name a variable or a POU.
+pub(crate) fn opens_sheet(source: &[u16], rows: &[[u32; STRIDE]], i: usize) -> bool {
+    let is = |r: &[u32; STRIDE], keys: &[&[u8]]| {
+        keys.iter()
+            .any(|key| eq_ascii(&source[r[1] as usize..r[2] as usize], key))
+    };
+    if before_operator(source, rows, i)
+        || rows
+            .get(i + 1)
+            .is_some_and(|r| r[0] == OP && !is(r, &[b"|", b"(", b"[", b";"]))
+    {
+        return false;
+    }
+    let Some(previous) = i.checked_sub(1).map(|p| &rows[p]) else {
+        return true;
+    };
+    match previous[0] {
+        OP => is(previous, &[b";"]),
+        IDENT => !is(previous, &[b"PROGRAM"]),
+        KW => !is(
+            previous,
+            &[
+                b"CASE", b"IF", b"ELSIF", b"WHILE", b"UNTIL", b"FOR", b"TO", b"BY", b"NOT", b"AND",
+                b"OR", b"XOR", b"MOD", b"FUNCTION", b"FUNCTION_BLOCK",
+            ],
+        ),
+        _ => true,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Word {
     Identifier,

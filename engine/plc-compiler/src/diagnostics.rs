@@ -1103,11 +1103,13 @@ fn established(source: &[u16]) -> Vec<Diagnostic> {
     if let Some(issues) = crate::source_build::diagnose(source, &tokens) {
         return issues;
     }
-    if tokens.as_chunks::<STRIDE>().0.iter().any(|t| {
+    let rows = tokens.as_chunks::<STRIDE>().0;
+    if rows.iter().enumerate().any(|(i, t)| {
         t[0] == lexer::IDENT
             && matches!(t[2] - t[1], 5 | 9)
             && (lexer::eq_ascii(&source[t[1] as usize..t[2] as usize], b"NAMESPACE")
-                || lexer::eq_ascii(&source[t[1] as usize..t[2] as usize], b"USING"))
+                || lexer::eq_ascii(&source[t[1] as usize..t[2] as usize], b"USING")
+                    && rows.get(i + 1).is_some_and(|r| r[0] == lexer::IDENT))
     }) {
         let mut expanded = None;
         if let Some(d) = capture(|| {

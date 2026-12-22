@@ -268,7 +268,8 @@ fn diagrams(source: &[u16], tokens: &[u32]) -> Option<Expansion> {
                 while matches!(
                     words.get(i).map(String::as_str),
                     Some("RETAIN" | "NON_RETAIN" | "CONSTANT" | "PERSISTENT")
-                ) {
+                ) && !matches!(words.get(i + 1)?.as_str(), ":" | "," | "AT")
+                {
                     i += 1;
                 }
                 while words.get(i)? != "END_VAR" {
@@ -304,8 +305,11 @@ fn diagrams(source: &[u16], tokens: &[u32]) -> Option<Expansion> {
                 i += 1;
                 declarations = i;
             }
+            // These words are also variable names, and `CASE Step OF` puts a keyword after one.
+            // Only the start of a statement can open a chart.
             "INITIAL_STEP" | "STEP" | "ACTION" | "TRANSITION"
-                if matches!(rows[i + 1][0], IDENT | KW) =>
+                if matches!(rows[i + 1][0], IDENT | KW)
+                    && (i == declarations || words[i - 1] == ";") =>
             {
                 let start = i;
                 let end = i + words[i..].iter().position(|t| {
@@ -323,7 +327,7 @@ fn diagrams(source: &[u16], tokens: &[u32]) -> Option<Expansion> {
                 });
                 i = end + 1;
             }
-            "LADDER" | "FBD" => {
+            "LADDER" | "FBD" if lexer::opens_sheet(source, rows, i) => {
                 let start = i;
                 let last = if words[i] == "FBD" {
                     "END_FBD"
@@ -594,11 +598,12 @@ fn expand(source: &[u16], tokens: &[u32]) -> Option<Option<Expansion>> {
     }) {
         return None;
     }
-    if rows.iter().any(|t| {
+    if rows.iter().enumerate().any(|(i, t)| {
         t[0] == IDENT
             && matches!(t[2] - t[1], 5 | 9)
             && (eq_ascii(&source[t[1] as usize..t[2] as usize], b"NAMESPACE")
-                || eq_ascii(&source[t[1] as usize..t[2] as usize], b"USING"))
+                || eq_ascii(&source[t[1] as usize..t[2] as usize], b"USING")
+                    && rows.get(i + 1).is_some_and(|r| r[0] == IDENT))
     }) {
         let text = namespaces::expand(source, tokens)?;
         if text.len() > crate::incremental::MAX_DOCUMENT {
@@ -774,6 +779,7 @@ fn lower_shifted(
         if matches!(kind, IDENT | KW)
             && matches!(to - from, 5..=7 | 9 | 12)
             && rows.get(i + 1).is_some_and(|r| matches!(r[0], IDENT | KW))
+            && !lexer::before_operator(source, rows, i)
             && [
                 b"METHOD".as_slice(),
                 b"REF_TO",
@@ -835,16 +841,9 @@ fn lower_shifted(
                     rows.get(i + 1).is_some_and(|r| r[0] == IDENT)
                         && eq_ascii(name, b"INITIAL_STEP")
                 }
-                6 | 3
-                    if rows.get(i + 1).is_some_and(|r| {
-                        let next = &source[r[1] as usize..r[2] as usize];
-                        r[0] != lexer::OP
-                            || eq_ascii(next, b"|")
-                            || eq_ascii(next, b"(")
-                            || eq_ascii(next, b"[")
-                    }) =>
-                {
-                    eq_ascii(name, b"LADDER") || eq_ascii(name, b"FBD")
+                6 | 3 => {
+                    (eq_ascii(name, b"LADDER") || eq_ascii(name, b"FBD"))
+                        && lexer::opens_sheet(source, rows, i)
                 }
                 _ => false,
             };

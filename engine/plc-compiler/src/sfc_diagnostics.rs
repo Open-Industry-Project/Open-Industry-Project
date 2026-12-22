@@ -206,9 +206,10 @@ pub(super) fn diagnose_sfc(source: &[u16], tokens: &[u32]) -> Option<Vec<Diagnos
 
         if w == "TRANSITION" {
             let mut j = i + 1;
-            // Optional transition name or priority before FROM.
+            // Optional transition name or priority before FROM. A variable named Transition
+            // reaches the end of its statement first.
             while j < rows.len()
-                && word(source, tokens, j).as_deref() != Some("FROM")
+                && !matches!(word(source, tokens, j).as_deref(), Some("FROM" | ";"))
                 && word(source, tokens, j).as_deref() != Some("END_TRANSITION")
             {
                 j += 1;
@@ -461,8 +462,7 @@ pub(super) fn diagnose_diagrams(source: &[u16], tokens: &[u32]) -> Option<Vec<Di
     for i in 0..rows.len() {
         if rows[i][0] == lexer::IDENT
             && word(source, tokens, i).as_deref() == Some("FBD")
-            && word(source, tokens, i + 1).as_deref() != Some(":")
-            && word(source, tokens, i + 1).as_deref() != Some(":=")
+            && lexer::opens_sheet(source, rows, i)
         {
             // Find matching END_FBD.
             let mut end = i + 1;
@@ -563,7 +563,7 @@ pub(super) fn diagnose_diagrams(source: &[u16], tokens: &[u32]) -> Option<Vec<Di
         }
         if rows[i][0] == lexer::IDENT
             && word(source, tokens, i).as_deref() == Some("LADDER")
-            && !matches!(word(source, tokens, i + 1).as_deref(), Some(":" | ":="))
+            && lexer::opens_sheet(source, rows, i)
         {
             let mut end = i + 1;
             while end < rows.len() && word(source, tokens, end).as_deref() != Some("END_LADDER") {
