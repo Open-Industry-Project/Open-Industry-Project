@@ -172,7 +172,7 @@ try {
         cpSync(folder, trial, { recursive: true })
         writeFileSync(join(trial, 'manifest.json'), manifestText)
         if (behavior !== undefined) writeFileSync(join(trial, 'behavior.js'), behavior)
-        const check = spawnSync(process.execPath, [join(repo, 'scripts/check-part.mjs'), folder, trial, '--no-trial', '--json'], { encoding: 'utf8' })
+        const check = spawnSync(process.execPath, [join(repo, 'scripts/check-part.mjs'), folder, trial, '--no-trial', '--existing-js', '--json'], { encoding: 'utf8' })
         try {
           const [was, now] = JSON.parse(check.stdout.slice(check.stdout.indexOf('[')))
           return { trial, was, now }

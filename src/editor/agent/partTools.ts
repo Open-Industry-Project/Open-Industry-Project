@@ -6,7 +6,7 @@
 
 import { getPackage, hasPackage, registerPackage } from '../../core/parts/partRegistry'
 import { prepareScriptCompiler } from '../../core/parts/oipBackend'
-import { EMPTY_OIP_PART, isOipScript } from '../../core/parts/oipSource'
+import { EMPTY_OIP_PART, isOipScript, JS_PARTS_END } from '../../core/parts/oipSource'
 import { manifestGeometry, manifestOfPackage, type PackageManifest, type PartPackage, type PartPackageGeometry, type RigLink } from '../../core/parts/partPackage'
 import { partFootprint } from '../../core/parts/partGeometry'
 import { partAdvice } from '../../core/parts/partAdvice'
@@ -48,7 +48,17 @@ const APP_OWNED = ['id', 'assets', 'origin', 'sdk'] as const
 
 const BEHAVIOR_SCHEMA = {
   type: 'string',
-  description: 'OIP Script (oip Name { ... }). The JavaScript definePart SDK is frozen; use it only for existing JavaScript parts.',
+  description: 'OIP Script (oip Name { ... }). JavaScript (definePart) is refused unless the part `id` names is already JavaScript.',
+}
+
+/** JavaScript is accepted only as an edit of a part that is already JavaScript. `base` is that part, null for a new one. */
+function refuseNewJavaScript(behavior: string, base: PartPackage | null): void {
+  if (isOipScript(behavior) || (base && !isOipScript(base.behavior))) return
+  throw new AgentToolError(
+    `${base ? `'${base.name}' is written in OIP Script, and this behavior is not` : "a new part's behavior must be OIP Script"}: start it with 'oip Name {'. ` +
+      'The JavaScript SDK (definePart) is frozen. Read get_part_sdk({ capabilities: "oip" }) and start from get_part_sdk({ example: "cycle-counter" }).' +
+      (base ? '' : " To change an existing JavaScript part, pass its 'id'."),
+  )
 }
 
 function packageOrRefuse(ctx: AgentToolContext, id: string): PartPackage {
@@ -286,7 +296,7 @@ const PART_PROCEDURE = [
   '1. Write new parts in OIP Script. Put fixed geometry in the manifest. Read get_part_sdk({ capabilities: "oip" }) and start from get_part_sdk({ example: "cycle-counter" }).',
   'See array-io for 10,000 eye/lamp pairs with a shared reset and per-lane feedback and snippets.laneCounter in the capabilities for a record per lane. Use accumulation-conveyor for a sensor and drive, diffuse-sensor for a beam and blade-stop for a joint.',
   'Build rig links in geometry (profile-rail, shelf-rack). Build procedural visual meshes in draw (roller-conveyor, belt-transfer). Check draw.commands, draw.paths and draw.limits. The roller example also covers typed functions and 3D math.',
-  'The JavaScript definePart SDK is frozen. Existing JavaScript parts still run in compatibility mode. When migrating one to OIP Script, keep the same parameters and tag names, check with check_part, and prove parity with run_test.',
+  'The JavaScript definePart SDK is frozen. Existing JavaScript parts run in compatibility mode until support ends on ' + JS_PARTS_END + '. When migrating one to OIP Script, keep the same parameters and tag names, check with check_part, and prove parity with run_test.',
   '2. check_part every draft. Pass the example manifest, behavior and sequence to verify its outputs. For named OIP Script controllers and legacy JavaScript callbacks omit sequence and use run_test after placement. Declare params and tag directions and types in the behavior.',
   '3. Look at it: place with apply_edits (op="add"), then capture_view from iso and top. Check the model sits inside the footprint and the part faces the flow.',
   '4. Prove it in a scene: run_test a spec that fails without the part doing its job, confirm it fails with the input withheld, then manage_test({ action: "save" }).',
@@ -522,6 +532,7 @@ export const checkPart: AgentTool = {
     const patch = optObj(args, 'manifest') ?? {}
     const behavior = editedBehavior(base?.behavior, args) ?? optStr(args, 'behavior') ?? base?.behavior
     if (behavior === undefined) throw new AgentToolError("give 'behavior' (or an 'id' to start from)")
+    refuseNewJavaScript(behavior, base)
     const geometry = patchedGeometry(base, args, patch)
     const manifest = { id: 'user.draft', name: 'Draft', ...(base ? manifestOfPackage(base) : {}), ...patch, ...(geometry ? { geometry } : {}) } as PackageManifest
     if (!manifest.geometry) throw new AgentToolError("a new part's manifest needs 'geometry' (get_part_sdk section 'Code or a model? Decide first')")
@@ -569,6 +580,8 @@ export const savePartDefinition: AgentTool = {
       }
       const name = str(args, 'name').trim()
       const patch = manifestPatch(args)
+      const behavior = optStr(args, 'behavior') ?? EMPTY_OIP_PART
+      refuseNewJavaScript(behavior, null)
       let id = idArg
       if (id !== undefined) {
         if (hasPackage(id)) throw new AgentToolError(`'${id}' already exists: omit create to edit it`)
@@ -586,7 +599,7 @@ export const savePartDefinition: AgentTool = {
         name,
         ...(category !== undefined ? { category } : {}),
       }
-      const pkg = refuseUnlessClean(await checkDraft(manifest, optStr(args, 'behavior') ?? EMPTY_OIP_PART), `'${name}'`)
+      const pkg = refuseUnlessClean(await checkDraft(manifest, behavior), `'${name}'`)
       registerPackage(pkg, true)
       ctx.store.addUserPackage(pkg)
       return { id: pkg.id, name: pkg.name, ...paramNames(pkg), footprint: footprintOf(pkg), ...(await adviceOf(pkg)) }
@@ -597,6 +610,7 @@ export const savePartDefinition: AgentTool = {
     const topCat = optStr(args, 'category')
     const mergedPatch: Partial<PackageManifest> = { ...patch, ...(topName ? { name: topName } : {}), ...(topCat !== undefined ? { category: topCat } : {}) }
     const behavior = editedBehavior(pkg.behavior, args) ?? optStr(args, 'behavior')
+    if (behavior !== undefined) refuseNewJavaScript(behavior, pkg)
     const geometry = patchedGeometry(pkg, args, mergedPatch)
     if (behavior === undefined && Object.keys(mergedPatch).length === 0 && !geometry) {
       throw new AgentToolError("give a change: 'behavior' or 'behaviorEdits', 'manifest', 'links' or 'joints'")
@@ -675,7 +689,7 @@ async function importSimReadyPart(ctx: AgentToolContext, readModel: NonNullable<
   const { isSimReadyGlb, simReadyImport } = await import('../parts/simReadyImport')
   if (!isSimReadyGlb(file.bytes))
     throw new AgentToolError(`${file.name} is not sim-ready (its scene has no extras.oip, docs/sim-ready-models.md): give id and link to put it on a link of a part`)
-  const r = simReadyImport(file.bytes, file.name)
+  const r = await simReadyImport(file.bytes, file.name)
   if (!r.ok) throw new AgentToolError(`${file.name} cannot be imported as written:\n${r.problems.join('\n')}`)
   const id = addNewPart(ctx.store, r.part)
   const g = r.read.geometry

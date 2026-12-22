@@ -78,16 +78,16 @@ checks the values themselves, as it checks any part.
 
 **Zones.** A place where the behavior reads what stands there (a wrapper's station, a sealer's tape head, a reject
 bin) is a node with a `zone`, the manifest's `{ size, counts? }`, centred on the node. An empty node placed for it is
-enough: the import makes it a `frame` link carrying the zone, and the behavior reads it by the node's name
-(`ctx.zone('station')`, `ctx.dress('station', ...)`, `ctx.join('station')`, `ctx.mark('SealZone', ...)`).
+enough: the import makes it a `frame` link carrying the zone, and the behavior names it by the node's name.
+The OIP Script components that read, dress, join, mark, change or remove what stands in one are listed under
+[Cargo in a zone](part-authoring-guide.md#cargo-in-a-zone).
 
 ```json
 { "name": "station", "translation": [0, 1.2, 0], "extras": { "oip": { "zone": { "size": [1.0, 0.8, 1.9] } } } }
 ```
 
 A switch that a machine's own moving piece trips (a limit switch, a proximity switch at a cylinder's end, a home
-cam) has no field. The behavior sets its tag from the joint's position: `ctx.measured.joints.<name>` for a joint it
-commands, or the servo's `position` for a servo, compared with the switch's position and its window. A beam or a zone
+cam) has no field. The behavior sets its tag from the joint's position (`position("name")` in OIP Script), compared with the switch's position and its window. A beam or a zone
 senses cargo, not the part's own links.
 
 **The model.** One whole-scene mesh link (`body`) draws everything no joint moves. A node with a `joint` becomes a
@@ -105,7 +105,7 @@ This is the one field that is not a rig field.
 
 **A moving node with a link of its own.** A node that has a `joint` and also a beam, a zone, a deck or a shape gets
 two links: `<link>_frame` carries the joint, and `<link>` carries the rest, so the name a behavior reads
-(`ctx.sense('PE_In')`) stays the node's.
+(`beam("PE_In", range)`) stays the node's.
 
 **Names.** A behavior addresses links, joints, beams and zones by name, so the names in the file are the names the
 behavior uses.
@@ -119,7 +119,7 @@ npm run import-model -- machine.glb --out parts/metal-detector
 ```
 
 A new folder contains `manifest.json`, the model under `assets/` and a starter
-`behavior.js`. The script lists joints, beams, zones, lamps and decks but does
+`behavior.oips`. The script lists joints, beams, zones, lamps and decks but does
 not drive them. The importer runs `check-part` on the resulting folder.
 Use `--json` for a machine-readable report.
 

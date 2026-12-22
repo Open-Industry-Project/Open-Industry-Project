@@ -1,5 +1,5 @@
-import { defineMessages, t } from '../core/i18n'
-import { isOipScript } from '../core/parts/oipSource'
+import { activeLocale, defineMessages, t } from '../core/i18n'
+import { isOipScript, JS_PARTS_END } from '../core/parts/oipSource'
 import { getPackage } from '../core/parts/partRegistry'
 import type { PartInstance } from '../core/types'
 
@@ -8,6 +8,9 @@ const M = defineMessages('migration', {
 })
 
 export const migrationGuideLabel = () => t(M.guide)
+
+/** The day support for JavaScript parts ends, written for the reader's language. */
+export const jsPartsEnd = () => new Date(`${JS_PARTS_END}T00:00`).toLocaleDateString(activeLocale(), { dateStyle: 'long' })
 
 type Page = 'guide' | 'parts' | null
 let page: Page = null
@@ -46,7 +49,8 @@ export function javaScriptParts(parts: readonly PartInstance[], lookup = getPack
   return groups
 }
 
-const storageKey = 'oip-web/js-compatibility-notices'
+// Named after the notice's text, so a project that showed the notice without a date shows the dated one once
+const storageKey = 'oip-web/js-support-end-notices'
 const seen = new Set<string>()
 
 /** As with the Watch list, a document keeps its preference across renames. */

@@ -1,6 +1,6 @@
 // Check one part folder, headless - the inner loop of authoring a part:
 //
-//   npm run check-part -- <part-folder...> [--json] [--no-trial | --trial-input <name>] [--test <sequence.json> [--checks-only]] [--load <length>x<width>x<height>]
+//   npm run check-part -- <part-folder...> [--json] [--no-trial | --trial-input <name>] [--test <sequence.json> [--checks-only]] [--load <length>x<width>x<height>] [--existing-js]
 //   npm run check-part -- --capabilities
 //
 // A part folder is manifest.json (or an example's rig.json) + behavior.js, behavior.ts or behavior.oips. A folder that holds
@@ -8,6 +8,8 @@
 // memory the way build-parts builds it (scripts/lib/buildPart.mjs). The checks below run on that build, and a
 // manifest or behavior beside it that differs from the build is a `stale` problem: either part.js changed and was not
 // built, or the file was edited (by the app's Part Editor or an agent tool) and the next build would undo it.
+// The JavaScript SDK is frozen, so a behavior.js, behavior.ts or part.js folder is a `frozen` problem and is not checked
+// further. A folder does not say whether its part is new, so --existing-js says it is not and checks it as before.
 // Four checks, cheapest first, and then a readout of what the part is once baked:
 //
 //   1. schema - the manifest against @oip/part-sdk's manifest.schema.json. Catches what the app would
@@ -60,9 +62,10 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = splitEqualsArgs()
 const asJson = argv.includes('--json')
 const noTrial = argv.includes('--no-trial')
+const existingJs = argv.includes('--existing-js')
 const checksOnly = argv.includes('--checks-only')
 const capabilities = argv.includes('--capabilities')
-const USAGE = 'usage: npm run check-part -- <part-folder...> [--json] [--no-trial | --trial-input <name>] [--test <sequence.json> [--checks-only]] [--load <length>x<width>x<height>]   (a folder holding manifest.json + behavior.oips or behavior.js, or a part.js)\n       npm run check-part -- --capabilities   (OIP Script syntax, limits, diagnostics and examples as JSON)'
+const USAGE = 'usage: npm run check-part -- <part-folder...> [--json] [--no-trial | --trial-input <name>] [--test <sequence.json> [--checks-only]] [--load <length>x<width>x<height>] [--existing-js]   (a folder holding manifest.json + behavior.oips; --existing-js also takes behavior.js or part.js)\n       npm run check-part -- --capabilities   (OIP Script syntax, limits, diagnostics and examples as JSON)'
 const usage = (why) => {
   if (why) console.error(why)
   console.error(USAGE)
@@ -88,7 +91,7 @@ for (let i = 0; i < argv.length; i++) {
     const file = argv[++i]
     if (!file) usage('expected a checkpoint file after --test')
     try { sequence = JSON.parse(readFileSync(file, 'utf8')) } catch (error) { usage(error.message) }
-  } else if (a === '--json' || a === '--no-trial' || a === '--checks-only' || a === '--capabilities') continue
+  } else if (a === '--json' || a === '--no-trial' || a === '--checks-only' || a === '--capabilities' || a === '--existing-js') continue
   else if (a.startsWith('--')) usage(`unknown option ${a}`)
   else targets.push(a)
 }
@@ -155,11 +158,19 @@ async function checkFolders() {
       problem('io', 'not a folder')
       continue
     }
+    const frozen = (file) => problem('frozen',
+      'The JavaScript SDK is frozen, so new parts must be OIP Script: write behavior.oips (npm run check-part -- --capabilities). ' +
+      'To check a part that was already JavaScript, add --existing-js. To convert one, see docs/javascript-migration.md', file)
     let manifestText
     let manifestLabel
     let behaviorSource
     let behaviorLabel = 'behavior'
     if (hasPartSource(target)) {
+      if (!existingJs) {
+        report.source = 'part.js'
+        frozen('part.js')
+        continue
+      }
       // A part written as one part.js: check what build-parts would write, and say when the files beside it are not that
       const built = buildPart(target, repo, { instantiatePartScript, compileRig })
       if (!built.files) {
@@ -187,6 +198,10 @@ async function checkFolders() {
       report.source = behavior.name
       if (!manifestPath) problem('io', 'no manifest.json (or rig.json) in the folder')
       if (behavior.error) problem(behavior.exit === 2 ? 'io' : 'load', behavior.error)
+      if (!behavior.error && behavior.projectFile !== 'behavior.oips' && !existingJs) {
+        frozen(behavior.name)
+        continue
+      }
       if (!manifestPath || behavior.error) continue
       manifestText = readFileSync(manifestPath, 'utf8')
       manifestLabel = manifestPath

@@ -168,7 +168,7 @@ eslint enforces both.
   Over MCP, use `get_part_sdk({ capabilities: 'oip' })`, `get_part_sdk({ example: 'cycle-counter' })` and `check_part`.
   The JavaScript Part SDK (`behavior.js`, `part.js` and callback types in [packages/part-sdk/](packages/part-sdk/)) is
   frozen at level 63 (`JS_SDK_FROZEN_LEVEL`, enforced by `npm run build-part-sdk -- --check`). Existing JavaScript parts
-  still run in compatibility mode, and Community library submissions require OIP Script. Keep the
+  run in compatibility mode until support for them ends on February 1, 2027, and Community library submissions require OIP Script. Keep the
   [authoring guide](docs/part-authoring-guide.md) in step with manifest and OIP Script capabilities.
 - **`docs/`** - design docs for the non-obvious systems. Read the matching doc before reworking an area:
   `architecture.md` (one core, two shells), `scene-composition.md`, `part-sandbox.md` (SES + Compartments, folder

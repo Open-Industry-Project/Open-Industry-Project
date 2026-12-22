@@ -22,6 +22,7 @@
 import type { ParamSchema } from './parts/partApi'
 import type { Controller } from './controller'
 import { isKnownDialect } from './dialect'
+import { JS_PARTS_END } from './parts/oipSource'
 
 /** The published ST capability manifest - probed from the engine, so it says what the engine actually accepts. */
 export const ST_CAPABILITIES_URL = 'https://www.openindustryproject.org/st-capabilities.json'
@@ -664,7 +665,8 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       'A part names its package by `packageId`, and every package the scene uses is this project\'s own copy, kept',
       'once in `parts/<slug>/`. Keep `manifest.json` and exactly one behavior file. Write OIP Script in `behavior.oips`',
       'starting with `oip Name {`. Declare tag bindings with `input` and `output`, settings with `param` and private',
-      'memory with `state`. Each `write` sees the new state after `next`. JavaScript goes in `behavior.js`.',
+      'memory with `state`. Each `write` sees the new state after `next`. ',
+      `A part that is already JavaScript keeps \`behavior.js\`. Support for JavaScript parts ends on ${JS_PARTS_END}.`,
       'For a JavaScript part built from `part.js`, edit that source and rebuild. Its manifest and behavior are generated.',
       '',
       'The app copies built-ins into `parts/` on save. Each records its version in `origin.app` so the app can offer',

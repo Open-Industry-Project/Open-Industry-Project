@@ -61,7 +61,7 @@ export async function bakeFolder(vite, arg) {
     const { instantiatePartScript } = await vite.ssrLoadModule('/src/core/parts/partScript.ts')
     const { compileRig } = await vite.ssrLoadModule('/src/core/rig/rigCompile.ts')
     const built = buildPart(arg, repo, { instantiatePartScript, compileRig })
-    if (!built.files) return { error: `${arg}: its part.js does not build - fix it first (npm run check-part -- ${arg}):\n  ${built.problems.join('\n  ')}`, exit: 1 }
+    if (!built.files) return { error: `${arg}: its part.js does not build - fix it first (npm run check-part -- ${arg} --existing-js):\n  ${built.problems.join('\n  ')}`, exit: 1 }
     const stale = built.files.filter((f) => !existsSync(join(arg, f.name)) || readFileSync(join(arg, f.name), 'utf8').replace(/\r\n/g, '\n') !== f.text).map((f) => f.name)
     if (stale.length > 0) {
       return {

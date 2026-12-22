@@ -19,7 +19,7 @@ import { Compartment, EditorState, type Text } from '@codemirror/state'
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
 import { isOipScript } from '../../core/parts/oipSource'
 import { getPackage } from '../../core/parts/partRegistry'
-import { migrationGuideLabel, migrationGuideOpen, openMigrationGuide } from '../partMigration'
+import { jsPartsEnd, migrationGuideLabel, migrationGuideOpen, openMigrationGuide } from '../partMigration'
 import { behaviorLanguage } from '../program/behaviorLang'
 import { peersEditingPart, setLocalEditingPart, subscribePeers, type RemotePeer } from '../../collab/session'
 import type { PartDiagnostic } from '../../sim/validatePart'
@@ -38,7 +38,7 @@ const M = defineMessages('behaviorEditor', {
   confirmClose: 'Close without applying? Your changes to this behavior will be lost.',
   dialogLabel: 'Edit behavior',
   title: 'Behavior:',
-  legacyJs: 'This part uses the frozen JavaScript SDK. Existing JavaScript parts still run, and no new JavaScript APIs will be added. Rewrite it in OIP Script when ready.',
+  legacyJs: 'This is a JavaScript part. Support for JavaScript parts ends on {date}. Convert it to OIP Script before then.',
   close: 'Close',
   othersEditingReadOnly: {
     one: '{names} is editing this part (opened read-only).',
@@ -272,7 +272,7 @@ export default function BehaviorEditor({ packageId, controller, onClose }: Props
         </div>
         {pkg && !isOipScript(pkg.behavior) && (
           <div className="behavior-legacy">
-            <span>{t(M.legacyJs)}</span>
+            <span>{t(M.legacyJs, { date: jsPartsEnd() })}</span>
             <button type="button" className="behavior-btn" onClick={openMigrationGuide}>
               {migrationGuideLabel()}
             </button>

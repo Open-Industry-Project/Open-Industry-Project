@@ -777,6 +777,10 @@ describe('a sim-ready import', () => {
     expect(params.length).toMatchObject({ type: 'number', default: 1 })
   })
 
+  it('refuses a conveyor param a script cannot declare', () => {
+    expect(() => imported({ bed: 'straight', surface: 'belt', speedParam: 'belt speed' })).toThrow(/conveyor\.speedParam: "belt speed" is not a param name/)
+  })
+
   it('declares nothing more for a conveyor that names no param', () => {
     const result = imported({ bed: 'straight', surface: 'belt' })
     expect(result.ok).toBe(true)

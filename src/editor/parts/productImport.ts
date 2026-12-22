@@ -14,6 +14,9 @@ import type { PartInstance } from '../../core/types'
 import { buildPackage } from '../../sim/buildPackage'
 import type { EditorStore } from '../store/store'
 
+/** The parts addProduct builds are OIP Script, so it needs the compiler loaded. */
+export { prepareScriptCompiler } from '../../core/parts/oipBackend'
+
 const MSG = defineMessages('productImport', {
   undo: 'Import product',
   finishedName: '{name} (finished)',

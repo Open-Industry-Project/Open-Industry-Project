@@ -179,7 +179,8 @@ those shots, and `--beside <earlier.mp4>` sets it beside one made before your ch
 ## Making Parts
 
 Start with the [part author's guide](docs/part-authoring-guide.md). Update it when extending
-OIP Script or the [JavaScript part SDK](packages/part-sdk/). Keep part behavior deterministic.
+OIP Script. The [JavaScript part SDK](packages/part-sdk/) is frozen and support for it
+ends on February 1, 2027, so write new parts in OIP Script. Keep part behavior deterministic.
 In JavaScript callbacks, use `ctx.simTime` and `ctx.rng()` for simulation time and random values.
 
 For catalog parts, edit `behavior.oips` and `rig.json` directly. The script's `draw` block

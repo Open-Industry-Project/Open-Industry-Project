@@ -167,6 +167,11 @@ export function simReadyPart(json: GltfJson, asset = 'model'): SimReadyResult {
   if (o0 !== undefined && typeof o0 !== 'string' && !(Array.isArray(o0) && o0.length === 3 && o0.every((v) => typeof v === 'number' && Number.isFinite(v))))
     problems.push('scene extras.oip.origin: a node\'s name, or a point [x, y, z] in the model\'s axes')
   if (head.conveyor !== undefined && !isObj(head.conveyor)) problems.push('scene extras.oip.conveyor: an object, the manifest\'s conveyor declaration')
+  // each becomes a param of the behavior, so it must be a name a script can declare
+  else for (const key of ['speedParam', 'frictionParam', 'reverseParam']) {
+    const name = (head.conveyor as Record<string, unknown> | undefined)?.[key]
+    if (typeof name === 'string' && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) problems.push(`scene extras.oip.conveyor.${key}: ${JSON.stringify(name)} is not a param name (letters, digits and _, not starting with a digit)`)
+  }
   if (head.materials !== undefined) {
     if (!Array.isArray(head.materials) || !head.materials.every((m) => isObj(m) && typeof m.id === 'string' && m.id !== ''))
       problems.push('scene extras.oip.materials: a list of the manifest\'s materials, each with an id')
@@ -562,42 +567,43 @@ function boundsOf(box: Box3Like, origin: Vec3): RigGeometry['bounds'] | null {
   }
 }
 
-/** The behavior an imported model starts with: New part's empty script, with the bed's locked params when it has
- *  one, and a comment listing what the script can drive and read. */
+/** The behavior an imported model starts with: a passive OIP Script with the bed's locked params when it has one, and
+ *  a comment listing what the script can drive and read. */
 export function simReadyBehavior(part: SimReadyPart, name: string): string {
   const oneLine = (s: string): string => s.replace(/[\r\n\u2028\u2029]+/g, ' ')
   const h = part.handles
-  const list = (label: string, xs: string[]): string[] => (xs.length ? [`//   ${label}: ${xs.join(', ')}`] : [])
-  const lines = [
-    `// ${oneLine(name)} - imported from a sim-ready model. Its rig is in manifest.json; this script is the behavior.`,
-    ...(h.joints.length || h.beams.length || h.zones.length || h.decks.length || h.lamps.length ? ['// What it can drive and read:'] : []),
-    ...list('joints (ctx.setJoint)', h.joints),
-    ...list('beams (ctx.sense)', h.beams),
-    ...list('zones (ctx.zone)', h.zones),
-    ...list('decks, in the order ctx.setSurfaceVelocity takes them', h.decks),
-    ...list('lamps (ctx.lamps)', h.lamps),
-    `definePart({`,
-  ]
+  const list = (label: string, xs: string[]): string[] => (xs.length ? [`//   ${label}: ${xs.map(oneLine).join(', ')}`] : [])
   const params: string[] = []
   const declared = new Set<string>()
   const param = (key: string, spec: string): void => {
     if (declared.has(key)) return
     declared.add(key)
-    params.push(`    ${/^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key)}: ${spec},`)
+    params.push(`  param ${key}: ${spec};`)
   }
   if (part.bed) {
-    param('length', `{ type: 'number', default: ${part.bed.length}, min: ${part.bed.length}, max: ${part.bed.length}, hidden: true, handle: { kind: 'face', axis: 'x' }, desc: 'Bed length, fixed by the model.' }`)
-    param('width', `{ type: 'number', default: ${part.bed.width}, min: ${part.bed.width}, max: ${part.bed.width}, hidden: true, handle: { kind: 'face', axis: 'z' }, desc: 'Bed width, fixed by the model.' }`)
+    param('length', `number = ${part.bed.length} { min: ${part.bed.length}, max: ${part.bed.length}, hidden: true, handle: { kind: "face", axis: "x" }, desc: "Bed length, fixed by the model." }`)
+    param('width', `number = ${part.bed.width} { min: ${part.bed.width}, max: ${part.bed.width}, hidden: true, handle: { kind: "face", axis: "z" }, desc: "Bed width, fixed by the model." }`)
   }
   // the params the model's conveyor declaration names, which the part must declare to load. The speed starts at 0,
   // as this script runs nothing; the friction at what the surface kind grips without one.
   const c = part.header.conveyor
   if (typeof c?.speedParam === 'string')
-    param(c.speedParam, `{ type: 'number', default: 0, min: -3, max: 3, step: 0.01, unit: 'm/s', label: 'Speed', desc: 'The conveying speed the host shows before the behavior runs (belt scroll, roller spin, the flow arrow). Set it to the machine\\'s speed, and drive the decks with ctx.setSurfaceVelocity.' }`)
+    param(c.speedParam, `number = 0 { min: -3, max: 3, step: 0.01, unit: "m/s", label: "Speed", desc: "The conveying speed the host shows before the behavior runs (belt scroll, roller spin, the flow arrow). Set it to the machine's speed, and name it as the speedParam of a surfaceDrive component to run the decks." }`)
   if (typeof c?.frictionParam === 'string')
-    param(c.frictionParam, `{ type: 'number', default: ${c.surface === 'roller' ? 0.42 : 0.59}, min: 0, step: 0.01, label: 'Friction', desc: 'Grip between the running surface and a standard carton, the figure a belt datasheet quotes.' }`)
-  if (typeof c?.reverseParam === 'string') param(c.reverseParam, `{ type: 'boolean', default: false, hidden: true, desc: 'Set by the snap to turn the flow around.' }`)
-  lines.push(...(params.length ? [`  params: {`, ...params, `  },`] : [`  params: {},`]))
-  lines.push(`  step(ctx) {`, `  },`, `})`, ``)
-  return lines.join('\n')
+    param(c.frictionParam, `number = ${c.surface === 'roller' ? 0.42 : 0.59} { min: 0, step: 0.01, label: "Friction", desc: "Grip between the running surface and a standard carton, the figure a belt datasheet quotes." }`)
+  if (typeof c?.reverseParam === 'string') param(c.reverseParam, `bool = false { hidden: true, desc: "Set by the snap to turn the flow around." }`)
+  return [
+    `// ${oneLine(name)} - imported from a sim-ready model. Its rig is in manifest.json; this script is the behavior.`,
+    ...(h.joints.length || h.beams.length || h.zones.length || h.decks.length || h.lamps.length ? ['// What it can drive and read (replace `passive;` with the components that do):'] : []),
+    ...list('joints (positionDrive, cylinder)', h.joints),
+    ...list('beams (presence, distance)', h.beams),
+    ...list('zones', h.zones),
+    ...list('decks (surfaceDrive)', h.decks),
+    ...list('lamps (indicator)', h.lamps),
+    `oip ImportedPart {`,
+    ...params,
+    `  passive;`,
+    `}`,
+    ``,
+  ].join('\n')
 }

@@ -8,7 +8,7 @@
 //
 // A GLB is a part when it is sim-ready: its nodes carry the rig's own fields in `extras.oip`
 // (docs/sim-ready-models.md, core/parts/simReadyRig.ts). The import writes a part folder (manifest.json, the model
-// under assets/, and a behavior.js that does nothing yet), then runs check-part on it. --update rewrites the rig,
+// under assets/, and a behavior.oips that does nothing yet), then runs check-part on it. --update rewrites the rig,
 // bounds, ports, conveyor, materials and model of a folder that already holds the part and keeps its behavior.js and
 // the rest of its manifest, so a re-exported model comes back in without losing the script written for it. It reads the
 // folder's earlier model again to tell the links, joints, ports and materials the import made from those the author
@@ -172,7 +172,7 @@ async function importSimReady(file) {
   const slug = id.replace(/^user\./, '').replace(/[^A-Za-z0-9._-]+/g, '-')
   const out = resolve(flags.get('--out') ?? slug)
   const update = flags.has('--update')
-  const behaviorName = update && existsSync(join(out, 'behavior.oips')) ? 'behavior.oips' : 'behavior.js'
+  const behaviorName = update && existsSync(join(out, 'behavior.js')) ? 'behavior.js' : 'behavior.oips'
   const conflict = behaviorConflict(out, behaviorName)
   if (conflict) fail(`${out}: ${conflict}`, 1)
   const manifestFile = join(out, 'manifest.json')
@@ -262,8 +262,8 @@ async function importSimReady(file) {
   for (const a of before?.assets ?? []) if (a.id === 'model' && typeof a.file === 'string' && a.file !== assetPath) rmSync(join(out, a.file), { force: true })
   writeFileSync(join(out, assetPath), bytes)
   writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n')
-  const behaviorFile = join(out, 'behavior.js')
-  if (behaviorName === 'behavior.js' && (!update || !existsSync(behaviorFile))) writeFileSync(behaviorFile, read.behavior(manifest.name))
+  const behaviorFile = join(out, 'behavior.oips')
+  if (behaviorName === 'behavior.oips' && (!update || !existsSync(behaviorFile))) writeFileSync(behaviorFile, read.behavior(manifest.name))
 
   const g = geometry
   const report = {
@@ -283,7 +283,7 @@ async function importSimReady(file) {
     notes: part.notes,
   }
   if (asJson) {
-    const check = spawnSync(process.execPath, [join(repo, 'scripts', 'check-part.mjs'), out, '--json'], { encoding: 'utf8', maxBuffer: 64 << 20 })
+    const check = spawnSync(process.execPath, [join(repo, 'scripts', 'check-part.mjs'), out, '--existing-js', '--json'], { encoding: 'utf8', maxBuffer: 64 << 20 })
     let checked
     try {
       checked = JSON.parse(check.stdout)
@@ -308,6 +308,6 @@ async function importSimReady(file) {
     console.log(`  check-part:`)
   }
   // the folder is checked as any part is; its warnings are the next things to fix
-  const check = spawnSync(process.execPath, [join(repo, 'scripts', 'check-part.mjs'), out], { stdio: 'inherit' })
+  const check = spawnSync(process.execPath, [join(repo, 'scripts', 'check-part.mjs'), out, '--existing-js'], { stdio: 'inherit' })
   process.exit(check.status === 0 ? 0 : 1)
 }

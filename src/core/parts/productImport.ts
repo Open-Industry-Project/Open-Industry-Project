@@ -119,6 +119,14 @@ export function pieceName(plan: Pick<ProductPlan, 'names'>, node: string): strin
   return plan.names?.[node]?.trim() || node
 }
 
+/** Cargo runs nothing of its own: the script only declares the mass. */
+const cargoScript = (mass: number): string[] => [
+  'oip ProductPart {',
+  `  param mass: number = ${mass} { min: 0.001, max: 500, step: 0.001, label: "Mass (kg)" };`,
+  '  passive;',
+  '}',
+]
+
 /** one part of an imported product, ready to build (sim/buildPackage) */
 export interface ProductPart {
   node: string
@@ -190,13 +198,7 @@ export function productParts(json: GltfJson, asset: PartAsset, plan: ProductPlan
     }
     const behavior = [
       `// ${name.replace(/\s+/g, ' ')}: ${p === base ? 'the base of an imported product, which its other pieces snap onto' : p === fixture ? 'the fixture an imported product is built in' : 'a piece of an imported product'}.`,
-      '// Cargo is passive, so step() is empty.',
-      'definePart({',
-      '  params: {',
-      `    mass: { type: 'number', default: ${mass}, min: 0.001, max: 500, step: 0.001, label: 'Mass (kg)' },`,
-      '  },',
-      '  step() {},',
-      '})',
+      ...cargoScript(mass),
       '',
     ].join('\n')
     return { node: p.node, manifest, behavior }
@@ -233,13 +235,7 @@ export function finishedPart(json: GltfJson, asset: PartAsset, id: string, name:
   }
   const behavior = [
     `// ${name.replace(/\s+/g, ' ')}: a finished product as one body, which its pieces are swapped for once the last is on.`,
-    '// Cargo is passive, so step() is empty.',
-    'definePart({',
-    '  params: {',
-    `    mass: { type: 'number', default: ${mass}, min: 0.001, max: 500, step: 0.001, label: 'Mass (kg)' },`,
-    '  },',
-    '  step() {},',
-    '})',
+    ...cargoScript(mass),
     '',
   ].join('\n')
   return { manifest, behavior, centre: c }

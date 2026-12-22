@@ -73,6 +73,8 @@ Its outputs are `Line_Busy` and `Line_Count`.
   joints, colliders. For OIP Script logic, passive OIP Script rig links and declarative components in either
   language, `--test sequence.json` runs
   [component checkpoints](part-authoring-guide.md#component-checkpoints) in a single headless simulation.
+  A JavaScript folder (`behavior.js`, `behavior.ts` or `part.js`) is a `frozen` problem, since new parts are OIP
+  Script. Add `--existing-js` to check a part that was already JavaScript.
   Omit `--test` to validate a part without components or rig links. For a named OIP Script controller or
   JavaScript callbacks, place the part and run `npm run test-project -- <project>` to check its behavior.
   A checkpoint patches parameters, replaces the set of driven inputs and advances
@@ -136,7 +138,7 @@ Its outputs are `Line_Busy` and `Line_Count`.
 - **`npm run import-model -- <file.glb> [--out <part-folder>] [--id <part-id>] [--name|--description|--attribution <text>] [--update] [--force] [--json]`** - a
   sim-ready model to a part folder: a GLB whose nodes carry the rig's own fields in `extras.oip`
   ([sim-ready-models.md](sim-ready-models.md)). It writes `manifest.json` (the rig, bounds, ports and conveyor), the
-  model under `assets/` and a `behavior.js` that does nothing yet, listing the joints, beams, zones and decks it can
+  model under `assets/` and a `behavior.oips` that does nothing yet, listing the joints, beams, zones and decks it can
   drive, then runs `check-part` on the folder. `--update` brings a re-exported model into a folder that holds the part
   and keeps its behavior file, and the links, joints and ports the author added: those the folder's earlier model
   does not make, read from it again ([sim-ready-models.md](sim-ready-models.md) "The import"). It notes a model link

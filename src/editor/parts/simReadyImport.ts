@@ -3,6 +3,7 @@
 // does nothing yet. Import part and the import_model agent tool both call it; scripts/import-model.mjs writes the same
 // part to a folder.
 import { parseGlb } from '../../core/glbBox'
+import { prepareScriptCompiler } from '../../core/parts/oipBackend'
 import { bytesToBase64 } from '../../core/parts/partAssets'
 import { simReadyBehavior, simReadyHeader, simReadyPart, type SimReadyPart } from '../../core/parts/simReadyRig'
 import type { ImportedPart } from '../controller/partAuthoring'
@@ -19,7 +20,7 @@ export function isSimReadyGlb(bytes: Uint8Array): boolean {
 }
 
 /** The part a sim-ready GLB makes, or what stops it. `fileName` names the part when the model does not. */
-export function simReadyImport(bytes: Uint8Array, fileName: string): SimReadyImport {
+export async function simReadyImport(bytes: Uint8Array, fileName: string): Promise<SimReadyImport> {
   let json: unknown
   try {
     json = parseGlb(bytes).json
@@ -28,6 +29,12 @@ export function simReadyImport(bytes: Uint8Array, fileName: string): SimReadyImp
   }
   const r = simReadyPart(json, 'model')
   if (!r.ok) return r
+  try {
+    // the caller builds the part, whose OIP Script behavior needs the compiler
+    await prepareScriptCompiler()
+  } catch (e) {
+    return { ok: false, problems: [`the OIP Script compiler did not load: ${(e as Error).message}`] }
+  }
   const h = r.part.header
   const name = h.name ?? fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
   return {

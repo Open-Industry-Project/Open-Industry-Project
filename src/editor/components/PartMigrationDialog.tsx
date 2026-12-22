@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { defineMessages, t } from '../../core/i18n'
 import { dialogHost } from '../dialogHost'
-import { closeMigration, javaScriptParts, migrationGuideLabel, openMigrationGuide } from '../partMigration'
+import { closeMigration, javaScriptParts, jsPartsEnd, migrationGuideLabel, openMigrationGuide } from '../partMigration'
 import type { EditorStore } from '../store/store'
 import { trapTab, useModalKeys } from './inspector/menu'
 import { CloseIcon } from './toolbarIcons'
 
 const M = defineMessages('partMigrationDialog', {
   title: 'Move to OIP Script',
-  intro: 'The JavaScript SDK is frozen. Existing JavaScript parts still run in compatibility mode. Convert them to OIP Script by hand or with an AI assistant.',
+  intro: 'Support for JavaScript parts ends on {date}. Until then they run in compatibility mode. Convert them to OIP Script by hand or with an AI assistant.',
   backup: 'Save a backup and record how the part responds to its inputs.',
   replace: 'In Parts, open Edit Behavior. Replace the JavaScript with OIP Script and choose Apply. Keep the same parameters and tag names.',
   verify: 'Stop and restart the simulation. Check every placement before converting another part.',
@@ -44,7 +44,7 @@ export default function PartMigrationDialog({ page, store }: { page: 'guide' | '
         </div>
         {guide ? (
           <>
-            <p className="author-intro">{t(M.intro)}</p>
+            <p className="author-intro">{t(M.intro, { date: jsPartsEnd() })}</p>
             <ol>
               <li>{t(M.backup)}</li>
               <li>{t(M.replace)}</li>

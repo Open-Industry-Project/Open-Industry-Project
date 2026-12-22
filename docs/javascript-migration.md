@@ -3,8 +3,14 @@
 Use [OIP Script](part-authoring-guide.md#oip-script) for all new parts. The
 JavaScript SDK (`definePart`, `PartContext`, `GeometryBuilder` and `part.js`) is
 **frozen** at Part SDK level 63. No new JavaScript APIs will be added, and
-Community library submissions require OIP Script. Existing JavaScript parts
-still load and run in compatibility mode while you migrate them.
+Community library submissions require OIP Script. The agent tools and `check-part` refuse a
+new JavaScript part (`check-part --existing-js` checks one you already have).
+
+**Support for JavaScript parts ends on February 1, 2027.** Until then existing JavaScript parts
+still load and run in compatibility mode, so convert them before that date.
+
+Opening a project replaces its [unedited catalog parts](part-sources.md#catalog-parts-saved-as-javascript) and converts
+its unedited imported robots, so only parts you wrote or edited need converting.
 
 One **placed** JavaScript part puts the whole run in compatibility mode, even if
 it only declares components. Unused library entries have no effect. In this

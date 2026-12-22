@@ -20,8 +20,9 @@ Check that the part loads, inspect its position and motion, then test its behavi
 - Write solids, repeat patterns and visual meshes in a `geometry` block. See `shelf-rack` and `profile-rail`.
 - Draw visual meshes that follow the parameters in a `draw` block, as the built-in parts do. See `belt-transfer` and
   `examples/parts/fence`.
-- The **JavaScript SDK** (`behavior.js` and `part.js`) is frozen. Write all new parts in OIP Script. Existing
-  JavaScript parts still run in compatibility mode, and Community library submissions require OIP Script.
+- The **JavaScript SDK** (`behavior.js` and `part.js`) is frozen. Write all new parts in OIP Script: the tools
+  refuse a new JavaScript part, and `check-part` needs `--existing-js` to check one that already exists. Existing
+  JavaScript parts run in compatibility mode until support for them ends on February 1, 2027, and Community library submissions require OIP Script.
 - To convert a JavaScript part to OIP Script, keep its part ID, manifest, parameters and tag names, rewrite its
   logic or drawing using `get_part_sdk({ capabilities: 'oip' })`, check it with `check_part` and prove parity with
   `run_test`.
@@ -58,8 +59,7 @@ Build the source in its own folder (`npm run build-parts -- <project>/parts/<slu
 On the CLI side a part can be one `part.js`: a `definePart` holding `manifest`, the params, `rig(p)` computed from
 the params, `geometry()` and `step()`, importing shared modules by relative path (a project keeps them in
 `parts/_shared/`). `npm run build-parts -- <folder>` writes the folder's `manifest.json` and `behavior.js` from it,
-and `npm run check-part -- <folder>` checks that build. Prefer it when the rig follows the params, since the build
-works out the param refs. The guide's "Writing a part as one `part.js`" has the details.
+and `npm run check-part -- <folder> --existing-js` checks that build. This is for parts already written that way. The guide's "Writing a part as one `part.js`" has the details.
 
 ## 1. Copy before you write
 

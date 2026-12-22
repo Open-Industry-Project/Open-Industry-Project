@@ -47,6 +47,25 @@ it('check-part runs the counter and locates compiler errors in the same batch', 
   expect(broken.problems).toMatchObject([{ kind: 'load', line: 3, column: 14, where: 'behavior.oips line 3:14' }])
 }, 120_000)
 
+it('check-part refuses a JavaScript part unless it is said to exist already', () => {
+  const js = folder(), built = folder()
+  for (const dir of [js, built]) copyFileSync(join(example, 'manifest.json'), join(dir, 'manifest.json'))
+  writeFileSync(join(js, 'behavior.js'), 'definePart({ step() {} })')
+  writeFileSync(join(built, 'part.js'), 'definePart({ step() {} })')
+  const check = (...args) => {
+    const run = spawnSync(process.execPath, ['scripts/check-part.mjs', ...args, '--json'], { encoding: 'utf8' })
+    return { status: run.status, reports: JSON.parse(run.stdout) }
+  }
+  const refused = check(js, built, example)
+  expect(refused.status).toBe(1)
+  expect(refused.reports).toMatchObject([
+    { ok: false, problems: [{ kind: 'frozen', where: 'behavior.js', message: expect.stringContaining('--existing-js') }] },
+    { ok: false, problems: [{ kind: 'frozen', where: 'part.js' }] },
+    { ok: true },
+  ])
+  expect(check(js, '--existing-js')).toMatchObject({ status: 0, reports: [{ ok: true, source: 'behavior.js' }] })
+}, 120_000)
+
 it('checks 10,000 scalar pairs with bounded summaries, readings and failures', () => {
   const dir = folder()
   copyFileSync(join(example, 'manifest.json'), join(dir, 'manifest.json'))

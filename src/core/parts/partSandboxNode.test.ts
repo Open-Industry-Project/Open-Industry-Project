@@ -38,7 +38,7 @@ describe('part code in Node', () => {
         JSON.stringify({ id: 'test.hostile', name: 'Hostile', geometry: { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [0.4, 0.4, 0.4] }, offset: [0, 0.2, 0] }], joints: [] } }),
       )
       writeFileSync(join(part, 'behavior.js'), hostile(marker))
-      const run = spawnSync(process.execPath, [join(repo, 'scripts/check-part.mjs'), part, '--no-trial'], { cwd: repo, encoding: 'utf8' })
+      const run = spawnSync(process.execPath, [join(repo, 'scripts/check-part.mjs'), part, '--no-trial', '--existing-js'], { cwd: repo, encoding: 'utf8' })
       const said = `${run.stdout}\n${run.stderr}`
       expect(run.error).toBeUndefined()
       // the CLI reached the part and the sandbox stopped it loading, so a CLI that died early cannot pass this

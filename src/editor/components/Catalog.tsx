@@ -12,7 +12,7 @@ import { categoryOrder, isStandardCategory, packageCategory, sameCategory } from
 import type { ShelfStatus } from '../../core/parts/partShelf'
 import type { EditorController } from '../controller'
 import type { EditorState } from '../store/store'
-import { openMigrationGuide } from '../partMigration'
+import { jsPartsEnd, openMigrationGuide } from '../partMigration'
 import { downloadPart } from '../parts/partFile'
 import { shippedAssetBytes, warmShippedAssets } from '../parts/shippedAssetCache'
 import { preloadBehaviorEditor } from './behaviorEditorChunk'
@@ -40,11 +40,12 @@ import { RobotOptionsDialog } from './RobotOptionsDialog'
 // Load the assembly reader and dialog alongside the chosen file. A failed import
 // follows the same error path as a file that could not be read.
 async function loadProduct(file: File) {
-  const [buf, { ProductImportDialog }, { readProductModel, addProduct }] = await Promise.all([
+  const [buf, { ProductImportDialog }, { readProductModel, addProduct, prepareScriptCompiler }] = await Promise.all([
     file.arrayBuffer(),
     import('./ProductImportDialog'),
     import('../parts/productImport'),
   ])
+  await prepareScriptCompiler()
   return { model: readProductModel(file.name, new Uint8Array(buf)), Dialog: ProductImportDialog, addProduct }
 }
 
@@ -54,7 +55,7 @@ const M = defineMessages('catalog', {
   viewOnlyLink: 'View only: editing is disabled on this link',
   newPartTitle: 'Start with a box you can reshape and add nodes to. New parts use OIP Script.',
   legacyJs: 'Legacy JS',
-  legacyJsTitle: '“{name}” uses the frozen JavaScript SDK. Open the guide to migrating to OIP Script.',
+  legacyJsTitle: '“{name}” is a JavaScript part. Support for JavaScript parts ends on {date}. Open the guide to converting it to OIP Script.',
   newPart: '＋ New part',
   importTitle: 'Import shared part files into this project, or make a new part from a model (.glb, STEP or USD) or a robot (a URDF file, or a .zip of its folder)',
   importTitleDesktop: 'Import shared part files or a folder of parts into this project, or make a new part from a model or a robot (a URDF file, or a .zip of its folder)',
@@ -180,7 +181,7 @@ function shelfBadge(status: CardShelfStatus, name: string): { label: string; tit
 
 function legacyBadge(pkg: PartPackage) {
   if (isOipScript(pkg.behavior)) return null
-  const title = t(M.legacyJsTitle, { name: pkg.name })
+  const title = t(M.legacyJsTitle, { name: pkg.name, date: jsPartsEnd() })
   return (
     <button type="button" className="catalog-card-badge" data-testid="part-legacy-js" title={title} aria-label={title} onClick={openMigrationGuide}>
       {t(M.legacyJs)}

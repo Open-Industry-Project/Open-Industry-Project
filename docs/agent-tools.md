@@ -34,7 +34,7 @@ The [build-a-line skill](../.claude/skills/build-a-line/SKILL.md) covers layout,
 
 ## Choosing a part behavior
 
-Write new parts in OIP Script for PLC tag logic, physical devices, drives, encoders, [parametric rig links](part-authoring-guide.md#parametric-rig-links) and procedural meshes. The JavaScript SDK is frozen; keep the existing source format only for routine edits on a legacy JavaScript part, or convert it with [javascript-migration.md](javascript-migration.md).
+Write new parts in OIP Script for PLC tag logic, physical devices, drives, encoders, [parametric rig links](part-authoring-guide.md#parametric-rig-links) and procedural meshes. The JavaScript SDK is frozen, and support for JavaScript parts ends on February 1, 2027. `check_part` and `save_part_definition` refuse a new JavaScript part, and refuse to replace OIP Script with JavaScript. Keep the existing source format only for routine edits on a legacy JavaScript part, or convert it with [javascript-migration.md](javascript-migration.md).
 
 1. Call `get_part_sdk({ capabilities: "oip" })` for syntax, limits, diagnostic codes and example keys.
 2. Call `get_part_sdk({ example: "sensor-debounce" })` (or `"array-io"`, `"cycle-counter"`, `"roller-conveyor"`) for a working `manifest`, `behavior` and checkpoint `sequence`.

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { defineMessages, t } from '../../core/i18n'
 import type { SimClient } from '../../sim/client'
-import { javaScriptParts, markNoticeSeen, migrationGuideLabel, noticeSeen, openAffectedParts, openMigrationGuide } from '../partMigration'
+import { javaScriptParts, jsPartsEnd, markNoticeSeen, migrationGuideLabel, noticeSeen, openAffectedParts, openMigrationGuide } from '../partMigration'
 import type { EditorStore } from '../store/store'
 import { CloseIcon } from './toolbarIcons'
 
@@ -11,7 +11,7 @@ const M = defineMessages('compatibilityNotice', {
     one: '{count} placed part uses JavaScript.',
     other: '{count} placed parts use JavaScript.',
   },
-  hint: 'The JavaScript SDK is frozen and may slow the simulation. Convert these parts to OIP Script.',
+  hint: 'Support for JavaScript parts ends on {date}. Convert these parts to OIP Script before then. They may also slow the simulation.',
   parts: 'View affected parts',
   dismiss: 'Dismiss',
 })
@@ -42,7 +42,7 @@ function PartNotice({ store, project }: { store: EditorStore; project: string })
       <div className="part-build-toast info" role="status" data-testid="compatibility-notice">
         <div className="part-build-toast-body">
           <span className="part-build-toast-title">{t(M.title)}</span>
-          <span className="part-build-toast-error">{t(M.used, { count })} {t(M.hint)}</span>
+          <span className="part-build-toast-error">{t(M.used, { count })} {t(M.hint, { date: jsPartsEnd() })}</span>
           <div className="compatibility-actions">
             <button className="part-build-toast-action" onClick={openAffectedParts}>{t(M.parts)}</button>
             <button className="part-build-toast-action" onClick={openMigrationGuide}>{migrationGuideLabel()}</button>

@@ -34,16 +34,15 @@ These downloads are the last release before the desktop app moved to Rust.
 ## Project Status
 
 OIP ships continuously from `main` with date-based build identities (`YYYY.M.D`) and independent format
-and SDK compatibility levels. See [versioning and migrations](docs/versioning.md).
+compatibility levels. See [versioning and migrations](docs/versioning.md).
 
 **Back up important projects before updating.** A new build can change how projects load,
 how custom parts run and how the PLC interprets a program.
 
 - **Projects and scenes.** The editor upgrades older projects, `.oip` files and shared rooms
   when it can. Some versions may require manual changes.
-- **Custom parts ([OIP Script](docs/part-authoring-guide.md#oip-script) and the [part SDK](packages/part-sdk/)).**
-  OIP Script, the JavaScript behavior API and the manifest format can change, and a custom part
-  may need edits to keep working.
+- **Custom parts.** [OIP Script](docs/part-authoring-guide.md#oip-script) and the manifest format can
+  change, and a custom part may need edits to keep working.
 - **The PLC engine.** Fixes to parsing, execution or export can change a program's behavior.
   Rerun your [project tests](docs/project-tests.md) after an update.
 
@@ -60,8 +59,7 @@ or tell us on [Discord](https://discord.gg/ACRPr6sBpH).
   S7 PUT/GET and SLMP. The native build in this repository lacks the OPC UA, EtherNet/IP and
   ADS services described for other desktop builds.
 - MQTT publishing and writes from a dashboard or HMI. A browser needs a broker with WebSocket support.
-- Custom parts in [OIP Script](docs/part-authoring-guide.md#oip-script) or JavaScript via the
-  [part SDK](packages/part-sdk/), or from your own model (.glb, STEP or USD)
+- Custom parts in [OIP Script](docs/part-authoring-guide.md#oip-script), or from your own model (.glb, STEP or USD)
 - Breakpoints, recordings and [project tests](docs/project-tests.md) for a line's control logic
 - Walk the line in first person, or in VR
 - Live collaboration, and view-only links

@@ -227,8 +227,8 @@ describe('simReadyPart', () => {
   it('makes a package the validator accepts, its bed params in the behavior', () => {
     const part = read(machine())
     const behavior = simReadyBehavior(part, 'Pusher conveyor')
-    expect(behavior).toMatch(/length: \{ type: 'number', default: 1, min: 1, max: 1/)
-    expect(behavior).toMatch(/decks, in the order ctx.setSurfaceVelocity takes them: COL_Deck/)
+    expect(behavior).toMatch(/param length: number = 1 \{ min: 1, max: 1/)
+    expect(behavior).toMatch(/decks \(surfaceDrive\): COL_Deck/)
     const problems = validatePartPackage({
       format: 7,
       id: 'acme.pusher',

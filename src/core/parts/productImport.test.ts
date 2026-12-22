@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { behaviorFileName } from './oipSource'
+import { instantiatePartScript } from './partScript'
 import { validatePartPackage } from './partValidate'
 import { finishedPart, defaultProductOrder, idSegment, productParts, productPieces } from './productImport'
 
@@ -51,6 +53,8 @@ describe('a product model as an assembly', () => {
       // every one is a valid cargo part, drawing its own node of the model about its centre
       expect(validatePartPackage({ ...p.manifest, format: 7, params: { mass: { type: 'number', default: 1 } }, behavior: p.behavior })).toEqual([])
       expect(p.manifest.cargo).toBeDefined()
+      expect(behaviorFileName(p.behavior)).toBe('behavior.oips')
+      expect(instantiatePartScript(p.behavior).def?.params).toMatchObject({ mass: { type: 'number', min: 0.001 } })
       const geo = p.manifest.geometry as { links: { name: string; shape: { keepNode?: string }; offset: number[] }[] }
       expect(geo.links[0]!.shape.keepNode).toBe(p.node)
     }

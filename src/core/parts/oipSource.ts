@@ -1,3 +1,6 @@
+/** The day support for JavaScript parts ends (ISO date). The app's warnings and the agent guidance state it. */
+export const JS_PARTS_END = '2027-02-01'
+
 /** A new catalog part and an imported rig without a controller start from the same cached source. */
 export const EMPTY_OIP_PART = `oip NewPart {
   // Edit links and joints in the Inspector. Replace passive with components or control logic.

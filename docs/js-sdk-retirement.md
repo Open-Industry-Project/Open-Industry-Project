@@ -2,6 +2,8 @@
 
 All shipped catalog parts (`examples/parts/`) and OIP Script examples (`examples/oip-script/`) compile and run in Rust (`engine/world`, both native and WebAssembly) without evaluating JavaScript part code. Legacy `behavior.js` parts remain supported behind explicit quarantine boundaries so they can be removed cleanly without disturbing OIP Script or external controller modules.
 
+Support for `behavior.js` parts ends on **February 1, 2027** (`JS_PARTS_END` in `src/core/parts/oipSource.ts`, which the app's warnings show). The work under [Remaining Pre-Retirement Work](#remaining-pre-retirement-work) has to be done by then.
+
 ## Quarantine Boundary
 
 1. **Part validation and idle poses (`src/sim/legacyJsCompat.ts`)**:

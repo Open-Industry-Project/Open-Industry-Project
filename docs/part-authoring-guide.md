@@ -6,7 +6,7 @@ physical devices, [conveyor drives](#combining-devices-and-logic), [catalog cont
 [parametric rig links](#parametric-rig-links) and [procedural meshes](#procedural-meshes).
 
 The [JavaScript SDK](#components) is frozen at Part SDK level 63. Existing JavaScript parts
-still run in compatibility mode, and no new JavaScript APIs will be added. Write new parts
+run in compatibility mode until support for them ends on February 1, 2027, and no new JavaScript APIs will be added. Write new parts
 (including Community library submissions) in OIP Script. For routine edits on an existing
 JavaScript part, keep its language until you migrate it with the [migration guide](javascript-migration.md).
 
@@ -1111,7 +1111,7 @@ a `part.js` or anything else under `parts/`.
 - `npm run build-parts -- path/to/parts/my-part` writes `manifest.json` and `behavior.js` beside the `part.js`.
 - `npm run build-parts -- --check path/to/parts/my-part` writes nothing, and fails when either file differs from
   what the `part.js` builds.
-- `npm run check-part -- path/to/parts/my-part` builds the part in memory and checks the build
+- `npm run check-part -- path/to/parts/my-part --existing-js` builds the part in memory and checks the build
   ([Does it load?](#1-does-it-load)). It also reports a `stale` problem when the files beside the `part.js` are not
   what it builds.
 

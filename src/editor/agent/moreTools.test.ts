@@ -372,12 +372,12 @@ describe('agent tools: part definitions', () => {
     expect(turned.warnings).toEqual([expect.stringContaining('link "body": rotation [0, 90, 0] turns more than a full turn; rotation is in radians')])
     // a draft with no id is in no registry, and is still measured
     const geometry = { kind: 'rig', links: [{ name: 'body', shape: { kind: 'box', size: [2, 1, 1] }, offset: [0, 0.5, 0] }], joints: [] }
-    const fresh = (await ok(c, 'check_part', { manifest: { geometry }, behavior: 'definePart({ step(ctx) {} })' })) as Record<string, unknown>
+    const fresh = (await ok(c, 'check_part', { manifest: { geometry }, behavior: 'oip Draft { passive; }' })) as Record<string, unknown>
     expect(fresh).toMatchObject({ ok: true, footprint: { length: 2, width: 1, bottom: 0, top: 1 }, measured: { model: { x: [-1, 1], y: [0, 1], z: [-0.5, 0.5] } } })
     expect(fresh.warnings).toBeUndefined()
     // a hidden link hides the links under it too, so none of them is model; they are still colliders
     const under = { kind: 'rig', links: [...geometry.links, { name: 'aux', shape: { kind: 'frame' }, offset: [1, 0, 0], hidden: true }, { name: 'stop', parent: 'aux', shape: { kind: 'box', size: [0.2, 1, 1] }, offset: [0, 0.5, 0] }], joints: [] }
-    const hid = (await ok(c, 'check_part', { manifest: { geometry: under }, behavior: 'definePart({ step(ctx) {} })' })) as Record<string, unknown>
+    const hid = (await ok(c, 'check_part', { manifest: { geometry: under }, behavior: 'oip Draft { passive; }' })) as Record<string, unknown>
     expect(hid).toMatchObject({ ok: true, measured: { model: { x: [-1, 1] }, colliders: { x: [-1, 1.1] } } })
     off()
     expect(heard).not.toHaveBeenCalled()
@@ -389,7 +389,7 @@ describe('agent tools: part definitions', () => {
     // a deck 0.6 m wide with a guide 0.1 m into its lane: 0.5 m left
     const deck = { name: 'deck', shape: { kind: 'box', size: [2, 0.1, 0.6] }, offset: [0, 0.35, 0], conveys: true }
     const guide = { name: 'guide', shape: { kind: 'box', size: [0.4, 0.2, 0.2] }, offset: [0, 0.5, 0.3] }
-    const draft = { manifest: { geometry: { kind: 'rig', links: [deck, guide], joints: [] } }, behavior: 'definePart({ step(ctx) {} })' }
+    const draft = { manifest: { geometry: { kind: 'rig', links: [deck, guide], joints: [] } }, behavior: 'oip Draft { passive; }' }
     const lane = (r: Record<string, unknown>): string[] => ((r.warnings as string[] | undefined) ?? []).filter((w) => w.includes('"guide"'))
     expect(lane((await ok(c, 'check_part', draft)) as Record<string, unknown>)).toEqual([])
     expect(lane((await ok(c, 'check_part', { ...draft, load: [0.4, 0.45, 0.3] })) as Record<string, unknown>)).toEqual([])
@@ -413,17 +413,37 @@ describe('agent tools: part definitions', () => {
 
   it('save_part_definition creates a checked definition, refuses typo ids without create, then apply_edits places it', async () => {
     const c = ctx()
-    const r = (await ok(c, 'save_part_definition', { name: 'Lift Table', behavior: LIFT_BEHAVIOR })) as { id: string; footprint: Record<string, number> }
+    const behavior = 'oip LiftTable { param height: number = 0.5; passive; }'
+    const r = (await ok(c, 'save_part_definition', { name: 'Lift Table', behavior })) as { id: string; footprint: Record<string, number> }
     created.push(r.id)
     expect(r.id).toBe('user.lift-table')
-    expect(getPackage(r.id)?.behavior).toBe(LIFT_BEHAVIOR)
+    expect(getPackage(r.id)?.behavior).toBe(behavior)
     expect(r.footprint).toMatchObject({ length: 0.6, top: 0.6 })
     expect(c.store.getState().userPackages.map((p) => p.id)).toContain('user.lift-table')
     await edit(c, { op: 'add', package: 'user.lift-table', position: [0, 0, 0] })
     expect(await refused(c, 'save_part_definition', { create: true, name: 'Again', id: 'user.lift-table' })).toMatch(/already exists/)
-    expect(await refused(c, 'save_part_definition', { id: 'user.typo-id', behavior: LIFT_BEHAVIOR })).toMatch(/no part definition/)
-    expect(await refused(c, 'save_part_definition', { name: 'Bad', behavior: 'definePart({ step() { Date.now() } })' })).toMatch(/was not kept:\n- determinism/)
+    expect(await refused(c, 'save_part_definition', { id: 'user.typo-id', behavior })).toMatch(/no part definition/)
+    expect(await refused(c, 'save_part_definition', { name: 'Bad', behavior: 'oip Bad { output ok: bool = "Ok"; write ok = typo; }' })).toMatch(/was not kept:\n- load \[unknown_name\]/)
     expect(await refused(c, 'save_part_definition', { name: 'Owned', manifest: { assets: [] } })).toMatch(/'assets' is the app's to write/)
+  })
+
+  it('refuses a new JavaScript part, and edits one that is already JavaScript', async () => {
+    const c = ctx()
+    const geometry = LIFT.geometry
+    for (const tool of ['check_part', 'save_part_definition']) {
+      expect(await refused(c, tool, { ...(tool === 'check_part' ? {} : { name: 'New' }), manifest: { geometry }, behavior: LIFT_BEHAVIOR })).toMatch(/must be OIP Script.*frozen.*pass its 'id'/)
+    }
+    expect(c.store.getState().userPackages).toEqual([])
+    const made = (await ok(c, 'save_part_definition', { name: 'Blank' })) as { id: string }
+    created.push(made.id)
+    for (const tool of ['check_part', 'save_part_definition']) {
+      expect(await refused(c, tool, { id: made.id, behavior: LIFT_BEHAVIOR })).toMatch(/'Blank' is written in OIP Script/)
+      await ok(c, tool, { id: LIFT.id, behavior: LIFT_BEHAVIOR.replace('max: 2', 'max: 3') })
+    }
+    expect(getPackage(made.id)?.behavior).toBe(EMPTY_OIP_PART)
+    // a JavaScript part may move to OIP Script, and then stays there
+    await ok(c, 'save_part_definition', { id: LIFT.id, behavior: 'oip Lift { param height: number = 0.5; passive; }' })
+    expect(await refused(c, 'save_part_definition', { id: LIFT.id, behavior: LIFT_BEHAVIOR })).toMatch(/is written in OIP Script/)
   })
 
   it("save_part_definition edit is one undo step, and a built-in becomes this project's own version", async () => {

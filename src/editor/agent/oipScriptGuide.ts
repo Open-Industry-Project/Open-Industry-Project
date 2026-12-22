@@ -1,6 +1,7 @@
 import { scriptCapabilities } from '../../core/parts/oipBackend'
 import type { PackageManifest } from '../../core/parts/partPackage'
 import { laneCounter } from '../program/oipTemplates'
+import { JS_PARTS_END } from '../../core/parts/oipSource'
 
 // The CLI and desktop tool read the same examples. Only SDK queries load this module.
 const manifests = import.meta.glob<PackageManifest>('../../../examples/oip-script/*/manifest.json', { eager: true, import: 'default' })
@@ -34,7 +35,7 @@ export async function oipScriptGuide() {
       ],
     },
     useFor: 'Combine logic with sensors, actuators, conveyor drives and encoders. Keep joints, beams, load cells, lamps and zones in the manifest. See checkweigher for physical weighing in kilograms. See algorithms and spatial for typed functions, fixed arrays, records, loops and 3D math. Use geometry for rig links and draw for procedural visual meshes. See draw.commands and draw.limits, try belt-transfer for profiles and paths, and roller-conveyor for lathes and mesh instances on a pitch grid. Use controllers.kinds and drawings.kinds for named catalog controllers and drawings.',
-    useJavaScriptFor: 'Prefer OIP Script for new parts. Use the JavaScript SDK for custom callbacks and drawing operations outside OIP Script. Placing a JavaScript part selects the script worker. Keep the source language unless asked to migrate.',
+    useJavaScriptFor: 'Only to edit a part that is already JavaScript. That SDK is frozen and support for it ends on ' + JS_PARTS_END + ', and check_part, save_part_definition and check-part refuse a new JavaScript part. If OIP Script cannot express something a part needs, tell the user what is missing. Placing a JavaScript part selects the script worker. Keep an existing part in its source language unless asked to migrate.',
     rigDiagnostics: ['unknown_beam', 'unknown_loadCell', 'unknown_lamp', 'unknown_joint', 'unknown_gripper', 'unknown_zone', 'unknown_link', 'invalid_rig', 'invalid_drawing'],
     examples: examples.map(({ key, name, manifest }) => ({
       key, name, description: manifest.description, folder: 'examples/oip-script/' + key,

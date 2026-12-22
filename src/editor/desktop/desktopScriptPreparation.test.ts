@@ -41,7 +41,7 @@ it('leaves the compiler unloaded for JavaScript folders, shelves and drafts', as
   await importPartsFolder(store)
   expect(store.getState().userPackages[0]?.id).toBe(js.id)
   expect((await readShelf(shelf)).parts[0]?.id).toBe(js.id)
-  const draft = await callAgentTool({ store, controller: null }, 'check_part', { manifest: { geometry }, behavior: js.behaviorSource })
+  const draft = await callAgentTool({ store, controller: null }, 'check_part', { id: js.id, behavior: js.behaviorSource })
   expect(draft).toMatchObject({ ok: true, value: { ok: true } })
   expect(prepare).not.toHaveBeenCalled()
 })
