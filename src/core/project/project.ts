@@ -17,6 +17,7 @@ import { machineProducts } from '../scene/machineParameters'
 import { definitionsUsedBy } from '../parts/partPackage'
 import { validatePartPackage } from '../parts/partValidate'
 import { upgradeStoredPackage } from '../parts/partUpgrade'
+import { carryParts, shippedPartSwap, type PartSwap } from '../parts/shippedJsSwap'
 import { programRowsFromOne } from '../parts/programRows'
 import { originOf, partFingerprint, withOrigin } from '../parts/partOrigin'
 import { builtInPackage, hasBuiltInPackages } from '../parts/partRegistry'
@@ -324,6 +325,8 @@ function validateMachine(
   s: Record<string, unknown>,
   at: string,
   library: readonly PartPackage[],
+  /** the library's catalog parts that were saved as JavaScript, whose placed parts carry their settings over */
+  swaps: ReadonlyMap<string, PartSwap>,
   /** the rate a document from when it was project-wide named at its top; a machine naming none of its own takes it */
   legacyHz: SimRate,
   /** a document from before format 9, whose program params (a robot's jobs) count their programs from 0 */
@@ -368,7 +371,7 @@ function validateMachine(
   // authored library merged over the scene's own snapshots for package resolution.
   const rawScene = typeof s.scene === 'object' && s.scene !== null ? (s.scene as Record<string, unknown>) : {}
   const rawOwn = Array.isArray(rawScene.packages) ? (rawScene.packages as PartPackage[]) : []
-  const storedParts = Array.isArray(rawScene.parts) ? (rawScene.parts as SceneJSON['parts']) : []
+  const storedParts = carryParts(Array.isArray(rawScene.parts) ? (rawScene.parts as SceneJSON['parts']) : [], swaps, `${at}.`, repairs) as SceneJSON['parts']
   const resolving = resolvingPackages(storedParts, rawOwn, library)
   const rawParts = programsFromZero ? programRowsMovedUp(storedParts, resolving) : storedParts
   const unknown = unresolvedPackageIds(rawParts, resolving)
@@ -494,12 +497,15 @@ export function validateProject(data: unknown): ProjectValidationResult {
   // too, but validating here yields one clear error site and the canonical copy.
   const library: PartPackage[] = []
   const seenPkg = new Set<string>()
+  const swaps = new Map<string, PartSwap>()
   const rawPackages = Array.isArray(root.packages) ? root.packages : []
   const repairs: string[] = []
   rawPackages.forEach((stored: unknown, i: number) => {
     const { pkg: rawPkg, repairs: fixed } = upgradeStoredPackage(stored)
     for (const r of fixed) repairs.push(`packages[${i}]: ${r}`)
-    const problems = validatePartPackage(rawPkg)
+    // a version the app shipped is known by its fingerprint, and today's part takes its place
+    const swap = shippedPartSwap(rawPkg)
+    const problems = swap ? [] : validatePartPackage(rawPkg)
     if (problems.length > 0) {
       errors.push(`packages[${i}]: ${problems.map((p) => `${p.field} ${p.message}`).join('; ')}`)
       return
@@ -510,7 +516,8 @@ export function validateProject(data: unknown): ProjectValidationResult {
       return
     }
     seenPkg.add(pkg.id)
-    library.push(pkg)
+    if (swap) swaps.set(pkg.id, swap)
+    library.push(swap?.pkg ?? pkg)
   })
 
   // a document from when the step rate was project-wide names it at the top; a machine that names none of its own
@@ -531,7 +538,7 @@ export function validateProject(data: unknown): ProjectValidationResult {
     // a format-4 document is its scene: one without it is not a project with nothing in it, it is not one at all
     if (typeof root.scene !== 'object' || root.scene === null || Array.isArray(root.scene)) errors.push('scene must be an object')
     else {
-      const machine = validateMachine(root, 'scene', library, DEFAULT_SIM_HZ, programsFromZero, errors, repairs)
+      const machine = validateMachine(root, 'scene', library, swaps, DEFAULT_SIM_HZ, programsFromZero, errors, repairs)
       if (machine) machines.push({ id: '', name, machine })
     }
   } else {
@@ -557,7 +564,7 @@ export function validateProject(data: unknown): ProjectValidationResult {
         seenSceneIds.add(id)
       }
       const sceneName = typeof s.name === 'string' && s.name !== '' ? s.name : `Scene ${i + 1}`
-      const machine = validateMachine(s, `${at} (${sceneName})`, library, legacyHz, programsFromZero, errors, repairs)
+      const machine = validateMachine(s, `${at} (${sceneName})`, library, swaps, legacyHz, programsFromZero, errors, repairs)
       if (machine) machines.push({ id: typeof id === 'string' && id !== '' ? id : `scene-${i + 1}`, name: sceneName, machine })
     })
   }

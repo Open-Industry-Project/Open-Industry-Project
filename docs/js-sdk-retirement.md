@@ -53,13 +53,12 @@ The script worker still runs a module in the cases [listed there](controller-mod
 
 ## Remaining Pre-Retirement Work
 
-- **No-code joint/grip/magazine panel (`src/editor/jointPlcControl.ts`)**: Currently generates `definePart({ ... })` JavaScript scripts for rig joints, grippers, and magazines in the Part Editor. Migrate its generator to emit OIP Script (`behavior.oips`) before removing `behavior.js` execution.
-- **Archived corpus compatibility (`test-corpus/`)**: `scripts/part-corpus.mjs` and `src/sim/partCorpus.test.ts` replay historical `behavior.js` part snapshots from `test-corpus/`. Decide whether to archive or drop pre-OIP corpus entries in the retirement PR.
+- **Live rooms**: a room that already holds JavaScript catalog parts keeps them. They are not replaced in place: opening the project and sharing it again starts a room with today's parts. Say so in the retirement notice.
 - **Standalone CLI / SDK tooling**: `packages/part-sdk/`, `scripts/build-part-sdk.mjs`, and `part.js` bundling in `scripts/build-parts.mjs`.
 
 ## Retirement Delete List
 
-Once `jointPlcControl.ts` emits OIP Script and historical `behavior.js` compatibility is dropped:
+Once historical `behavior.js` compatibility is dropped:
 
 - **Core sandbox & JS evaluation**:
   - `src/core/parts/partSandbox.ts`, `src/core/lockdownBoot.ts`, `src/core/realmLockdown.ts`, `src/core/determinism.ts`, `src/core/hostCopy.ts`, and `ses` dependency in `package.json`
@@ -68,6 +67,11 @@ Once `jointPlcControl.ts` emits OIP Script and historical `behavior.js` compatib
   - `legacyJsCompat.ts`, `legacyJsCompatImpl.ts`, `embeddedBehavior.ts`
   - `worker.ts`, `replay.worker.ts`, `nativePlan.worker.ts`, `nativeWorldPlan.ts`, `nativeGuided.ts`, `nativeWorldCargo.ts`, `nativeWorldRig.ts`, `world.ts`, `worldTypes.ts`, `worldInit.ts`, `engine.ts`
   - `behaviorBus.ts`, `partExecution.ts`, `partSchedule.ts`, `partSleep.ts`, `partCheckpoint.ts`, `partSignals.ts`, `signalNames.ts`, `compiledReaders.ts`, `commandBatch.ts`, `simulationPlan.ts`, `componentPlan.ts`, `componentReload.ts`, `componentMigration.ts`, `componentSchedule.ts`, `deviceCompiler.ts`, `deviceMachine.ts`, `driveCompiler.ts`, `flexDrive.ts`, `turntableDrive.ts`, `beltControls.ts`, `deckDrive.ts`, `conveyorState.ts`, `fixedFeed.ts`, `magazines.ts`, `jointCommands.ts`, `jointMotion.ts`, `speedRamp.ts`, `travelCount.ts`, `cargoFlow.ts`, `cargoRegistry.ts`, `bodyHolds.ts`, `assemblyBodies.ts`, `assemblyStation.ts`, `rigConveyors.ts`, `lineTransfer.ts`, `frameWire.ts`, `cargoWire.ts`
+- **Recorded JavaScript parts (`test-corpus/`)**:
+  - Every package in `test-corpus/parts/` whose `behavior` is JavaScript, with its entries in `behaviour.json` and `contact-positions.json`. They leave in the same change as the runtime that replays them. The OIP Script recordings stay, append-only.
+  - The readers of those packages: `archivedPart` and `archivedBehavior` in `src/sim/shippedParts.node.ts` with the tests that call them, and the comparisons in `src/sim/simulationPlan.test.ts` and `scripts/verify-engine/signals.test.ts`.
+  - The check in `src/sim/shippedJsParts.test.ts` that rebuilds `shippedJsParts.generated.ts`. The table is kept as it is from then on.
+  - The append-only rule in `docs/part-sources.md`, `AGENTS.md` and `scripts/part-corpus.mjs` needs this exception stated.
 - **Part SDK package & legacy JS fixtures**:
   - `packages/part-sdk/`, `scripts/build-part-sdk.mjs`, `src/sim/fixtures/**/behavior.js`, JS-only behavior unit tests, and `'javascript'` handling in `physicsSignature.ts` / `nativeWorldSession.ts` / `client.ts`
 - **Documentation**:

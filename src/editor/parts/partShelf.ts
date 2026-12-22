@@ -11,7 +11,8 @@
 
 import { registerPackage } from '../../core/parts/partRegistry'
 import { prepareScriptCompiler, uncachedOipScript } from '../../core/parts/oipBackend'
-import { isOipScript } from '../../core/parts/oipSource'
+import { currentBehavior } from '../../core/robot/savedRobot'
+import { currentShippedPart, runsJavaScript } from '../../core/parts/shippedJsSwap'
 import { prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import { manifestOfPackage } from '../../core/parts/partPackage'
 import { validatePartPackage } from '../../core/parts/partValidate'
@@ -84,7 +85,8 @@ export function shelfListingOf(scan: ShelfScan): ShelfListing {
     let result = builtBefore.get(key)
     if (result === undefined) {
       try {
-        const pkg = buildPackage(JSON.parse(folder.manifestJson) as PackageManifest, folder.behaviorSource)
+        const pkg = currentShippedPart(folder.manifestJson, folder.behaviorSource) ??
+          buildPackage(JSON.parse(folder.manifestJson) as PackageManifest, currentBehavior(folder.behaviorSource))
         const bad = validatePartPackage(pkg)
         if (bad.length > 0) throw new Error(bad.map((p) => `${p.field}: ${p.message}`).join('; '))
         result = pkg
@@ -114,8 +116,8 @@ export function sameListing(a: ShelfListing, b: ShelfListing): boolean {
 
 export async function readShelf(api: Pick<OipShelfApi, 'list'>): Promise<ShelfListing> {
   const scan = await api.list()
-  if (scan.parts.some(part => uncachedOipScript(part.behaviorSource))) await prepareScriptCompiler()
-  if (scan.parts.some(part => !isOipScript(part.behaviorSource))) await prepareLegacyJsCompat()
+  if (scan.parts.some(part => uncachedOipScript(currentBehavior(part.behaviorSource)))) await prepareScriptCompiler()
+  if (scan.parts.some(part => runsJavaScript(part.manifestJson, part.behaviorSource))) await prepareLegacyJsCompat()
   return shelfListingOf(scan)
 }
 

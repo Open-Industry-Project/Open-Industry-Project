@@ -15,6 +15,7 @@ const CONTENT: Record<string, string> = {
   'editor/demo/demoAcceptance.ts': 'checks the demo scenes it belongs to',
   'editor/parts/bundledExamples.ts': 'the list of parts the app ships',
   'editor/tutorial/steps.ts': 'the tutorial walks through particular parts',
+  'core/parts/shippedJsParts.generated.ts': 'the list of part versions the app shipped as JavaScript, so a saved copy of one is recognised',
   'editor/prefetchSceneAssets.ts': "warms the demo's cargo textures before its first frame",
 }
 

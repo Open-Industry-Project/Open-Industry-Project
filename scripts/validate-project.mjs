@@ -78,6 +78,8 @@ try {
   // Use the editor's validator for OIP Script and sandboxed JavaScript so
   // edits to a project's part files fail at validation time.
   const { validatePart, formatPartDiagnostics } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
+  const { carriedKeys, shippedFolderPart, shippedPartSwap } = await vite.ssrLoadModule('/src/core/parts/shippedJsSwap.ts')
+  const paramsOnDisk = new Map() // package id -> the params the folder's own copy of the part has
   const bakePart = (manifestJson, behaviorJs) => {
     let manifest
     try {
@@ -86,6 +88,7 @@ try {
       return { error: 'manifest.json is not valid JSON' }
     }
     const result = validatePart(manifest, behaviorJs)
+    if (result.ok && result.package) paramsOnDisk.set(result.package.id, result.package.params)
     return result.ok && result.package ? { package: result.package } : { error: formatPartDiagnostics(result.diagnostics) }
   }
 
@@ -97,6 +100,13 @@ try {
   if (stats.isDirectory()) {
     const folderFiles = readProjectFolder(target)
     ignored = unreferencedProjectFiles(folderFiles)
+    // A catalog part that is replaced is never built, so note the old settings its replacement still reads.
+    const files = new Map(folderFiles.map((f) => [f.path, f.contents]))
+    for (const [path, behavior] of files) {
+      const manifest = path.endsWith('/behavior.js') && files.get(path.replace(/behavior\.js$/, 'manifest.json'))
+      const stored = typeof manifest === 'string' && typeof behavior === 'string' ? shippedFolderPart(manifest, behavior) : null
+      if (stored) paramsOnDisk.set(stored.id, Object.fromEntries(carriedKeys(shippedPartSwap(stored)).map((key) => [key, true])))
+    }
     result = folderFilesToProject(folderFiles, { bakePart })
   } else if (isZipData(readFileSync(target).subarray(0, 2))) {
     // a current-format .oip: the project folder, zipped - same codec + part baking as a folder
@@ -214,7 +224,7 @@ try {
     // repair message are not one to one
     let remaining = repairs
     if (write && stats.isDirectory()) {
-      const w = dropUnknownParams(p.scene.parts)
+      const w = dropUnknownParams(p.scene.parts, paramsOnDisk)
       if (w.error) {
         console.error(`  ✗ --write: ${w.error}`)
         process.exitCode = 1
@@ -237,9 +247,10 @@ try {
 /**
  * --write: delete from the folder's scene file each param key the loaded part does not have. Returns how many, or why
  * nothing was written: a folder from before a project held one scene names several scene files (`scenes`), which the
- * app converts on open, and this edits only the one-scene layout.
+ * app converts on open, and this edits only the one-scene layout. A key the folder's own copy of the part has is kept: a
+ * part saved as JavaScript is replaced as it loads, and its settings are read from these keys each time.
  */
-function dropUnknownParams(loaded) {
+function dropUnknownParams(loaded, paramsOnDisk) {
   const manifest = JSON.parse(readFileSync(join(target, 'project.json'), 'utf8'))
   if (typeof manifest.scene !== 'string') return { dropped: 0, error: 'this folder lists several scenes (a project from before one scene per project). Open it in the app and save it, then run --write again' }
   const file = join(target, manifest.scene)
@@ -255,7 +266,7 @@ function dropUnknownParams(loaded) {
     const kept = byId.get(part?.id)?.params
     if (!kept || !part.params || typeof part.params !== 'object') continue
     for (const key of Object.keys(part.params)) {
-      if (key in kept) continue
+      if (key in kept || Object.hasOwn(paramsOnDisk.get(part.packageId) ?? {}, key)) continue
       delete part.params[key]
       dropped++
     }

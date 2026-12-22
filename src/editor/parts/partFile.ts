@@ -7,6 +7,8 @@
 
 import type { PartPackage } from '../../core/parts/partPackage'
 import { prepareScriptCompiler, uncachedOipScript } from '../../core/parts/oipBackend'
+import { currentBehavior } from '../../core/robot/savedRobot'
+import { currentShippedPart } from '../../core/parts/shippedJsSwap'
 import { isOipScript } from '../../core/parts/oipSource'
 import { prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import { isZipData, oippartBytesToFolder, PART_ARCHIVE_EXTENSION, partToOippartBytes } from '../../core/parts/partArchive'
@@ -37,11 +39,14 @@ export async function parsePartText(text: string): Promise<{ pkg: PartPackage } 
   }
   if (typeof data !== 'object' || data === null) return { error: 'Not a part file' }
   const raw = data as Record<string, unknown>
-  const behavior = typeof raw.behaviorSource === 'string' ? raw.behaviorSource : typeof raw.behavior === 'string' ? raw.behavior : null
-  if (behavior === null) return { error: 'Not a part file (no behavior script found)' }
+  const source = typeof raw.behaviorSource === 'string' ? raw.behaviorSource : typeof raw.behavior === 'string' ? raw.behavior : null
+  if (source === null) return { error: 'Not a part file (no behavior script found)' }
+  const behavior = currentBehavior(source)
   // strip the non-manifest fields so a full-package file reduces to its manifest; buildPackage validates the rest
   const { behaviorSource: _b, behavior: _b2, format: _f, params: _p, ...manifest } = raw
   try {
+    const shipped = currentShippedPart(JSON.stringify(manifest), behavior)
+    if (shipped) return { pkg: shipped }
     if (uncachedOipScript(behavior)) await prepareScriptCompiler()
     else if (!isOipScript(behavior)) await prepareLegacyJsCompat()
     return { pkg: buildPackage(manifest as unknown as PackageManifest, behavior) }
@@ -59,6 +64,8 @@ export async function parsePartBytes(bytes: Uint8Array): Promise<{ pkg: PartPack
   const folder = await oippartBytesToFolder(bytes)
   if ('error' in folder) return folder
   try {
+    const shipped = currentShippedPart(folder.manifestJson, folder.behaviorJs)
+    if (shipped) return { pkg: shipped }
     if (uncachedOipScript(folder.behaviorJs)) await prepareScriptCompiler()
     else if (!isOipScript(folder.behaviorJs)) await prepareLegacyJsCompat()
     return { pkg: buildPackage(JSON.parse(folder.manifestJson) as PackageManifest, folder.behaviorJs) }

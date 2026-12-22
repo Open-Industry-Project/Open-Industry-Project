@@ -249,6 +249,31 @@ describe('settling a conflict', () => {
       { path: js, expect: hashText('definePart({ step() {} })'), afterWrite: oips },
     ])
   })
+
+  it('leaves the old file of a part held as OIP Script until the part changes, then replaces it', () => {
+    const js = 'parts/arm/behavior.js'
+    const oips = 'parts/arm/behavior.oips'
+    const disk = files({ [js]: 'definePart({})' })
+    const mine = files({ [oips]: 'oip Arm { passive; }' })
+    const baseline = agreedBaseline(mine, disk)
+    expect(planFolderSync(baseline, mine, disk)).toEqual({ conflicts: [], take: [], write: [], remove: [] })
+    const edited = files({ [oips]: 'oip Arm { param a: number = 1; passive; }' })
+    const save = planFolderSync(baseline, edited, disk)
+    expect(diskAfter(disk, save)).toEqual(edited)
+    expect(writeOpsFor(save, baseline)).toEqual([{ ...edited[0], expect: null }, { path: js, expect: hashText('definePart({})'), afterWrite: oips }])
+    // an edit elsewhere writes the converted part with it: the scene's settings belong to the new part
+    const manifest = 'parts/arm/manifest.json', scene = 'scene.json', model = `parts/arm/assets/${'0'.repeat(64)}.glb`
+    const before = files({ [js]: 'definePart({})', [manifest]: 'old', [scene]: 'old settings', [model]: 'glb' })
+    const after = files({ [oips]: 'oip Arm { passive; }', [manifest]: 'new', [scene]: 'new settings' })
+    const opened = agreedBaseline(after, before)
+    const moved = files({ [oips]: 'oip Arm { passive; }', [manifest]: 'new', [scene]: 'moved' })
+    expect(planFolderSync(opened, after, before)).toEqual({ conflicts: [], take: [], write: [], remove: [] })
+    expect(new Set(diskAfter(before, planFolderSync(opened, moved, before)).map((f) => `${f.path} ${String(f.contents)}`)))
+      .toEqual(new Set(moved.map((f) => `${f.path} ${String(f.contents)}`)))
+    // an edit of the old file at the same time is a conflict over one behavior
+    const both = planFolderSync(baseline, edited, files({ [js]: 'definePart({ step() {} })' }))
+    expect(both).toEqual({ conflicts: [js, oips], take: [], write: [], remove: [] })
+  })
 })
 
 describe('whether a load disturbs the scene on screen', () => {

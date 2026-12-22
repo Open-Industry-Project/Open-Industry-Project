@@ -58,8 +58,9 @@ if (check && missing > 0) {
 }
 if (!check) {
   console.log(`${added} version(s) added to test-corpus/parts; recording what any version new to the corpus does…`)
-  // the corpus test in recording mode: it ADDS the behaviour digest of every version without one, never rewrites one
-  execFileSync(process.execPath, [join(repo, 'node_modules', 'vitest', 'vitest.mjs'), 'run', 'src/sim/partCorpus.test.ts'], {
+  // the corpus test in recording mode: it ADDS the behaviour digest of every version without one, never rewrites one.
+  // The other writes the table that recognises the versions saved as JavaScript (core/parts/shippedJsParts.generated.ts)
+  execFileSync(process.execPath, [join(repo, 'node_modules', 'vitest', 'vitest.mjs'), 'run', 'src/sim/partCorpus.test.ts', 'src/sim/shippedJsParts.test.ts'], {
     cwd: repo,
     stdio: 'inherit',
     env: { ...process.env, OIP_RECORD_CORPUS: '1' },

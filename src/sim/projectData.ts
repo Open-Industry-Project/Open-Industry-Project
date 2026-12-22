@@ -1,14 +1,14 @@
 import { isZipData, oipBytesToProject } from '../core/project/projectArchive'
 import { validateProject } from '../core/project/project'
-import { folderFilesToProject, prepareFolderScripts, type ProjectFolderFile } from '../core/project/projectFolder'
+import { folderFilesToProject, folderRunsJavaScript, prepareFolderScripts, type ProjectFolderFile } from '../core/project/projectFolder'
 import type { PackageManifest } from '../core/parts/partPackage'
 import type { PartBaker } from '../core/project/projectFolder'
 import { legacyJsCompatReady, prepareLegacyJsCompat } from './legacyJsCompat'
 import { formatPartDiagnostics, validatePart } from './validatePart'
 
-/** Load legacy JS part support only when a project folder contains a behavior.js file. */
+/** Load legacy JS part support only when a project folder holds a script that has to run. */
 export function prepareFolderLegacyJs(files: readonly ProjectFolderFile[]): Promise<void> | undefined {
-  if (!legacyJsCompatReady() && files.some((f) => /^parts\/[^/]+\/behavior\.js$/.test(f.path))) {
+  if (!legacyJsCompatReady() && folderRunsJavaScript(files)) {
     return prepareLegacyJsCompat().then(() => {})
   }
 }

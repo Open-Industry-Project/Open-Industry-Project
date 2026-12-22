@@ -11,7 +11,8 @@
 
 import { registerPackage } from '../../core/parts/partRegistry'
 import { prepareScriptCompiler, uncachedOipScript } from '../../core/parts/oipBackend'
-import { isOipScript } from '../../core/parts/oipSource'
+import { currentBehavior } from '../../core/robot/savedRobot'
+import { currentShippedPart, runsJavaScript } from '../../core/parts/shippedJsSwap'
 import { prepareLegacyJsCompat } from '../../sim/legacyJsCompat'
 import { validatePartPackage } from '../../core/parts/partValidate'
 import { buildPackage } from '../../sim/buildPackage'
@@ -66,7 +67,8 @@ export function importScannedParts(store: EditorStore, scan: WorkspaceScan, comp
   for (const part of scan.parts) {
     try {
       if (compilerError && uncachedOipScript(part.behaviorSource)) throw new Error(compilerError)
-      const pkg = buildPackage(JSON.parse(part.manifestJson) as PackageManifest, part.behaviorSource)
+      const pkg = currentShippedPart(part.manifestJson, part.behaviorSource) ??
+        buildPackage(JSON.parse(part.manifestJson) as PackageManifest, currentBehavior(part.behaviorSource))
       const problems = validatePartPackage(pkg)
       if (problems.length > 0) throw new Error(problems.map((p) => `${p.field}: ${p.message}`).join('\n'))
       registerPackage(pkg, true)
@@ -88,7 +90,7 @@ export async function importPartsFolder(store: EditorStore): Promise<void> {
   const scan = await getOipPartsApi()?.pickWorkspace()
   if (!scan) return
   let compilerError: string | undefined
-  if (scan.parts.some(part => uncachedOipScript(part.behaviorSource))) {
+  if (scan.parts.some(part => uncachedOipScript(currentBehavior(part.behaviorSource)))) {
     try {
       await prepareScriptCompiler()
     } catch (e) {
@@ -96,7 +98,7 @@ export async function importPartsFolder(store: EditorStore): Promise<void> {
       compilerError = `Could not load the OIP Script compiler. ${e instanceof Error ? e.message : String(e)}`
     }
   }
-  if (scan.parts.some(part => !isOipScript(part.behaviorSource))) {
+  if (scan.parts.some(part => runsJavaScript(part.manifestJson, part.behaviorSource))) {
     await prepareLegacyJsCompat()
   }
   const statuses = importScannedParts(store, scan, compilerError)

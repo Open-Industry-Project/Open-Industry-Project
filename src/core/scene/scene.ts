@@ -9,6 +9,7 @@ import { packageParamSpecs } from '../packageParams'
 import { getPackage, isAuthoritativePackage } from '../parts/partRegistry'
 import { validatePartPackage } from '../parts/partValidate'
 import { upgradeStoredPackage } from '../parts/partUpgrade'
+import { carryParts, shippedPartSwap, type PartSwap } from '../parts/shippedJsSwap'
 import { magazineStockKey } from '../parts/partPackage'
 import type { PartPackage } from '../parts/partPackage'
 import { DEFAULT_SIM_HZ, MAX_SIM_HZ, MIN_SIM_HZ, PART_DEFS, SCENE_VERSION, WALL_RULE_NUMBERS, WALL_VARIANTS, toSimRate } from '../types'
@@ -470,6 +471,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
   const stockKeys = new Map<string, Set<string>>()
   const rawPackages = Array.isArray(root.packages) ? root.packages : []
   const repairs: string[] = []
+  const swaps = new Map<string, PartSwap>()
   rawPackages.forEach((stored: unknown, i: number) => {
     const { pkg: rawPkg, repairs: fixed } = upgradeStoredPackage(stored)
     for (const r of fixed) repairs.push(`packages[${i}]: ${r}`)
@@ -478,11 +480,13 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
       errors.push(`packages[${i}]: ${problems.map((p) => `${p.field} ${p.message}`).join('; ')}`)
       return
     }
-    const pkg = rawPkg as PartPackage
+    const swap = shippedPartSwap(rawPkg as PartPackage)
+    const pkg = swap?.pkg ?? (rawPkg as PartPackage)
     if (packageSpecs.has(pkg.id)) {
       errors.push(`packages[${i}].id "${pkg.id}" is a duplicate`)
       return
     }
+    if (swap) swaps.set(pkg.id, swap)
     packages.push(pkg)
     // A built-in part is checked against the schema that will run it. The copy a scene embeds is a snapshot of
     // whatever build saved it, and it never runs (partRegistry `registerScenePackages`: the local copy of a
@@ -498,7 +502,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
   const seenIds = new Set<string>()
   const parts: PartInstance[] = []
   let buildingCount = 0
-  rawParts.forEach((raw: unknown, i: number) => {
+  carryParts<unknown>(rawParts, swaps, '', repairs).forEach((raw: unknown, i: number) => {
     const at = `parts[${i}]`
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       errors.push(`${at} must be an object`)

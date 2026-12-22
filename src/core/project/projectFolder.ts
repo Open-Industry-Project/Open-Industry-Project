@@ -45,6 +45,8 @@ import type { ProjectJSON, ProjectValidationResult } from './project'
 import { manifestOfPackage } from '../parts/partPackage'
 import { behaviorFileName, readBehaviorSource } from '../parts/oipSource'
 import { prepareScriptCompiler, scriptCompilerReady, uncachedOipScript } from '../parts/oipRuntime'
+import { runsJavaScript, shippedFolderPart } from '../parts/shippedJsSwap'
+import { currentBehavior } from '../robot/savedRobot'
 import { agentGuideMarkdown } from '../agentGuide'
 import type { GuideDoor, GuideScene, PartExtent } from '../agentGuide'
 import type { Controller, PlcDevice } from '../controller'
@@ -112,9 +114,25 @@ export type PartBaker = (manifestJson: string, behavior: string) => { package?: 
 
 /** Load the compiler before the synchronous folder codec starts baking parts. */
 export function prepareFolderScripts(files: readonly ProjectFolderFile[]): Promise<void> | undefined {
-  if (!scriptCompilerReady() && files.some(f => /^parts\/[^/]+\/behavior\.oips$/.test(f.path) &&
-    typeof f.contents === 'string' && uncachedOipScript(f.contents)))
+  if (!scriptCompilerReady() && files.some(f => /^parts\/[^/]+\/behavior\.(?:oips|js)$/.test(f.path) &&
+    typeof f.contents === 'string' && uncachedOipScript(currentBehavior(f.contents))))
     return prepareScriptCompiler()
+}
+
+/** Whether building the folder's parts runs any JavaScript. */
+export function folderRunsJavaScript(files: readonly ProjectFolderFile[]): boolean {
+  const byPath = new Map(files.map(f => [f.path, f.contents]))
+  return files.some(({ path, contents }) => {
+    const dir = /^(parts\/[^/]+)\/behavior\.js$/.exec(path)?.[1]
+    if (!dir || typeof contents !== 'string') return false
+    const manifest = byPath.get(`${dir}/manifest.json`)
+    if (typeof manifest !== 'string') return true
+    const joined = joinAssetFiles(manifest, (name) => {
+      const bytes = byPath.get(`${dir}/${name}`)
+      return bytes instanceof Uint8Array ? bytes : undefined
+    })
+    return runsJavaScript(joined.error === undefined ? joined.manifestJson : manifest, contents)
+  })
 }
 
 /** A live edit must pass the same file checks as opening the folder. */
@@ -696,7 +714,10 @@ export function folderFilesToProject(
       errors.push(`${at} ("${dir}"): ${joined.error}`)
       return undefined
     }
-    const baked = opts.bakePart(joined.manifestJson, behavior.source)
+    // validateProject replaces a catalog part that the app shipped, so its script is not run
+    const shipped = shippedFolderPart(joined.manifestJson, behavior.source)
+    if (shipped) return shipped
+    const baked = opts.bakePart(joined.manifestJson, currentBehavior(behavior.source))
     if (baked.error !== undefined || baked.package === undefined) {
       errors.push(`${at} ("${script}"): ${baked.error ?? 'part baker returned nothing'}`)
       return undefined

@@ -136,6 +136,35 @@ export function planFolderSync(
     // the store fills in, formatting an agent chose). Leave both alone - that is the whole point of
     // keeping two baselines.
   }
+  // A part the load converted from JavaScript reads as unchanged on both sides, and stays as it is on disk until
+  // something is written. Its scene settings belong to the new part by then, so the two are written together.
+  if (plan.write.length + plan.remove.length > 0) {
+    for (const [path] of m) {
+      const other = alternateBehaviorPath(path)
+      if (!other || t.has(path) || !t.has(other) || m.has(other)) continue
+      const dir = path.slice(0, path.lastIndexOf('/') + 1)
+      if ([...plan.take, ...plan.conflicts].some((p) => p.startsWith(dir))) continue
+      const planned = new Set([...plan.write.map((f) => f.path), ...plan.remove])
+      for (const [file, contents] of m) {
+        if (!file.startsWith(dir) || planned.has(file)) continue
+        const disk = t.get(file)
+        if (disk === undefined || hashContents(disk) !== hashContents(contents)) plan.write.push({ path: file, contents })
+      }
+      for (const file of t.keys()) if (file.startsWith(`${dir}assets/`) && !m.has(file) && !planned.has(file)) plan.remove.push(file)
+    }
+  }
+  // A converted part's behavior.js (robot/savedRobot.ts, parts/shippedJsSwap.ts) is not on either side's list of
+  // changes. The first write of the script replaces the old file, since a folder with both does not open.
+  plan.write = plan.write.filter(({ path }) => {
+    const other = alternateBehaviorPath(path)
+    if (!other || m.has(other) || !t.has(other) || plan.remove.includes(other) || plan.conflicts.includes(other)) return true
+    if (plan.take.includes(other)) {
+      plan.conflicts.push(path)
+      return false
+    }
+    plan.remove.push(other)
+    return true
+  })
   // An edit on one side and a language switch on the other must be settled together.
   if (plan.conflicts.length > 0) {
     const paired = new Set(plan.conflicts.map(alternateBehaviorPath))

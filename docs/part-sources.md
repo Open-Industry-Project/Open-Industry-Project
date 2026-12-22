@@ -37,7 +37,8 @@ and accepts the new definition. The same rule applies to parts from the
    ([`partUpdates.ts`](../src/editor/parts/partUpdates.ts)).
    Dismissing the notice hides it until the next project opening. **Keep this project's
    version** suppresses the app's offer until the built-in changes again. Declined
-   library and shelf updates keep their badges.
+   library and shelf updates keep their badges. One case is replaced without asking:
+   [catalog parts saved as JavaScript](#catalog-parts-saved-as-javascript).
 5. **Keep version history outside the app.** Commit `<project>/parts/<slug>/` to
    version control or back up the folder before replacing a definition.
 
@@ -47,6 +48,26 @@ against the same source like any copy. A part that came from no source has nothi
 would help it. Pinned by `src/editor/parts/partFile.test.ts` "a part keeps its origin on every import route". A known
 gap: an imported part with a built-in's id and no `origin.app` goes in unstamped (status "same id, different
 part"), while reading a format-4 project stamps its built-in copies with the current version.
+
+## Catalog parts saved as JavaScript
+
+JavaScript parts stop running on February 1, 2027, so a project's unedited copy of a catalog part that the app shipped as
+JavaScript is replaced with today's OIP Script version as the project or scene file is read
+([`shippedJsSwap.ts`](../src/core/parts/shippedJsSwap.ts)). A copy is unedited when its fingerprint is in
+`shippedJsParts.generated.ts`, which `npm run parts:record` writes from `test-corpus/`. None of its code runs to decide this,
+and a folder's `manifest.json` and `behavior.js` are enough. Part files, folder imports and the parts shelf do the same.
+An edited copy stays JavaScript, and the person converts it.
+
+Placed parts keep their position, name, settings and tags, with these adjustments:
+
+- A part whose comms switch was off used none of its tags. Today's parts have no switch, so those tags are cleared and
+  the load reports it.
+- A setting the file does not give takes the default the old version had, where today's differs.
+- Platforms and stairs had one color for the steel and the rails. Both of today's colors start at it.
+
+A project folder keeps its old files until something is saved. That save writes each replaced part whole, in the same
+round as the scene. Live rooms read one part at a time without the placed copies, so a part in an existing room is not
+replaced.
 
 ## What an update changes
 
