@@ -18,8 +18,21 @@ type OrbitBase = { from: Projection; at: Projection; pivot: Vec3; theta: number;
 /** `start` is what a cancelled gesture goes back to. */
 type Orbit = OrbitBase & { start: Projection; auto: boolean; action: 'orbit' | 'pan'; finish?: () => void }
 type Follow = { ids: readonly string[]; center: Vec3 }
+/** Two fingers on the glass. `centre` and `span` are where the last frame left them. The others are where the
+ *  current stretch of travel began, which decides whether the fingers are panning or pinching. */
+type Pair = { centre: XY; span: number; fromCentre: XY; fromSpan: number; zooming: boolean }
 type Transition = { from: Projection; to: Projection; t: number; axis: boolean }
 
+/** A finger travels this far (px) before it orbits, so the first finger of a pair does not turn the view. */
+const TOUCH_SLOP = 8
+/** The gap between two fingers changes this much (px), and by more than their centre travels, before they zoom. */
+const PINCH_SLOP = 16
+/** Travel (px) after which the pinch test starts over, so a pinch at the end of a long pan still zooms. */
+const PINCH_WINDOW = 40
+
+function between(a: XY, b: XY) {
+  return { centre: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, span: Math.hypot(a.x - b.x, a.y - b.y) }
+}
 function moved(camera: Projection, by: Vec3) { return poseOf(plus(camera.eye, by), plus(camera.target, by)) }
 function perspective(p: Projection) { return p.ortho ? 'orthographic' : 'perspective' }
 
@@ -29,6 +42,9 @@ export class Navigation {
   private readonly pointers = new Map<number, XY>()
   private readonly detach = new AbortController()
   private orbit?: Orbit
+  private pair?: Pair
+  /** the first finger is down and has not travelled TOUCH_SLOP */
+  private touchHeld = false
   private following?: Follow
   private pivot: Vec3 = [0, 0, 0]
   private zoom = 0
@@ -230,6 +246,8 @@ export class Navigation {
       if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id)
     }
     this.pointers.clear()
+    this.pair = undefined
+    this.touchHeld = false
     finish?.()
   }
 
@@ -269,8 +287,49 @@ export class Navigation {
     if (this.canvas.hasPointerCapture(e.pointerId) || e.buttons) {
       try { this.canvas.setPointerCapture(e.pointerId) } catch { /* a synthetic press has no native pointer */ }
     }
-    if (!this.pointers.size) this.begin(e.pointerType === 'touch' ? 'orbit' : middleDragAction(e.shiftKey))
+    if (!this.pointers.size) {
+      this.begin(e.pointerType === 'touch' ? 'orbit' : middleDragAction(e.shiftKey))
+      this.touchHeld = e.pointerType === 'touch'
+    }
+    this.movePair()
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    this.startPair()
+  }
+
+  private startPair() {
+    const [a, b] = this.pointers.values()
+    this.pair = undefined
+    if (!a || !b) return
+    const { centre, span } = between(a, b)
+    this.pair = { centre, span, fromCentre: centre, fromSpan: span, zooming: false }
+    this.touchHeld = false
+    // The finger that stays down when the other lifts goes on panning. Fingers rarely lift together, and an orbit
+    // here would turn the view at the end of every pan.
+    if (this.orbit) this.orbit.action = 'pan'
+  }
+
+  /** Runs once a frame, after both fingers' events: each finger moves in its own event, and between the two an
+   *  even pan looks like a pinch. */
+  private movePair() {
+    const pair = this.pair
+    if (!pair) return
+    const [a, b] = this.pointers.values()
+    if (!a || !b) return
+    const { centre, span } = between(a, b)
+    const dx = centre.x - pair.centre.x, dy = centre.y - pair.centre.y
+    if (dx || dy) this.pan(dx, dy)
+    if (pair.zooming) {
+      if (span && pair.span && span !== pair.span) this.dolly(Math.log(pair.span / span), this.camera.target)
+    } else {
+      const travel = Math.hypot(centre.x - pair.fromCentre.x, centre.y - pair.fromCentre.y)
+      if (Math.abs(span - pair.fromSpan) > Math.max(PINCH_SLOP, travel)) pair.zooming = true
+      else if (travel > PINCH_WINDOW) {
+        pair.fromCentre = centre
+        pair.fromSpan = span
+      }
+    }
+    pair.centre = centre
+    pair.span = span
   }
 
   private readonly move = (e: PointerEvent) => {
@@ -279,19 +338,21 @@ export class Navigation {
     // A native menu or another window can consume the release.
     if (e.pointerType !== 'touch' && !(e.buttons & 4)) return this.end((e.buttons & 2) !== 0)
     const x = e.clientX, y = e.clientY
-    if (this.pointers.size === 1) this.drag(x - last.x, y - last.y, e.altKey)
-    else {
-      const other = [...this.pointers.values()].find(p => p !== last)!
-      const a = Math.hypot(other.x - last.x, other.y - last.y), b = Math.hypot(other.x - x, other.y - y)
-      this.pan((x - last.x) / 2, (y - last.y) / 2)
-      if (a && b) this.dolly(Math.log(a / b), this.camera.target)
-    }
+    if (this.touchHeld) {
+      if (Math.hypot(x - last.x, y - last.y) <= TOUCH_SLOP) return
+      this.touchHeld = false
+    } else if (!this.pair) this.drag(x - last.x, y - last.y, e.altKey)
     last.x = x
     last.y = y
+    if (this.pair) this.wake()
   }
 
   private readonly up = (e: PointerEvent) => {
-    if (this.pointers.delete(e.pointerId) && !this.pointers.size) this.end()
+    if (!this.pointers.has(e.pointerId)) return
+    this.movePair()
+    this.pointers.delete(e.pointerId)
+    if (this.pointers.size) this.startPair()
+    else this.end()
   }
 
   private dolly(amount: number, pivot: Vec3) {
@@ -315,6 +376,7 @@ export class Navigation {
 
   tick(dt: number, vrPresenting = false) {
     if (this.pilot) return
+    this.movePair()
     applyMouse3d(this.mouse3d, {
       camera: () => this.camera,
       blocked: vrPresenting || this.flight.isPanning || !!this.orbit,

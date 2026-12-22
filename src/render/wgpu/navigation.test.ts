@@ -34,16 +34,61 @@ it('keeps a pinch\'s zoom and pan when one finger lifts before the other', () =>
   const before = nav.camera.distance
   finger('pointerdown', 1, 180, 400)
   finger('pointerdown', 2, 220, 400)
-  finger('pointermove', 1, 100, 430)
-  finger('pointermove', 2, 300, 430)
+  pairTo([150, 410], [250, 410])
+  pairTo([60, 430], [340, 430])
   const pinched = nav.camera
   expect(pinched.distance).toBeLessThan(before * 0.5)
 
-  finger('pointerup', 2, 300, 430)
-  finger('pointermove', 1, 101, 430)
+  finger('pointerup', 2, 340, 430)
+  finger('pointermove', 1, 61, 430)
   expect(nav.camera.distance).toBeCloseTo(pinched.distance, 6)
-  expect(Math.hypot(...minus(nav.camera.target, pinched.target))).toBeLessThan(1e-6)
-  // the finger still down orbits from there
-  expect(Math.hypot(...minus(nav.camera.eye, pinched.eye))).toBeGreaterThan(0)
-  finger('pointerup', 1, 101, 430)
+  expect(Math.hypot(...minus(nav.camera.target, pinched.target))).toBeLessThan(0.1)
+  finger('pointerup', 1, 61, 430)
+})
+
+/** Both fingers' events, then the frame that applies them. */
+function pairTo(a: [number, number], b: [number, number]) {
+  finger('pointermove', 1, ...a)
+  finger('pointermove', 2, ...b)
+  nav.tick(1 / 60)
+}
+
+function expectOnlyPanned(from: typeof nav.camera) {
+  expect(nav.camera.distance).toBeCloseTo(from.distance, 6)
+  expect(Math.hypot(...minus(nav.camera.forward, from.forward))).toBeLessThan(1e-6)
+}
+
+it('only pans when two fingers drag together, landing and lifting apart and drifting closer', () => {
+  const before = nav.camera
+  finger('pointerdown', 1, 100, 300)
+  finger('pointermove', 1, 104, 304)
+  finger('pointerdown', 2, 220, 300)
+  // 40 px a frame: between the two fingers' events the gap changes by more than a pinch needs
+  for (let i = 1; i <= 8; i++) pairTo([104 + i * 40, 304 + i * 10], [220 + i * 34, 300 + i * 10])
+  expectOnlyPanned(before)
+  finger('pointerup', 2, 492, 380)
+  const lifted = nav.camera
+  finger('pointermove', 1, 470, 420)
+  expectOnlyPanned(before)
+  expect(Math.hypot(...minus(nav.camera.target, lifted.target))).toBeGreaterThan(0)
+  finger('pointerup', 1, 470, 420)
+  expect(Math.hypot(...minus(nav.camera.target, before.target))).toBeGreaterThan(0.5)
+})
+
+it('still zooms when a pinch follows a long two-finger pan', () => {
+  finger('pointerdown', 1, 100, 200)
+  finger('pointerdown', 2, 200, 200)
+  for (let y = 220; y <= 500; y += 20) pairTo([100, y], [200, y])
+  const panned = nav.camera.distance
+  for (let d = 10; d <= 80; d += 10) pairTo([100 - d, 500], [200 + d, 500])
+  expect(nav.camera.distance).toBeLessThan(panned * 0.7)
+})
+
+it('orbits with one finger', () => {
+  const before = nav.camera
+  finger('pointerdown', 1, 100, 200)
+  finger('pointermove', 1, 120, 200)
+  finger('pointermove', 1, 180, 200)
+  expect(nav.camera.distance).toBeCloseTo(before.distance, 6)
+  expect(Math.hypot(...minus(nav.camera.forward, before.forward))).toBeGreaterThan(0.1)
 })
