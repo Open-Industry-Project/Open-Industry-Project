@@ -309,7 +309,7 @@ it('returns owned binary pose rows from a contact world', async () => {
   const { ids, poses } = run.motion()
   const metrics = run.metrics()
   expect(metrics.products).toBe(ids.length)
-  expect(metrics.solver).toHaveLength(9)
+  expect(metrics.solver).toHaveLength(7)
   expect(metrics.physicsMs).toBeGreaterThanOrEqual(0)
   expect(ids.length).toBeGreaterThan(0)
   expect(poses.length).toBe(7 * ids.length)

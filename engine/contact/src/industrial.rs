@@ -136,6 +136,8 @@ struct Work {
     candidates: Vec<(SurfaceKey, SurfaceKey)>,
     swept: Vec<Aabb>,
     descent: Vec<f32>,
+    /// Horizontal velocity a faster neighbour could pass on, or zero.
+    push: Vec<Vector>,
     rescan: Vec<usize>,
     manifolds: Vec<Manifold<(), ()>>,
     faces: faces::Faces,
@@ -176,6 +178,14 @@ fn body_row(b: &Solid, dt: f32, gravity: Vector) -> oip_rigid::Body {
     oip_rigid::Body {
         mass,
         velocity,
+        start: if b.is_dynamic() {
+            Velocity {
+                linear: b.linear,
+                angular: b.angular,
+            }
+        } else {
+            velocity
+        },
         correction: Velocity::default(),
     }
 }
@@ -195,6 +205,7 @@ impl Work {
         self.step.begin();
         self.candidates.clear();
         self.descent.clear();
+        self.push.clear();
         self.supports.clear();
         self.driven.clear();
         self.constrained.clear();
@@ -217,6 +228,7 @@ impl Work {
         } else {
             0.
         });
+        self.push.push(Vector::ZERO);
         self.step.bodies.push(row);
         self.driven.push(false);
         self.constrained.push(false);
@@ -279,6 +291,12 @@ impl Work {
             let h = self.handles[row];
             let b = &w.bodies[h];
             let down = self.descent[row];
+            let push = self.push[row];
+            let lead = if push == Vector::ZERO {
+                self.step.bodies[row].velocity.linear.with_y(0.)
+            } else {
+                push
+            };
             for &ca in b.colliders() {
                 let a = &w.colliders[ca];
                 if !a.enabled {
@@ -294,6 +312,11 @@ impl Work {
                         .mins
                         .y
                         .min(a.compute_aabb().mins.y - dt * down - 0.001);
+                }
+                if push != Vector::ZERO {
+                    let shift = push * dt;
+                    bounds.mins += shift.min(Vector::ZERO);
+                    bounds.maxs += shift.max(Vector::ZERO);
                 }
                 for leaf in tree.intersect_aabb(&bounds) {
                     let Some((other, cb)) = w.colliders.leaf(leaf) else {
@@ -332,6 +355,24 @@ impl Work {
                                 if j < cursor {
                                     self.rescan.push(j);
                                 }
+                            }
+                        }
+                    }
+                    // A pusher or a fast load can close several gaps of a row in
+                    // one step. Let each load ahead look as far as the one
+                    // behind it could drive it.
+                    if target.is_dynamic() && lead != Vector::ZERO {
+                        let j = self.row(k, w, dt);
+                        let known = if self.push[j] == Vector::ZERO {
+                            self.step.bodies[j].velocity.linear.with_y(0.)
+                        } else {
+                            self.push[j]
+                        };
+                        let ahead = target.center_of_mass() - b.center_of_mass();
+                        if ahead.dot(lead) > 0. && (lead - known).dot(lead) > 0.05 * lead.length() {
+                            self.push[j] = lead;
+                            if j < cursor {
+                                self.rescan.push(j);
                             }
                         }
                     }
@@ -381,6 +422,19 @@ impl Work {
                     0.
                 }
             };
+            let [pa, pb] = rows.map(|r| self.push[r]);
+            let pushed = pa != Vector::ZERO || pb != Vector::ZERO;
+            // Closing speed if a push arrives at one body before the other.
+            let driven = |n: Vector| {
+                let mut speed = 0_f32;
+                if pa != Vector::ZERO {
+                    speed = speed.max((pa - rb.velocity.linear).dot(n));
+                }
+                if pb != Vector::ZERO {
+                    speed = speed.max((ra.velocity.linear - pb).dot(n));
+                }
+                speed
+            };
             let closing = |n: Vector, p: Vector| {
                 (ra.velocity.at(p - ra.mass.center) - rb.velocity.at(p - rb.mass.center)).dot(n)
             };
@@ -388,11 +442,13 @@ impl Work {
                 let speed = closing(n, point.position);
                 if point.gap <= 0.001 + dt * speed.max(0.)
                     || point.gap <= dt * (speed + adjustment(n) * n.y)
+                    || pushed && point.gap <= dt * driven(n)
                 {
                     point.gap += seat.dot(n).abs();
                     faces.add(n, pieces, point);
                 }
             };
+            let ledge = !(ba.is_dynamic() && bb.is_dynamic());
             if let Some(face) = flat::pair(a, b) {
                 for &point in &face.points[..face.len] {
                     add(&mut self.faces, face.normal, [0, 0], point);
@@ -400,8 +456,15 @@ impl Work {
             } else {
                 let mut sweep = relative;
                 sweep.y = sweep.y.abs().max(da).max(db);
+                // Square edges meet before their rounded shapes do. Two edges
+                // of radius r have up to (sqrt(2) - 1) 2r between them then.
+                // Between two loose loads the rounded edges decide.
+                let corner = f32::from(ledge) * 0.83 * geometry::BOX_RADIUS;
                 let margin = 0.001
+                    + corner
                     + dt * (sweep.length()
+                        + (pa - ra.velocity.linear).length() * f32::from(pa != Vector::ZERO)
+                        + (pb - rb.velocity.linear).length() * f32::from(pb != Vector::ZERO)
                         + ra.velocity.angular.length() * a.compute_aabb().half_extents().length()
                         + rb.velocity.angular.length() * b.compute_aabb().half_extents().length());
                 let pos = a.position().inv_mul(b.position());
@@ -431,6 +494,33 @@ impl Work {
                     continue;
                 }
 
+                // A slanted plane between two boxes comes from their rounded
+                // edges. The start velocity leaves out the fall that a
+                // support will stop.
+                let square = |pose: Pose| (pose.rotation.inverse() * n).abs().max_element() > 0.999;
+                if ledge && !square(at) && !square(to) {
+                    let turn = dt
+                        * (ra.velocity.angular.length() * a.compute_aabb().half_extents().length()
+                            + rb.velocity.angular.length()
+                                * b.compute_aabb().half_extents().length());
+                    let sa = geometry::piece(a.shape(), m.subshape1);
+                    let sb = geometry::piece(b.shape(), m.subshape2);
+                    let mut face =
+                        flat::meet((at, sa), (to, sb), ra.start.linear - rb.start.linear, turn, dt);
+                    if face.is_none() && pushed {
+                        let ahead = |p: Vector, r: oip_rigid::Body| {
+                            if p == Vector::ZERO { r.start.linear } else { p }
+                        };
+                        face = flat::meet((at, sa), (to, sb), ahead(pa, ra) - ahead(pb, rb), turn, dt);
+                    }
+                    if let Some(face) = face {
+                        for &point in &face.points[..face.len] {
+                            add(&mut self.faces, face.normal, [m.subshape1, m.subshape2], point);
+                        }
+                        continue;
+                    }
+                }
+
                 // A separating plane at a rounded corner rotates during a
                 // glancing pass. Confirm a distant prediction by casting
                 // the two shapes and use the plane at first impact.
@@ -455,6 +545,10 @@ impl Work {
                     let mut hit = cast(velocity);
                     if matches!(hit, Ok(None)) && adjustment(n) != 0. {
                         velocity.y += adjustment(n);
+                        hit = cast(velocity);
+                    }
+                    if matches!(hit, Ok(None)) && driven(n) > 0. {
+                        velocity = rb.velocity.linear + n * driven(n);
                         hit = cast(velocity);
                     }
                     match hit {
@@ -556,9 +650,17 @@ impl Work {
                         }
                     }
                 }
+                let rolling = |s: &Surface, body: &Solid| {
+                    if body.is_dynamic() {
+                        s.rolling_arm(n)
+                    } else {
+                        0.
+                    }
+                };
                 let mat = Material {
                     friction: mu.sqrt(),
                     restitution: a.restitution.max(b.restitution),
+                    rolling: rolling(a, ba).max(rolling(b, bb)),
                 };
                 let patch = Patch::new(
                     [ra.mass, rb.mass],
@@ -569,6 +671,18 @@ impl Work {
                     drive,
                     dt,
                 );
+                let patch = if mat.restitution > 0. {
+                    let gained = |b: &Solid| {
+                        if b.is_dynamic() {
+                            w.gravity * (b.gravity_scale * dt)
+                        } else {
+                            Vector::ZERO
+                        }
+                    };
+                    patch.falling(gained(bb) - gained(ba), mat.restitution)
+                } else {
+                    patch
+                };
                 let center = patch.center(ra.mass);
                 let key = [key(ca), key(cb), face.pieces[0], face.pieces[1]];
                 let warm = previous
@@ -583,7 +697,7 @@ impl Work {
                     .map(|r| r.force)
                     .unwrap_or_default();
                 let constraint = self.step.push(rows, patch, warm);
-                let speculative = adjustment(n) != 0.
+                let speculative = (adjustment(n) != 0. || driven(n) > 0.)
                     && sites
                         .iter()
                         .all(|p| p.gap > 0.001 + dt * closing(n, p.position).max(0.));
@@ -610,8 +724,10 @@ impl Work {
             if s.speculative && s.force.impulse == Vector::ZERO {
                 return false;
             }
-            for id in s.ids {
-                self.constrained[self.indices[registry::slot(id)]] = true;
+            if s.force.impulse != Vector::ZERO {
+                for id in s.ids {
+                    self.constrained[self.indices[registry::slot(id)]] = true;
+                }
             }
             true
         });

@@ -105,6 +105,10 @@ impl Traction {
         (self.low == 0.) != (self.high == 0.)
     }
 
+    pub fn limit(self, normal: f64) -> f64 {
+        self.grip * normal
+    }
+
     pub fn stopped(self) -> bool {
         self.low == 0. && self.high == 0.
     }
@@ -113,7 +117,7 @@ impl Traction {
     // Between them they oppose each other. Clamp to the impulse that
     // reaches either speed so a sticking contact can stay there.
     pub fn impulse(self, slip: f64, normal: f64, current: f64, inverse: f64) -> f64 {
-        let limit = self.grip * normal;
+        let limit = self.limit(normal);
         let low = current + (self.low - slip) * inverse;
         let target = if self.low == self.high {
             low
@@ -122,6 +126,18 @@ impl Traction {
             (self.net * normal).max(low).min(high)
         };
         target.min(limit).max(-limit)
+    }
+
+    /// Distance covered in a step that changes speed from `v0` to `v1`.
+    /// Steady friction gives a slipping load the average of the two. A load
+    /// that ends at a surface speed is gripped and moves with that surface.
+    pub fn travel(self, v0: f64, v1: f64, dt: f64) -> f64 {
+        let gripped = |speed: f64| (v1 - speed).abs() < 1e-6;
+        if gripped(self.low) || gripped(self.high) {
+            v1 * dt
+        } else {
+            (v0 + v1) * 0.5 * dt
+        }
     }
 
     pub fn tangent(self, up: f64) -> Self {

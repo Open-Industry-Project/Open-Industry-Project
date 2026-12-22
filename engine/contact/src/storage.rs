@@ -224,6 +224,26 @@ impl Surface {
     pub fn shape(&self) -> &dyn Shape {
         self.geometry.as_ref()
     }
+    /// Rolling resistance of a drum, can or ball on its round side, as the
+    /// distance its support reaction moves ahead of the axis. The coefficient
+    /// is our choice for packaged goods on a belt or a floor.
+    pub fn rolling_arm(&self, normal: Vector) -> f32 {
+        const COEFFICIENT: f32 = 0.015;
+        let shape = self.shape();
+        let radius = if let Some(s) = shape.as_round_cylinder() {
+            if (self.rotation() * Vector::Y).dot(normal).abs() > 0.3 {
+                return 0.;
+            }
+            s.inner_shape.radius + s.border_radius
+        } else if let Some(s) = shape.as_ball() {
+            s.radius
+        } else if let Some(s) = shape.as_capsule() {
+            s.radius
+        } else {
+            return 0.;
+        };
+        COEFFICIENT * radius
+    }
     pub fn compute_aabb(&self) -> Aabb {
         self.geometry.compute_aabb(&self.pose)
     }

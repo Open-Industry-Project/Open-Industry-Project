@@ -364,19 +364,18 @@ describe('the stopped->running edge (what wakeCargoOn has to survive)', () => {
   it('the arc field leaves an off-centre load behind by its pickup - why the turntable grips its load', SLOW, () => {
     // The characterisation behind the turntable part's grip. A centred load tracks the field exactly (above). An
     // off-centre one has to be brought up to the plate's speed at its radius by friction, so its centre falls behind
-    // by the pickup: at r = 0.9 m it has swept 79.61 deg of an 80.00 deg plate turn, 0.39 deg short, while it turns
-    // in yaw with the plate to the last 0.01 deg. The field commands a rate, so that lag is never made up, and it
-    // grows with the radius (the pickup distance goes as the square of the speed there).
+    // by the pickup. Integrating Coulomb friction over this footprint at r = 0.9 m gives a lag of 0.56 deg. The field
+    // commands a rate, so that lag is never made up, and it grows with the radius (the pickup distance goes as the
+    // square of the speed there).
     // e2e/verify-turntable-square-exit.mjs budgets 0.5 deg for a load leaving the plate, which a field-dragged load
-    // only just meets at 0.9 m. That is the argument for the deck gripping its load for the duration of the turn.
+    // misses at 0.9 m. That is the argument for the deck gripping its load for the duration of the turn.
     const plateDeg = ((OMEGA * 180) / Math.PI) * 4
     const off = afterStart((h) => h.setArc(OMEGA, 0, 0), [0.9, HY + 0.001, 0])
     expect(off.sleptAt).toBe(-1) // again: awake throughout, so this is slip, not sleep
     const lag = plateDeg - off.sweptDeg
-    expect(lag).toBeGreaterThan(0.3) // pinned; measured 0.39 deg
-    expect(lag).toBeLessThan(0.5)
+    expect(Math.abs(lag - 0.56)).toBeLessThan(0.1)
     expect(Math.abs(off.turnedDeg - plateDeg)).toBeLessThan(0.02)
-    // and it really did travel the arc, so the drive was reaching it: chord = 2r sin(79.6/2 deg) = 1.15 m
+    // and it really did travel the arc, so the drive was reaching it: chord = 2r sin(79.4/2 deg) = 1.15 m
     expect(off.movedM).toBeGreaterThan(1.1)
     expect(off.movedM).toBeLessThan(1.2)
   })

@@ -14,6 +14,8 @@ pub fn rotation_delta(angular: Vec3, dt: f32) -> Quat {
 pub struct Body {
     pub mass: Mass,
     pub velocity: Velocity,
+    /// Velocity before gravity and contacts act on it.
+    pub start: Velocity,
     pub correction: Velocity,
 }
 
@@ -52,8 +54,6 @@ pub struct Work {
     pub limited: usize,
     pub improved: usize,
     pub extra: usize,
-    pub projected: usize,
-    pub rejected: usize,
 }
 
 impl std::ops::AddAssign for Work {
@@ -65,10 +65,11 @@ impl std::ops::AddAssign for Work {
         self.limited += w.limited;
         self.improved += w.improved;
         self.extra += w.extra;
-        self.projected += w.projected;
-        self.rejected += w.rejected;
     }
 }
+
+/// Squared speed in m2/s2. A group past its first sweeps can stop here.
+const SETTLED: f32 = 2.5e-7;
 
 #[derive(Default)]
 pub struct Step {
@@ -201,53 +202,109 @@ impl Step {
                     &mut self.footprints,
                 );
             }
-            let mut support = if joints.is_empty() {
-                Support::find(contacts, &self.constraints, bodies)
-            } else {
-                None
-            };
-            if let Some(base) = support {
+            for &id in contacts {
+                let c = &mut self.constraints[id];
+                if c.warm.impulse != Vec3::ZERO {
+                    let [a, b] = bodies.get_disjoint_mut(c.rows).unwrap();
+                    c.patch.warm(&mut a.velocity, &mut b.velocity, c.warm);
+                }
+            }
+
+            // Local sweeps move a load one body at a time. A conjugate
+            // direction over the whole group carries it down a stack.
+            // A load on supports that tilt differently can wedge between
+            // them under friction, and a long step would find that wedge.
+            // One moving body has no stack to carry.
+            let moving = |i: usize| bodies[i].mass.inverse > 0.;
+            let mut rows = contacts
+                .iter()
+                .flat_map(|&id| self.constraints[id].rows)
+                .filter(|&i| moving(i));
+            let conjugate = joints.is_empty()
+                && rows.next().is_some_and(|first| rows.any(|i| i != first))
+                && !contacts.iter().any(|&id| {
+                    let rows = self.constraints[id].rows;
+                    rows.iter().any(|&i| self.footprints[i].uneven)
+                });
+            // A 3 t load on a 20 kg pallet needs more than 48 sweeps.
+            let most = if conjugate { limit * 16 } else { limit * 4 };
+            let mut curvature = 0_f32;
+            let mut previous = f32::INFINITY;
+            for pass in 0..most {
+                let mut error = 0_f32;
+                for &id in contacts {
+                    let c = &mut self.constraints[id];
+                    let [a, b] = bodies.get_disjoint_mut(c.rows).unwrap();
+                    let scale = a.mass.inverse + b.mass.inverse;
+                    let err = c.patch.solve(&mut a.velocity, &mut b.velocity);
+                    error = error.max(err * scale * scale);
+                }
+                for &id in joints {
+                    let joint = &mut self.joints[id];
+                    let [a, b] = bodies.get_disjoint_mut(joint.rows).unwrap();
+                    error = error.max(joint.solve(&mut a.velocity, &mut b.velocity));
+                }
+                work.passes += 1;
+                work.solved += g.end - g.start;
+                if pass >= limit {
+                    work.extra += 1;
+                }
+                if error < 1e-10 {
+                    break;
+                }
+                // The change in a sweep also shows excess pressure on
+                // surfaces that are parting. Closing speed alone does not,
+                // and the excess would throw a resting stack upwards.
+                if pass + 1 >= limit && error < SETTLED || pass + 1 == most {
+                    work.limited += 1;
+                    break;
+                }
+                // A load jammed between a floor and a wall couples friction to
+                // pressure, which the quadratic model leaves out. Follow a
+                // direction only while the residual falls. Local sweeps
+                // alone then remove what the last one added. A jammed row can
+                // keep the residual falling in turns while its loads speed up,
+                // so the second half of the budget has no directions.
+                let falling = error < previous;
+                previous = error;
+                if !falling {
+                    curvature = 0.;
+                } else if conjugate && pass < most / 2 {
+                    curvature = line_search(
+                        contacts,
+                        &mut self.constraints,
+                        bodies,
+                        &mut self.change,
+                        curvature,
+                    );
+                    work.improved += usize::from(curvature > 0.);
+                }
+            }
+            // An impact closes its gap in this step's pose and leaves at the
+            // rebound speed. Moving at that speed now would skip the approach.
+            let mut bounced = false;
+            for &id in contacts {
+                bounced |= self.constraints[id].patch.rebound();
+            }
+            if bounced {
                 for &id in contacts {
                     for i in self.constraints[id].rows {
                         self.free[i] = bodies[i].velocity;
                     }
                 }
-                base.project(contacts, &mut self.constraints, bodies, base.axis);
-                work.projected += 1;
-            }
-            loop {
-                for &id in contacts {
-                    let c = &mut self.constraints[id];
-                    if c.warm.impulse != Vec3::ZERO {
-                        let [a, b] = bodies.get_disjoint_mut(c.rows).unwrap();
-                        c.patch.warm(&mut a.velocity, &mut b.velocity, c.warm);
+                for &id in joints {
+                    for i in self.joints[id].rows {
+                        self.free[i] = bodies[i].velocity;
                     }
                 }
-
-                if let Some(base) = support {
-                    base.balance(contacts, &mut self.constraints, bodies, self.free[base.row]);
-                }
-                let mut previous = f32::INFINITY;
-                let mut budget = limit;
-                for pass in 0..limit * 4 {
+                for _ in 0..limit {
                     let mut error = 0_f32;
                     for &id in contacts {
-                        if support.is_some_and(|base| id == base.constraint) {
-                            continue;
-                        }
                         let c = &mut self.constraints[id];
                         let [a, b] = bodies.get_disjoint_mut(c.rows).unwrap();
                         let scale = a.mass.inverse + b.mass.inverse;
                         let err = c.patch.solve(&mut a.velocity, &mut b.velocity);
                         error = error.max(err * scale * scale);
-                    }
-                    if let Some(base) = support {
-                        error = error.max(base.balance(
-                            contacts,
-                            &mut self.constraints,
-                            bodies,
-                            self.free[base.row],
-                        ));
                     }
                     for &id in joints {
                         let joint = &mut self.joints[id];
@@ -255,60 +312,10 @@ impl Step {
                         error = error.max(joint.solve(&mut a.velocity, &mut b.velocity));
                     }
                     work.passes += 1;
-                    work.solved += g.end - g.start;
-                    if pass >= limit {
-                        work.extra += 1;
-                    }
                     if error < 1e-10 {
                         break;
                     }
-                    if support.is_none()
-                        && pass % 3 == 1
-                        && pass + 2 < limit
-                        && contacts.len() >= 2
-                        && joints.is_empty()
-                        && transfer_load(contacts, &mut self.constraints, bodies, &mut self.change)
-                    {
-                        work.improved += 1;
-                    }
-                    if pass + 1 == budget {
-                        let mut peak = 0_f32;
-                        let mut sum = 0.;
-                        for &id in contacts {
-                            let c = &self.constraints[id];
-                            let [a, b] = c.rows.map(|i| bodies[i].velocity);
-                            let speed = c.patch.closing(a, b);
-                            peak = peak.max(speed);
-                            sum += speed * speed;
-                        }
-                        // A small mean can conceal one closing edge in a long
-                        // queue. Use the peak for safety and the mean square
-                        // trend to avoid repeating a stalled solve forever.
-                        let mean = sum / (contacts.len().max(1) as f32);
-                        if peak < 0.0005 || mean >= previous * 0.99 || budget >= limit * 4 {
-                            work.limited += 1;
-                            break;
-                        }
-                        previous = mean;
-                        budget += limit;
-                    }
                 }
-                let Some(base) = support else { break };
-                if self.constraints[base.constraint].patch.loaded_face() {
-                    break;
-                }
-                // The required pressure left the patch. Retry this group
-                // with all degrees of freedom so it can tip or lift away.
-                base.project(contacts, &mut self.constraints, bodies, Vec3::ZERO);
-                for &id in contacts {
-                    let c = &mut self.constraints[id];
-                    c.patch.reset();
-                    for row in c.rows {
-                        bodies[row].velocity = self.free[row];
-                    }
-                }
-                work.rejected += 1;
-                support = None;
             }
             for _ in 0..4 {
                 let mut error = 0_f32;
@@ -323,151 +330,162 @@ impl Step {
                     break;
                 }
             }
+            if !bounced && joints.is_empty() {
+                drift(
+                    contacts,
+                    &mut self.constraints,
+                    bodies,
+                    &mut self.change,
+                    limit,
+                );
+            }
+            if bounced {
+                let rows = contacts.iter().flat_map(|&id| self.constraints[id].rows);
+                for i in rows.chain(joints.iter().flat_map(|&id| self.joints[id].rows)) {
+                    let (body, before) = (&mut bodies[i], self.free[i]);
+                    body.correction.linear += before.linear - body.velocity.linear;
+                    body.correction.angular += before.angular - body.velocity.angular;
+                    // A body can appear in several contacts.
+                    self.free[i] = body.velocity;
+                }
+            }
         }
         work
     }
 }
 
-// Successive local solves can make nearly equal corrections when a heavy
-// stack bears on a light support. Test the last pressure change over the
-// whole island. With other impulses fixed the work is quadratic in scale.
-fn transfer_load(
+// Remaining change in m^2/s^2. It moves a load 3 um in a 60 Hz step.
+const DRIFT_SETTLED: f32 = 3e-8;
+
+// Move a slipping load by its average velocity over the step. Using the speed
+// at the end stops a sliding carton half a step short. Loads gripped to it
+// must share that motion, or they would creep across it while it brakes.
+fn drift(
+    contacts: &[usize],
+    constraints: &mut [Constraint],
+    bodies: &mut [Body],
+    mean: &mut [Velocity],
+    limit: usize,
+) {
+    // An impact changes speed at one instant, so the average does not apply.
+    let mut slipping = false;
+    for &id in contacts {
+        let c = &constraints[id];
+        slipping |= c.patch.slipping();
+        let [a, b] = c.rows.map(|i| bodies[i].start);
+        if c.patch.struck(a, b) {
+            return;
+        }
+    }
+    if !slipping {
+        return;
+    }
+    for &id in contacts {
+        for i in constraints[id].rows {
+            mean[i] = bodies[i].velocity;
+        }
+    }
+    // The host already averages the fall of a body that carries no load.
+    for &id in contacts {
+        let c = &mut constraints[id];
+        c.patch.settle();
+        if c.patch.loaded() {
+            for i in c.rows {
+                let b = &bodies[i];
+                if b.mass.inverse > 0. {
+                    mean[i].linear = (b.start.linear + b.velocity.linear) * 0.5;
+                    mean[i].angular = (b.start.angular + b.velocity.angular) * 0.5;
+                }
+            }
+        }
+    }
+    let mut settled = false;
+    let mut previous = 0_f32;
+    for pass in 0..limit {
+        let mut error = 0_f32;
+        for &id in contacts {
+            let c = &mut constraints[id];
+            let scale = c.rows.map(|i| bodies[i].mass.inverse).iter().sum::<f32>();
+            let [a, b] = mean.get_disjoint_mut(c.rows).unwrap();
+            error = error.max(c.patch.drift(a, b) * scale * scale);
+        }
+        settled = error < DRIFT_SETTLED;
+        if settled {
+            break;
+        }
+        // Stop early when this rate of progress cannot settle in time.
+        let rate = error / previous;
+        if pass > 1 && (pass + 1..limit).fold(error, |e, _| e * rate) > DRIFT_SETTLED {
+            break;
+        }
+        previous = error;
+    }
+    // Keep the end speeds of a group too large to settle here.
+    if !settled {
+        return;
+    }
+    for &id in contacts {
+        for i in constraints[id].rows {
+            let b = &mut bodies[i];
+            b.correction.linear += mean[i].linear - b.velocity.linear;
+            b.correction.angular += mean[i].angular - b.velocity.angular;
+            // A body can appear in several contacts.
+            mean[i] = b.velocity;
+        }
+    }
+}
+
+// Make the last sweep's change conjugate to the previous direction, then
+// take the length that minimizes the work of the whole group. Contact limits
+// make the problem nonsmooth, so a direction that no longer helps is dropped.
+// Returns the curvature of the new direction, or zero to start again.
+fn line_search(
     contacts: &[usize],
     constraints: &mut [Constraint],
     bodies: &mut [Body],
     change: &mut [Velocity],
-) -> bool {
+    previous: f32,
+) -> f32 {
+    let share = if previous > 0. {
+        let overlap = contacts.iter().map(|&id| {
+            let c = &constraints[id];
+            c.patch.overlap(c.rows.map(|i| change[i]))
+        });
+        (-overlap.sum::<f32>() / previous).max(0.)
+    } else {
+        0.
+    };
     for &id in contacts {
         for row in constraints[id].rows {
             change[row] = Velocity::default();
         }
     }
-    let mut descent = 0.;
     for &id in contacts {
-        let c = &constraints[id];
+        let c = &mut constraints[id];
         let [a, b] = change.get_disjoint_mut(c.rows).unwrap();
-        c.patch.propose(a, b);
-        let [a, b] = c.rows.map(|i| bodies[i].velocity);
-        descent += c.patch.gap_work() - c.patch.work(a, b);
+        c.patch.direct(a, b, share);
     }
-    if descent <= 0. {
-        return false;
-    }
-    let mut curvature = 0.;
+    let [mut descent, mut curvature] = [0.; 2];
     for &id in contacts {
         let c = &constraints[id];
-        let [a, b] = c.rows.map(|i| change[i]);
-        curvature += c.patch.work(a, b);
+        let [d, w] = c.patch.search(
+            c.rows.map(|i| bodies[i].velocity),
+            c.rows.map(|i| change[i]),
+        );
+        descent += d;
+        curvature += w;
     }
-    if curvature <= 0. {
-        return false;
-    }
-    let scale = (descent / curvature).min(512.);
-    if !scale.is_finite() || scale < 0.25 {
-        return false;
+    let scale = descent / curvature;
+    if !(scale > 0. && scale.is_finite()) {
+        return 0.;
     }
     for &id in contacts {
         let c = &mut constraints[id];
         let [a, b] = bodies.get_disjoint_mut(c.rows).unwrap();
-        c.patch.advance(&mut a.velocity, &mut b.velocity, scale);
+        c.patch
+            .advance(&mut a.velocity, &mut b.velocity, scale.min(512.));
     }
-    true
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Support {
-    constraint: usize,
-    row: usize,
-    axis: Vec3,
-}
-
-impl Support {
-    fn find(contacts: &[usize], constraints: &[Constraint], bodies: &[Body]) -> Option<Self> {
-        if contacts.len() < 2 {
-            return None;
-        }
-        let mut base = None;
-        let mut ratio = 2.;
-        for &id in contacts {
-            let [a, b] = constraints[id].rows.map(|i| bodies[i].mass.inverse);
-            if a > 0. && b > 0. {
-                if a > ratio * b {
-                    ratio = a / b;
-                    base = Some(constraints[id].rows[0]);
-                }
-                if b > ratio * a {
-                    ratio = b / a;
-                    base = Some(constraints[id].rows[1]);
-                }
-            }
-        }
-        let row = base?;
-        let mut found = None;
-        for &constraint in contacts {
-            let c = &constraints[constraint];
-            let Some(side) = c.rows.iter().position(|&i| i == row) else {
-                continue;
-            };
-            if bodies[c.rows[1 - side]].mass.inverse == 0. {
-                let axis = c.patch.support_axis(side)?;
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(Self {
-                    constraint,
-                    row,
-                    axis,
-                });
-            }
-        }
-        found
-    }
-    fn project(
-        self,
-        contacts: &[usize],
-        constraints: &mut [Constraint],
-        bodies: &[Body],
-        axis: Vec3,
-    ) {
-        for &id in contacts {
-            if id == self.constraint {
-                continue;
-            }
-            let c = &mut constraints[id];
-            if let Some(side) = c.rows.iter().position(|&i| i == self.row) {
-                c.patch.supported_mass(side, bodies[self.row].mass, axis);
-            }
-        }
-    }
-
-    // Rebuild the unconstrained velocity from all transmitted impulses.
-    // Recompute the base reaction from the complete load on each pass.
-    fn balance(
-        self,
-        contacts: &[usize],
-        constraints: &mut [Constraint],
-        bodies: &mut [Body],
-        free: Velocity,
-    ) -> f32 {
-        let mut total = Reaction::default();
-        for &id in contacts {
-            let c = &constraints[id];
-            if let Some(side) = c.rows.iter().position(|&i| i == self.row) {
-                let r = c.patch.resultant(side);
-                total.impulse += r.impulse;
-                total.moment += r.moment;
-            }
-        }
-        let body = &mut bodies[self.row];
-        let before = body.velocity;
-        body.velocity.linear = free.linear + body.mass.inverse * total.impulse;
-        body.velocity.angular = free.angular + body.mass.inertia_inverse * total.moment;
-        let c = &mut constraints[self.constraint];
-        let [a, b] = bodies.get_disjoint_mut(c.rows).unwrap();
-        c.patch.solve(&mut a.velocity, &mut b.velocity);
-        let v = bodies[self.row].velocity;
-        v.linear.distance_squared(before.linear) + v.angular.distance_squared(before.angular)
-    }
+    curvature
 }
 
 #[derive(Clone, Copy, Default)]

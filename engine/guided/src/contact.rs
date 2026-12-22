@@ -246,6 +246,25 @@ impl Constraint {
 
 type ContactRows = super::Rows<Constraint>;
 
+// A lone carton slipping on a fixed surface travels at its average speed.
+// The solved speed already holds all of this step's friction, so take back
+// half of it. Cartons in a pile keep the solved speed.
+fn average_slip(contacts: &[Constraint], rows: &mut [Case], dt: f64) {
+    for c in contacts {
+        let load = c.normal.x + c.normal.y;
+        if c.b != STATIC || load <= 0. || c.tangent.abs() < c.traction.limit(load) * 0.999 {
+            continue;
+        }
+        let shared = |o: &Constraint| o.b != STATIC && (o.a == c.a || o.b == c.a);
+        if contacts.iter().any(shared) {
+            continue;
+        }
+        let shift = c.n.perp() * (-0.5 * dt * c.tangent * c.inverse_a);
+        rows[c.a].s += shift.x;
+        rows[c.a].y += shift.y;
+    }
+}
+
 struct Contacts<'a> {
     rows: &'a mut ContactRows,
     inertia: f64,
@@ -611,6 +630,7 @@ fn planar(
                 contact.solve(rows, inertia);
             }
         }
+        average_slip(contacts.rows.as_mut_slice(), rows, h);
         next = span.tail;
         while next != span.stop {
             let body = &mut rows[next - 1];

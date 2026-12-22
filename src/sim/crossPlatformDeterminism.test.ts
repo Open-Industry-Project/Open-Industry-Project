@@ -170,7 +170,7 @@ describe('cross-platform exact determinism', () => {
     const first = run()
     const second = run()
     // The third box tips onto the second. The contact search includes the lower box stopping on the floor.
-    expect(first.log.finalWorld).toBe(418007451)
+    expect(first.log.finalWorld).toBe(-517946406)
     expect(first.plcHash).toBe(-778357107)
     expect(second.log.finalWorld).toBe(first.log.finalWorld)
     expect(second.plcHash).toBe(first.plcHash)

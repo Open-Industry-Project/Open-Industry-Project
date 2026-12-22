@@ -63,7 +63,8 @@ it('uses the authored friction, reaches belt speed and pins the leading case wit
   const speed = Float64Array.of(1)
   solver.spawn(0, 0)
   solver.step(speed)
-  expect(solver.positions[0]).toBeCloseTo(0.5 + 0.5 * 9.81 / 3600, 6)
+  // Grip of 0.5 g from rest covers a t^2 / 2.
+  expect(solver.positions[0]).toBeCloseTo(0.5 + 0.5 * 0.5 * 9.81 / 3600, 6)
   for (let i = 1; i < 96; i++) solver.step(speed)
   const stop = solver.positions[0]!
   expect(solver.deck(0)).toBe(0)
@@ -107,7 +108,8 @@ it('reforms a flat queue after overlapping releases and holds its spacing throug
   solver.pin(0, false)
   for (let i = 0; i < 30; i++) solver.step(speed)
   checkQueue(solver.positions[0]!)
-  expect(solver.positions[0]! - stop).toBeCloseTo(0.406, 2)
+  // Half a second at 1 m/s, less the v^2 / 2a lost while friction speeds it up.
+  expect(solver.positions[0]! - stop).toBeCloseTo(0.5 - 1 / 9.81, 3)
 })
 
 it('publishes authored placement order across pins, compacted rows, a branch and a new release', () => {
@@ -132,7 +134,7 @@ it('publishes authored placement order across pins, compacted rows, a branch and
     for (let i = 0; i < 30; i++) s.step(speed)
     const points = x(s)
     expect(points[0]).toBe(3)
-    expect(points[1]).toBeGreaterThan(3.9)
+    expect(points[1]).toBeCloseTo(3.5 + 0.5 - 1 / 9.81, 3)
     expect(points[2]).toBeLessThan(1)
     const velocities = s.velocities()
     expect(velocities[0]).toBe(0)
@@ -595,7 +597,7 @@ it('grows the case and contact buffers without losing earlier rows or pin state'
   const speed = Float64Array.of(1)
   for (let i = 0; i < n; i++) {
     solver.spawn(0, i)
-    for (let j = 0; j < (i === n - 1 ? 30 : 36); j++) solver.step(speed)
+    for (let j = 0; j < (i === n - 1 ? 30 : 37); j++) solver.step(speed)
   }
   const stopped = solver.positions[0]
   solver.pin(0, true)

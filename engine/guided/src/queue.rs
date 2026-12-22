@@ -44,7 +44,8 @@ impl Block {
             self.initial = base + (rear.initial - base) * (rear.count as f64 / n);
             let v = self.momentum / n;
             self.velocity = v + surface.impulse(v, GRAVITY * dt / n, 0., 1.);
-            self.back = (self.initial + self.velocity * dt).max(tail).min(rear.back);
+            let travel = surface.travel(v, self.velocity, dt);
+            self.back = (self.initial + travel).max(tail).min(rear.back);
         }
         self.count += rear.count;
         true
@@ -122,7 +123,11 @@ pub(super) fn solve(
             initial: body.s,
             momentum: body.v,
             surface,
-            back: body.s + velocity * dt,
+            back: if pinned {
+                body.s
+            } else {
+                body.s + surface.travel(body.v, velocity, dt)
+            },
             velocity,
             pinned,
         };

@@ -175,17 +175,17 @@ describe('chain transfer pop-up physically lifts + diverts cargo', () => {
   //   - below the rollers, flush with them, or up to 2 mm proud: the case rides through (3.9 m). A deck within the
   //     contact slop of the rollers shares the case's weight with them by area, and the running rollers hold the
   //     case at their speed against the stopped deck's drag;
-  //   - proud by 5 mm: the case catches on the deck's leading edge and stops (0.9 m).
+  //   - proud by 5 mm or more: the case catches on the deck's leading edge and stops (0.67 m).
   // So the proud half below is the control: a transfer that stands above the bed stops the line, which is what the
   // recess rules out.
   it('a lowered transfer resting in a running roller bed lets cargo pass; standing proud of it holds it back', () => {
     const DROP = 0.03 // snap.track.targetLocalY, as a positive depth
     /** how far the box travels along the bed in 4 s with a lowered, idle transfer seated at `chainY` */
-    function travel(chainY: number): number {
+    function travel(chainY: number, start = -1.5): number {
       const r = roller('rc', 0, 0.75, 0, 6, 1) // bed carrying +X under the transfer
       const ct = chainTransfer('ct', 0, chainY, 0, { raised: false, speed: 0 }) // chains down and NOT driving
       const world = new SimWorld(Contacts, scene(r, ct))
-      world.spawnBoxAt(-1.5, 0.9, 0, 0.15, 0.15, 0.15) // upstream of the transfer (deck spans x ±0.68)
+      world.spawnBoxAt(start, 0.9, 0, 0.15, 0.15, 0.15) // upstream of the transfer (deck spans x ±0.68)
       const x0 = world.frame().positions[0]!
       for (let i = 0; i < 240; i++) world.step()
       const dx = world.frame().positions[0]! - x0
@@ -193,12 +193,16 @@ describe('chain transfer pop-up physically lifts + diverts cargo', () => {
       return dx
     }
     const recessed = travel(0.75 - DROP)
-    // 1 cm proud. At 5 mm whether the leading edge catches depends on where it falls among the rollers: four lanes
-    // passed at 5 mm and five caught, with the deck one lane pitch wide per chain or edge to edge alike.
-    const proud = travel(0.75 + 0.01)
     // The box starts at -1.5 m. Its rear must clear the far edge or its front must stop at the near edge.
     expect(-1.5 + recessed - 0.15).toBeGreaterThan(0.68)
-    expect(Math.abs((-1.5 + proud + 0.15) - (-0.68))).toBeLessThan(0.02)
+    // The case moves 17 mm a step, so where it is at the step it arrives must not decide whether it stops.
+    for (const height of [0.007, 0.01, 0.03]) {
+      for (let k = 0; k < 8; k++) {
+        const start = -1.5 - k / 480
+        const front = start + travel(0.75 + height, start) + 0.15
+        expect(Math.abs(front - (-0.68)), `${height} m proud, start ${start}`).toBeLessThan(0.02)
+      }
+    }
   })
 
   it('carries the box along the raised chains at 1 m/s perpendicular to the line', () => {

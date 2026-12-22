@@ -345,7 +345,7 @@ pub extern "C" fn active(world: usize, id: u32) -> bool {
 
 /// Counters from the last contact step. The embedded world borrows no
 /// scratch storage when collecting a diagnostic sample.
-pub fn work_counts(world: usize) -> [u32; 9] {
+pub fn work_counts(world: usize) -> [u32; 7] {
     with(world, |s| {
         let w = s.factory.industrial.stats;
         [
@@ -355,8 +355,6 @@ pub fn work_counts(world: usize) -> [u32; 9] {
             w.solved,
             w.limited,
             w.improved,
-            w.projected,
-            w.rejected,
             w.extra,
         ]
         .map(|n| n as u32)

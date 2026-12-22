@@ -20,6 +20,8 @@ pub struct Drive {
 pub struct Material {
     pub friction: f32,
     pub restitution: f32,
+    /// Lever arm of rolling resistance in metres: coefficient times radius.
+    pub rolling: f32,
 }
 
 /// Impulses on the second body at the patch centre, in world coordinates.
@@ -27,13 +29,14 @@ pub struct Material {
 pub struct Reaction {
     pub impulse: Vec3,
     pub moment: Vec3,
+    /// Rolling resistance. It carries no pressure, unlike the moment above.
+    pub roll: Vec3,
 }
 
 #[derive(Clone, Copy)]
 struct Arm {
     r: Vec3,
     mass: f32,
-    axis: Vec3,
     inertia: Mat3,
 }
 
@@ -45,14 +48,13 @@ impl Arm {
         Self {
             r: point - m.center,
             mass: m.inverse,
-            axis: Vec3::ZERO,
             inertia: m.inertia_inverse,
         }
     }
 
     fn apply(self, velocity: &mut Velocity, impulse: Vec3, couple: Vec3) {
         if self.mass > 0. {
-            velocity.linear += (impulse - self.axis * impulse.dot(self.axis)) * self.mass;
+            velocity.linear += impulse * self.mass;
             velocity.angular += self.inertia * (self.r.cross(impulse) + couple);
         }
     }
@@ -70,9 +72,7 @@ impl Arm {
             return Mat3::ZERO;
         }
         let torques = self.torques(linear, angular);
-        let projected = linear.transpose() * self.axis;
-        (linear.transpose() * linear - outer(projected, projected)) * self.mass
-            + torques.transpose() * self.inertia * torques
+        linear.transpose() * linear * self.mass + torques.transpose() * self.inertia * torques
     }
 }
 
@@ -93,12 +93,21 @@ pub struct Patch {
     friction: f32,
     independent_twist: bool,
     load: Vec3,
-    growth: Vec3,
-    min_speed: f32,
-    seated: bool,
+    /// Change over the last sweep, and the conjugate direction built from it.
+    step: [Vec3; 3],
+    dir: [Vec3; 3],
+    rolling: f32,
+    roll: Vec3,
+    /// Lowest separation speed the gaps allow.
+    closure: f32,
     drag: Vec3,
     correction: Vec3,
+    /// Pressure while solving the average velocities.
+    press: Vec3,
 }
+
+// Closing speed in m/s that counts as an impact. Resting contacts stay below it.
+const STRUCK: f32 = 0.05;
 
 impl Patch {
     /// Normal points from body A to body B. Contacts are from the same face.
@@ -130,24 +139,24 @@ impl Patch {
             let approach = (velocities[1].at(p.position - masses[1].center)
                 - velocities[0].at(p.position - masses[0].center))
             .dot(n);
-            let bounce = if approach < -0.5 && p.gap + approach * dt <= 0. {
+            let rebound = if approach < -0.5 && p.gap + approach * dt <= 0. {
                 -approach * material.restitution
             } else {
                 0.
             };
             *row = Point {
                 axis: Vec3::new(1., arm.dot(u), arm.dot(v)),
-                target: if bounce > 0. {
-                    bounce
-                } else {
-                    -p.gap.max(0.) / dt
-                },
+                target: -p.gap.max(0.) / dt,
+                rebound,
                 recovery: ((-p.gap - 0.0001).max(0.) * 0.3 / dt).min(1.),
             };
         }
         let active = &mut points[..contacts.len()];
         let polygon = Polygon::new(active);
         let (offset, mut radius) = polygon.centroid(active);
+        if drive.independent_twist {
+            radius = polygon.corner_radius(active, offset);
+        }
         for p in active {
             p.axis -= offset;
         }
@@ -181,13 +190,14 @@ impl Patch {
             friction: material.friction,
             independent_twist: drive.independent_twist,
             load: Vec3::ZERO,
-            growth: Vec3::ZERO,
-            min_speed,
-            // Measure eligibility in metres. A fixed gap needs a higher
-            // closing speed on a shorter tick.
-            seated: min_speed * dt >= -0.0001,
+            step: [Vec3::ZERO; 3],
+            dir: [Vec3::ZERO; 3],
+            rolling: material.rolling,
+            roll: Vec3::ZERO,
+            closure: min_speed,
             drag: Vec3::ZERO,
             correction: Vec3::ZERO,
+            press: Vec3::ZERO,
         }
     }
 
@@ -229,10 +239,7 @@ impl Patch {
                 Mat3::from_cols(u, v, Vec3::ZERO),
                 Mat3::from_cols(Vec3::ZERO, Vec3::ZERO, n * radius),
             );
-            let q = body.axis;
-            let normal = Vec3::X * n.dot(q);
-            let tangent = Vec3::new(u.dot(q), v.dot(q), 0.);
-            a.transpose() * body.inertia * b - outer(normal, tangent) * body.mass
+            a.transpose() * body.inertia * b
         };
         let cross = coupling(a) + coupling(b);
         let shift = -normal.inverse * cross;
@@ -256,70 +263,6 @@ impl Patch {
         self.normal.area()
     }
 
-    pub(crate) fn support_axis(&self, side: usize) -> Option<Vec3> {
-        let n = if side == 0 { -self.n } else { self.n };
-        if n.y < 0.95
-            || self.normal.inverse.x_axis.x <= 0.
-            || !self.seated
-            || self.normal.points[..self.normal.count]
-                .iter()
-                .any(|p| p.target > 0.)
-        {
-            return None;
-        }
-        let arm = if side == 0 { self.a } else { self.b };
-        let torque = (-arm.r).cross(self.n);
-        self.normal
-            .contains(Vec3::new(1., self.u.dot(torque), self.v.dot(torque)))
-            .then_some(n)
-    }
-
-    // A face in compression removes translation across the supporting plane
-    // and pitch and roll. Keep the tangent motion and inertia about its normal.
-    pub(crate) fn supported_mass(&mut self, side: usize, mass: Mass, axis: Vec3) {
-        let arm = if side == 0 { &mut self.a } else { &mut self.b };
-        arm.axis = axis;
-        arm.inertia = if axis == Vec3::ZERO {
-            mass.inertia_inverse
-        } else {
-            let spin = axis.dot(mass.inertia_inverse.inverse() * axis);
-            outer(axis, axis) / spin
-        };
-        (
-            self.normal,
-            self.tangent,
-            self.tangent_inv,
-            self.shift,
-            self.supported,
-            self.supported_inv,
-        ) = Self::matrices(
-            [self.a, self.b],
-            [self.n, self.u, self.v],
-            self.radius,
-            self.normal.points,
-            self.normal.count,
-            self.normal.polygon,
-        );
-    }
-
-    pub(crate) fn resultant(&self, side: usize) -> Reaction {
-        let r = self.reaction();
-        let arm = if side == 0 { self.a } else { self.b };
-        let sign = if side == 0 { -1. } else { 1. };
-        Reaction {
-            impulse: r.impulse * sign,
-            moment: (r.moment + arm.r.cross(r.impulse)) * sign,
-        }
-    }
-    pub(crate) fn loaded_face(&self) -> bool {
-        self.normal.face && self.normal.contains(self.load)
-    }
-    pub(crate) fn reset(&mut self) {
-        self.drag = Vec3::ZERO;
-        self.load = Vec3::ZERO;
-        self.growth = Vec3::ZERO;
-    }
-
     fn in_plane(&self, x: f32, y: f32) -> Vec3 {
         self.u * x + self.v * y
     }
@@ -336,6 +279,7 @@ impl Patch {
         Reaction {
             impulse: self.n * self.load.x + self.in_plane(self.drag.x, self.drag.y),
             moment: self.in_plane(self.load.y, self.load.z) + self.n * (self.drag.z * self.radius),
+            roll: self.in_plane(self.roll.y, self.roll.z),
         }
     }
 
@@ -366,13 +310,15 @@ impl Patch {
         } else {
             0.
         };
+        let roll = Vec3::new(0., self.u.dot(old.roll), self.v.dot(old.roll));
         let old = Vec3::new(self.u.dot(old.impulse), self.v.dot(old.impulse), twist);
         let local = self
             .intrinsic(self.load, old)
             .clamp_length_max(pressure * self.friction);
         self.drag = local.with_z(local.z + self.offset(self.load).dot(local));
+        self.roll = roll.clamp_length_max(self.rolling * pressure);
         let r = self.reaction();
-        self.apply(a, b, r.impulse, r.moment)
+        self.apply(a, b, r.impulse, r.moment + r.roll)
     }
 
     fn normal_speed(&self, a: Velocity, b: Velocity) -> Vec3 {
@@ -480,16 +426,9 @@ impl Patch {
         axis * best
     }
 
-    pub(crate) fn closing(&self, a: Velocity, b: Velocity) -> f32 {
-        let speed = self.normal_speed(a, b);
-        self.normal.points[..self.normal.count]
-            .iter()
-            .map(|p| p.target - speed.dot(p.axis))
-            .fold(0., f32::max)
-    }
-
     /// One projected sweep. Return a squared impulse change for convergence.
     pub fn solve(&mut self, a: &mut Velocity, b: &mut Velocity) -> f32 {
+        let before = [self.load, self.drag, self.roll];
         let speed = self.normal_speed(*a, *b);
         let next = self.normal.solve(speed, self.load, false);
         let delta = next - self.load;
@@ -529,32 +468,156 @@ impl Patch {
             self.in_plane(slip.x, slip.y),
             self.n * (slip.z * self.radius),
         );
-        self.growth = if self.load.x > 0. && change.x > 0. {
-            self.load * (change.x / self.load.x)
-        } else {
-            Vec3::ZERO
-        };
-        change.length_squared() + slip.length_squared()
+        if self.rolling > 0. {
+            // Opposes relative rotation about the contact, up to a moment set
+            // by the load. A drum comes to rest and holds on a slight slope.
+            let spin = self.normal_speed(*a, *b);
+            let next = (self.roll + self.normal.arrest(spin))
+                .clamp_length_max(self.rolling * self.load.x.max(0.));
+            let delta = next - self.roll;
+            self.roll = next;
+            self.apply(a, b, Vec3::ZERO, self.in_plane(delta.y, delta.z));
+        }
+        self.step = [
+            self.load - before[0],
+            self.drag - before[1],
+            self.roll - before[2],
+        ];
+        change.length_squared() + slip.length_squared() + self.step[2].length_squared()
     }
 
-    // Keep each pressure resultant inside its actual support polygon. Only
-    // increase loads, so existing friction and twist impulses stay admissible.
-    pub(crate) fn propose(&self, a: &mut Velocity, b: &mut Velocity) {
-        self.apply_normal(a, b, self.growth);
+    /// Extend the search direction with the latest change. `a` and `b`
+    /// collect the velocity change of one full step along it.
+    pub(crate) fn direct(&mut self, a: &mut Velocity, b: &mut Velocity, share: f32) {
+        for (d, step) in self.dir.iter_mut().zip(self.step) {
+            *d = *d * share + step;
+        }
+        self.push(a, b, 1.);
     }
 
-    pub(crate) fn work(&self, a: Velocity, b: Velocity) -> f32 {
-        self.normal_speed(a, b).dot(self.growth)
+    /// Residual and curvature along the direction, given the velocities now
+    /// and the change that `direct` collected.
+    pub(crate) fn search(&self, now: [Velocity; 2], change: [Velocity; 2]) -> [f32; 2] {
+        let [load, drag, _] = self.dir;
+        let goal = self.closure * load.x + self.target.dot(drag);
+        [goal - self.work(self.dir, now), self.work(self.dir, change)]
     }
 
-    pub(crate) fn gap_work(&self) -> f32 {
-        self.min_speed * self.growth.x
+    /// Work of the latest change against the previous direction's velocities.
+    pub(crate) fn overlap(&self, change: [Velocity; 2]) -> f32 {
+        self.work(self.step, change)
     }
 
+    fn work(&self, [load, drag, roll]: [Vec3; 3], [a, b]: [Velocity; 2]) -> f32 {
+        self.normal_speed(a, b).dot(load + roll) + self.slip(a, b).dot(drag)
+    }
+
+    /// The next sweep projects the result back onto the contact limits.
     pub(crate) fn advance(&mut self, a: &mut Velocity, b: &mut Velocity, scale: f32) {
-        let delta = self.growth * scale;
+        self.load += self.dir[0] * scale;
+        self.drag += self.dir[1] * scale;
+        self.roll += self.dir[2] * scale;
+        self.push(a, b, scale);
+    }
+
+    fn push(&self, a: &mut Velocity, b: &mut Velocity, scale: f32) {
+        let [load, drag, roll] = self.dir.map(|d| d * scale);
+        let impulse = self.n * load.x + self.in_plane(drag.x, drag.y);
+        let moment =
+            self.in_plane(load.y + roll.y, load.z + roll.z) + self.n * (drag.z * self.radius);
+        self.apply(a, b, impulse, moment);
+    }
+
+    /// Remove the speed that gravity adds after the instant of impact.
+    /// `gained` is the change of B's velocity relative to A over the step.
+    /// Without this the height of a bounce depends on the tick rate.
+    pub fn falling(mut self, gained: Vec3, restitution: f32) -> Self {
+        let gain = -gained.dot(self.n);
+        for p in &mut self.normal.points[..self.normal.count] {
+            if p.rebound > 0. {
+                let start = p.rebound / restitution - gain;
+                let square = start * start.abs() - 2. * gain * p.target;
+                p.rebound = restitution * square.max(0.).sqrt();
+            }
+        }
+        self
+    }
+
+    /// Switch a loaded impact from closing its gap to its rebound speed.
+    pub(crate) fn rebound(&mut self) -> bool {
+        let mut any = false;
+        if self.load.x > 0. {
+            for p in &mut self.normal.points[..self.normal.count] {
+                if p.rebound > 0. {
+                    p.target = p.rebound;
+                    any = true;
+                }
+            }
+        }
+        any
+    }
+
+    pub(crate) fn loaded(&self) -> bool {
+        self.load.x > 0.
+    }
+
+    /// Friction at its limit lets the surfaces slip.
+    pub(crate) fn slipping(&self) -> bool {
+        let limit = self.friction * self.load.x;
+        self.loaded()
+            && self.intrinsic(self.load, self.drag).length_squared() >= limit * limit * 0.999
+    }
+
+    /// The surfaces were closing on each other when the step began.
+    pub(crate) fn struck(&self, a: Velocity, b: Velocity) -> bool {
+        let speed = self.normal_speed(a, b);
+        let points = &self.normal.points[..self.normal.count];
+        self.loaded() && points.iter().any(|p| speed.dot(p.axis) < -STRUCK)
+    }
+
+    /// One sweep of the average velocities that move the bodies this step.
+    /// A gripped contact holds the speed of its surface. The solved speeds can
+    /// keep a small error there, which would add up to a creep at rest. A
+    /// slipping contact only stays closed.
+    pub(crate) fn drift(&mut self, a: &mut Velocity, b: &mut Velocity) -> f32 {
+        let speed = self.normal_speed(*a, *b);
+        let next = self.normal.solve(speed, self.press, false);
+        let delta = next - self.press;
+        self.press = next;
         self.apply_normal(a, b, delta);
-        self.load += delta;
+        let mut change = delta.length_squared();
+        if self.loaded() {
+            let slip = self.target - self.slip(*a, *b);
+            let hold = if !self.slipping() {
+                self.tangent_inv * slip
+            } else if self.independent_twist
+                && self.radius > 0.
+                && self.drag.z.abs() < self.friction * self.load.x * 0.999
+            {
+                // The central friction reference can hold yaw while sliding.
+                Vec3::Z * (slip.z / self.tangent.z_axis.z)
+            } else {
+                Vec3::ZERO
+            };
+            self.apply(
+                a,
+                b,
+                self.in_plane(hold.x, hold.y),
+                self.n * (hold.z * self.radius),
+            );
+            change += hold.length_squared();
+        }
+        change
+    }
+
+    pub(crate) fn settle(&mut self) {
+        self.press = self.load;
+    }
+
+    fn slip(&self, a: Velocity, b: Velocity) -> Vec3 {
+        let rel = b.at(self.b.r) - a.at(self.a.r);
+        let twist = self.radius * (b.angular - a.angular).dot(self.n);
+        Vec3::new(rel.dot(self.u), rel.dot(self.v), twist)
     }
 
     /// Only for the pose integration. Never add recovery to physical velocity.

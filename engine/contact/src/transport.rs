@@ -332,9 +332,19 @@ impl Factory {
                         fraction
                     };
             let spin = up * w;
-            let turn = Rotation::from_scaled_axis(spin * dt);
+            // Steady friction gives a slipping load its average speed over
+            // the step. A gripped load moves with the deck.
+            let slipping = fraction < 1.;
+            let turning = if motor || self.drives.simplified {
+                twist_fraction < 1.
+            } else {
+                slipping
+            };
+            let mean = if turning { (w0 + w) * 0.5 } else { w };
+            let turn = Rotation::from_scaled_axis(up * (mean * dt));
             let attitude = turn * Rotation::from_rotation_arc(vertical, up) * *b.rotation();
-            let mut q = p - up * gap + v1 * dt;
+            let travel = if slipping { (v0 + v1) * 0.5 } else { v1 };
+            let mut q = p - up * gap + travel * dt;
             let mut end_velocity = v1;
             if s.spin != 0. && fraction == 1. {
                 let circular = s.center + turn * (p - s.center) + s.velocity * dt;

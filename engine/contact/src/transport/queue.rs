@@ -101,7 +101,7 @@ impl Queue {
             let mut block = Block {
                 start: i,
                 mass: a.mass as f64,
-                displacement: initial + dt as f64 * free,
+                displacement: initial + traction.travel(speed, free, dt as f64),
                 speed: free,
                 momentum: speed * a.mass as f64,
                 initial,
@@ -123,8 +123,9 @@ impl Queue {
                 block.initial += fraction * (left.initial - block.initial);
                 let speed = block.momentum / block.mass;
                 block.speed = speed + traction.impulse(speed, 1. / block.mass, 0., 1.);
-                block.displacement = (block.initial + dt as f64 * block.speed)
-                    .clamp(block.displacement, left.displacement);
+                let travel = traction.travel(speed, block.speed, dt as f64);
+                block.displacement =
+                    (block.initial + travel).clamp(block.displacement, left.displacement);
                 self.blocks.pop();
             }
             self.blocks.push(block);
@@ -368,15 +369,17 @@ impl Carton {
         let change = self
             .traction
             .impulse(self.speed as f64, self.normal, 0., 1.);
-        let velocity = self.axis * (self.speed + change as f32);
-        if velocity.length() * dt > self.travel {
+        let speed = self.speed as f64 + change;
+        let travel = self.traction.travel(self.speed as f64, speed, dt as f64) as f32;
+        let velocity = self.axis * speed as f32;
+        if travel.abs() > self.travel {
             return None;
         }
         Some(Ride {
             free: 0.,
             adjacent: None,
             support: self.support,
-            next: Pose::from_parts(self.center + velocity * dt, self.rotation),
+            next: Pose::from_parts(self.center + self.axis * travel, self.rotation),
             velocity,
             spin: Vector::ZERO,
         })

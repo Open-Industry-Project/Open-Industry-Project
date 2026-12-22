@@ -9,6 +9,8 @@ pub(crate) struct Point {
     pub axis: Vec3,
     pub target: f32,
     pub recovery: f32,
+    /// Separation speed after an impact. Zero without restitution.
+    pub rebound: f32,
 }
 
 impl Point {
@@ -16,6 +18,7 @@ impl Point {
         axis: Vec3::ZERO,
         target: 0.,
         recovery: 0.,
+        rebound: 0.,
     };
 }
 
@@ -33,40 +36,55 @@ impl Polygon {
     // A clipped face may contain repeated corners and interior samples.
     // Weighting every sample equally would turn a centred pull into a
     // torque. Integrate the contact area as a fan of triangles instead.
+    // The second value is the lever arm of friction against spin: the mean
+    // distance to the centre under even pressure. On a face, 0.92 of the
+    // radius of gyration is within 2% of that mean for a square or a disc.
+    // The transport planner uses the same factor.
     pub fn centroid(self, points: &[Point]) -> (Vec3, f32) {
         if self.len == 0 {
-            let mut lo = points[0].axis;
-            let mut hi = lo;
-            for p in &points[1..] {
-                lo = lo.min(p.axis);
-                hi = hi.max(p.axis);
-            }
-            return (((lo + hi) * 0.5).with_x(0.), (hi - lo).length() * 0.5);
+            let [lo, hi] = Self::bounds(points);
+            return (((lo + hi) * 0.5).with_x(0.), (hi - lo).length() * 0.25);
         }
         let ids = &self.index[..self.len];
         let first = points[ids[0] as usize].axis;
         let mut a = points[ids[1] as usize].axis - first;
         let mut area = 0.;
         let mut sum = Vec3::ZERO;
+        let mut polar = 0.;
         for &id in &ids[2..] {
             let b = points[id as usize].axis - first;
             let w = det(a, b);
             sum += (a + b) * w;
+            polar += (a.dot(a) + a.dot(b) + b.dot(b)) * w;
             area += w;
             a = b;
         }
-        let mid = if area > 0. {
-            first + sum / (3. * area)
-        } else {
-            first
-        };
-        let radius = ids
-            .iter()
-            .map(|&i| (points[i as usize].axis - mid).length())
-            .sum::<f32>()
-            / self.len as f32;
-        (mid.with_x(0.), radius)
+        if area <= 0. {
+            return (first.with_x(0.), 0.);
+        }
+        let mid = sum / (3. * area);
+        let gyration = (polar / (6. * area) - mid.length_squared()).max(0.).sqrt();
+        ((first + mid).with_x(0.), 0.92 * gyration)
     }
+
+    /// Mean distance to the corners, for the central friction reference.
+    pub fn corner_radius(self, points: &[Point], mid: Vec3) -> f32 {
+        if self.len == 0 {
+            let [lo, hi] = Self::bounds(points);
+            return (hi - lo).length() * 0.5;
+        }
+        let ids = &self.index[..self.len];
+        let distance = |&i: &u8| (points[i as usize].axis - mid).with_x(0.).length();
+        ids.iter().map(distance).sum::<f32>() / self.len as f32
+    }
+
+    fn bounds(points: &[Point]) -> [Vec3; 2] {
+        let first = points[0].axis;
+        points
+            .iter()
+            .fold([first; 2], |[lo, hi], p| [lo.min(p.axis), hi.max(p.axis)])
+    }
+
     pub fn new(points: &[Point]) -> Self {
         let mut out = Self::default();
         if points.len() < 3 {
@@ -150,6 +168,20 @@ impl Normal {
             points,
             count,
         }
+    }
+
+    /// Impulse moments about the two tangents that remove a relative rotation.
+    pub fn arrest(&self, spin: Vec3) -> Vec3 {
+        let [a, b, c] = [
+            self.response.y_axis.y,
+            self.response.z_axis.y,
+            self.response.z_axis.z,
+        ];
+        let d = a * c - b * b;
+        if d <= 1e-7 * a * c {
+            return Vec3::ZERO;
+        }
+        Vec3::new(0., b * spin.z - c * spin.y, b * spin.y - a * spin.z) / d
     }
 
     pub fn area(&self) -> f32 {

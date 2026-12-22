@@ -160,10 +160,10 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
   })
 
   const shared = [
-    { kind: 'component', expected: 1_616_696_920 },
-    { kind: 'barcode-scanner', expected: 1_053_565_785 },
-    { kind: 'push-button', expected: 1_229_114_505 },
-    { kind: 'agv', expected: -1_366_842_419 },
+    { kind: 'component', expected: -238_891_701 },
+    { kind: 'barcode-scanner', expected: -571_183_592 },
+    { kind: 'push-button', expected: 455_101_032 },
+    { kind: 'agv', expected: -48_031_017 },
   ]
 
   it.each([...shared, { kind: 'turntable-conveyor', expected: null }, { kind: 'flex-conveyor', expected: null }])(
@@ -259,7 +259,7 @@ describe('a magazine node under a moving link (RigLink.magazine, run by the host
       if (i === 90) expect(ys(world, true)).toHaveLength(3)
       if (i === 120) expect(linked.frame().subPoses).toEqual(world.frame().subPoses)
     }
-    expect(digest).toBe(1_608_213_676)
+    expect(digest).toBe(-704_391_889)
     expect(ys(world, true)).toHaveLength(2)
     expect(ys(world, false)).toHaveLength(1)
     const log = linked.recording()

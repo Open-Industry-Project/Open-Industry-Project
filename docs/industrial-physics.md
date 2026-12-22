@@ -77,6 +77,12 @@ per tick. This scene has few eligible riders. The extra transport checks
 cost more than they saved here. The factory benchmark covers long runs
 of supported loads and accumulation under power.
 
+These builds precede the conjugate search, the authored bearing edges and the
+slip rule described below. With all three, the same project stacks fifteen
+cases with a worst error of 17.1 mm at pickup and 14.0 mm after 90 seconds. It
+averages 203.0 patch solves per tick. Its step time has not been measured on
+an idle machine.
+
 ### Historical Jolt comparison
 
 A separate comparison rotated and reversed five configurations in one
@@ -168,8 +174,16 @@ hierarchy, casts and general contact geometry. No GPU is required.
 - The broad phase bounds both ends of a moving pair. The velocity of a
   prescribed tool comes from its pose change. A free load travels at the
   mean of its initial and final velocity under constant gravity. A load
-  with contact constraints uses the solved velocity. Recovery for existing
+  gripped by its support uses the solved velocity. Recovery for existing
   overlap changes the pose only.
+- A slipping load also travels at the mean of its initial and final
+  velocity. The final velocity alone stops a slide of 2 m/s about 17 mm
+  short at 60 Hz. Loads gripped to a slipping one share its motion, so a
+  stack does not creep while its base slides. A gripped contact holds the
+  speed of its surface, so an unsettled solve does not creep at rest. The
+  transport planner and the guided lanes use the same rule. A group struck
+  in this step keeps the solved velocity, as does one with joints. In a
+  guided lane's pile, only a carton that touches no other uses the rule.
 - Flat contacts between compound pieces can transmit one resultant over
   their convex support polygon. Only actual contacts enter the polygon.
   An empty fork opening carries no load. The normal solver has three
@@ -184,14 +198,22 @@ hierarchy, casts and general contact geometry. No GPU is required.
   moment back. Sliding and residual twist share a Coulomb limit. On a
   narrow pop-up chain deck, applying traction through the geometric centre
   alone introduced yaw before the back row hit the front row.
-- A heavy load resting on a light base can make local contact iteration
-  converge very slowly. For a base with one broad support, eliminate
-  translation normal to the surface and rotation about its two tangents
-  while solving the other contacts. Reconstruct the reaction from all
-  transmitted impulses. If the required centre of pressure leaves the
-  footprint, restore the group's free velocities and solve without that
-  reduction. Sliding, rotation about the support normal and lift-off
-  remain possible.
+- Bearing between two flat boxes reaches their authored edges. The rounded
+  collision edge only lets a carton ride over a lip of up to 3 mm at a
+  joint. A higher ledge on equipment stops the carton at its square edge,
+  at any approach angle. A fast or tall carton can still tip over such a
+  stop. Two loose loads meet with rounded edges. Mass
+  and inertia also come from the authored solid. Using the inset core for
+  either makes a tall carton tip too early and turn too easily.
+- Friction against spin acts at the mean distance from the centre under even
+  pressure. The transport planner uses the same lever arm.
+- An impact with restitution closes its gap in the current step and leaves at
+  the rebound speed. The impact speed excludes the gravity added after the
+  instant of contact, so a bounce has the same height at every tick rate.
+- A drum, can or ball on its round side has rolling resistance. The
+  coefficient of 0.015 is our choice for packaged goods, not a measurement.
+- A pusher or a fast load can close several gaps in a row within one step.
+  Each load ahead is searched as far as the one behind it could drive it.
 - Independent dynamic groups share neither an iteration budget nor a
   sleep decision. A common fixed floor does not connect them. Cached
   reactions are keyed by collider and piece, checked against the current
@@ -245,24 +267,37 @@ also proposes a rigid optimizer. Its implementation uses GPU kernels and
 trained weights. The cloth results do not measure OIP's tiny contact
 islands, conveyor commands or deterministic branch replay.
 
-OIP uses a numerical variant of the update idea. After two local sweeps,
-then periodically, the solver considers the last *increase* in compressive
-pressure on each patch of a connected group. It keeps each pressure
-centre fixed and tests the resulting change in body velocities together.
-For this direction the change in work is a quadratic in a single scale.
-Only a finite, descending step is accepted. The test accounts for
-speculative gaps. The next sweep rechecks unilateral contact, friction
-and tipping. Joints and the reduced support solve use their own updates.
+OIP uses a numerical variant of the update idea. After each local sweep the
+solver takes the change in every patch of a connected group as a search
+direction. It removes the part that repeats the previous direction, then
+finds the length that minimizes the work of the whole group. This is a
+nonsmooth conjugate gradient step with an exact line search. It carries a
+load down a stack in a few sweeps, where local sweeps alone move it one
+body at a time. Groups with joints or one moving body use local sweeps only.
+So does a load on supports that tilt differently, such as a carton crossing a
+grade change. Friction can wedge it between them, and a long step finds the
+wedge. The [seam tests](../src/sim/seamRide.test.ts) check these crossings.
 No network, training set, GPU dispatch or new download is required.
 
-The roller test deliberately removes the broad supporting face. A 20 kg
-base transmits an 8,000 kg load in either contact order within twelve
-sweeps. The test checks load, angular speed and vertical drift. The
-solver also monitors the worst closing speed and the trend in mean square
-closing speed. A hard group may receive up to four blocks of sweeps.
-The cap bounds cost but does not prove convergence. The work report
-distinguishes groups at the limit, additional sweeps, accepted pressure
-updates and rejected support reductions.
+The next sweep rechecks unilateral contact, friction and tipping. A load
+jammed between a floor and a wall couples friction to pressure, which the
+quadratic model leaves out. The solver follows a direction only while the
+residual falls. Otherwise it runs a plain sweep and starts again. The second
+half of the budget has plain sweeps only. A long row pushed slightly askew can
+jam so that the directions never settle, and the last one could throw a carton.
+
+The solver stops on the change in the last sweep. That includes excess
+pressure on surfaces that are parting. Closing speed alone misses it, and
+the excess throws a resting stack upwards. A group that uses the search may
+take up to 16 blocks of 12 sweeps, and any other group up to four. A 3,000 kg
+load on a 20 kg pallet sinks into a roller deck if it stops after four.
+The cap bounds cost but does not prove convergence.
+The work report distinguishes groups at the limit, additional sweeps and
+accepted directions.
+
+The roller test removes the broad supporting face. A 20 kg base transmits
+an 8,000 kg load in either contact order within twelve sweeps. The test
+checks load, angular speed and vertical drift.
 
 ## Invariants
 

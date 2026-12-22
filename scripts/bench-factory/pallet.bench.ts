@@ -15,7 +15,7 @@ const hz = 120
 const ticks = 90 * hz
 const rounds = Number(process.env.PALLET_REPS ?? 6)
 const workNames = ['islands', 'patches', 'sweeps', 'constraintsSolved', 'atLimit', 'accelerated',
-  'supported', 'lifted', 'extraSweeps', 'transported']
+  'extraSweeps', 'transported']
 
 function measure(run: WebProjectInstance, spec: ReturnType<typeof ladderSpec>, collectWork: boolean) {
   const steps = new Float64Array(ticks), scans = new Float64Array(ticks), solves = new Float64Array(ticks)

@@ -1811,3 +1811,372 @@ fn prescribed_rows_keep_the_supplied_bits_and_live_body_identity() {
     assert!(f.remove(ids[4]));
     assert_eq!(f.sample_with(&[a, b]), None);
 }
+
+fn load(f: &mut Factory, shape: Geometry, pose: Pose, mass: f32, mu: f32, bounce: f32) -> u32 {
+    f.insert(Body {
+        kind: Motion::Dynamic,
+        pose,
+        layer: 1,
+        friction: mu,
+        restitution: bounce,
+        mass,
+        pieces: vec![Piece {
+            local: Pose::IDENTITY,
+            shape,
+            facet: 0,
+        }],
+    })
+    .unwrap()
+}
+
+// A long plane tilted about Z, with its surface through the origin.
+fn slope(f: &mut Factory, degrees: f32, mu: f32) -> Rotation {
+    let tilt = Rotation::from_rotation_z(degrees.to_radians());
+    f.insert(Body {
+        kind: Motion::Fixed,
+        pose: Pose::from_parts(tilt * -Vector::Y * 0.5, tilt),
+        layer: 0,
+        friction: mu,
+        restitution: 0.,
+        mass: 1.,
+        pieces: vec![Piece {
+            local: Pose::IDENTITY,
+            shape: Geometry::Box([20., 0.5, 2.]),
+            facet: 0,
+        }],
+    })
+    .unwrap();
+    tilt
+}
+
+#[test]
+fn a_tall_carton_tips_at_the_angle_set_by_its_authored_base() {
+    // atan(0.1 / 0.3) is 18.43 degrees.
+    for hz in [60., 120.] {
+        for (degrees, tips) in [(18.1, false), (18.8, true)] {
+            let mut f = Factory::new(false);
+            let tilt = slope(&mut f, degrees, 3.);
+            let pose = Pose::from_parts(tilt * Vector::Y * 0.3, tilt);
+            let id = load(&mut f, Geometry::Box([0.1, 0.3, 0.2]), pose, 10., 3., 0.);
+            for _ in 0..(5. * hz) as usize {
+                f.step(1. / hz);
+            }
+            let up = Rotation::from_array(f.state(id).unwrap().rotation) * Vector::Y;
+            let lean = up.dot(tilt * Vector::Y);
+            assert_eq!(lean < 0.94, tips, "{hz}Hz {degrees} deg: {lean}");
+        }
+    }
+}
+
+#[test]
+fn a_carton_falls_when_its_centre_passes_the_table_edge() {
+    for (x, falls) in [(-0.002, false), (0.002, true)] {
+        let mut f = Factory::new(false);
+        block(
+            &mut f,
+            Motion::Fixed,
+            Vector::new(-1., -0.05, 0.),
+            Vector::new(1., 0.05, 1.),
+        );
+        let id = block(
+            &mut f,
+            Motion::Dynamic,
+            Vector::new(x, 0.1, 0.),
+            Vector::new(0.2, 0.1, 0.15),
+        );
+        for _ in 0..480 {
+            f.step(DT);
+        }
+        assert_eq!(f.state(id).unwrap().position[1] < 0.05, falls, "{x}");
+    }
+}
+
+#[test]
+fn a_spinning_carton_stops_under_even_pressure_friction() {
+    // The friction torque of a square of side s is 0.3826 mu m g s, and its
+    // inertia is m s^2 / 6.
+    let (side, spin) = (0.4, 10.);
+    let expected = spin / (0.5 * 9.81 * 0.3826 * 6. / side);
+    for hz in [60., 120.] {
+        let mut f = Factory::new(false);
+        slope(&mut f, 0., 0.5);
+        let pose = Pose::from_parts(Vector::Y * 0.1, Rotation::IDENTITY);
+        let id = load(&mut f, Geometry::Box([0.2, 0.1, 0.2]), pose, 10., 0.5, 0.);
+        f.step(1. / hz);
+        let h = f.handle(id).unwrap();
+        f.world.bodies[h].angular = Vector::Y * spin;
+        let mut time = 0.;
+        while f.state(id).unwrap().angular[1] > 0.05 && time < 1. {
+            f.step(1. / hz);
+            time += 1. / hz;
+        }
+        assert!((time - expected).abs() < 0.02, "{hz}Hz {time} {expected}");
+    }
+}
+
+#[test]
+fn a_sliding_carton_stops_where_friction_stops_it() {
+    // Friction g (mu cos - sin) brings a slide to rest in v^2 / 2a.
+    for (degrees, speed) in [(0., 2.), (0., 0.5), (-10., 1.)] {
+        let (sin, cos) = f32::to_radians(-degrees).sin_cos();
+        let expected = speed * speed / (2. * 9.81 * (0.5 * cos - sin));
+        for hz in [30., 60., 120.] {
+            let mut f = Factory::new(false);
+            let tilt = slope(&mut f, degrees, 0.5);
+            let pose = Pose::from_parts(tilt * Vector::Y * 0.1, tilt);
+            let id = load(&mut f, Geometry::Box([0.2, 0.1, 0.2]), pose, 10., 0.5, 0.);
+            for _ in 0..10 {
+                f.step(1. / hz);
+            }
+            let start = Vector::from_array(f.state(id).unwrap().position);
+            let h = f.handle(id).unwrap();
+            f.world.bodies[h].linear = tilt * Vector::X * speed;
+            for _ in 0..(2. * hz) as usize {
+                f.step(1. / hz);
+            }
+            let travel = Vector::from_array(f.state(id).unwrap().position) - start;
+            let error = travel.dot(tilt * Vector::X) - expected;
+            assert!(error.abs() < 0.001, "{degrees} deg {hz}Hz {error}");
+        }
+    }
+}
+
+#[test]
+fn a_belt_brings_a_carton_to_speed_over_the_exact_distance() {
+    // The carton falls v^2 / 2a behind the belt while friction speeds it up.
+    let expected = 0.25 / (2. * 0.6 * 9.81);
+    for queued in [false, true] {
+        for hz in [30., 60., 120.] {
+            let mut f = Factory::new(false);
+            powered_test_belt(&mut f);
+            let ids: Vec<_> = (0..if queued { 3 } else { 1 })
+                .map(|i| {
+                    let at = Vector::new(-2. + 0.4 * i as f32, 0.2, 0.);
+                    block(&mut f, Motion::Dynamic, at, Vector::splat(0.2))
+                })
+                .collect();
+            for _ in 0..hz as usize {
+                f.step(1. / hz);
+            }
+            for (i, id) in ids.into_iter().enumerate() {
+                let start = -2. + 0.4 * i as f32;
+                let lag = 0.5 - (f.state(id).unwrap().position[0] - start);
+                assert!(
+                    (lag - expected).abs() < 0.001,
+                    "{hz}Hz {queued} {lag} {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_loose_carton_does_not_creep_on_a_sliding_one() {
+    for hz in [60., 120.] {
+        let mut f = Factory::new(false);
+        slope(&mut f, 0., 0.5);
+        let shape = Geometry::Box([0.2, 0.1, 0.2]);
+        let ids = [0.1, 0.3].map(|y| {
+            let pose = Pose::from_parts(Vector::Y * y, Rotation::IDENTITY);
+            load(&mut f, shape.clone(), pose, 10., 0.5, 0.)
+        });
+        // The upper contact has more grip than the floor asks of it.
+        let mu = 0.9 * 0.9 / 0.5;
+        let h = f.handle(ids[1]).unwrap();
+        let collider = f.world.bodies[h].colliders()[0];
+        f.world.colliders[collider].friction = mu;
+        for _ in 0..10 {
+            f.step(1. / hz);
+        }
+        for id in ids {
+            let h = f.handle(id).unwrap();
+            f.world.bodies[h].linear = Vector::X * 2.;
+        }
+        for _ in 0..(2. * hz) as usize {
+            f.step(1. / hz);
+            let [low, high] = ids.map(|id| f.state(id).unwrap().position[0]);
+            assert!((high - low).abs() < 0.0005, "{hz}Hz {low} {high}");
+        }
+    }
+}
+
+#[test]
+fn a_pushed_row_does_not_throw_a_carton() {
+    // These rows of twelve jam slightly askew within a second.
+    for (speed, pitch) in [(1.009_f32, 0.4165_f32), (1.39015, 0.4096)] {
+        let mut f = Factory::new(false);
+        slope(&mut f, 0., 0.5);
+        let pusher = f
+            .insert(Body {
+                kind: Motion::Kinematic,
+                pose: Pose::from_parts(Vector::new(-0.3, 0.15, 0.), Rotation::IDENTITY),
+                layer: 0,
+                friction: 0.5,
+                restitution: 0.,
+                mass: 1.,
+                pieces: vec![Piece {
+                    shape: Geometry::Box([0.05, 0.12, 0.3]),
+                    local: Pose::IDENTITY,
+                    facet: 0,
+                }],
+            })
+            .unwrap();
+        let ids: Vec<_> = (0..12)
+            .map(|i| {
+                let at = Vector::new(pitch * i as f32, 0.1, 0.);
+                let pose = Pose::from_parts(at, Rotation::IDENTITY);
+                load(&mut f, Geometry::Box([0.2, 0.1, 0.15]), pose, 10., 0.5, 0.)
+            })
+            .collect();
+        for i in 1..=180 {
+            let x = -0.3 + speed * i as f32 / 60.;
+            f.move_link(
+                pusher,
+                Pose::from_parts(Vector::new(x, 0.15, 0.), Rotation::IDENTITY),
+            );
+            f.step(1. / 60.);
+            let mut face = x + 0.05;
+            for &id in &ids {
+                let s = f.state(id).unwrap();
+                assert!(s.linear[0] < speed * 1.25, "step {i}: {} m/s", s.linear[0]);
+                assert!(s.position[0] - 0.2 > face - 0.001, "step {i}: overlap");
+                face = s.position[0] + 0.2;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bounce_reaches_the_same_height_at_every_tick_rate() {
+    for hz in [30., 60., 120., 240.] {
+        let mut f = Factory::new(false);
+        slope(&mut f, 0., 0.5);
+        let pose = Pose::from_parts(Vector::Y * 1.1, Rotation::IDENTITY);
+        let id = load(&mut f, Geometry::Box([0.2, 0.1, 0.2]), pose, 10., 0.5, 0.5);
+        let (mut rising, mut top) = (false, 0_f32);
+        for _ in 0..(0.98 * hz) as usize {
+            f.step(1. / hz);
+            let s = f.state(id).unwrap();
+            rising |= s.linear[1] > 0.;
+            if rising {
+                top = top.max(s.position[1] - 0.1);
+            }
+        }
+        // Samples of the parabola can miss its top by g dt^2 / 8.
+        let missed = 9.81 / (8. * hz * hz);
+        assert!(top < 0.2505 && top > 0.248 - missed, "{hz}Hz {top}");
+    }
+}
+
+#[test]
+fn a_drum_rolls_down_a_slope_and_rests_on_a_slight_one() {
+    let travel = |degrees: f32, seconds: f32| {
+        let mut f = Factory::new(true);
+        let tilt = slope(&mut f, degrees, 0.6);
+        let axle = tilt * Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let start = tilt * Vector::Y * 0.15;
+        let shape = Geometry::Cylinder {
+            radius: 0.15,
+            half_height: 0.3,
+        };
+        let id = load(&mut f, shape, Pose::from_parts(start, axle), 20., 0.6, 0.);
+        for _ in 0..(seconds / DT) as usize {
+            f.step(DT);
+        }
+        (Vector::from_array(f.state(id).unwrap().position) - start).length()
+    };
+    let (sin, cos) = 5_f32.to_radians().sin_cos();
+    let expected = 0.5 * 9.81 * (sin - 0.015 * cos) / 1.5 * 4.;
+    assert!((travel(5., 2.) - expected).abs() < 0.03 * expected);
+    // The world never sleeps, so only rolling resistance can hold the drum.
+    assert!(travel(0.5, 10.) < 0.001);
+}
+
+#[test]
+fn tall_and_top_heavy_stacks_stand_still() {
+    for (count, top) in [(20, 10.), (8, 1000.)] {
+        for hz in [60., 120.] {
+            let mut f = Factory::new(true);
+            slope(&mut f, 0., 0.5);
+            let rest = |i: usize| Vector::Y * (0.1 + 0.2 * i as f32);
+            let ids: Vec<_> = (0..count)
+                .map(|i| {
+                    let mass = if i + 1 == count { top } else { 10. };
+                    let pose = Pose::from_parts(rest(i), Rotation::IDENTITY);
+                    let shape = Geometry::Box([0.2, 0.1, 0.15]);
+                    load(&mut f, shape, pose, mass, 0.5, 0.)
+                })
+                .collect();
+            for _ in 0..(6. * hz) as usize {
+                f.step(1. / hz);
+                for (i, &id) in ids.iter().enumerate() {
+                    let p = Vector::from_array(f.state(id).unwrap().position);
+                    let error = (p - rest(i)).length();
+                    assert!(error < 0.002, "{count} x{top} {hz}Hz case {i}: {error}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pusher_closes_every_gap_in_a_row_without_overlap() {
+    for hz in [60., 120.] {
+        let mut f = Factory::new(false);
+        slope(&mut f, 0., 0.5);
+        let blade = |x: f32| Pose::from_parts(Vector::new(x, 0.15, 0.), Rotation::IDENTITY);
+        let tool = block(
+            &mut f,
+            Motion::Kinematic,
+            blade(-0.3).translation,
+            Vector::new(0.05, 0.12, 0.3),
+        );
+        let ids: Vec<_> = (0..10)
+            .map(|i| {
+                let at = Vector::new(0.41 * i as f32, 0.1, 0.);
+                block(&mut f, Motion::Dynamic, at, Vector::new(0.2, 0.1, 0.15))
+            })
+            .collect();
+        for i in 1..=(2. * hz) as usize {
+            let x = -0.3 + i as f32 / hz;
+            f.move_link(tool, blade(x));
+            f.step(1. / hz);
+            let mut face = x + 0.05;
+            for &id in &ids {
+                let p = f.state(id).unwrap().position[0];
+                let overlap = face - (p - 0.2);
+                assert!(overlap < 0.002, "{hz}Hz tick {i}: {overlap}");
+                face = p + 0.2;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_low_ledge_stops_a_load_and_a_lip_lets_it_pass() {
+    // The load covers up to 37 mm a step, so try many places at arrival.
+    for yaw in [0_f32, 3., 12.] {
+        for (ledge, stops) in [(0.002, false), (0.007, true), (0.01, true), (0.02, true)] {
+            for k in 0..16 {
+                let mut f = Factory::new(false);
+                slope(&mut f, 0., 0.5);
+                block(
+                    &mut f,
+                    Motion::Fixed,
+                    Vector::new(2., ledge - 0.05, 0.),
+                    Vector::new(1., 0.05, 1.),
+                );
+                let at = Vector::new(0.55 - k as f32 / 960., 0.15, 0.);
+                let pose = Pose::from_parts(at, Rotation::from_rotation_y(yaw.to_radians()));
+                let id = load(&mut f, Geometry::Box([0.15; 3]), pose, 10., 0.5, 0.);
+                let h = f.handle(id).unwrap();
+                f.world.bodies[h].linear = Vector::X * 2.2;
+                for _ in 0..90 {
+                    f.step(DT);
+                }
+                let rise = f.state(id).unwrap().position[1] - 0.15;
+                assert_eq!(rise < 0.0005, stops, "{yaw} deg, {ledge} m, start {k}: {rise}");
+            }
+        }
+    }
+}

@@ -71,7 +71,7 @@ fn selected_product_and_its_settings_shape_the_generated_stock() {
             .to_string()
             .into();
     let mut world = bind(&p);
-    assert_eq!(cycle(&mut world, |_, _| {}), -1_856_931_720);
+    assert_eq!(cycle(&mut world, |_, _| {}), -1_014_175_909);
     assert!((world.motion().next().unwrap().1[1] - 0.095).abs() < 0.001);
     p["scene"]["parts"][0]["params"]["cfg"] = json!({"cargoModel":"soft"}).to_string().into();
     assert!(compile_project(CATALOG, &p, 60).is_err());
@@ -116,7 +116,7 @@ fn moving_parent_carries_the_queue_and_drops_one_item() {
             assert!((world.motion().next().unwrap().1[1] - 1.12).abs() < 1e-5);
         }
     });
-    assert_eq!(digest, 1_787_746_346);
+    assert_eq!(digest, -1_246_828_319);
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn component_spawner_has_priority_over_stock_and_only_counts_its_own_products() 
             .control(&json!({"type":"setTags","tags":{"Run":i==16}}))
             .unwrap();
     });
-    assert_eq!(digest, 1_616_696_920);
+    assert_eq!(digest, -238_891_701);
     assert_eq!(world.products(), 13);
     let frame = world.frames().next().unwrap().1;
     assert_eq!(frame.tags["Count"].as_f64(), Some(1.));
@@ -297,16 +297,16 @@ fn a_named_controller_and_an_independent_magazine_both_run() {
 #[test]
 fn controller_magazines_match_the_script_worker_through_release() {
     for (folder, params, expected) in [
-        ("push-button", json!({}), 1_229_114_505),
+        ("push-button", json!({}), 455_101_032),
         (
             "barcode-scanner",
             json!({"countTag":"Count"}),
-            1_053_565_785,
+            -571_183_592,
         ),
         (
             "agv",
             json!({"executeTag":"Execute","waypoints":[[0,4,90,0]]}),
-            -1_366_842_419,
+            -48_031_017,
         ),
     ] {
         let mut p = controller(folder);
@@ -444,7 +444,7 @@ fn moving_carriers_follow_the_same_poses_as_their_grips() {
     assert_eq!(rig["count"], 3);
     assert_eq!(rig["copies"][2]["instance"], 2);
     let mut world = World::from_plan(plan).unwrap();
-    assert_eq!(cycle(&mut world, |_, _| {}), -1_661_455_463);
+    assert_eq!(cycle(&mut world, |_, _| {}), -1_851_820_700);
 }
 
 #[test]
@@ -537,7 +537,7 @@ fn magazine_matches_the_general_worker_through_fill_dispense_and_advance() {
     });
     // Paired with src/sim/magazineNode.test.ts. Every step includes contact
     // motion, grip movement and the published instance transforms.
-    assert_eq!(digest, 1_608_213_676);
+    assert_eq!(digest, -704_391_889);
     assert!(world.motion().next().unwrap().1[1] < 0.21);
 }
 
@@ -562,6 +562,6 @@ fn partial_stock_uses_the_parent_frame_grip_offset_and_side_exit() {
     mag["grip"]["zone"]["offset"] = json!([0.05, 0.01, -0.02]);
     mag["magazine"] = json!({"part":"oip.box","startsFull":true,"out":"xPlus","speed":1.4,"moveTime":0.32,"travel":0.78});
     let mut world = bind(&p);
-    assert_eq!(cycle(&mut world, |_, _| {}), 1_598_639_615);
+    assert_eq!(cycle(&mut world, |_, _| {}), -1_469_590_480);
     assert_eq!(world.products(), 2);
 }

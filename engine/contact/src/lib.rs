@@ -204,6 +204,23 @@ impl Factory {
             return None;
         }
         let mobile = matches!(spec.kind, Motion::Dynamic | Motion::Pinned);
+        let solids = |density| {
+            let mut total = parry3d::mass_properties::MassProperties::default();
+            for p in &spec.pieces {
+                total += p.shape.mass_properties(density)?.transform_by(&p.local);
+            }
+            Some(total)
+        };
+        let density = if mobile {
+            let volume = solids(1.)?.mass();
+            if volume <= 0. || !volume.is_finite() || spec.mass <= 0. {
+                return None;
+            }
+            spec.mass / volume
+        } else {
+            1.
+        };
+        let props = solids(density)?;
         // A passive load has one material. Group its parts so the solver
         // can combine redundant contacts between stacked runners and boards.
         let multiple = spec.pieces.len() > 1;
@@ -215,22 +232,6 @@ impl Factory {
                 .map(|p| Some((p.local, self.shapes.intern(p.shape)?, p.facet)))
                 .collect::<Option<Vec<_>>>()?
         };
-        let density = if mobile {
-            let volume = pieces
-                .iter()
-                .map(|p| p.1.mass_properties(1.).mass())
-                .sum::<f32>();
-            if volume <= 0. || !volume.is_finite() || spec.mass <= 0. {
-                return None;
-            }
-            spec.mass / volume
-        } else {
-            1.
-        };
-        let mut props = parry3d::mass_properties::MassProperties::default();
-        for (local, shape, _) in &pieces {
-            props += shape.mass_properties(density).transform_by(local);
-        }
         if !props.inv_mass.is_finite()
             || !props.inv_principal_inertia.is_finite()
             || !props.principal_inertia_local_frame.is_finite()

@@ -118,15 +118,17 @@ impl Case {
         self.y += (self.vy - 0.5 * GRAVITY * dt) * dt;
         self.vy -= GRAVITY * dt;
         self.support = 0.;
+        let mut travel = self.v * dt;
         if self.y <= belt.deck + belt.hy {
-            self.v += belt
-                .traction(joins, self.s)
-                .impulse(self.v, -self.vy, 0., 1.);
+            let traction = belt.traction(joins, self.s);
+            let v = self.v + traction.impulse(self.v, -self.vy, 0., 1.);
+            travel = traction.travel(self.v, v, dt);
+            self.v = v;
             self.y = belt.deck + belt.hy;
             self.vy = 0.;
             self.support = 1.;
         }
-        self.s += self.v * dt;
+        self.s += travel;
         if let Some(front) = leader {
             let (c, s) = front.axis();
             if front.y + s.abs() * belt.hx + c.abs() * belt.hy <= self.y - belt.hy {
@@ -704,10 +706,29 @@ mod tests {
             assert_eq!(data[START - 2], if hit { 0.3 } else { f64::INFINITY });
             assert_eq!(pose[1..], [1.2, 0., 0., 0., 0., 1.]);
             if i == 0 {
-                assert!((pose[0] - 0.5 * 9.81 / 3600.).abs() < 1e-7);
+                // Grip of 0.5 g from rest covers a t^2 / 2 in the first step.
+                assert!((pose[0] - 0.5 * 0.5 * 9.81 / 3600.).abs() < 1e-7);
             }
         }
         assert!(pose[0] > 1.8);
+    }
+
+    #[test]
+    fn a_fallen_case_slides_as_far_as_friction_allows() {
+        for hz in [30., 60., 120.] {
+            let mut data = input();
+            let mut pose = [0.; 7];
+            // Flat on the floor past the belt, still moving at 1 m/s.
+            data[START + 3] = 6.;
+            data[START + 4] = 0.2;
+            data[START + 5] = 1.;
+            data[START + 11] = 1.;
+            for _ in 0..hz as usize {
+                advance(&mut data, [1, 1, 1, 1, 0, 0], 1. / hz, &mut pose).unwrap();
+            }
+            let travel = data[START + 3] - 6.;
+            assert!((travel - 1. / 9.81).abs() < 0.001, "{hz}Hz {travel}");
+        }
     }
 
     fn queue(positions: impl Iterator<Item = f64>) -> Vec<f64> {
