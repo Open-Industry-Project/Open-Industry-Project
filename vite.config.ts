@@ -10,6 +10,7 @@ import { devWatch } from './scripts/lib/dev-watch.mjs'
 import { computeAssetVersions } from './scripts/lib/asset-versions.mjs'
 import { bundledLicenses } from './scripts/lib/bundled-licenses.mjs'
 import { sitemapXml } from './scripts/lib/sitemap.mjs'
+import { workerEntries } from './scripts/lib/worker-entries.mjs'
 
 const entry = (p: string): string => fileURLToPath(new URL(p, import.meta.url))
 
@@ -350,7 +351,7 @@ export default defineConfig({
   server: { headers: coiHeaders, watch: devWatch },
   preview: { headers: coiHeaders },
   // the worker builds only collect for the licenses file: the page build, which they finish before, writes it
-  worker: { format: 'es', plugins: () => [bundledLicenses()] },
+  worker: { format: 'es', plugins: () => [workerEntries(), bundledLicenses()] },
   build: {
     target: 'es2022',
     // The browsers with a native CSS light-dark() (src/editor/appearance.ts). Below them Lightning CSS
