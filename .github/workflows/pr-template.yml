@@ -1,25 +1,24 @@
 name: PR template
 
 # Fails a pull request whose description leaves a section of .github/PULL_REQUEST_TEMPLATE.md empty, or that changes
-# what an existing test expects without a "Test change:" line, and says which in a comment on it.
+# what an existing test expects without a "Test change:" line, and says which in the check's annotations and summary.
 #
-# pull_request_target, not pull_request: a first-time contributor's pull_request runs wait for a maintainer's
-# approval, and a fork's pull_request token cannot comment. This trigger is safe only while the job never checks out
-# or runs the pull request's code. It checks out the base branch, and the description reaches the script through an
-# environment variable, never through the text of a command. The changed files come from the API as data: the script
-# reads their names and patches and runs none of it.
+# pull_request, not pull_request_target: GitHub refuses to start pull_request_target on a public repository unless an
+# Actions policy allows it. A fork's token here is read-only, so the job cannot comment on the pull request. A
+# first-time contributor's run waits for a maintainer's approval, as CI does.
 #
-# synchronize is listed because a check belongs to a commit: without it a push would drop the result.
+# edited is listed so that fixing the description runs the check again. synchronize is listed because a check belongs
+# to a commit: without it a push would drop the result.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
     branches:
       - main
 
 permissions:
   contents: read
-  # To post, update and delete the comment.
-  pull-requests: write
+  # To list the changed files.
+  pull-requests: read
 
 concurrency:
   group: pr-template-${{ github.event.pull_request.number }}
@@ -31,9 +30,10 @@ jobs:
     if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
-      # No ref given, so this is the base branch: the script and the template that run are main's.
+      # The base branch, so the script and the template that run are main's and not the pull request's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.ref }}
           persist-credentials: false
           sparse-checkout: |
             .github/PULL_REQUEST_TEMPLATE.md
@@ -47,35 +47,22 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -u
-          marker='<!-- pr-template-check -->'
           export PR_FILES="$RUNNER_TEMP/pr-files.ndjson"
           gh api "repos/$REPO/pulls/$PR/files" --paginate \
             --jq '.[] | {filename, status, deletions, patch}' > "$PR_FILES"
           status=0
-          empty="$(node scripts/check-pr-body.mjs)" || status=$?
+          found="$(node scripts/check-pr-body.mjs)" || status=$?
           # 1 means the description has problems. Anything else is the script failing, which is not the contributor's fault.
-          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          if [ "$status" -ne 1 ]; then exit "$status"; fi
 
-          old="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" \
-            | head -n 1)"
-
-          if [ "$status" -eq 0 ]; then
-            if [ -n "$old" ]; then gh api -X DELETE "repos/$REPO/issues/comments/$old"; fi
-            exit 0
-          fi
-
-          list="$(printf '%s\n' "$empty" | sed 's/^/- /')"
-          body="$(printf '%s\n' "$marker" \
-            "This pull request's description needs these fixed. The sections are those of the [template](https://github.com/$REPO/blob/main/.github/PULL_REQUEST_TEMPLATE.md):" \
-            "" "$list" "" \
-            "Edit the description, keeping the template's headings. The check runs again when you save it. [CONTRIBUTING.md](https://github.com/$REPO/blob/main/CONTRIBUTING.md#pull-requests) says what each section is for.")"
-          if [ -n "$old" ]; then
-            gh api -X PATCH "repos/$REPO/issues/comments/$old" -f body="$body" > /dev/null
-          else
-            gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" > /dev/null
-          fi
-          printf '%s\n' "$empty" | while IFS= read -r problem; do
+          {
+            echo "This pull request's description needs these fixed. The sections are those of the [template](https://github.com/$REPO/blob/main/.github/PULL_REQUEST_TEMPLATE.md):"
+            echo
+            printf '%s\n' "$found" | sed 's/^/- /'
+            echo
+            echo "Edit the description, keeping the template's headings. The check runs again when you save it. [CONTRIBUTING.md](https://github.com/$REPO/blob/main/CONTRIBUTING.md#pull-requests) says what each section is for."
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$found" | while IFS= read -r problem; do
             echo "::error title=PR description::$problem"
           done
           exit 1
