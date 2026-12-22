@@ -8,6 +8,7 @@ pub(crate) mod frame;
 mod hooks;
 mod input;
 mod keys;
+mod legacy;
 #[cfg(target_os = "macos")]
 mod mac;
 mod mouse3d;
@@ -24,6 +25,7 @@ use cef::{
 use client::{Bounds, Ui, View};
 pub(crate) use client::release;
 pub(crate) use colour::capture_region;
+pub(crate) use legacy::read_legacy;
 use std::{
     collections::{HashMap, HashSet}, env,
     path::PathBuf,
@@ -696,6 +698,7 @@ fn run(sandbox: *mut u8) -> Result<i32> {
     if options.installed() { crate::link::register(); }
     crate::platform::disable_power_throttling();
     let profile = options.profile()?;
+    crate::legacy::clean(&profile);
     let bench = options.bench.is_some();
     // Dropped files arrive through OLE, on the thread that owns the windows.
     #[cfg(windows)]
@@ -747,6 +750,7 @@ fn run(sandbox: *mut u8) -> Result<i32> {
     let result = events.run_app(&mut shell).map_err(|e| e.to_string());
     let failure = shell.failure.take();
     drop(shell);
+    legacy::stop();
     cef::shutdown();
     result?;
     failure.map_or(Ok(0), Err)

@@ -133,6 +133,16 @@ function shaOf(data: string): string | null {
   return sha
 }
 
+/** Store bytes that came with their hash (desktop/legacyImport.ts). False when they are not what it names, or did not commit. */
+export async function storeAssetBytes(sha: string, bytes: Uint8Array): Promise<boolean> {
+  if (sha256HexOfBytes(bytes) !== sha) return false
+  return (await inTx('readwrite', (b, m) => {
+    b.put({ sha, bytes })
+    m.put({ sha, at: Date.now() })
+    return true
+  })) === true
+}
+
 /** An asset as the working copy holds it: by hash once its bytes are stored, else unchanged (its bytes are queued
  *  when it is first hashed). */
 function storedEntry<A>(asset: A): A {

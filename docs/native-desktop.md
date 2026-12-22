@@ -166,6 +166,26 @@ collaboration server's address. It refuses a command line on which a link is fol
 
 `e2e/verify-native-links.mjs` runs the button's code in a browser and gives the links to the app.
 
+### Projects from the Electron app
+
+The first start brings over what the Electron desktop app stored in `Open Industry Project` under `%APPDATA%`,
+`~/Library/Application Support` or `$XDG_CONFIG_HOME`: its projects with their models, the folder each project
+lives in, the parts shelf, the records of shared projects and the editor's settings. The old profile is only read.
+
+[legacy.rs](../apps/native/src/legacy.rs) copies that profile's databases, and a
+[hidden page](../apps/native/src/chromium/legacy.html) opens the copy on the old app's origin, `oip://app`, so Chromium
+decodes its own format. [legacyImport.ts](../src/editor/desktop/legacyImport.ts) stores the records before the
+editor boots, then loads the page again because the settings are read while modules load.
+
+- A project, model or setting that this app already has is never replaced.
+- A project whose folder already belongs to a project here is left out, unless it has edits that never reached the
+  folder. Then it comes over without a folder.
+- The old app must be closed. If it is open, the editor says so and tries again at the next start.
+- `legacy-import.json` in the app data folder's `Native` records that the import is done. After three failed
+  attempts the app stops trying. Delete the file to run the import again.
+- Network approvals, the Agent connections and Live link switches, the window's size, and the browser's offline copies
+  of other people's rooms are not brought over.
+
 ### Chromium
 
 The [cef crate](https://github.com/tauri-apps/cef-rs) supplies the bindings. Its

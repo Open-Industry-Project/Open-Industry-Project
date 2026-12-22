@@ -711,6 +711,21 @@ const xremu = installXREmulator()
 void xremu.then(prepareView).catch(() => {})
 void import('./components/TutorialOverlay').catch(() => {})
 
+/** The desktop app's first start takes over the earlier app's projects and settings, then loads the page again: the
+ *  settings are read while its modules load. */
+async function importLegacyProfile(): Promise<void> {
+  const token = window.__oipNative?.token
+  if (!token) return
+  if (await (await import('./desktop/legacyImport')).importLegacyProfile(token)) {
+    location.reload()
+    await new Promise(() => {})
+  }
+}
+
+async function tellLegacyImport(): Promise<void> {
+  if (window.__oipNative) (await import('./desktop/legacyImport')).tellLegacyImport(store)
+}
+
 /** `viewOnly`: the project opens view only. Set once it is loaded: before, the store would refuse the load, and the
  *  boot would save the empty scene in its place. Resolves when the project is in the store. */
 function startSolo(viewOnly = false): Promise<void> {
@@ -749,9 +764,11 @@ function startSolo(viewOnly = false): Promise<void> {
     void Promise.all([xremu, languageReady]).then(mount).catch((e: unknown) => console.error('[oip] the editor failed to mount', e))
   }
   // the working copy is the open document's library row, read before the boot (projectFile.openWorkingCopy)
-  const booted = openWorkingCopy()
+  const booted = importLegacyProfile()
+    .then(openWorkingCopy)
     .catch(() => {})
     .then(boot)
+    .then(tellLegacyImport)
     .catch((e: unknown) => console.error('[oip] the editor failed to boot', e))
   if (!nativeStartup) keepWorkingCopySmall()
   return booted
@@ -883,7 +900,8 @@ else if (room) {
   // the desktop app booted to take a browser's project (Open in Desktop App; desktopHandoff.ts asks before importing)
   const handoff = nativeDesktop ? params.get('handoff') : null
   if (handoff) {
-    void coreWasmReady
+    // after the boot: the first start may load the page again, and the project has to be asked for by the page that stays
+    void booted
       .then(() => import('./desktop/desktopHandoff'))
       .then((m) => m.receiveDesktopHandoff(store, handoff))
       .catch((e: unknown) => console.warn('[oip] taking the browser project failed', e))

@@ -218,6 +218,12 @@ wrap_app! {
         fn render_process_handler(&self) -> Option<RenderProcessHandler> {
             Some(bridge::Renderer::new())
         }
+        // Every process has to know the scheme, or the old projects have another origin.
+        fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
+            if let Some(registrar) = registrar {
+                registrar.add_custom_scheme(Some(&super::legacy::SCHEME.into()), super::legacy::OPTIONS);
+            }
+        }
         fn on_before_command_line_processing(&self, process: Option<&CefString>, cmd: Option<&mut CommandLine>) {
             let Some(cmd) = cmd else { return };
             // Child processes inherit the browser process's choices.

@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Import</title><script>
+// Runs on the old app's origin over a copy of its profile, and sends what it finds to legacy.rs.
+const put = async (kind, id, body) => {
+  const r = await fetch('/put?kind=' + kind + '&id=' + encodeURIComponent(id), { method: 'POST', body })
+  if (!r.ok) throw Error('The import was stopped')
+}
+const ask = req => new Promise((ok, no) => { req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error) })
+async function open(name, stores) {
+  if (!(await indexedDB.databases()).some(d => d.name === name)) return null
+  const db = await ask(indexedDB.open(name))
+  return stores.every(s => db.objectStoreNames.contains(s)) ? db : null
+}
+// One record at a time: a project or a model can be large.
+async function each(db, store, send) {
+  for (const key of await ask(db.transaction(store).objectStore(store).getAllKeys())) {
+    let body
+    try { body = await send(key, await ask(db.transaction(store).objectStore(store).get(key))) }
+    catch (e) { await put('lost', key, String(e)); continue }
+    await put(body[0], key, body[1])
+  }
+}
+(async () => {
+  const assets = await open('oip-web-assets', ['bytes'])
+  if (assets) await each(assets, 'bytes', async (_, row) => ['asset', row.bytes])
+  const library = await open('oip-web', ['docIndex', 'docPayload'])
+  if (library) await each(library, 'docPayload', async (id, row) => {
+    const meta = await ask(library.transaction('docIndex').objectStore('docIndex').get(id))
+    const text = typeof row.text === 'string' ? row.text : JSON.stringify(row.project)
+    if (typeof text !== 'string') throw Error('Empty project')
+    return ['row', JSON.stringify({ name: meta?.name ?? 'Untitled Project', updatedAt: meta?.updatedAt ?? 0, text })]
+  })
+  await put('local', '', JSON.stringify({ ...localStorage }))
+  await put('done', '', 'x')
+})().catch(e => put('fail', '', String(e)))
+</script>

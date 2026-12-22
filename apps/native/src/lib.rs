@@ -3,6 +3,7 @@
 mod chromium;
 mod host;
 mod http;
+mod legacy;
 mod link;
 mod placement;
 mod platform;
@@ -167,6 +168,7 @@ impl Options {
             self.bench.clone(),
             self.project.as_deref(),
             &self.open_targets,
+            self.profile()?,
         )?;
         Ok((window, frame, host))
     }

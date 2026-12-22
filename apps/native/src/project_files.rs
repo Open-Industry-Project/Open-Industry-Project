@@ -140,6 +140,32 @@ impl ProjectFiles {
         self.state.lock().unwrap().newest_project_path()
     }
 
+    /// The documents of `old` rows whose folder another project here already has. A row
+    /// with edits that never reached the folder is not one: its document is still needed.
+    pub fn claimed(&self, old: &[Value]) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        old.iter()
+            .filter(|row| row["unwritten"] != true && state.taken(row))
+            .filter_map(|row| row["docId"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// Take over the folder rows of the Electron app.
+    pub fn adopt(&self, old: &[Value]) -> Result<()> {
+        self.state.lock().unwrap().adopt(old)
+    }
+
+    /// Keep using the parts shelf of the Electron app, unless one was chosen here.
+    pub fn adopt_shelf(&self, chosen: Option<PathBuf>) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if state.shelf_root.is_some() { return Ok(()); }
+        let shelf = chosen.or_else(|| Some(state.projects_root().ok()?.join("Parts Shelf")));
+        match shelf.filter(|dir| dir.is_dir()).and_then(|dir| canonical(&dir).ok()) {
+            Some(root) => state.set_shelf_root(&root),
+            None => Ok(()),
+        }
+    }
+
     /// Queue a project folder or `.oip` / `.oippart` file from the command line or a second launch.
     pub fn queue_open(&self, path: &Path) -> bool {
         self.state.lock().unwrap().queue_open(path)
@@ -511,6 +537,40 @@ impl State {
         Err("Choose another project name".into())
     }
 
+    /// Does another project have the folder of this row?
+    fn taken(&self, row: &Value) -> bool {
+        let Some(path) = row["path"].as_str() else { return false };
+        let path = canonical(Path::new(path)).unwrap_or_else(|_| path.to_owned());
+        self.rows.iter().any(|(id, other)| {
+            row["docId"] != id.as_str() && other["path"].as_str().is_some_and(|p| Self::same_path(p, &path))
+        })
+    }
+
+    fn adopt(&mut self, old: &[Value]) -> Result<()> {
+        let mut rows = self.rows.clone();
+        for row in old {
+            let Some(id) = row["docId"].as_str().filter(|id| !id.is_empty() && !rows.contains_key(*id)) else { continue };
+            let mut row = row.clone();
+            if self.taken(&row) {
+                if row["unwritten"] != true { continue; }
+                row = json!({"docId":id,"detached":true,"name":row["name"]});
+            } else if let Some(path) = row["path"].as_str() && let Ok(root) = canonical(Path::new(path)) {
+                row["path"] = json!(root);
+            }
+            rows.insert(id.to_owned(), row);
+        }
+        self.store(rows)
+    }
+
+    fn store(&mut self, rows: BTreeMap<String, Value>) -> Result<()> {
+        if let Some(path) = &self.registry {
+            fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+            io::replace(path, &serde_json::to_vec(&rows).unwrap()).map_err(|e| e.to_string())?;
+        }
+        self.rows = rows;
+        Ok(())
+    }
+
     fn record(&mut self, action: &str, id: &str, patch: &Value) -> Result<Value> {
         if id.is_empty() {
             return Ok(Value::Null);
@@ -558,11 +618,7 @@ impl State {
             "forget" => (),
             _ => return Err("Unknown folder record action".into()),
         }
-        if let Some(path) = &self.registry {
-            fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-            io::replace(path, &serde_json::to_vec(&rows).unwrap()).map_err(|e| e.to_string())?;
-        }
-        self.rows = rows;
+        self.store(rows)?;
         if let Some(root) = patch["path"].as_str() {
             self.pending.remove(root);
         }

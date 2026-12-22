@@ -43,6 +43,7 @@ struct Port {
     bench: bool,
     project: Mutex<Option<Vec<u8>>>,
     files: Arc<crate::project_files::ProjectFiles>,
+    legacy: crate::legacy::Legacy,
     services: crate::services::Services,
     send: mpsc::SyncSender<Job>,
     simulation: Arc<WorkerPort>,
@@ -98,6 +99,7 @@ impl Host {
         bench: Option<PathBuf>,
         project: Option<&Path>,
         open_targets: &[PathBuf],
+        profile: PathBuf,
     ) -> Result<Self> {
         // The command-line snapshot grants no further access to the source.
         let project = project
@@ -140,6 +142,7 @@ impl Host {
             dev_upstream,
             bench: bench.is_some(),
             project: Mutex::new(project),
+            legacy: crate::legacy::Legacy::new(bench.as_deref(), profile, Arc::clone(&files))?,
             services: crate::services::Services::new(target.hwnd, Some(Arc::clone(&files))),
             files,
             send: send.clone(),
@@ -212,6 +215,9 @@ impl Port {
         }
         if path == Some("files") {
             return self.files.serve(request);
+        }
+        if path == Some("legacy") {
+            return self.legacy.serve(request);
         }
         if path == Some("services") {
             return self.services.serve(request);

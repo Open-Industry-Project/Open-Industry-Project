@@ -218,3 +218,29 @@ fn watches_nested_writes_and_rejects_hardlinks() {
     assert!(outcome["error"].is_string());
     assert_eq!(fs::read_to_string(source).unwrap(), "test");
 }
+
+#[test]
+fn old_folder_rows_come_over_without_taking_a_folder_from_a_project_here() {
+    let sandbox = Sandbox::new();
+    let mut state = sandbox.state();
+    let mine = state.call(&json!({"action":"create","name":"mine"})).unwrap()["root"].clone();
+    state.call(&json!({"action":"remember","docId":"here","patch":{"path":mine}})).unwrap();
+    let theirs = sandbox.0.join("theirs");
+    fs::create_dir(&theirs).unwrap();
+    let old = [
+        json!({"docId":"same","path":mine}),
+        json!({"docId":"edited","path":mine,"unwritten":true,"name":"Line"}),
+        json!({"docId":"other","path":theirs,"signature":"s"}),
+        json!({"docId":"here","path":theirs}),
+        json!({"docId":"loose","detached":true}),
+    ];
+    state.adopt(&old).unwrap();
+    let mut reopened = sandbox.state();
+    let row = |state: &mut State, id: &str| state.call(&json!({"action":"recall","docId":id})).unwrap();
+    assert!(row(&mut reopened, "same").is_null());
+    assert_eq!(row(&mut reopened, "edited"), json!({"docId":"edited","detached":true,"name":"Line"}));
+    assert_eq!(row(&mut reopened, "here")["path"], mine);
+    assert_eq!(row(&mut reopened, "loose")["detached"], true);
+    let root = row(&mut reopened, "other")["path"].clone();
+    assert!(reopened.call(&json!({"action":"read","root":root})).is_ok());
+}
