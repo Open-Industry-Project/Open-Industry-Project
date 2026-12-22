@@ -111,7 +111,8 @@ export function worldBindings(w: SimWorld, project: { scene: SceneJSON }, layout
     }
     return {
       id: b.partId, packageId, params: kind === 'button' ? params : undefined,
-      kind, ops: device?.ops, drive, reader: device?.reader,
+      // The cargo plan holds a spawner, and the world takes its role from there.
+      kind: kind === 'boxFeed' || kind === 'palletFeed' ? undefined : kind, ops: device?.ops, drive, reader: device?.reader,
       rig: rig && nativeWorldRig(rig, params, role, beams),
       motor: device?.drive && { ...device.drive, clock: undefined },
       pos: b.pos, fwd: b.fwd, slots, beams, zones, deckPlan: nativeWorldDrives(b, entries),

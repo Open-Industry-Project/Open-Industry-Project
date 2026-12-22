@@ -1,3 +1,4 @@
+import { feedPlan } from './builtinFeed'
 import { compileBuiltin, type Builtin } from './builtinRuntime'
 import { oipController } from '../core/parts/oipCompiler'
 import { isOipScript } from '../core/parts/oipSource'
@@ -231,6 +232,14 @@ export function deviceSpec(handle: number): DeviceSpec | undefined {
 
 export function builtinKind(handle: number): Builtin['kind'] | undefined {
   return instances.get(handle)?.builtin?.kind
+}
+
+/** A spawner whose releases vary, described for the Rust world. */
+export function variableFeed(handle: number) {
+  const inst = instances.get(handle)
+  const kind = inst?.builtin?.kind
+  if (kind !== 'boxFeed' && kind !== 'palletFeed') return
+  return feedPlan(inst!.ctx.params, kind === 'palletFeed', inst!.builtin!.state![15]!, tagKey)
 }
 
 /** A passive callback can still have a servo or magazine attached by its rig. */

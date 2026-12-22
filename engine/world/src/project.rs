@@ -299,6 +299,14 @@ fn packages(plan: &mut Value, project: &Value) -> Result<Value, String> {
             if let Some(product) = feed["spec"]["product"].as_str().filter(|s| !s.is_empty()) {
                 pending.push(product.to_owned());
             }
+            for part in parts.iter().filter(|p| p["packageId"] == id) {
+                if let Some(product) = part["params"]["product"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                {
+                    pending.push(product.to_owned());
+                }
+            }
         }
         for component in row["declaration"]["components"]
             .as_array()

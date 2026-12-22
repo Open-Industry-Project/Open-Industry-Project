@@ -94,6 +94,7 @@ pub(crate) fn configure(row: &mut Value, part: &Value, filed: bool) -> Option<()
             continue;
         }
         match key.as_str() {
+            "product" if row["feedProduct"].is_object() => (),
             "mode"
                 if row["parts"][0]["kind"] == "gantry"
                     && matches!(value.as_str(), Some("follow" | "waypoints")) => {}
@@ -433,6 +434,17 @@ fn placements<'a>(scene: &'a Value, templates: &'a [Value]) -> Option<Vec<Placem
     Some(parts)
 }
 
+/// The scene's own copy of a package, by the identity it was saved with.
+fn package_row<'a>(scene: &Value, templates: &'a [Value], id: &str) -> Option<&'a Value> {
+    let pkg = scene["packages"]
+        .as_array()?
+        .iter()
+        .find(|p| p["id"] == id)?;
+    templates
+        .iter()
+        .find(|row| row["id"] == id && row["signature"] == pkg["signature"])
+}
+
 pub(crate) fn compile_for_transfer(
     catalog_bytes: &[u8],
     scene: &Value,
@@ -475,12 +487,9 @@ pub(crate) fn transfer_layout(
                 let id = part["id"].as_str()?;
                 let row = cuts.get(id).unwrap_or(row);
                 let skip = skip_stock.contains(id);
-                assembly.place_part(
-                    conveyor::recipe(row, part, &beds)?,
-                    part,
-                    skip,
-                    Some(&mut authored_specs),
-                )?;
+                let mut recipe = conveyor::recipe(row, part, &beds)?;
+                feed::attach_product(&mut recipe, part, |id| package_row(scene, templates, id))?;
+                assembly.place_part(recipe, part, skip, Some(&mut authored_specs))?;
             }
         }
     }
@@ -552,7 +561,9 @@ pub(super) fn compile_with_beds(
             PlacementRow::Building(part) => assembly.place_building(part)?,
             PlacementRow::Package(part, row) => {
                 let row = cuts.get(part["id"].as_str()?).unwrap_or(row);
-                assembly.place(conveyor::recipe(row, part, beds)?, part)?
+                let mut recipe = conveyor::recipe(row, part, beds)?;
+                feed::attach_product(&mut recipe, part, |id| package_row(scene, templates, id))?;
+                assembly.place(recipe, part)?
             }
         }
     }

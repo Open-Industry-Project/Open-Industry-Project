@@ -66,7 +66,7 @@ impl Feed {
             return Ok(());
         };
         let spec = Arc::make_mut(&mut self.source.spec);
-        let pallet = spec.kind == 1;
+        let pallet = self.pallet.unwrap_or(spec.kind == 1);
         if v.data[13] != 0. {
             let supported = match (spec.soft, &spec.shell) {
                 (false, None) => true,
@@ -118,8 +118,13 @@ impl Variation {
         if let Some(&rgb) = self.colors.get(row[0] as usize) {
             item.color = rgb;
         }
-        if let Some(marks) = self.marks.get(row[1] as usize) {
-            item.marks = marks.clone();
+        // A label adds to the attributes the product starts with.
+        if let Some(Some(label)) = self.marks.get(row[1] as usize) {
+            match &mut item.marks {
+                Some(marks) => Arc::make_mut(marks)
+                    .extend(label.iter().map(|(k, v)| (k.clone(), v.clone()))),
+                none => *none = Some(Arc::clone(label)),
+            }
         }
         item.yaw = row[2];
         if self.data[13] != 0. {

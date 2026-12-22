@@ -48,26 +48,43 @@ function labels(attributes: string, values: string): Fields[] {
   })
 }
 
-// Parse project fields once. ctx.spawn copies the selected fields on each release.
-function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit {
+/** Parse the project's fields once, for the script host and for the plan the Rust world gets. */
+function release(p: PartContext['params'], pallet: boolean) {
   const part = p.product as string
-  d[3] = +pallet
-  d[4] = Number(pallet ? p.palletsPerMinute : p.boxesPerMinute)
-  d[5] = +!!p.fixedRate
   if (pallet) {
-    const request: Spawn = { part, offset: [0, -0.2, 0] }
+    const request: Spawn & { base?: true } = { part, offset: [0, -0.2, 0] }
     if (part === cargoKindProduct(CARGO_KIND_PALLET)) {
       request.params = { size: p.palletSize as string }
       request.color = rgb(p.palletColor as string, 0.5)
       request.mass = p.mass as number
     }
-    return ctx => ctx.spawn(request)
+    return { request, params: {} as Fields, colors: [], marks: [], randomSize: false }
   }
 
   const colors = csv(p.boxColors as string).filter(hex => hex.length >= 6).map(hex => rgb(hex, 1))
   const marks = labels(p.mixAttribute as string, p.mixValues as string)
   const box = part === cargoKindProduct(CARGO_KIND_BOX)
-  const randomSize = box && !!p.randomSize
+
+  const product = settings(p.productSettings as string)
+  const params: Fields = box
+    ? { length: p.length as number, height: p.height as number, width: p.width as number }
+    : product
+  const request: Spawn & { base: true } = { part, params, offset: [0, -0.4, 0], base: true }
+  if (box) {
+    if (product.cargoModel === 'softParcel') params.cargoModel = 'softParcel'
+    request.mass = p.mass as number
+    if (!colors.length) request.color = rgb(p.boxColor as string, 1)
+  }
+  return { request, params, colors, marks, randomSize: box && !!p.randomSize }
+}
+
+// ctx.spawn copies the selected fields on each release.
+function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit {
+  const { request, params, colors, marks, randomSize } = release(p, pallet)
+  d[3] = +pallet
+  d[4] = Number(pallet ? p.palletsPerMinute : p.boxesPerMinute)
+  d[5] = +!!p.fixedRate
+  if (pallet) return ctx => ctx.spawn(request)
   d[6] = +(p.release === 'enable')
   d[7] = +!!p.keepSpacing
   d[8] = +!!p.randomColors
@@ -76,18 +93,8 @@ function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit 
   d[11] = Number(p.turn)
   d[12] = Number(p.turnSpread)
   d[13] = +randomSize
-  d[14] = +!!part
+  d[14] = +!!p.product
 
-  const product = settings(p.productSettings as string)
-  const params: Fields = box
-    ? { length: p.length as number, height: p.height as number, width: p.width as number }
-    : product
-  const request: Spawn = { part, params, offset: [0, -0.4, 0], base: true }
-  if (box) {
-    if (product.cargoModel === 'softParcel') params.cargoModel = 'softParcel'
-    request.mass = p.mass as number
-    if (!colors.length) request.color = rgb(p.boxColor as string, 1)
-  }
   return (ctx, at) => {
     if (colors.length) request.color = colors[d[at]!]
     if (marks.length) request.marks = marks[d[at + 1]!]
@@ -98,6 +105,22 @@ function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit 
       params.width = d[at + 5]!
     }
     ctx.spawn(request)
+  }
+}
+
+/** The same feed for the Rust world, which draws from the seed itself. */
+export function feedPlan(p: PartContext['params'], pallet: boolean, seed: number, key: (tag: string) => string) {
+  const { request, colors, marks, randomSize } = release(p, pallet)
+  const rate = Number(pallet ? p.palletsPerMinute : p.boxesPerMinute)
+  return {
+    request,
+    run: key(p.runTag as string), count: p.countTag ? key(p.countTag as string) : '', conveyor: p.conveyorId as string,
+    timing: { periodSec: rate > 0 ? 60 / rate : 0, keepSpacing: !pallet && !!p.keepSpacing, rearm: pallet || p.release === 'enable' },
+    pallet,
+    variation: {
+      rate, fixed: !!p.fixedRate, seed, colors, marks, randomSize,
+      ...(!pallet && { shuffle: !!p.randomColors, turn: Number(p.turn), spread: Number(p.turnSpread) }),
+    },
   }
 }
 

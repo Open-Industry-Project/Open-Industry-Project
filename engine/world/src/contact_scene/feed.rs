@@ -84,13 +84,78 @@ fn rate_key(pallet: bool) -> &'static str {
     }
 }
 
+/// The spawner's own rate names its type, whatever product it releases.
+fn makes_pallets(row: &Value) -> bool {
+    row["defaults"].get(rate_key(true)).is_some()
+}
+
+fn product_settings(params: &Value) -> Value {
+    serde_json::from_str(params["productSettings"].as_str().unwrap_or_default())
+        .unwrap_or(Value::Null)
+}
+
+fn other_product<'a>(row: &Value, part: &'a Value) -> Option<&'a str> {
+    let own = row["cargo"]["feeds"][0]["spec"]["product"].as_str()?;
+    part["params"]["product"].as_str().filter(|key| *key != own)
+}
+
+/// Look up the product a spawner selects in place of its usual one. A box
+/// spawner's product settings are that product's parameters.
+pub(super) fn attach_product<'a>(
+    row: &mut Value,
+    part: &Value,
+    find: impl Fn(&str) -> Option<&'a Value>,
+) -> Option<()> {
+    let Some(key) = other_product(row, part) else {
+        return Some(());
+    };
+    let settings = if makes_pallets(row) {
+        Value::Null
+    } else {
+        product_settings(&part["params"])
+    };
+    let params = if settings.is_object() {
+        settings
+    } else {
+        json!({})
+    };
+    let mut item = find(key)?.clone();
+    super::configure(&mut item, &json!({"params":params}), false)?;
+    // A unit load is several bodies, which one release cannot place.
+    if item["cargo"]["stock"].as_array()?.len() != 1 {
+        return None;
+    }
+    // Its shape is already bound to these settings.
+    item.as_object_mut()?.remove("productGeometry");
+    row["feedProduct"] = crate::project::oip::product(&item)?.1;
+    Some(())
+}
+
+/// Bounds of a custom product come from all of its pieces.
+fn underside(spec: &Value) -> Option<f64> {
+    if spec["kind"] != 3 {
+        return Some(-spec["half"][1].as_f64()?);
+    }
+    let mut data = Vec::new();
+    for piece in spec["pieces"].as_array()? {
+        for v in piece["pose"].as_array()? {
+            data.push(v.as_f64()?);
+        }
+        for v in piece["geometry"].as_array()?.get(2..5)? {
+            data.push(v.as_f64()?);
+        }
+    }
+    Some(oip_cargo_geometry::host::piece_extents(&data).lo[1])
+}
+
 /// Guided lanes require a single fixed request and a positive period.
 pub(super) fn variable(row: &Value, part: &Value) -> bool {
     let get = |key: &str| part["params"].get(key).unwrap_or(&row["defaults"][key]);
     let feed = &row["cargo"]["feeds"][0];
     feed.is_object()
-        && (get("fixedRate") == false
-            || get(rate_key(feed["spec"]["kind"] == 1)).as_f64() == Some(0.)
+        && (other_product(row, part).is_some()
+            || get("fixedRate") == false
+            || get(rate_key(makes_pallets(row))).as_f64() == Some(0.)
             || get("randomSize") == true
             || get("turnSpread").as_f64().is_some_and(|v| v != 0.)
             || ["boxColors", "mixValues", "productSettings"]
@@ -103,9 +168,10 @@ pub(super) fn configure(row: &mut Value, part: &Value) -> Option<()> {
         return Some(());
     }
     let params = &row["parts"][0]["rig"]["params"];
-    let pallet = row["cargo"]["feeds"][0]["spec"]["kind"] == 1;
+    let pallet = makes_pallets(row);
+    let other = row["feedProduct"].is_object();
     let fixed = params["fixedRate"].as_bool()?;
-    let size = !pallet && params["randomSize"].as_bool()?;
+    let size = !pallet && !other && params["randomSize"].as_bool()?;
     let spread = if pallet {
         0.
     } else {
@@ -131,9 +197,8 @@ pub(super) fn configure(row: &mut Value, part: &Value) -> Option<()> {
         variation["turn"] = params["turn"].as_f64()?.into();
         variation["spread"] = spread.into();
         variation["randomSize"] = size.into();
-        let settings = params["productSettings"].as_str().unwrap_or_default();
-        let product = serde_json::from_str::<Value>(settings).unwrap_or(Value::Null);
-        match product.get("cargoModel") {
+        let product = product_settings(params);
+        match product.get("cargoModel").filter(|_| !other) {
             Some(model) if model == "softParcel" => super::stock::parcel_feed(row)?,
             Some(model) if model != "rigid" => return None,
             _ => (),
@@ -145,6 +210,19 @@ pub(super) fn configure(row: &mut Value, part: &Value) -> Option<()> {
         row["cargo"]["feeds"][0]["spec"]
             .as_object_mut()?
             .remove("shape");
+    }
+    if other {
+        let product = row["feedProduct"].take();
+        row["cargo"]["shapeRefs"] = product["shapeRefs"].clone();
+        let feed = &mut row["cargo"]["feeds"][0];
+        feed["pallet"] = pallet.into();
+        feed["floor"] = if pallet {
+            0.
+        } else {
+            underside(&product["spec"])?
+        }
+        .into();
+        feed["spec"] = product["spec"].clone();
     }
     row["cargo"]["feeds"][0]["variation"] = variation;
     Some(())

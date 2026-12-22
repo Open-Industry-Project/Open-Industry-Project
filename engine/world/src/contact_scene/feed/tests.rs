@@ -190,3 +190,49 @@ fn randomized_pallet_clock_keeps_the_pallet_geometry() {
     assert_eq!(frame["shapes"][0], r#"oip.pallet|[["size","1219x1016"]]"#);
     assert_eq!(frame["shapes"][0], frame["shapes"][1]);
 }
+
+#[test]
+fn spawners_release_another_product_without_changing_type() {
+    let feed = |kind: &str, params: Value| compile(kind, params)["cargo"]["feeds"][0].clone();
+
+    // A box spawner stands a product on its release point. The settings are the product's own.
+    let pallets = feed(
+        "box",
+        json!({"product":"oip.pallet","productSettings":r#"{"mass":31}"#,"mass":4,"boxColor":"#ff0000"}),
+    );
+    assert_eq!(pallets["spec"]["product"], "oip.pallet");
+    assert_eq!(pallets["spec"]["mass"].as_f64(), Some(31.));
+    for channel in 0..3 {
+        assert_eq!(pallets["spec"]["color"][channel].as_f64(), Some(1.));
+    }
+    assert_eq!(pallets["pallet"], false);
+    assert_eq!(
+        pallets["floor"].as_f64(),
+        pallets["spec"]["half"][1].as_f64().map(|half| -half)
+    );
+    assert_eq!(pallets["variation"]["rate"].as_f64(), Some(45.));
+
+    // A pallet spawner has no settings for other products, so a box keeps its defaults.
+    let boxes = feed("pallet", json!({"product":"oip.box","mass":90}));
+    assert_eq!(boxes["spec"]["product"], "oip.box");
+    assert_eq!(boxes["spec"]["mass"].as_f64(), Some(10.));
+    assert_eq!(boxes["pallet"], true);
+    assert_eq!(boxes["floor"].as_f64(), Some(0.));
+}
+
+#[test]
+fn another_product_ignores_the_box_size_and_leaves_at_the_set_rate() {
+    let mut world = crate::World::from_plan(compile(
+        "box",
+        json!({"product":"oip.pallet","randomSize":true,"boxesPerMinute":60}),
+    ))
+    .unwrap();
+    for _ in 0..150 {
+        world.step().unwrap();
+    }
+    // One at the start and one after each full second.
+    assert_eq!(world.cargo.boxes.len(), 3);
+    for item in &world.cargo.boxes {
+        assert_eq!((item.spec.kind, item.half), (1, [0.61, 0.0675, 0.51]));
+    }
+}

@@ -184,6 +184,9 @@ struct Feed {
     count: String,
     #[serde(default)]
     conveyor: String,
+    /// A pallet spawner can release another product. Absent, the product decides.
+    #[serde(default)]
+    pallet: Option<bool>,
     #[serde(skip)]
     conveyor_row: Option<usize>,
     #[serde(skip)]

@@ -13,7 +13,7 @@ import { BOX_RESTITUTION, type PartInstance } from '../core/types'
 import { buildPartCargoShape } from './bodyFactory'
 import { solidOwners } from './cargoContacts'
 import { packageMaterialColor } from './cargoLoads'
-import { builtinKind, deviceSpec, type BehaviorOutput } from './embeddedBehavior'
+import { builtinKind, deviceSpec, variableFeed, type BehaviorOutput } from './embeddedBehavior'
 import type { Shape } from './rigidWorld'
 import type { SimWorld } from './world'
 
@@ -120,7 +120,8 @@ export function cargoConfig(world: ReturnType<SimWorld['initialBindings']>, proj
   }
   for (const b of world.behaviors) {
     const device = deviceSpec(b.handle)
-    const feed = device?.feed
+    const varied = variableFeed(b.handle)
+    const feed = device?.feed ?? varied
     const source = device?.ops.find(op => op.kind === 'spawner')
     const s: BehaviorOutput['spawns'][number] | undefined = feed?.request ??
       (source?.product ? { part: source.product, offset: source.offset } : undefined)
@@ -138,6 +139,7 @@ export function cargoConfig(world: ReturnType<SimWorld['initialBindings']>, proj
       id: b.partId, pos: b.pos, fwd: b.fwd,
       spec: {
         ...(view.softParcel && parcelSpec([hx, hy, hz])),
+        ...(Object.keys(view.attributes).length && { attributes: view.attributes }),
         product: s.part, half: view.halfExtents, kind: view.kind, caps: view.caps,
         shape: key, color: s.color ?? hexToRgb(view.color),
         mass: s.mass ?? view.mass, friction: view.body?.friction ?? cargoFriction(view.kind), pieces: pieces(shape),
@@ -146,7 +148,7 @@ export function cargoConfig(world: ReturnType<SimWorld['initialBindings']>, proj
     }
     // Component spawners keep their clock in the device and only need a product binding.
     if (feed) feeds.push({
-      ...binding, run: feed.run, count: feed.count, conveyor: feed.conveyor, ...feed.timing,
+      ...binding, ...(varied && { pallet: varied.pallet, variation: varied.variation }), run: feed.run, count: feed.count, conveyor: feed.conveyor, ...feed.timing,
       disabled: !!parts.get(b.partId)?.params?.disable, offset: s.offset, yaw: s.yaw ?? 0, floor: s.base ? floor ?? -hy : 0,
     })
     else dispensers.push(binding)
