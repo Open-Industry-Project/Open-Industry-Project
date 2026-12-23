@@ -117,6 +117,44 @@ impl<'a> Placement<'a> {
         Ok(v)
     }
 
+    /// `settings` holds what the person chose for the product in the
+    /// Inspector. `params` holds what the part fixes, and wins.
+    fn product_settings(&self, row: &mut Value, c: &Value) -> Result<()> {
+        let chosen = c["productParam"]
+            .as_str()
+            .and_then(|key| self.def["params"][key]["settings"].as_str())
+            .and_then(|key| self.params[key].as_str())
+            .and_then(|text| serde_json::from_str::<serde_json::Map<String, Value>>(text).ok());
+        if let Some(mut chosen) = chosen {
+            chosen.retain(|_, v| v.is_number() || v.is_string() || v.is_boolean());
+            if !chosen.is_empty() {
+                row["settings"] = chosen.into();
+            }
+        }
+        let Some(map) = c.get("productParams") else {
+            return Ok(());
+        };
+        let map = map.as_object().ok_or("Expected a productParams object")?;
+        let mut fixed = serde_json::Map::new();
+        for (name, key) in map {
+            let key = key.as_str().unwrap_or("");
+            let value = &self.params[key];
+            let ty = self.def["params"][key]["type"].as_str().unwrap_or("");
+            if !schema::setting(ty)
+                || !(value.is_number() || value.is_string() || value.is_boolean())
+            {
+                return Err(format!(
+                    "productParams {name} needs a number, bool or string parameter: {key}"
+                ));
+            }
+            fixed.insert(name.clone(), value.clone());
+        }
+        if !fixed.is_empty() {
+            row["params"] = fixed.into();
+        }
+        Ok(())
+    }
+
     fn numeric(&self, key: &Value) -> Result<f64> {
         number(self.param(key, "number")?)
     }
@@ -745,9 +783,18 @@ impl<'a> Placement<'a> {
                     .as_array()
                     .filter(|a| a.len() == 3 && a.iter().all(Value::is_number))
                     .ok_or("Invalid spawn offset")?;
-                json!({"kind":kind, "interval":interval,"offset":offset, "product":self.param(&c["productParam"],"string")?,
+                let mut row = json!({"kind":kind, "interval":interval,"offset":offset, "product":self.param(&c["productParam"],"string")?,
                     "tag":self.optional_tag(&c["runTagParam"],"in","BOOL")?,"requires":self.dependency(c)?,
-                    "count":self.optional_tag(&c["countTagParam"],"out","INT")?})
+                    "count":self.optional_tag(&c["countTagParam"],"out","INT")?});
+                if c.get("runTagParam").is_some() && c.get("runFrom").is_some() {
+                    return Err("Choose either runTagParam or runFrom".into());
+                }
+                self.local(&mut row, c, "run", "BOOL")?;
+                if c["offsetTo"] == "underside" {
+                    row["base"] = true.into();
+                }
+                self.product_settings(&mut row, c)?;
+                row
             }
             "despawner" => {
                 if std::mem::replace(&mut self.sink, true) {

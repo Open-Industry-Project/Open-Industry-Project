@@ -1,5 +1,5 @@
 import { sameInstruction } from '../core/parts/componentDefinition'
-import { cargoRequest, cargoSample } from './cargoPort'
+import { cargoRequest, cargoSample, spawnRequest } from './cargoPort'
 import { componentSuccessors } from './componentMigration'
 import { ComponentIR } from '../core/parts/componentIR'
 import type { ComponentOp, DriveOp } from '../core/parts/componentProgram'
@@ -611,7 +611,7 @@ export class ComponentPlan {
       }
       if (op.kind === 'spawner' || op.kind === 'despawner') {
         if (op.kind === 'spawner') {
-          if (flags & Output.Write) out.spawns.push({ part: op.product, offset: op.offset })
+          if (flags & Output.Write) out.spawns.push(spawnRequest(op))
           const count = data[at]!
           if (out.displays.spawned !== count) out.displays = { ...out.displays, spawned: count }
           if (op.count) changed = this.store(row, op.count, count) || changed

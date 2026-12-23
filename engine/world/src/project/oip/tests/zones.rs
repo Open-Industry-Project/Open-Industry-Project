@@ -282,6 +282,105 @@ fn a_project_product_can_replace_cargo() {
     check_jar(&world);
 }
 
+/// A part that makes one 0.6 x 0.3 x 0.5 m, 1.2 kg case a quarter second
+/// after On, and another each time On is given again.
+fn erector(product: &str, params: &str, ready: &str) -> Value {
+    gate(
+        &format!(
+            r#"oip Erector {{
+            param item: string = "{product}" {{ product: true, settings: "chosen" }};
+            param chosen: string = "" {{ hidden: true }};
+            param long: number = 0.6;
+            param wide: number = 0.3;
+            param tall: number = 0.5;
+            param heavy: number = 1.2;
+            param every: number = 100;
+            input on: bool = "On";
+            output ready: bool = "{ready}";
+            output made: int = "Made";
+            state held: number = 0;
+            next held = on ? held + 1 : 0;
+            write ready = held > 25;
+            component spawner {{ productParam: "item", intervalParam: "every", offset: [0, 0, 0], offsetTo: "underside",
+                runFrom: "ready", countTagParam: "made", productParams: {{ {params} }} }};
+        }}"#
+        ),
+        json!([]),
+    )
+}
+const SIZE: &str = r#"length: "long", width: "wide", height: "tall", mass: "heavy""#;
+
+#[test]
+fn a_script_times_its_spawner_and_sets_the_size_and_mass() {
+    // A local output works with a tag and without one.
+    for ready in ["Ready", ""] {
+        let mut world = run(&erector("oip.box", SIZE, ready), &["On"]);
+        set(&mut world, json!({"On":true}));
+        steps(&mut world, HZ / 5);
+        assert_eq!(world.cargo.boxes.len(), 0, "{ready}");
+        while world.cargo.boxes.is_empty() {
+            steps(&mut world, 1);
+        }
+        // The part stands 0.05 m up, and the case appears standing at that height.
+        near(f64::from(world.cargo.boxes[0].pose[1]), 0.3, 2e-3);
+        steps(&mut world, HZ);
+        assert_eq!(world.cargo.boxes.len(), 1, "{ready}");
+        let made = row(&world, "oip.box");
+        assert_eq!(world.cargo.boxes[made].half, [0.3, 0.25, 0.15]);
+        assert_eq!(world.cargo.mass(made), Some(1.2));
+        // Its body has that height too, so it rests with its centre there.
+        near(f64::from(world.cargo.boxes[made].pose[1]), 0.25, 2e-3);
+        // Holding the output makes no more. Giving it again makes another.
+        steps(&mut world, HZ);
+        assert_eq!(world.cargo.boxes.len(), 1);
+        set(&mut world, json!({"On":false}));
+        steps(&mut world, 5);
+        set(&mut world, json!({"On":true}));
+        steps(&mut world, HZ / 2);
+        assert_eq!(world.cargo.boxes.len(), 2, "{ready}");
+    }
+}
+
+#[test]
+fn a_spawner_uses_each_placements_own_sizes_and_the_chosen_settings() {
+    let mut project = erector("oip.box", r#"length: "long""#, "Ready");
+    project["scene"]["parts"][0]["params"] = json!({
+        "long":0.8,"chosen":r#"{"length":0.2,"mass":3,"capped":true}"#});
+    let mut world = run(&project, &["On"]);
+    set(&mut world, json!({"On":true}));
+    steps(&mut world, HZ);
+    let made = row(&world, "oip.box");
+    // The part's own length wins, and a setting the box lacks is ignored.
+    assert_eq!(world.cargo.boxes[made].half[0], 0.4);
+    assert_eq!(world.cargo.mass(made), Some(3.));
+}
+
+#[test]
+fn a_spawner_sets_the_parameters_of_a_project_product() {
+    let mut project = erector("custom.jar", r#"mass: "heavy""#, "Ready");
+    project["packages"].as_array_mut().unwrap().push(jar());
+    let mut world = run(&project, &["On"]);
+    set(&mut world, json!({"On":true}));
+    steps(&mut world, HZ);
+    let made = row(&world, "custom.jar");
+    assert_eq!(world.cargo.mass(made), Some(1.2));
+    assert_eq!(world.cargo.boxes[made].half, [0.1, 0.05, 0.15]);
+}
+
+#[test]
+fn a_spawner_refuses_parameters_its_product_cannot_take() {
+    let mut project = erector("custom.jar", SIZE, "Ready");
+    project["packages"].as_array_mut().unwrap().push(jar());
+    let reason = compile_project(CATALOG, &project, 60).unwrap_err();
+    assert!(reason.contains("custom.jar has no parameter"), "{reason}");
+    let mut project = erector("oip.box", SIZE, "Ready");
+    for (key, value) in [("tall", 0.), ("heavy", 0.), ("long", -1.)] {
+        project["scene"]["parts"][0]["params"] = json!({key:value});
+        let reason = compile_project(CATALOG, &project, 60).unwrap_err();
+        assert!(reason.contains("cannot be made with"), "{key}: {reason}");
+    }
+}
+
 #[test]
 fn a_spawner_makes_a_project_product() {
     let mut project = gate(

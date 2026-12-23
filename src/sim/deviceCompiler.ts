@@ -90,6 +90,7 @@ export function compileDevice(source: string, def: PartDefinition, p: Record<str
   if (!ops || ops.some(op => {
     // The indexed plan covers a plain position drive and one drive for the part. The reference runner takes the rest.
     if (op.kind === 'surfaceDrive' && op.deck) return true
+    if (op.kind === 'spawner' && (op.base || op.runFrom || op.runSlot !== undefined)) return true
     if (op.kind === 'textMatch' || op.kind === 'textSource' || op.kind === 'rowPose' || op.kind === 'vehicle') return true
     if (op.kind === 'servoDrive' || op.kind === 'magazine' || (op.kind !== 'despawner' && 'zone' in op)) return true
     if (op.kind === 'logic' || op.kind === 'lampBank' || op.kind === 'loadCell' || op.kind === 'contact' || 'enable' in op) return false

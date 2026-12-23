@@ -21,6 +21,8 @@ pub(super) enum Type {
     /// An array output that the component writes.
     Cells(&'static str),
     Param(&'static str),
+    /// A record from another part's parameter names to this part's parameters.
+    Settings,
     PositiveParam,
     RangeParam,
     Choice(&'static [&'static str]),
@@ -57,6 +59,11 @@ const BIT: Type = Tag("out", "BOOL");
 const REAL: Type = Tag("out", "REAL");
 const INT: Type = Tag("out", "INT");
 pub(super) const SCALAR: &str = "BOOL/INT/DINT/REAL";
+
+/// Parameter types a product's own parameter can take its value from.
+pub(super) fn setting(ty: &str) -> bool {
+    matches!(ty, "number" | "boolean" | "string" | "enum" | "color")
+}
 
 pub(super) fn scalar(st: &str) -> bool {
     matches!(st, "BOOL" | "INT" | "DINT" | "REAL")
@@ -503,7 +510,10 @@ const KINDS: &[(&str, &[Field])] = &[
             req("productParam", Param("string")),
             req("intervalParam", PositiveParam),
             req("offset", Offset),
+            opt("offsetTo", Choice(&["center", "underside"])),
+            opt("productParams", Settings),
             opt("runTagParam", COMMAND),
+            opt("runFrom", From("BOOL")),
             opt("countTagParam", INT),
             opt("whenExtended", Rig),
         ],
@@ -655,6 +665,7 @@ fn describe(ty: Type) -> Value {
         Cells(ty) => json!(format!("out {ty} array port, one element per item")),
         Param("boolean") => json!("bool parameter"),
         Param(kind) => json!(format!("{kind} parameter")),
+        Settings => json!({"<product parameter>": "parameter of this part"}),
         PositiveParam => json!("positive number parameter"),
         RangeParam => json!("nonnegative number parameter"),
         Choice(options) => json!({"oneOf": options}),

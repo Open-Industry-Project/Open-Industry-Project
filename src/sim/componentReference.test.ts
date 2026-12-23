@@ -49,6 +49,26 @@ it('keeps local state and feedback in their own slots across large allocations a
   expect(tick(first).tags.Total).toBe(3)
 })
 
+it('releases a spawner on the step after the script output, with the product parameters', () => {
+  for (const tag of ['Release', '']) {
+    const maker = open(`oip Maker {
+      param item: string = "oip.box" { product: true, settings: "chosen" };
+      param chosen: string = "" { hidden: true };
+      param long: number = 0.6;
+      param every: number = 100;
+      input go: bool = "Go";
+      output release: bool = "${tag}";
+      write release = go;
+      component spawner { productParam: "item", intervalParam: "every", offset: [0, 1, 0],
+        offsetTo: "underside", runFrom: "release", productParams: { length: "long" } };
+    }`, { chosen: '{"length":0.1,"mass":3}' })
+    const spawns = [false, true, true, true, false, true, true].map(Go =>
+      tick(maker, { tags: { Go }, driven: { Go } }).spawns.map(s => ({ ...s })))
+    const made = [{ part: 'oip.box', offset: [0, 1, 0], base: true, params: { length: 0.6, mass: 3 } }]
+    expect(spawns).toEqual([[], [], made, [], [], [], made])
+  }
+})
+
 it('advances a source clock only with its own handle and clears it on release', () => {
   const { source } = feederScene('oip')
   const params = { extend: 0.25, retract: 0.5, interval: 0.5 }

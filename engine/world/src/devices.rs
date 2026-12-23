@@ -92,6 +92,7 @@ enum Operation {
         display: Field,
         configured: bool,
         offset: [f64; 3],
+        run: Target,
     },
     Sink(Box<Sink>),
     Bank(Box<Bank>),
@@ -400,6 +401,7 @@ impl Device {
             let target = match &mut component.op {
                 Operation::Position(axis) => Some(&mut axis.target),
                 Operation::Servo(servo) => Some(&mut servo.target),
+                Operation::Source { run, .. } => Some(run),
                 _ => None,
             };
             if let Some(Target::Signal(local)) = target {
@@ -1000,12 +1002,19 @@ impl Device {
                         configured,
                         offset,
                         display,
+                        run,
                     } = &mut component.op
                     else {
                         unreachable!()
                     };
-                    let enabled =
-                        *configured && (tag.name.is_empty() || component.command.value(bus) != 0.);
+                    let on = match run {
+                        Target::Command => tag.name.is_empty() || component.command.value(bus) != 0.,
+                        _ => {
+                            let outputs = self.plan.logic_outputs(last).unwrap_or(&[]);
+                            run.read(component.command, bus, &self.io, outputs) > 0.
+                        }
+                    };
+                    let enabled = *configured && on;
                     self.spawn = if self.plan.component_source(row, extension, enabled, dt) {
                         Some(*offset)
                     } else {

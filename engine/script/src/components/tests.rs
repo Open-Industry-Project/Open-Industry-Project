@@ -198,7 +198,7 @@ fn cylinder_interlocks_and_cargo_bindings_preserve_declaration_order() {
 
 #[test]
 fn malformed_options_have_located_errors() {
-    let defaults = r#"param n: number = 1; param zero: number = 0; param yes: bool = true;
+    let defaults = r#"param n: number = 1; param zero: number = 0; param yes: bool = true; param item: string = "oip.box";
         input run: bool = "Run"; output on: bool = "On";"#;
     for (line, expected, at) in [
         (r#"missing {}"#, code::UNKNOWN_NAME, "missing"),
@@ -224,6 +224,21 @@ fn malformed_options_have_located_errors() {
         ),
         (
             r#"surfaceDrive { speedParam: "n", runFrom: "run" }"#,
+            code::TYPE_MISMATCH,
+            r#""run""#,
+        ),
+        (
+            r#"spawner { productParam: "item", intervalParam: "n", offset: [0, 0, 0], runFrom: "on", runTagParam: "run" }"#,
+            code::INVALID_TARGET,
+            "spawner",
+        ),
+        (
+            r#"spawner { productParam: "item", intervalParam: "n", offset: [0, 0, 0], runFrom: "run" }"#,
+            code::TYPE_MISMATCH,
+            r#""run""#,
+        ),
+        (
+            r#"spawner { productParam: "item", intervalParam: "n", offset: [0, 0, 0], productParams: { mass: "run" } }"#,
             code::TYPE_MISMATCH,
             r#""run""#,
         ),

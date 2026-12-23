@@ -942,6 +942,34 @@ mark holds on the cargo at a beam (`beam` with `markParam`) and `numberFrom` pad
 `indexFrom` picks one entry of a comma-separated `textParam`. The output is empty while `enableTagParam` or
 `enableFrom` is false, and holds at most 1024 characters.
 
+### Making a product from the script
+
+A `spawner` makes one product when it is enabled, then one per interval. Give it `runTagParam` for a PLC command,
+or `runFrom` for a bool output of the script, read on the step after it is written. `productParams` sets the
+product's own parameters from this part's, so a machine can make a case of its own size and weight:
+
+```text
+param product: string = "oip.box" { product: true };
+param caseLength: number = 0.4;
+param caseWeight: number = 0.35;
+param again: number = 3600;
+output release: bool = "";
+component spawner {
+  productParam: "product", intervalParam: "again", offset: [0, 0.8, 0], offsetTo: "underside",
+  runFrom: "release",
+  productParams: { length: "caseLength", mass: "caseWeight" }
+};
+```
+
+`offset` is where the product's centre goes. With `offsetTo: "underside"` it is where the underside goes, so a case of
+any height appears standing on the deck. Turn the output false and true again for each product. A long interval keeps a held output from making a second one.
+The name on the left of a `productParams` entry is a parameter of the product. The name on the right is a number,
+bool or string parameter of this part. Play refuses a product that has no such parameter, or a size or mass that is
+not positive. The values are read for each placement when the run is built, not while it runs.
+
+A product parameter's `settings` also reach the product. `productParams` wins where both name a parameter, and a
+setting that the product does not have is ignored.
+
 ### Reusing a catalog controller or drawing
 
 Start from a copy of a part with the right rig. Keep its parameter names, types, tag

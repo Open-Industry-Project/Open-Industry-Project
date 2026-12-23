@@ -192,6 +192,7 @@ fn install_packages(catalog: &mut Vec<Value>, local: Vec<Value>) {
         .iter()
         .filter_map(oip::product)
         .collect();
+    let templates: Vec<_> = local.iter().filter_map(oip::product_template).collect();
     for row in local {
         if let Some(slot) = catalog[..original]
             .iter_mut()
@@ -205,6 +206,12 @@ fn install_packages(catalog: &mut Vec<Value>, local: Vec<Value>) {
     for row in catalog.iter_mut() {
         if let Some(list) = row.get_mut("products").and_then(Value::as_object_mut) {
             list.extend(products.iter().cloned());
+        }
+        if let Some(list) = row
+            .get_mut("productTemplates")
+            .and_then(Value::as_object_mut)
+        {
+            list.extend(templates.iter().cloned());
         }
     }
 }

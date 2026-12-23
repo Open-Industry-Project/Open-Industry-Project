@@ -147,6 +147,7 @@ impl Component {
                 count: field("count"),
                 display: Field::from("spawned"),
                 configured: !key(spec, "product").is_empty(),
+                run: Target::field(spec, "run"),
                 offset: <[f64; 3]>::deserialize(&spec["offset"]).map_err(|e| e.to_string())?,
             },
             SINK => Operation::Sink(Box::new(Sink {

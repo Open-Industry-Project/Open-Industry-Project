@@ -243,6 +243,52 @@ pub(crate) fn product(template: &Value) -> Option<(String, Value)> {
     ))
 }
 
+/// The unbound row of a product. A spawner that sets the product's own
+/// parameters binds it again for each placement.
+pub(crate) fn product_template(template: &Value) -> Option<(String, Value)> {
+    let own = template["productGeometry"].is_object();
+    (own || template["cargo"]["stock"][0]["spec"].is_object())
+        .then(|| Some((template["id"].as_str()?.to_owned(), template.clone())))?
+}
+
+/// The product of a spawner, bound with the parameters its part gives it.
+fn spawned(row: &Value, op: &Value, key: &str) -> Result<Value, String> {
+    let missing = || format!("Unavailable product {key}");
+    let (chosen, fixed) = (op["settings"].as_object(), op["params"].as_object());
+    if chosen.is_none() && fixed.is_none() {
+        return row["products"].get(key).cloned().ok_or_else(missing);
+    }
+    let mut item = row["productTemplates"]
+        .get(key)
+        .ok_or_else(missing)?
+        .clone();
+    // The chosen settings can be left over from another product.
+    let mut params: Map<String, Value> = chosen
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| item["defaults"].get(name).is_some())
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    for (name, value) in fixed.into_iter().flatten() {
+        if item["defaults"].get(name).is_none() {
+            return Err(format!("The product {key} has no parameter {name}"));
+        }
+        params.insert(name.clone(), value.clone());
+    }
+    let given = Value::Object(params);
+    let refused = || format!("The product {key} cannot be made with {given}");
+    crate::contact_scene::configure(&mut item, &json!({"params":given}), false)
+        .ok_or_else(refused)?;
+    // Its body is already bound to these parameters.
+    if let Some(item) = item.as_object_mut() {
+        item.remove("productGeometry");
+    }
+    product(&item)
+        .map(|(_, product)| product)
+        .filter(|product| product["spec"]["mass"].as_f64().is_some_and(|kg| kg > 0.))
+        .ok_or_else(refused)
+}
+
 pub(crate) fn recipe(pkg: &Value, signature: &str, templates: &[Value]) -> Result<Value, String> {
     let id = pkg["id"].as_str().ok_or("Missing package id")?;
     let source = pkg["behavior"].as_str().ok_or("Missing OIP source")?;
@@ -321,6 +367,17 @@ pub(crate) fn recipe(pkg: &Value, signature: &str, templates: &[Value]) -> Resul
                 row["products"][key] = entry;
             }
         }
+    }
+    let sized = script["components"].as_array().is_some_and(|ops| {
+        ops.iter().any(|op| {
+            let param = op["productParam"].as_str().unwrap_or("");
+            op["kind"] == "spawner"
+                && (op["productParams"].is_object()
+                    || script["params"][param]["settings"].is_string())
+        })
+    });
+    if sized {
+        row["productTemplates"] = templates.iter().filter_map(product_template).collect();
     }
     if let Some(interface) = interface {
         row["scriptInterface"] = interface.into();
@@ -510,13 +567,16 @@ fn bind_ops(row: &Value, declaration: &Value, params: &Value) -> Result<Vec<Valu
 }
 
 fn install_device(row: &mut Value, mut ops: Vec<Value>) -> Result<(), String> {
-    for op in &ops {
+    for op in &mut ops {
         if op["kind"] == "spawner" && op["product"] != "" {
             let key = op["product"].as_str().ok_or("Missing spawner product")?;
-            let product = row["products"]
-                .get(key)
-                .ok_or_else(|| format!("Unavailable product {key}"))?
-                .clone();
+            let product = spawned(row, op, key)?;
+            if op["base"] == true {
+                let y = op["offset"][1].as_f64().ok_or("Invalid spawn offset")?;
+                let floor = crate::contact_scene::feed::underside(&product["spec"])
+                    .ok_or("Missing product bounds")?;
+                op["offset"][1] = (y - floor).into();
+            }
             row["cargo"]["dispensers"] =
                 json!([{"id":"unit","pos":[0,0,0],"fwd":[1,0,0],"spec":product["spec"]}]);
             row["cargo"]["shapeRefs"] = product["shapeRefs"].clone();

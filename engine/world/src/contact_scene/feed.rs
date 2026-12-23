@@ -132,7 +132,7 @@ pub(super) fn attach_product<'a>(
 }
 
 /// Bounds of a custom product come from all of its pieces.
-fn underside(spec: &Value) -> Option<f64> {
+pub(crate) fn underside(spec: &Value) -> Option<f64> {
     if spec["kind"] != 3 {
         return Some(-spec["half"][1].as_f64()?);
     }

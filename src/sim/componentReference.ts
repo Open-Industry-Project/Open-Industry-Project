@@ -4,7 +4,7 @@ import type { ComponentOp, RowPoseOp, TextOp, VehicleOp, ZoneOp } from '../core/
 import { logicReference } from './componentLogicReference'
 import { directMotion } from './componentReferenceMotion'
 import type { BehaviorInput, BehaviorOutput, CargoOp } from './behaviorTypes'
-import { cargoRequest, cargoSample } from './cargoPort'
+import { cargoRequest, cargoSample, spawnRequest } from './cargoPort'
 import { motionTrig } from '../core/motionTrig'
 import { DeviceRuntime, Output, Sample } from './deviceRuntime'
 import { sinkReadout, sinkDisplay } from './sinkReadout'
@@ -64,7 +64,7 @@ function bind(ops: readonly ComponentOp[]) {
   // The target and speed of each servo's last accepted move.
   const sent: [number, number][] = []
   const feedback = ops.some(op => op.kind === 'logic' ? op.inputs.some(port => port.previous)
-    : op.kind === 'surfaceDrive' ? op.runFrom || op.deck : 'targetFrom' in op || 'targetSlot' in op ||
+    : op.kind === 'surfaceDrive' ? op.runFrom || op.deck : op.kind === 'spawner' ? op.runFrom || op.runSlot !== undefined : 'targetFrom' in op || 'targetSlot' in op ||
     'enableFrom' in op || 'enableSlot' in op || op.kind === 'textSource' || op.kind === 'vehicle')
   return { devices, ir, slots, position, latch, sent, feedback, release }
 }
@@ -211,8 +211,9 @@ export function componentReference(ops: readonly ComponentOp[], rowPlaces?: (row
       } else if ('requires' in r) {
         const extension = r.requires < 0 ? 1 : position[r.requires]!
         if (r.kind === 'spawner') {
-          const command = !!r.product && (!r.tag || ctx.readTag(r.tag))
-          if (wasm.component_source(row, extension, command, ctx.dt)) ctx.spawn({ part: r.product, offset: r.offset })
+          const local = r.runFrom || r.runSlot !== undefined
+          const command = !!r.product && (local ? !!level('', r.runFrom, r.runSlot, plan, ctx, outputs) : !r.tag || ctx.readTag(r.tag))
+          if (wasm.component_source(row, extension, command, ctx.dt)) ctx.spawn(spawnRequest(r))
           if (wasm.component_enabled(extension, command)) ctx.again()
           const count = devices.physicalResult[0]!
           ctx.display('spawned', count)

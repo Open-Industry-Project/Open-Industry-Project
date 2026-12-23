@@ -162,6 +162,7 @@ impl Placement<'_> {
                         };
                         let slotted = matches!(key.as_str(), "targetFrom" | "angleFrom")
                             || kind.starts_with("zone")
+                            || kind == "spawner"
                             || kind == "textSource";
                         if slotted
                             && matches!(field, schema::Type::From(_))

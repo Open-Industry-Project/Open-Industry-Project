@@ -11,6 +11,7 @@ import { palletFootprint, palletStandardSize } from '../core/pallet'
 import { linkCollisionBox, resolvedGrabReach, resolvedGrabZone, resolvedGripTakes, shapeHalfExtents } from '../core/rig/rigPose'
 import { BOX_RESTITUTION, type PartInstance } from '../core/types'
 import { buildPartCargoShape } from './bodyFactory'
+import { spawnRequest } from './cargoPort'
 import { solidOwners } from './cargoContacts'
 import { packageMaterialColor } from './cargoLoads'
 import { builtinKind, deviceSpec, variableFeed, type BehaviorOutput } from './embeddedBehavior'
@@ -124,7 +125,7 @@ export function cargoConfig(world: ReturnType<SimWorld['initialBindings']>, proj
     const feed = device?.feed ?? varied
     const source = device?.ops.find(op => op.kind === 'spawner')
     const s: BehaviorOutput['spawns'][number] | undefined = feed?.request ??
-      (source?.product ? { part: source.product, offset: source.offset } : undefined)
+      (source?.product ? spawnRequest(source) : undefined)
     if (!s || !b.partId) continue
     if (!s.part) throw Error('Missing native feed product for ' + b.partId)
     const view = cargoView({ id: '', type: 'part', packageId: s.part, position: [0, 0, 0], rotationY: 0, params: s.params ?? {} })

@@ -137,6 +137,12 @@ export type ComponentOp =
   | { kind: 'cylinder'; joint: string; tag: string; stroke: number; seconds: number; retract: number
       hand?: string; initial: boolean; homeLamp?: string; awayLamp?: string }
   | { kind: 'spawner'; product: string; interval: number; offset: [number, number, number]; tag: string
-      count: string; requires: number }
+      count: string; requires: number
+      /** the script's output of the preceding step that enables it, by tag or, without a tag, by output slot */
+      runFrom?: string; runSlot?: number
+      /** `offset` is where the product's underside goes, not its centre */
+      base?: true
+      /** the product's own parameters: what the person chose, then what the part fixes */
+      settings?: Record<string, number | boolean | string>; params?: Record<string, number | boolean | string> }
   | { kind: 'despawner'; zone: string; only: string; tag: string; count: string; rate: string; cycle: string }
   | { kind: 'jointActuator'; joint: string; tag: string; stroke: number; seconds: number; hand?: string; initial: boolean; positionTag?: string }

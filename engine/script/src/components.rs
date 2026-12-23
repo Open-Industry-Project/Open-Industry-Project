@@ -19,6 +19,7 @@ pub(super) fn capabilities() -> Value {
             "A loadCell writes kilograms to a REAL output. A contact writes a BOOL for direct contact with loose cargo on any face. Both need a solid box link with loadCell enabled. Read the preceding sample with previous(output).",
             "cargoMark and cargoMass read the cargo hit by a beam before this part writes. validTagParam distinguishes a valid zero or false from an absent or incompatible value. For writes, use enableTagParam and valueTagParam or enableFrom and valueFrom. Match the value type to tagParam. cargoMass uses 0.01 to 2000 kg.",
             "Each joint and gripper has one writer. whenExtended names a preceding cylinder joint. Use at most one spawner and one despawner.",
+            "A spawner makes one product when it is enabled, then one per interval. runTagParam takes a PLC command. runFrom takes a local bool output from the previous step, so the script chooses the moment: turn it false and true again for each product. Use at most one of them. productParams sets the product's own parameters from this part's, for example productParams: { length: \"caseLength\", mass: \"caseMass\" }. The product must have every parameter it names. offset is where the product's centre goes, or its underside with offsetTo: \"underside\", which keeps a product of any height on the same surface.",
             "positionDrive moves a joint between min and max. Choose one target: targetTagParam, targetFrom (a local real output, which can have an empty tag) or commandTagParam (true moves to max, false or undriven to min). It starts at zero or the nearest limit and holds while a targetTagParam is undriven. A clipped target never reports in position.",
             "positionDrive speed is speedParam in metres or radians per second, or the full travel in travelTimeParam seconds. A named speedTagParam replaces it. unit: \"deg\" gives the target, speed and position in degrees. min and max stay in joint units.",
             "servoDrive runs a joint that has a servo in the manifest. runTagParam turns a wrapping servo at the signed speed. targetTagParam or targetFrom sends it to a position, the shortest way round if it wraps. Speeds are in radians or metres per second, or rpm with speedUnit: \"rpm\". unit: \"deg\" applies to the target, the position and the speed unless speedUnit is given.",
@@ -133,6 +134,12 @@ impl Compiler<'_> {
         };
         let mut result = self.record(kind, fields, &mut args)?;
         args.expect(";")?;
+        if result.get("runFrom").is_some() && result.get("runTagParam").is_some() {
+            return Err(kind.error(
+                code::INVALID_TARGET,
+                "Choose only one of runFrom and runTagParam",
+            ));
+        }
         match kind.text {
             "cargoMark" | "cargoMass" => {
                 schema::cargo_write(&result).map_err(|e| kind.error(code::INVALID_TARGET, e))?;
@@ -165,12 +172,6 @@ impl Compiler<'_> {
                 schema::vehicle(&result).map_err(|e| kind.error(code::INVALID_TARGET, e))?;
             }
             "surfaceDrive" => {
-                if result.get("runFrom").is_some() && result.get("runTagParam").is_some() {
-                    return Err(kind.error(
-                        code::INVALID_TARGET,
-                        "Choose only one of runFrom and runTagParam",
-                    ));
-                }
                 let surface = result["surface"].as_str().unwrap_or("linear");
                 schema::deck(&result).map_err(|e| kind.error(code::INVALID_TARGET, e))?;
                 for (key, owner) in [
@@ -256,6 +257,18 @@ impl Compiler<'_> {
                 Ok(names)
             }
             Object(fields) => self.record(key, fields, tokens),
+            Settings => record(tokens, |_, tokens| {
+                let at = tokens.peek();
+                let name = tokens.next().string()?;
+                let ty = self.params[&name]["type"].as_str().unwrap_or("");
+                if !schema::setting(ty) {
+                    return Err(at.error(
+                        code::TYPE_MISMATCH,
+                        format!("Expected a number, bool or string parameter, not '{name}'"),
+                    ));
+                }
+                Ok(json!(name))
+            }),
             List(fields) => array(tokens, |tokens| self.record(key, fields, tokens)),
             Offset => {
                 let values = array(tokens, |t| Ok(json!(t.signed_number()?)))?;
