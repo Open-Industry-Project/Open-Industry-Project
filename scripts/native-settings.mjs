@@ -43,7 +43,7 @@ const load = name => vite.ssrLoadModule('/src/' + name + '.ts')
 try {
   await lockDownForParts(vite)
   const { packages } = await declareBuiltIns(vite)
-  const { getPackage, registerPackage } = await load('core/parts/partRegistry')
+  const { clearPackages, getPackage, registerPackage } = await load('core/parts/partRegistry')
   const { definitionsUsedBy } = await load('core/parts/partPackage')
   const { packageParamSpecs } = await load('core/packageParams')
   const { hiddenParamArgs, paramArgValue } = await load('core/parts/partParamArgs')
@@ -98,8 +98,10 @@ try {
   const part = (id, packageId, extra) =>
     ({ id, type: 'part', packageId, params: {}, position: [0, 0.8, 0], rotationY: 0, ...extra })
   const add = (name, rebuilt, ...scene) => {
-    if (!only || scene[0].packageId === only)
-      cases.push({ name, rebuilt, scene: { version: SCENE_VERSION, parts: scene, packages: definitionsUsedBy(scene, getPackage) } })
+    if (only && scene[0].packageId !== only) return
+    // The test spawner below borrows its settings from the box spawner, so its `item` is not known to name a product.
+    const packages = definitionsUsedBy(scene, getPackage, scene.flatMap(p => p.params.item ?? []))
+    cases.push({ name, rebuilt, scene: { version: SCENE_VERSION, parts: scene, packages } })
   }
   // The engine cannot compile a tilted belt, so it takes the whole scene from the rebuilt plan.
   const tilted = part('tilted', 'oip.belt-conveyor', { position: [30, 1, 30], rotationX: 0.1 })
@@ -169,6 +171,8 @@ try {
   }
 
   function reference(scene) {
+    // Only the scene's own definitions. One that is missing then fails every time, whichever case ran before.
+    clearPackages()
     for (const pkg of scene.packages) registerPackage(pkg, true)
     const world = new SimWorld(contacts, scene, { hz: 60 })
     try {
