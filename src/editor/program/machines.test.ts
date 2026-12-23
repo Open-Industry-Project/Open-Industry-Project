@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PartPackage } from '../../core/parts/partPackage'
-import { clearPackages, getPackage } from '../../core/parts/partRegistry'
+import { clearPackages, getPackage, registerPackage } from '../../core/parts/partRegistry'
 import { PROJECT_VERSION, serializeProject, validateProject } from '../../core/project/project'
 import { folderFilesToProject, projectToFolderFiles } from '../../core/project/projectFolder'
 import { createPart } from '../../core/scene/scene'
@@ -620,6 +620,25 @@ END_PROGRAM`,
     expect(destination.getState().stProgram).toBe(newer)
     expect(destination.getState().scene.parts).toEqual([lineDrive])
     expect(getPackage(eye.id)).toBeUndefined()
+  })
+
+  it('imports the version a machine carries after the app updates that part, unless the line uses the new one', async () => {
+    const bytes = await exported()
+    const updated = { ...motor, name: 'Updated motor' }
+    registerPackage(updated, true)
+    const empty = editor([], [])
+    await importMachine(empty, bytes)
+    expect(empty.getState().userPackages.find((p) => p.id === motor.id)?.name).toBe('Motor')
+    expect(getPackage(motor.id)?.name).toBe('Motor')
+    await importMachine(empty, bytes)
+
+    clearPackages()
+    registerPackage(updated, true)
+    const placed = editor([lineDrive], [], line)
+    const before = placed.getState()
+    await expect(importMachine(placed, bytes)).rejects.toThrow(/test.motor/)
+    expect(placed.getState()).toBe(before)
+    expect(getPackage(motor.id)?.name).toBe('Updated motor')
   })
 
   it('leaves the line and its library untouched on part, program or mapping conflicts', async () => {

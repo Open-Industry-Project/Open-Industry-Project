@@ -42,6 +42,9 @@ derives its own geometry and instances from the same layout.
    **Connect ports** or **Individual PLC connections** to wire it. **Duplicate** places another independent
    copy. Use Export and Import to transfer a machine between projects.
 
+A machine file carries its own copy of each part, and importing it adds those versions to the project even when the
+app has a newer one. If the project already uses a different version of one of them, the import is refused.
+
 Each OIP Script array takes one row in **Equipment I/O**. Map the base name to a one-dimensional PLC array
 of the right direction and element type. For example, a 10,000-element part output named `Eye` generates
 `Eye : ARRAY[0..9999] OF BOOL;` in `VAR_INPUT` for a Boolean signal. An existing array can be longer if it

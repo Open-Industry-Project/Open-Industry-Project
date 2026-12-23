@@ -6,8 +6,10 @@ import { controllerOf, controllerTag, isControllerName, spelledAs } from '../../
 import { variableLengthFits } from '../../core/io/plcVariables'
 import { tagUses } from '../../core/parts/partDuplicate'
 import { partFingerprint } from '../../core/parts/partOrigin'
+import { definitionsUsedBy } from '../../core/parts/partPackage'
 import { getPackage, registerPackage } from '../../core/parts/partRegistry'
 import { subtreeIds } from '../../core/scene/hierarchy'
+import { machineProducts } from '../../core/scene/machineParameters'
 import { cloneMachine, machineParts, machineSignals, machineTagNames, wireMachine } from '../../core/scene/machineLayout'
 import { withoutConnections, withoutMachineParts } from '../../core/scene/machineReferences'
 import type { PartInstance } from '../../core/types'
@@ -577,8 +579,14 @@ export async function importMachine(store: EditorStore, bytes: Uint8Array): Prom
   editable(s)
   const file = await readMachineFile(bytes)
   const { library } = file
+  // Only a part this project has can conflict. One the app merely offers gives way to the machine's own copy, as it
+  // does to a project's, so a machine file still imports after an app update changes a built-in it carries.
+  const held = new Set([
+    ...s.userPackages,
+    ...definitionsUsedBy(s.scene.parts, getPackage, machineProducts(s.controller ?? undefined)),
+  ].map((pkg) => pkg.id))
   const incoming = library.filter((pkg) => {
-    const current = getPackage(pkg.id)
+    const current = held.has(pkg.id) ? getPackage(pkg.id) : undefined
     if (current && partFingerprint(current) !== partFingerprint(pkg)) throw new Error(t(M.definition, { id: pkg.id }))
     return !s.userPackages.some((p) => p.id === pkg.id)
   })
