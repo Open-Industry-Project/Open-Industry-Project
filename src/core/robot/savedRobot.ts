@@ -2,11 +2,12 @@
 // parameters are JSON in that text, so it converts to OIP Script without running it. An edited script does not match
 // the generated text and stays as it is.
 
+import { hashText } from '../hash'
 import type { ParamSchema } from '../parts/partApi'
 import type { RobotDeclaration } from '../parts/partPackage'
 import { robotDeclOf, type RobotJoint } from './robotController'
 import { robotParams } from './robotPart'
-import { robotScript } from './robotScript'
+import { passiveScript, robotScript } from './robotScript'
 
 export interface ConvertedRobot { behavior: string; params: ParamSchema }
 
@@ -107,8 +108,52 @@ function convertSavedBin(source: string): ConvertedRobot | null {
   return source.replace(/\r\n/g, '\n').replace(/^(?:\/\/[^\n]*\n|\n)*/, '').trim() === BIN_JS ? { behavior: BIN_OIPS, params: BIN_PARAMS } : null
 }
 
-/** A saved script this build can write as OIP Script without running it: an imported robot's, or the retired bin's. */
-export const convertSavedScript = (source: string): ConvertedRobot | null => convertSavedRobot(source) ?? convertSavedBin(source)
+// The drum, IBC tote and tote a project could once add. Like the bin they have no part to give way to, and their
+// scripts only declare settings. Each is known by the hash of its script without the comment above it.
+const CONTAINERS: Readonly<Record<string, { name: string; params: ParamSchema }>> = {
+  '840:6s8joo0rct': {
+    name: 'Drum',
+    params: {
+      diameter: { type: 'number', default: 0.58, min: 0.2, max: 1.2, step: 0.01, label: 'Diameter (m)', desc: 'Across the shell. 0.58 m is a 200 litre drum.' },
+      height: { type: 'number', default: 0.88, min: 0.2, max: 1.5, step: 0.01, label: 'Height (m)', desc: 'End to end. 0.88 m is a 200 litre drum.' },
+      mass: { type: 'number', default: 20, min: 1, max: 400, step: 1, label: 'Mass (kg)', desc: 'Physical mass. An empty 200 litre steel drum is about 20 kg, a full one about 200 kg.' },
+      color: { type: 'color', default: '#2a5d8f', label: 'Color', desc: 'The paint on the shell, hoops and lid. The chimes and bung caps stay bare steel.' },
+    },
+  },
+  '357:vc49sksdy9': {
+    name: 'IBC Tote',
+    params: {
+      mass: { type: 'number', default: 65, min: 40, max: 1400, step: 5, label: 'Mass (kg)', desc: 'Physical mass. Empty is about 65 kg; full of water, about 1065 kg.' },
+      color: { type: 'color', default: '#eef0ea', label: 'Tank color', desc: 'The tank inside the cage. The cage and base stay bare steel.' },
+    },
+  },
+  '1159:jvfym8hss5': {
+    name: 'Tote',
+    params: {
+      size: {
+        type: 'enum', default: '600x400x320', label: 'Size',
+        desc: 'Outer length x width x height. The 600 x 400 footprint and its halves are the modular sizes used across distribution. A stack of totes rises by the height less the 15 mm foot per level.',
+        options: ['600x400x320', '600x400x420', '600x400x220', '600x400x120', '400x300x320', '400x300x220', '400x300x120', '300x200x120']
+          .map((value) => ({ value, label: value.replaceAll('x', ' x ') + ' mm' })),
+      },
+      mass: { type: 'number', default: 2, min: 0.5, max: 50, step: 0.5, label: 'Mass (kg)', desc: 'Physical mass of the tote and whatever it is taken to hold. An empty 600 x 400 tote is about 2 kg.' },
+      color: { type: 'color', default: '#2f6db3', label: 'Color', desc: 'The colour of the plastic.' },
+    },
+  },
+}
+
+function convertSavedContainer(source: string): ConvertedRobot | null {
+  // the longest of the three is under 2000 characters, so most scripts are never hashed
+  if (source.length > 2000 || !source.includes('definePart(')) return null
+  const key = hashText(source.replace(/\r\n/g, '\n').replace(/^(?:\/\/[^\n]*\n|\n)*/, '').trim())
+  if (!Object.hasOwn(CONTAINERS, key)) return null
+  const { name, params } = CONTAINERS[key]!
+  return { behavior: passiveScript(name, params), params }
+}
+
+/** A saved script this build can write as OIP Script without running it: an imported robot's, or a retired cargo part's. */
+export const convertSavedScript = (source: string): ConvertedRobot | null =>
+  convertSavedRobot(source) ?? convertSavedBin(source) ?? convertSavedContainer(source)
 
 /** A part's script as this build keeps it. */
 export const currentBehavior = (source: string): string => convertSavedScript(source)?.behavior ?? source

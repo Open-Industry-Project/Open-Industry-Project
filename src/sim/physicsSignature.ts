@@ -1,4 +1,4 @@
-import { canonicalJson } from '../core/librarySignature'
+import { canonicalJson } from '../core/canonicalJson'
 import type { PartPackage } from '../core/parts/partPackage'
 import { getPackage } from '../core/parts/partRegistry'
 import { isOipScript } from '../core/parts/oipSource'

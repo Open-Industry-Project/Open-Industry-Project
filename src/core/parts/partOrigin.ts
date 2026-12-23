@@ -12,14 +12,14 @@
 //   changed                | changed          | changedInBoth     (updating replaces this project's edits: ask)
 //
 // Keyed by source because one copy can have two: a project's version of a built-in that is also on the shelf was
-// made from a built-in and copied from the shelf, and each says something different. A later source (a part library)
-// is a new key, not a new field.
+// made from a built-in and copied from the shelf, and each says something different. A later source is
+// a new key, not a new field.
 
 import { hashText } from '../hash'
 import { manifestGeometry, type PartPackage } from './partPackage'
 
 /** A place a project's part can come from. */
-export type PartSource = 'app' | 'shelf' | 'library'
+export type PartSource = 'app' | 'shelf'
 
 /** What a source's part is to the open project. */
 export type SourceStatus =

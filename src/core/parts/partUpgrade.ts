@@ -210,7 +210,7 @@ export function upgradeStoredPackage<T>(raw: T, upgrades: Readonly<Record<number
   return { pkg: savedAsScript(dropServoRamps(snapped)) as T, repairs }
 }
 
-/** An imported robot saved with generated JavaScript, or the retired stacking bin, as OIP Script. Nothing about it
+/** An imported robot saved with generated JavaScript, or a retired cargo part, as OIP Script. Nothing about it
  *  changes, so it is not a repair. The input itself for any other package. */
 function savedAsScript<T>(raw: T): T {
   const pkg = raw as unknown as PartPackage | null

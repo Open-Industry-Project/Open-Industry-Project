@@ -1,7 +1,4 @@
 {
-  "libraries/containers/drum/thumbnail.webp": "483afe54d2e9eec5",
-  "libraries/containers/ibc-tote/thumbnail.webp": "d1b140f6dd650a61",
-  "libraries/containers/tote/thumbnail.webp": "50de0076c9bcd85e",
   "public/thumbnails/pkg/oip.agv.webp": "cfd7d32a8da4b283",
   "public/thumbnails/pkg/oip.barcode-scanner.webp": "2f7bdb0176c3af12",
   "public/thumbnails/pkg/oip.belt-conveyor.webp": "3aa7e8c654789f44",

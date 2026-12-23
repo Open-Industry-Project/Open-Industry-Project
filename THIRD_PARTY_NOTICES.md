@@ -105,11 +105,6 @@ same [LICENSE](LICENSE):
 The example parts and projects under `examples/` are code and project files, covered by the same
 license.
 
-The parts under `libraries/` (code, models and thumbnails) are first-party too, and in this repository
-they are under the same [LICENSE](LICENSE). When they are published through a part library, the listing
-also offers their models and textures under CC BY 4.0, the licence every listed part uses
-([docs/part-libraries.md](docs/part-libraries.md)).
-
 ---
 
 ## Fonts

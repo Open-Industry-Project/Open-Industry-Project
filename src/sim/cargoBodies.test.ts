@@ -15,7 +15,7 @@ import { createSdkPart } from '../core/scene/scene'
 import { SCENE_VERSION } from '../core/types'
 import type { PartInstance } from '../core/types'
 import { buildPackage } from './buildPackage'
-import { libraryPart } from './shippedParts.node'
+import { containerPart } from './shippedParts.node'
 import { validatePart } from './validatePart'
 import { SimWorld } from './world'
 
@@ -153,7 +153,7 @@ describe('cargo with its own body', () => {
   })
 
   it('IBC tote: a pallet base, forks can take it, it bears a load', { timeout: 60000 }, () => {
-    const ibc = libraryPart('containers', 'ibc-tote')
+    const ibc = containerPart('ibc-tote')
     registerPackage(ibc)
     const v = cargoView(createSdkPart(ibc, 'i', [0, 1, 0], 0))!
     expect(v.caps).toBe(CARGO_CAP_FORK_POCKETS | CARGO_CAP_HEAVY | CARGO_CAP_LOAD_BASE)

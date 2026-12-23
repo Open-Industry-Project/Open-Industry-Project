@@ -1,4 +1,4 @@
-// Cargo with its own body in the app (docs/cargo-bodies.md): the Drum (libraries/containers/drum, built here from its
+// Cargo with its own body in the app (docs/cargo-bodies.md): the Drum (src/sim/fixtures/containers/drum, built here from its
 // source as a project that added it from Containers holds it), a rig declaring `cargo`.
 //
 //   1. placed drums draw as their own visual through the instanced cargo batches (render/scene/cargo.ts), not as
@@ -39,7 +39,7 @@ const vite = await createVite({
 })
 await lockDownForParts(vite)
 const { buildPackage } = await vite.ssrLoadModule('/src/sim/buildPackage.ts')
-const drumDir = resolve(repo, 'libraries/containers/drum')
+const drumDir = resolve(repo, 'src/sim/fixtures/containers/drum')
 const drumPkg = buildPackage(JSON.parse(readFileSync(resolve(drumDir, 'manifest.json'), 'utf8')), readFileSync(resolve(drumDir, 'behavior.oips'), 'utf8'))
 // A cargo part drawn only by an embedded GLB, with a hidden box as its body: how an imported product is made. The
 // model is a shipped robot piece; any GLB serves. Embedded, it loads after the cargo batch is first built.

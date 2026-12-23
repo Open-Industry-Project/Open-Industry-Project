@@ -63,7 +63,6 @@ npm run health                   # lint plus checks for new import cycles and ho
 npm run typecheck                # tsc -b
 npm test                         # vitest unit tests
 npm run test:cli                 # subprocess CLI integration tests
-node scripts/check-libraries.mjs # this build trusts the published part libraries (needs the network)
 node e2e/verify-repo-self-contained.mjs  # no tracked file imports a file the repo doesn't carry
 (cd server && npm ci && npm test)        # the collab server's tests
 npm run capabilities -- --check  # the published ST capability list matches the engine

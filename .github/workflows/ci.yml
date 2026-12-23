@@ -55,10 +55,6 @@ jobs:
           mosquitto_pub -h 127.0.0.1 -p 1884 -t oip-ci-ready -m 1 || { sudo journalctl -u mosquitto -n 40 --no-pager; sudo tail -n 40 /var/log/mosquitto/mosquitto.log; exit 1; }
           OIP_MQTT_BROKER=mqtt://127.0.0.1:1884 npx vitest run src/editor/links/mqttLive.test.ts
           OIP_MQTT_BROKER=ws://127.0.0.1:9001 OIP_MQTT_TCP=127.0.0.1:1884 npx vitest run src/editor/links/mqttLive.test.ts
-      - name: This build trusts the published part libraries
-        # Reads each official library's index and checks it against the signing keys in this build
-        # (docs/part-libraries.md), so no deploy ships without a key the project signs with.
-        run: node scripts/check-libraries.mjs
       - name: Repo is self-contained
         # Fails when a tracked file imports or cites a file the repo does not carry (a probe
         # left untracked, a module never added). Static: no browser, no build.

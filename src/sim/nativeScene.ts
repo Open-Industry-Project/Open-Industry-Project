@@ -1,4 +1,4 @@
-import { canonicalJson } from '../core/librarySignature'
+import { canonicalJson } from '../core/canonicalJson'
 import { sha256Hex } from '../core/sha256'
 import type { SceneJSON } from '../core/types'
 import { partDisplayNames } from '../core/parts/partDisplayName'

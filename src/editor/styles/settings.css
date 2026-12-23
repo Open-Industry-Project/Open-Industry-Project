@@ -606,7 +606,7 @@
   border-color: var(--accent);
 }
 
-/* an input with its button (Part libraries: an address and Add) */
+/* a value with its buttons (the parts shelf: a folder, Show and Change) */
 .setting-control-pair {
   display: flex;
   align-items: center;

@@ -36,7 +36,6 @@ on:
       - scripts/lib/verifyReplayAnalysis.mjs
       - examples/oip-script/**
       - examples/parts/**
-      - libraries/containers/**
       - .github/workflows/desktop.yml
 
 concurrency:

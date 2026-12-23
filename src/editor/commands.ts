@@ -73,8 +73,6 @@ export interface CommandUi {
   showShortcuts(): void
   /** the settings dialog, on its preferences tab */
   showSettings(): void
-  /** Get parts: the part libraries' parts, to add to the project (components/GetPartsWindow.tsx) */
-  showGetParts(): void
   /** this list, as a searchable overlay */
   showCommandPalette(): void
   /** the projects list: every document this browser holds, with open / new / rename / delete */
@@ -1304,15 +1302,6 @@ const COMMAND_DEFS: readonly Command[] = [
     label: 'Settings…',
     group: 'View',
     run: ({ ui }) => ui.showSettings(),
-  },
-  {
-    // the part libraries (docs/part-libraries.md): getting parts this project does not have, beside the Parts dock's
-    // button. Adding one changes the project's library, so a view-only link cannot
-    id: 'file.getParts',
-    label: 'Get Parts…',
-    group: 'File',
-    enabled: ({ state }) => !state.readOnly,
-    run: ({ ui }) => ui.showGetParts(),
   },
 
   // ── Help ────────────────────────────────────────────────────────────────────────────────────────

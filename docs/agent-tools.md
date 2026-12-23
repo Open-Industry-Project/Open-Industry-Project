@@ -56,7 +56,7 @@ The desktop MCP server exposes **37 tools** (35 editor tools + 2 native project 
 | `get_problems` | yes | Compile, wiring, part and layout problems, plus recent physical `flowFacts` and folder sync errors/notes. |
 | `capture_view` | yes | Clean 3D screenshot (`parts?`, `from?`, `keepCamera?`, or `from: "window"` for full UI). Pass `time` (sim seconds) to capture a recorded frame. |
 | `get_scene` | yes | List placed parts (`package?`, `within?`, `parent?`), pass `id` for one part's full params/declarations (or building perimeter/dock doors), or pass `line: true` for the material-flow graph. |
-| `get_catalog` | yes | List placeable packages (`query?`), inspect one package's declarations and frame (`id`), read its source (`id` + `source: "outline"\|"manifest"\|"behavior"\|"all"`, `lines?`), or list external libraries/shelf (`external: "library"\|"shelf"\|"all"`). |
+| `get_catalog` | yes | List placeable packages (`query?`), inspect one package's declarations and frame (`id`), read its source (`id` + `source: "outline"\|"manifest"\|"behavior"\|"all"`, `lines?`), or list the desktop parts shelf (`external: "shelf"`). |
 | `apply_edits` | no | **Atomic batch authoring** in one undo step (`edits[]`). Ops: `add` (with optional `ref` usable as `"$ref"` in later ops, `onto`/`port` to snap), `update` (pose/name/params + optional `onto`/`near`/`port`/`snap`), `delete`, `duplicate`, `set_program` (whole or `pou`), `rename_tag`. Fails cleanly with no partial commit. |
 | `undo` | no | Undo or redo (`redo: true`) the agent's own latest `"Agent: ..."` step. Refuses user steps. |
 
@@ -71,7 +71,7 @@ The desktop MCP server exposes **37 tools** (35 editor tools + 2 native project 
 | `get_machines` | yes | List attached machines, ports, parameters, connections and live virtual PLC states. Pass `root` (+ `anchor?`) for port suggestions, or `previewConnection` to preview connecting two ports. |
 | `edit_machine` | no | Stopped-state machine edits in one undo step. Actions: `configure`, `attach`, `assign_plc`, `set_port`, `connect`, `disconnect`. |
 
-### Parts, libraries, assets and robots
+### Parts, assets and robots
 
 | Tool | RO | Does |
 |---|---|---|
@@ -80,7 +80,7 @@ The desktop MCP server exposes **37 tools** (35 editor tools + 2 native project 
 | `save_part_definition` | no | Create a new part definition (omit `id` or pass `create: true`, requires `name`) or edit/fork an existing one (`id` + `behavior`/`behaviorEdits`/`manifest`/`links`/`joints`). |
 | `import_asset` | no | Desktop only: import `.urdf`/`.xacro` as a new robot part, `.glb`/`.step`/`.stp`/`.usd*` onto a rig link (`id` + `link`), or a sim-ready `.glb` as a new part (omit `id` + `link`). |
 | `robot_pose` | yes | Inverse kinematics with `target` (`down?`, `yawDeg?`, `from?`, `waypoint?`) or forward kinematics without `target` (`row?`, `waypoint?` or idle), reporting `passesThrough` clearance. |
-| `manage_part_library` | no | Non-undo library actions: `install_library`, `install_shelf`, `put_on_shelf`, `update_from_app`. |
+| `manage_part_library` | no | Changes to the project's parts, not undo steps: `install_shelf`, `put_on_shelf`, `update_from_app`. |
 
 ### Live simulation, events and recordings
 

@@ -1292,25 +1292,21 @@ export interface PartPackage {
     /** Where this project's copy came from ({@link PartOrigin}). Absent on a part made here, and on a copy made before
      *  these records existed. */
     origin?: PartOrigin;
-    /** Who made it, for a copy from a part library ({@link PartCredit}). Written by the app, never by the part. */
+    /** Who made it, for a copy that came with a credit ({@link PartCredit}). Written by the app, never by the part. */
     credit?: PartCredit;
     /** The Part SDK level this part was last changed under ({@link PartSdkStamp}), written by the app. */
     sdk?: PartSdkStamp;
 }
 
 /**
- * Who made a part a project copied from a part library, kept with the copy so the credit goes wherever the part does
- * (an exported project, a room, a part file). Its models are under CC BY 4.0, whose one condition is attribution, and
- * the people who publish parts should be named where they are used. Written by the app from the library's listing:
- * `by` is the name the part is published under (its namespace's name, or the GitHub account that submitted it), or
- * the Open Industry Project for the project's own libraries. Not part of what the part is (its fingerprint leaves it out), so
- * a credit never makes a copy read as edited. Kept through edits and Save as New Part, since a changed part is still
- * based on the publisher's work.
+ * Who made a part a project copied, kept with the copy so the credit goes wherever the part does (an exported project,
+ * a room, a part file). Not part of what the part is (its fingerprint leaves it out), so a credit never makes a copy
+ * read as edited. Kept through edits and Save as New Part, since a changed part is still based on the publisher's work.
  */
 export interface PartCredit {
-    /** the publisher; absent for a library that names none */
+    /** the publisher, when one is named */
     by?: string;
-    /** the library's name, e.g. "Containers" */
+    /** the name of the collection the part came from */
     library: string;
     /** where to find the publisher: their own site, their GitHub page, or the project's site */
     url?: string;
@@ -1456,7 +1452,6 @@ export interface AssemblySlot {
  *   `appPart`, of the built-in `appPart` names: a variant made from it under its own id ("Save as a New Part").
  * - `appPart`: the id of the built-in a variant was made from. Absent on a copy of the same id.
  * - `shelf`: this was copied from the parts shelf.
- * - `library`: this was installed from a part library. Read through the index signature.
  *
  * A key this build does not know is kept and ignored, so a later source does not make an older build refuse the part.
  */
@@ -1551,7 +1546,7 @@ export interface PackageManifest {
     assembly?: AssemblyDecl;
     /** where a project's copy came from, written by the app ({@link PartOrigin}) */
     origin?: PartOrigin;
-    /** who made a copy from a part library, written by the app ({@link PartCredit}) */
+    /** who made a copy that came with a credit, written by the app ({@link PartCredit}) */
     credit?: PartCredit;
     /** the Part SDK level the part was last changed under, written by the app ({@link PartSdkStamp}) */
     sdk?: PartSdkStamp;

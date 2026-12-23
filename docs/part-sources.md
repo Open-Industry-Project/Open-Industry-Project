@@ -3,13 +3,13 @@
 A project keeps a copy of each part it uses, including built-ins. For example,
 updating the app leaves the project's conveyor unchanged until someone reviews
 and accepts the new definition. The same rule applies to parts from the
-[desktop shelf](parts-shelf.md) and [part libraries](part-libraries.md).
+[desktop shelf](parts-shelf.md).
 
 ## The rule
 
 1. **A project holds its own copy of every part it uses**: built-ins, shelf parts, imported parts, cargo, and the
    parts those parts name (below). The project's parts (`store.userPackages`) are complete; the registry is those parts.
-2. **Each copy records its sources.** `origin.app`, `origin.shelf` and `origin.library`
+2. **Each copy records its sources.** `origin.app` and `origin.shelf`
    hold fingerprints of the versions copied from each source. A built-in copied through
    a team's shelf can have both an app and a shelf fingerprint. Older builds preserve
    unknown keys. Package format 6 introduced `origin`. `canonicalOrigin` maps the older
@@ -33,11 +33,11 @@ and accepts the new definition. The same rule applies to parts from the
    changes for all placements. **Review** lists all available updates by source.
    **Update all** names any parts whose local edits it will discard. Updates change
    the library and have no undo step. When multiple sources have updates for the same
-   part, the card prefers the shelf, then a library, then the app
+   part, the card prefers the shelf, then the app
    ([`partUpdates.ts`](../src/editor/parts/partUpdates.ts)).
    Dismissing the notice hides it until the next project opening. **Keep this project's
    version** suppresses the app's offer until the built-in changes again. Declined
-   library and shelf updates keep their badges. One case is replaced without asking:
+   shelf updates keep their badges. One case is replaced without asking:
    [catalog parts saved as JavaScript](#catalog-parts-saved-as-javascript).
 5. **Keep version history outside the app.** Commit `<project>/parts/<slug>/` to
    version control or back up the folder before replacing a definition.
@@ -124,7 +124,7 @@ could point at a part the project does not have (`packageDependencies`). The cas
   `ctx.spawn({ kind })` names its part through `kindSpawnRef` (core/frame.ts): `oip.tote` or `oip.pallet` at a
   standard size, else `oip.box`. That makes run state (dropped at Stop), not a document part, and the registry lookup
   resolves the project's copy. A body made as no product stays transient, and so does a body whose part the project
-  does not hold (a tote in a project that never added the Tote from Containers).
+  does not hold (a tote in a project that has no Tote).
 
 Updating a part offers to update the parts it names. Parts name each other by id, with no version ranges.
 
@@ -301,8 +301,16 @@ list, and reading it puts the list back when the part's own records match only w
   reads back as the same part.
 - `verify-collab-room-assets`: a room's Y.Doc holds no asset bytes.
 
-## Part libraries
+## App code names capabilities, not parts
 
-[Part libraries](part-libraries.md) use the same copy and update rules.
-The production optimizer processes files in `public/`. Models imported by
-a user retain their original bytes.
+A built-in is a part the app happens to ship. When app code names a part by id, no part a user makes can do what
+that one does. So the engine offers capabilities that a part declares (a cargo body, a snap connector, a
+hidden-from-catalog flag), and app code names a part only where it is content: a demo scene, the tutorial, the list of
+parts the app ships. `src/core/parts/partIdCoupling.test.ts` holds that line. It lists the content files and the
+remaining couplings, each with what removes it, and fails on a new one or on a listed file that names no part, so the
+list can only shrink.
+
+A part can leave the app only where every project that places it carries its own copy. A project saved in format 5 or
+later always does, and so does a room. A format 4 or older project holds no copy of a built-in it places, so it refuses
+to load once the app no longer ships one of them: "parts[n].packageId ... is neither in the project's part library nor
+a built-in part of this app".

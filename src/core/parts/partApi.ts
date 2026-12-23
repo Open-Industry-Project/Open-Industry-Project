@@ -106,7 +106,7 @@ export interface ParamSpec {
    */
   suggest?: 'marks'
   /**
-   * For a `'string'` param: the value is a cargo part's package id (`'oip.tote'`), the product a spawner makes or a
+   * For a `'string'` param: the value is a cargo part's package id (`'oip.pallet'`), the product a spawner makes or a
    * sink counts. The Inspector offers the cargo parts the project can use, and the project holds a copy of the
    * part named, so the run can make it. `''` = none. Ignored for other kinds.
    */
@@ -952,7 +952,7 @@ export interface PartContext<P extends ParamSchema = ParamSchema, J extends stri
    * inside it this tick (any of it, in a zone declared with `counts: 'overlap'`), never the pilot and never a box the pilot is carrying. Read-only + deterministic. Tally throughput from it, then call {@link despawn} to clear
    * the counted cargo. An unknown zone reads 0.
    *
-   * `filter` counts only some of it: `{ part: 'oip.tote' }` the cargo that is that product (a placed part of it, or
+   * `filter` counts only some of it: `{ part: 'acme.tote' }` the cargo that is that product (a placed part of it, or
    * one spawned as it), `{ kind: 'tote' }` the cargo of that kind. A tote carrying a case is two bodies in the zone,
    * so a sink that counts totes passes `{ part }` and still despawns everything.
    */

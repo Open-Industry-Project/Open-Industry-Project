@@ -1,9 +1,9 @@
 # Cargo bodies
 
 Cargo packages describe a product's shape and how equipment can handle it.
-The [Containers library](../libraries/containers/) includes a drum that rolls,
+The [container test fixtures](../src/sim/fixtures/containers/) include a drum that rolls,
 an IBC tote with fork pockets and a stackable tote that nests. The
-[nesting bin test fixture](../src/sim/fixtures/nesting-bin/) shows how to
+[nesting bin fixture](../src/sim/fixtures/nesting-bin/) shows how to
 implement nesting with a custom rig.
 
 ## Loading passive products

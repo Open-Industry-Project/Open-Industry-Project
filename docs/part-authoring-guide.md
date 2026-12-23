@@ -1170,7 +1170,7 @@ a `part.js` or anything else under `parts/`.
   what it builds.
 
 **What ships, and what to edit.** The `manifest.json` and `behavior.js` are what the app loads, and what a project's
-copy, a `.oippart` file and a part library carry. The `part.js` stays in your folder. So edit the `part.js` and
+copy, and a `.oippart` file carry. The `part.js` stays in your folder. So edit the `part.js` and
 build again: a change made to the output is undone by the next build. The app edits a part through its output only.
 The Part Editor and the agent tools write `manifest.json` and `behavior.js` and leave `part.js` as it was (the MCP
 tools take a manifest object and a behavior script, never a `part.js`). After such an edit, `check-part` and
@@ -1799,12 +1799,12 @@ More fields, each documented in [`manifest.d.ts`](../packages/part-sdk/manifest.
 - The rig takes `inclineParam` (a degrees param that tilts the whole bed, legs regrown to the floor) and
   `maxInclineDeg` (its clamp, default 30).
 - `geometry: { kind: 'cargo', cargoKind: 'box' | 'pallet' | 'tote', size }` makes the part cargo (one dynamic body
-  on the built-in cargo pipeline), as [box](../examples/parts/box/) and the Containers library's
-  [tote](../libraries/containers/tote/) do. Box geometry can declare an enum
+  on the built-in cargo pipeline), as [box](../examples/parts/box/) and the
+  [tote fixture](../src/sim/fixtures/containers/tote/) do. Box geometry can declare an enum
   parameter named `cargoModel` with values `rigid` and `softParcel`. The
   latter opts into the [experimental deformable shell](cargo-bodies.md#soft-parcels).
 - **Cargo with its own shape:** a top-level `cargo: { friction?, massParam?, colorParam? }` on a `rig` makes the rig
-  one dynamic body, as the [drum](../libraries/containers/drum/) does ([cargo-bodies.md](cargo-bodies.md)). Its collider is
+  one dynamic body, as the [drum fixture](../src/sim/fixtures/containers/drum/) does ([cargo-bodies.md](cargo-bodies.md)). Its collider is
   the rig's colliding links at rest: a box link is a box, and a cylinder link stays round, so a drum on its side
   rolls. Links with `collision: 'none'` are drawn only (the drum's hoops and rim). It draws as its own rig, one
   instanced batch per material for every body of the same shape. The colour param (`colorParam`, default `color`)
@@ -2647,7 +2647,7 @@ These declarations change how a field is edited without changing the value the p
 |---|---|---|
 | `bits: 3` or `bits: '<number param>'` | `number` | a bitmask, one checkbox per bit (the stack light's lit tiers, `bits: 'segments'`) |
 | `suggest: 'marks'` | `string` | suggests the product marks the scene's parts declare (`attribute: true` params) while typing |
-| `product: true` | `string` | the value is a cargo part's package id (`'oip.tote'`): a dropdown of the cargo parts, and the project holds a copy of the part named |
+| `product: true` | `string` | the value is a cargo part's package id (`'oip.pallet'`): a dropdown of the cargo parts, and the project holds a copy of the part named |
 | `settings: 'key'` | `string` with `product` | names a hidden `string` param holding the chosen product's settings as JSON; the Inspector shows the product's own params under the dropdown |
 | `values: [{ value: 1, label: 'red' }, ...]` | `INT` / `DINT` `tag` | what each code means, listed on the field and by `npm run catalog` |
 | `imperialUnits: true` | `boolean` | the part's units switch (true = imperial). The scene's Speed (Scene Properties) writes it on every part and carry each pair of values it switches between (same-label `number` twins, and `tag` twins through `setpointFor`); the Inspector never shows it. Pair it with `whenAbsent` |

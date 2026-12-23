@@ -9,6 +9,7 @@ import { ConnectionsCategory, hasConnections } from './ConnectionsCategory'
 import { GeneralCategory } from './GeneralCategory'
 import { GraphicsCategory } from './GraphicsCategory'
 import { NavigationCategory } from './NavigationCategory'
+import { getShelfApi } from '../../parts/partShelf'
 import { PartsCategory } from './PartsCategory'
 import { Group, keepKeys, RevealProvider, Row, SearchScopeProvider, SM, type SettingsCategory } from './shared'
 import { ShortcutsSection } from './ShortcutsSection'
@@ -125,7 +126,7 @@ function BuildStamp(): ReactElement {
 }
 
 export function SettingsWindow({ store, state, initialTab = 'shortcuts', onClose }: SettingsOverlayProps): ReactElement {
-  const [available] = useState(() => ORDER.filter((c) => c !== 'connections' || hasConnections()))
+  const [available] = useState(() => ORDER.filter((c) => (c !== 'connections' || hasConnections()) && (c !== 'parts' || getShelfApi() !== null)))
   const [category, setCategory] = useState<SettingsCategory>(() => (initialTab === 'shortcuts' ? 'keyboard' : lastCategory(available)))
   // the '?' chord while open goes to the keys, as it does on open
   useEffect(() => {

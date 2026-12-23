@@ -142,15 +142,21 @@ describe('catalog parts saved as JavaScript', () => {
     expect(open([edited], [{ packageId: belt.id, params: {} }]).library.get(belt.id)!.behavior).toBe(edited.behavior)
   })
 
-  it('writes the retired stacking bin as OIP Script with the settings it declared', () => {
-    const files = readdirSync(CORPUS + 'oip.klt-bin')
-    expect(files.length).toBeGreaterThan(0)
+  it.each(['oip.klt-bin', 'oip.drum', 'oip.ibc-tote', 'oip.tote'])('writes the retired %s as OIP Script with the settings it declared', (id) => {
+    const files = readdirSync(CORPUS + id)
+    let converted = 0
     for (const file of files) {
-      const raw = JSON.parse(readFileSync(`${CORPUS}oip.klt-bin/${file}`, 'utf8')) as PartPackage
+      const raw = JSON.parse(readFileSync(`${CORPUS}${id}/${file}`, 'utf8')) as PartPackage
       const { pkg } = upgradeStoredPackage(raw)
       expect(isOipScript(pkg.behavior)).toBe(true)
       const { params: _derived, ...manifest } = pkg
       expect(buildPackage(manifest as never, pkg.behavior).params).toEqual(raw.params)
+      if (isOipScript(raw.behavior)) continue
+      converted++
+      const windows = raw.behavior.replace(/\r?\n/g, '\r\n')
+      expect(runsJavaScript(JSON.stringify(manifestOfPackage(raw)), windows)).toBe(false)
+      expect(runsJavaScript(JSON.stringify(manifestOfPackage(raw)), raw.behavior + '\n// edited')).toBe(true)
     }
+    expect(converted).toBeGreaterThan(0)
   })
 })

@@ -1,5 +1,5 @@
 // askPartChange(): asked before one version of a part replaces another (docs/part-sources.md, docs/parts-shelf.md),
-// with the list of what changes: taking a newer version from the app, a part library or the parts shelf, or putting
+// with the list of what changes: taking a newer version from the app or the parts shelf, or putting
 // this project's version on the shelf. Callable from anywhere such a change starts (a Catalog card, the updates
 // notice, the Part Editor) and answered by the one dialog App mounts (components/PartChangeDialog.tsx's
 // PartChangeDialogHost), as askName is.

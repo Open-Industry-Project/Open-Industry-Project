@@ -39,7 +39,7 @@ describe('tote sizes', () => {
   })
 
   it('offers the part the same sizes it describes', () => {
-    const behavior = readFileSync(join(repo, 'libraries', 'containers', 'tote', 'behavior.oips'), 'utf8')
+    const behavior = readFileSync(join(repo, 'src', 'sim', 'fixtures', 'containers', 'tote', 'behavior.oips'), 'utf8')
     const { def, error } = instantiatePartScript(behavior)
     expect(error).toBe('')
     expect(def?.params?.size).toMatchObject({

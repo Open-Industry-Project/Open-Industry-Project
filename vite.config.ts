@@ -367,7 +367,7 @@ export default defineConfig({
       // multi-page: the marketing landing at /, the editor SPA at /app/, the generated
       // PLC language page at /plc/ (written by `npm run capabilities -- --write`, which is
       // also what keeps it in sync with the engine; see scripts/capabilities.mjs), and the
-      // hand-written guides under /guides/, and the part libraries' privacy page at /privacy/.
+      // hand-written guides under /guides/, and the privacy page at /privacy/.
       input: {
         main: entry('./index.html'),
         app: entry('./app/index.html'),

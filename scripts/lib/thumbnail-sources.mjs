@@ -2,7 +2,7 @@
 // without a browser. scripts/gen-thumbnails.mjs records the hash of each picture it writes in RECORD_FILE (outside
 // public/, so it never ships); gen-thumbnails.mjs uses these hashes to detect stale pictures.
 //
-// A part's hash covers its definition (rig.json or manifest.json), its behavior and the raw bytes of every asset its
+// A part's hash covers its definition (rig.json), its behavior and the raw bytes of every asset its
 // definition names. Raw, not optimized: the generator renders against the dev server, which serves public/ as is.
 // The renderer itself (lighting, framing) is not covered; a change there needs a full `npm run thumbnails`.
 
@@ -33,8 +33,7 @@ function hashPart(root, definitionText, behaviorText) {
 
 /**
  * Every generated part picture, keyed by its path relative to the repo root, with the hash of its sources:
- * the bundled parts (examples/parts/<dir>, picture in public/thumbnails/pkg/) and the first-party library parts
- * (libraries/<lib>/<part>, picture beside the source). A part whose manifest carries its own thumbnail has no
+ * the bundled parts (examples/parts/<dir>, picture in public/thumbnails/pkg/). A part whose manifest carries its own thumbnail has no
  * generated picture and is left out.
  */
 export function thumbnailSources(root) {
@@ -49,16 +48,6 @@ export function thumbnailSources(root) {
     const manifest = JSON.parse(text)
     if (manifest.thumbnail) continue
     out[`public/thumbnails/pkg/${pkgThumbFile(manifest.id)}.webp`] = hashPart(root, text, behavior.source)
-  }
-  const libs = join(root, 'libraries')
-  for (const lib of dirs(libs)) {
-    for (const dir of dirs(join(libs, lib))) {
-      const manifest = join(libs, lib, dir, 'manifest.json')
-      if (!existsSync(manifest)) continue
-      const behavior = readPartBehavior(join(libs, lib, dir))
-      if (behavior.error) throw Error(dir + ': ' + behavior.error)
-      out[`libraries/${lib}/${dir}/thumbnail.webp`] = hashPart(root, readFileSync(manifest, 'utf8'), behavior.source)
-    }
   }
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)))
 }

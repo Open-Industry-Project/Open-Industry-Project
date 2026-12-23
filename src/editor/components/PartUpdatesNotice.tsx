@@ -20,10 +20,9 @@ const M = defineMessages('partUpdates', {
   title: 'Part updates',
   close: 'Close',
   intro:
-    'Newer versions of these parts are available from the app, a part library or the parts shelf. This project uses its own copies until you take the new one, and every placed copy of a part changes when you do.',
+    'Newer versions of these parts are available from the app or the parts shelf. This project uses its own copies until you take the new one, and every placed copy of a part changes when you do.',
   editedToo: 'changed in this project too',
   fromApp: 'from the app',
-  fromLibrary: 'from {library}',
   fromShelf: 'from the parts shelf',
   useTitleEdited: "Take the newer version. This project's changes to it are discarded.",
   useTitle: 'Take the newer version.',
@@ -34,12 +33,12 @@ const M = defineMessages('partUpdates', {
 })
 
 function sourceText(u: PartUpdate): string {
-  return u.source === 'app' ? t(M.fromApp) : u.source === 'library' ? t(M.fromLibrary, { library: u.from ?? '' }) : t(M.fromShelf)
+  return u.source === 'app' ? t(M.fromApp) : t(M.fromShelf)
 }
 
 /**
- * Said when a project is open and newer versions are available of parts it holds copies of, from the app, a part
- * library or the parts shelf (docs/part-sources.md): how many, with Update all and Review. Nothing changes until
+ * Said when a project is open and newer versions are available of parts it holds copies of, from the app
+ * or the parts shelf (docs/part-sources.md): how many, with Update all and Review. Nothing changes until
  * someone chooses, so a line that is delivered or under acceptance testing keeps exactly what it was signed off with;
  * the cards' "Update" badges stay after a dismiss. A bar at the top of the Parts panel (Catalog.tsx), beside the badges
  * and the parts it is about, never floating over them: a sticky corner toast covered the first catalog cards and the

@@ -31,7 +31,6 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { chromium } from 'playwright'
 import { pkgThumbFile, RECORD_FILE, readRecord, staleThumbnails, thumbnailSources } from './lib/thumbnail-sources.mjs'
-import { readPartBehavior } from './lib/partBehavior.mjs'
 import { runningDevServer } from '../e2e/_viteLock.mjs'
 
 const require = createRequire(import.meta.url)
@@ -42,10 +41,6 @@ const OUT = join(ROOT, 'public', 'thumbnails')
 const PORT = 5197
 const URL = `http://localhost:${PORT}/app/`
 const SIZE = 128 // px; catalog cards are small, hi-dpi covered by this
-// `--libraries`: only the first-party library parts (libraries/<lib>/<part>/thumbnail.webp), so adding one does not
-// re-render every built-in's picture
-const LIBRARIES_ONLY = process.argv.includes('--libraries')
-const LIBS = join(ROOT, 'libraries')
 const STALE_ONLY = process.argv.includes('--stale')
 const CHECK_ONLY = process.argv.includes('--check')
 
@@ -140,11 +135,11 @@ async function main() {
       { timeout: 20000 },
     )
     // renders every part type offscreen from the real visual factories
-    const entries = LIBRARIES_ONLY || STALE_ONLY ? [] : await page.evaluate(async () => {
+    const entries = STALE_ONLY ? [] : await page.evaluate(async () => {
       const map = await window.__oip.getPartThumbnails()
       return [...map.entries()] // [type, "data:image/png;base64,…"][]
     })
-    if (entries.length === 0 && !LIBRARIES_ONLY && !STALE_ONLY) throw new Error('no thumbnails produced (WebGL unavailable?)')
+    if (entries.length === 0 && !STALE_ONLY) throw new Error('no thumbnails produced (WebGL unavailable?)')
 
     let written = 0
     for (const [type, dataUrl] of entries) {
@@ -156,7 +151,7 @@ async function main() {
     // Bundled custom-part cards, rendered through the same offscreen factory, keyed by package id.
     const pkgOut = join(OUT, 'pkg')
     mkdirSync(pkgOut, { recursive: true })
-    const pkgEntries = LIBRARIES_ONLY ? [] : await page.evaluate(async () => window.__oip.getBundledThumbnails())
+    const pkgEntries = await page.evaluate(async () => window.__oip.getBundledThumbnails())
     let pkgWritten = 0
     for (const [id, dataUrl] of pkgEntries) {
       const name = `${pkgThumbFile(id)}.webp`
@@ -168,32 +163,6 @@ async function main() {
     }
     console.log(`Wrote ${pkgWritten} package thumbnails to public/thumbnails/pkg`)
 
-    // First-party library parts (libraries/<lib>/<part>, docs/part-libraries.md): no built-in, so the page builds each
-    // from its source and renders it; the picture goes beside the source, where npm run build-library packs it.
-    const sources = []
-    for (const lib of existsSync(LIBS) ? readdirSync(LIBS, { withFileTypes: true }).filter((e) => e.isDirectory()) : []) {
-      for (const dir of readdirSync(join(LIBS, lib.name), { withFileTypes: true }).filter((e) => e.isDirectory())) {
-        const at = join(LIBS, lib.name, dir.name)
-        if (!existsSync(join(at, 'manifest.json'))) continue
-        if (!wanted(recordKey(join(at, 'thumbnail.webp')))) continue
-        const behavior = readPartBehavior(at)
-        if (behavior.error) throw Error(at + ': ' + behavior.error)
-        sources.push({ at, manifest: JSON.parse(readFileSync(join(at, 'manifest.json'), 'utf8')), behavior: behavior.source.replace(/\r\n/g, '\n') })
-      }
-    }
-    if (sources.length > 0) {
-      const libEntries = await page.evaluate(async (list) => window.__oip.getSourceThumbnails(list), sources.map(({ manifest, behavior }) => ({ manifest, behavior })))
-      const byId = new Map(libEntries)
-      let libWritten = 0
-      for (const src of sources) {
-        const dataUrl = byId.get(src.manifest.id)
-        if (dataUrl && (await writeWebp(src.at, 'thumbnail.webp', dataUrl))) {
-          libWritten++
-          recorded.push(recordKey(join(src.at, 'thumbnail.webp')))
-        } else console.warn(`  skip library part ${src.manifest.id}: no picture`)
-      }
-      console.log(`Wrote ${libWritten}/${sources.length} library part thumbnails beside their sources (libraries/)`)
-    }
     updateRecord(recorded)
 
     const total = readdirSync(OUT)

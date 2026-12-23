@@ -1,9 +1,9 @@
 // Who made a part, as the editor shows it (core/parts/partPackage.ts PartCredit): under the Inspector's header and in a
-// Parts dock card's tooltip. A copy from a part library carries its credit. A part the app ships, and one made in
-// this project, carry none.
+// Parts dock card's tooltip. A part the app ships, and one made in this project, carry none.
 
-import { PROJECT_CREDIT_URL } from '../../core/parts/partLibrary'
 import type { PartPackage } from '../../core/parts/partPackage'
+
+const PROJECT_CREDIT_URL = 'https://www.openindustryproject.org'
 
 /** Who made `pkg`, in words, and a link to them when it is one the app knows: a GitHub page or the project's site. */
 export function partCreditLine(pkg: Pick<PartPackage, 'id' | 'credit'> | undefined): { by?: string; from: string; url?: string } | null {

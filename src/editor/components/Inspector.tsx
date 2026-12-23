@@ -506,7 +506,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
           }
         />
       )}
-      {/* who made it: a part from a part library credits its publisher, wherever it is used (editor/parts/partCredit.ts) */}
+      {/* who made it, for a part that carries a credit (editor/parts/partCredit.ts) */}
       {pkg?.credit &&
         (() => {
           const credit = partCreditLine(pkg)!

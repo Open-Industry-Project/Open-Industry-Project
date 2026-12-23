@@ -35,7 +35,7 @@ The URDF import (`src/core/robot/robotPart.ts`) writes OIP Script: `controller r
 
 ## Catalog parts in older projects
 
-An unedited copy of a catalog part that shipped as JavaScript is replaced with today's version when its project is read ([part sources](part-sources.md#catalog-parts-saved-as-javascript)). The table of fingerprints outlives the recordings it is made from. The retired stacking bin (`oip.klt-bin`) has no part to give way to, so `savedRobot.ts` writes its script as OIP Script.
+An unedited copy of a catalog part that shipped as JavaScript is replaced with today's version when its project is read ([part sources](part-sources.md#catalog-parts-saved-as-javascript)). The table of fingerprints outlives the recordings it is made from. The retired stacking bin (`oip.klt-bin`), drum, IBC tote and tote have no part to give way to, so `savedRobot.ts` writes their scripts as OIP Script.
 
 ## Separate Seam That Stays After Retirement
 

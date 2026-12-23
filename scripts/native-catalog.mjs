@@ -67,7 +67,7 @@ try {
     return pkg
   }
 
-  // Library products are local packages. The executable must bind their
+  // These products are local packages. The executable must bind their
   // manifest and script without access to the editor's contact plan.
   async function containerCases() {
     const cases = []
@@ -76,7 +76,7 @@ try {
       ['ibc-tote', { mass: 1065 }, { rotationY: Math.PI / 3 }],
       ['tote', { size: '400x300x220', mass: 7.5, color: '#317860' }, { rotationY: -Math.PI / 2 }],
     ]) {
-      const pkg = await sourcePart(resolve('libraries/containers', folder))
+      const pkg = await sourcePart(resolve('src/sim/fixtures/containers', folder))
       // The archive writer expands default parameters. Capture the same
       // inputs on the script host because a tote's shape key includes them.
       cases.push({ pkg, id: pkg.id, product: createSdkPart(pkg, 'unit', [0, 0.8, 0]) })

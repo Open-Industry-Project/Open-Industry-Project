@@ -29,7 +29,6 @@
     "native:plc-demo": "node scripts/native-plc-demo.mjs",
     "build": "node scripts/check-orphan-models.mjs && node scripts/build-parts.mjs --check && tsc -b && vite build && node scripts/optimize-assets.mjs && node scripts/eager-check.mjs",
     "build-part-sdk": "node scripts/build-part-sdk.mjs",
-    "build-library": "node scripts/build-library.mjs",
     "build-parts": "node scripts/build-parts.mjs",
     "bake-walls": "node scripts/bake-wall-lighting.mjs",
     "parts:record": "node scripts/record-parts.mjs",
@@ -137,10 +136,7 @@
     "e2e:server": "node scripts/e2e-server.mjs",
     "lint": "eslint --cache --cache-location .types/.eslintcache --cache-strategy content src",
     "health": "node scripts/health.mjs",
-    "check:e2e": "node scripts/check-e2e-hook.mjs",
-    "library-key": "node scripts/library-key.mjs",
-    "check-libraries": "node scripts/check-libraries.mjs",
-    "sign-library": "node scripts/sign-library.mjs"
+    "check:e2e": "node scripts/check-e2e-hook.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

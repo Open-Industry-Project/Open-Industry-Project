@@ -37,7 +37,7 @@ export const cargoKindName = (kind: number): CargoKindName =>
  * What a cargo body is to the machines around it, as bits (core/parts/partPackage.ts CargoDecl): fork pockets (a fork's fit
  * check), heavy (it bears loads: never a dropped/tipped fact), load base (where wrapping starts and what
  * anchors a unit load), separate contacts (no manifold reduction). The engine asks these, never which kind or part a
- * body is (docs/part-libraries.md, "App code names capabilities, not parts").
+ * body is (docs/part-sources.md, "App code names capabilities, not parts").
  */
 export const CARGO_CAP_FORK_POCKETS = 1
 export const CARGO_CAP_HEAVY = 2

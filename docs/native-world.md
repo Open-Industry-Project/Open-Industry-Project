@@ -326,7 +326,7 @@ a compound shape. The rig's solid links in their rest poses determine both
 the collider and its sensor volumes. Cylinders stay round. The open tote uses
 the same [foot, floor and wall dimensions](../engine/cargo-geometry/src/tote.rs)
 in the editor and in standalone projects. `node scripts/native-catalog.mjs --containers`
-compares the three library products at default and edited settings across hosts.
+compares the three container fixtures at default and edited settings across hosts.
 
 Box and pallet feeds support fixed and randomized intervals. A rate of zero
 holds the feed and keeps its count output available. Variable feeds use

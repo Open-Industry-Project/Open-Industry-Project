@@ -23,7 +23,7 @@ import { documentSceneOf } from '../store/storeDocument'
 import { getContext, syncFolder } from './contextTools'
 import { configureController, getControllers } from './controllerTools'
 import { applyEdits, dockDoors, perimeterSides } from './editTools'
-import { managePartLibrary, readLibraryListing } from './libraryTools'
+import { managePartLibrary } from './libraryTools'
 import { machineTools } from './machineTools'
 import { PARAM_PAGE_SIZE, PARAM_SELECTION, TAG_PREVIEW, parameterPage, tagPreview } from './partParams'
 import { checkPart, getPartSdk, importAsset, readPartSource, savePartDefinition } from './partTools'
@@ -156,7 +156,7 @@ const getCatalog: AgentTool = {
   description:
     `Browse or inspect part packages. No id: list placeable packages (optional query, previews ${TAG_PREVIEW} tags). ` +
     `With id: read param declarations (pages of ${PARAM_PAGE_SIZE}) and part-local frame, or pass source="auto"|"outline"|"manifest"|"behavior"|"all" (with optional lines) to inspect its definition. ` +
-    'Pass external="library"|"shelf"|"all" to list external part libraries and desktop shelf.',
+    'Pass external="shelf" to list the desktop parts shelf.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -164,7 +164,7 @@ const getCatalog: AgentTool = {
       id: { type: 'string', description: 'package id to inspect' },
       source: { type: 'string', enum: ['auto', 'outline', 'manifest', 'behavior', 'all'], description: 'with id: read definition manifest/behavior instead of catalog summary' },
       lines: { type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 2, maxItems: 2, description: 'with source="behavior": [from, to] 1-based line range' },
-      external: { type: 'string', enum: ['library', 'shelf', 'all'], description: 'list external part libraries and/or desktop parts shelf' },
+      external: { type: 'string', enum: ['shelf'], description: 'list the desktop parts shelf' },
       ...PARAM_SELECTION,
     },
     additionalProperties: false,
@@ -174,16 +174,8 @@ const getCatalog: AgentTool = {
     const id = optStr(args, 'id')
     if (ext !== undefined) {
       if (id !== undefined) throw new AgentToolError("give 'external' or 'id', not both")
-      if (ext === 'library') return readLibraryListing(ctx)
       if (ext === 'shelf') return readShelfListing(ctx)
-      if (ext === 'all') {
-        const [library, shelf] = await Promise.all([
-          readLibraryListing(ctx),
-          readShelfListing(ctx).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })),
-        ])
-        return { library, shelf }
-      }
-      throw new AgentToolError("'external' must be 'library', 'shelf' or 'all'")
+      throw new AgentToolError("'external' must be 'shelf'")
     }
     if (id !== undefined) {
       const source = optStr(args, 'source')

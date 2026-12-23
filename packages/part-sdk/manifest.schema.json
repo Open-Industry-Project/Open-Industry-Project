@@ -81,7 +81,7 @@
       "$ref": "#/$defs/PartOrigin"
     },
     "credit": {
-      "description": "who made a copy from a part library, written by the app ({@link PartCredit})",
+      "description": "who made a copy that came with a credit, written by the app ({@link PartCredit})",
       "$ref": "#/$defs/PartCredit"
     },
     "sdk": {
@@ -2792,7 +2792,7 @@
       ]
     },
     "PartOrigin": {
-      "description": "Where a project's copy of a part came from, per source: the fingerprint of the version that\nsource had when the copy was made, so the app can tell whether the source, this project, or both have changed it\nsince. One copy can have more than one: a project's version of a built-in that is also on\nthe shelf. Package format 5 spelled `app` as `basedOn` and `shelf` as `fromShelf`.\n\n- `app`: this is a project's own version of the built-in part of the same id, or, with\n  `appPart`, of the built-in `appPart` names: a variant made from it under its own id (\"Save as a New Part\").\n- `appPart`: the id of the built-in a variant was made from. Absent on a copy of the same id.\n- `shelf`: this was copied from the parts shelf.\n- `library`: this was installed from a part library. Read through the index signature.\n\nA key this build does not know is kept and ignored, so a later source does not make an older build refuse the part.",
+      "description": "Where a project's copy of a part came from, per source: the fingerprint of the version that\nsource had when the copy was made, so the app can tell whether the source, this project, or both have changed it\nsince. One copy can have more than one: a project's version of a built-in that is also on\nthe shelf. Package format 5 spelled `app` as `basedOn` and `shelf` as `fromShelf`.\n\n- `app`: this is a project's own version of the built-in part of the same id, or, with\n  `appPart`, of the built-in `appPart` names: a variant made from it under its own id (\"Save as a New Part\").\n- `appPart`: the id of the built-in a variant was made from. Absent on a copy of the same id.\n- `shelf`: this was copied from the parts shelf.\n\nA key this build does not know is kept and ignored, so a later source does not make an older build refuse the part.",
       "type": "object",
       "properties": {
         "app": {
@@ -2810,15 +2810,15 @@
       }
     },
     "PartCredit": {
-      "description": "Who made a part a project copied from a part library, kept with the copy so the credit goes wherever the part does\n(an exported project, a room, a part file). Its models are under CC BY 4.0, whose one condition is attribution, and\nthe people who publish parts should be named where they are used. Written by the app from the library's listing:\n`by` is the name the part is published under (its namespace's name, or the GitHub account that submitted it), or\nthe Open Industry Project for the project's own libraries. Not part of what the part is (its fingerprint leaves it out), so\na credit never makes a copy read as edited. Kept through edits and Save as New Part, since a changed part is still\nbased on the publisher's work.",
+      "description": "Who made a part a project copied, kept with the copy so the credit goes wherever the part does (an exported project,\na room, a part file). Not part of what the part is (its fingerprint leaves it out), so a credit never makes a copy\nread as edited. Kept through edits and Save as New Part, since a changed part is still based on the publisher's work.",
       "type": "object",
       "properties": {
         "by": {
-          "description": "the publisher; absent for a library that names none",
+          "description": "the publisher, when one is named",
           "type": "string"
         },
         "library": {
-          "description": "the library's name, e.g. \"Containers\"",
+          "description": "the name of the collection the part came from",
           "type": "string"
         },
         "url": {

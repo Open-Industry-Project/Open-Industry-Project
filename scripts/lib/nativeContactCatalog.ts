@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { conveyorEndsOf } from '../../src/core/parts/partGeometry'
-import { canonicalJson } from '../../src/core/librarySignature'
+import { canonicalJson } from '../../src/core/canonicalJson'
 import { sha256Hex } from '../../src/core/sha256'
 import { manifestOfPackage, type PartPackage } from '../../src/core/parts/partPackage'
 import { instantiatePartScript, resolvePartParams } from '../../src/core/parts/partScript'

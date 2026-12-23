@@ -35,7 +35,6 @@ import { SimClient } from '../sim/client'
 import { getPartThumbnails, renderPackageThumbnails } from '../render/thumbnails'
 import { getPackage, registerPackage } from '../core/parts/partRegistry'
 import { prepareScriptCompiler, hasUncachedScripts } from '../core/parts/oipBackend'
-import type { PackageManifest } from '../core/parts/partPackage'
 import { partSandboxActive } from '../core/parts/partSandbox'
 import { prefetchSceneAssets } from './prefetchSceneAssets'
 import { runLogEnabled } from './runLogFlag'
@@ -591,15 +590,6 @@ function mount(): void {
     // registered in the viewport effect (loadBundledExamples), so the generator waits for them before calling.
     const getBundledThumbnails = async (): Promise<[string, string][]> =>
       [...(await renderPackageThumbnails(store.getState().bundledPackages)).entries()]
-    // ...and getSourceThumbnails renders part sources that are no built-in (a first-party library's, libraries/<lib>/<part>:
-    // npm run thumbnails -- --libraries). Built here, so the generator needs no second bake.
-    const getSourceThumbnails = async (sources: { manifest: PackageManifest; behavior: string }[]): Promise<[string, string][]> => {
-      const { buildPackage } = await import('../sim/buildPackage')
-      if (hasUncachedScripts(sources)) await prepareScriptCompiler()
-      const pkgs = sources.map((x) => buildPackage(x.manifest, x.behavior))
-      for (const p of pkgs) registerPackage(p)
-      return [...(await renderPackageThumbnails(pkgs)).entries()]
-    }
     // sceneFileText / importSceneText are the scene-file writer and Import Project's scene-file path, exposed so a gate
     // can prove the round trip end to end (a scene file re-opens and runs) without driving a file dialog;
     // loadSceneText is the fixture loader (it replaces the active scene, which no UI surface does)
@@ -608,7 +598,6 @@ function mount(): void {
       sim,
       getPartThumbnails,
       getBundledThumbnails,
-      getSourceThumbnails,
       getPackage,
       registerPackage,
       speculativeFetches,

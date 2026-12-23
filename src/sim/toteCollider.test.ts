@@ -1,4 +1,4 @@
-import { libraryPart, shippedBehavior } from './shippedParts.node'
+import { containerPart, shippedBehavior } from './shippedParts.node'
 // The tote's collider is hollow and stacks on its foot (core/tote.ts toteCollider, bodyFactory.ts buildToteShape).
 // These pin what that is for: cargo put in a tote stays in it and rides with it, and a stack of totes locates
 // itself, ledge on rim, at its height less the foot per level.
@@ -18,7 +18,7 @@ const Contacts = await initContacts()
 
 const RIGS = import.meta.glob<PackageManifest>('../../examples/parts/*/rig.json', { eager: true, import: 'default' })
 function loadPkg(dir: string): PartPackage {
-  const pkg = dir === 'tote' ? libraryPart('containers', dir) : buildPackage(RIGS[`../../examples/parts/${dir}/rig.json`]!, shippedBehavior(dir))
+  const pkg = dir === 'tote' ? containerPart(dir) : buildPackage(RIGS[`../../examples/parts/${dir}/rig.json`]!, shippedBehavior(dir))
   registerPackage(pkg)
   return pkg
 }

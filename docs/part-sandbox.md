@@ -114,7 +114,6 @@ and run the [sandbox tests](#gates).
 - **Memory exhaustion and hangs.** The loop budget cannot interrupt deep recursion
   or a single expensive operation. The simulation worker has a watchdog, but a
   JavaScript `geometry()` callback on the page can still freeze or crash the tab.
-  [Submission checks](part-libraries.md#trust) cover a sample of settings.
 - **Timing side channels.** The shims block direct access to `Date` and `performance`.
 - **Bugs in SES.** Desktop folder and endpoint checks remain necessary even with lockdown.
 

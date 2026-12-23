@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { libraryPart, shippedBehavior } from './shippedParts.node'
+import { containerPart, shippedBehavior } from './shippedParts.node'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -55,7 +55,7 @@ function spawnerScene(dir: string, params: Record<string, unknown>, y = 5, x = 0
   const pkg = buildPackage(manifest, behavior)
   // the spawners' products, handed to the world as the editor's forSim hands them to the worker
   const products = [loadExample('box'), loadExample('pallet')].map((e) => buildPackage(e.manifest, e.behavior))
-  products.push(libraryPart('containers', 'tote'))
+  products.push(containerPart('tote'))
   const res = validateScene({
     version: SCENE_VERSION,
     packages: [pkg, ...products],
@@ -537,7 +537,7 @@ describe('spawning and counting products', () => {
   })
 
   it('the Spawner drops the Tote part at the size its product settings pick, as if placed', () => {
-    w = productWorld([productExample('box-spawner'), libraryPart('containers', 'tote'), productExample('box')], [
+    w = productWorld([productExample('box-spawner'), containerPart('tote'), productExample('box')], [
       { id: 'sp', type: 'part', packageId: 'oip.box-spawner', position: [0, 5, 0], rotationY: 0, params: { boxesPerMinute: 60, product: 'oip.tote', productSettings: '{"size":"400x300x220","color":"#d9a020"}' } },
     ])
     runSeconds(w, 0.1)
@@ -564,7 +564,7 @@ describe('spawning and counting products', () => {
     const kase = { id: 'c1', type: 'part', packageId: 'oip.box', position: [0, H / 2 - H / 2 + 0.023 + 0.1 + 0.005, 0], rotationY: 0, params: { length: 0.2, width: 0.2, height: 0.2 } }
     const sink = (id: string, x: number, countOnly: string) => ({ id, type: 'part', packageId: 'oip.despawner', position: [x, 0, 0], rotationY: 0, params: { length: 1, width: 1, height: 1, countOnly } })
     const at = (p: { id: string; position: number[] }, x: number) => ({ ...p, id: `${p.id}_${x}`, position: [x, p.position[1], p.position[2]] })
-    w = productWorld([productExample('despawner'), libraryPart('containers', 'tote'), productExample('box')], [
+    w = productWorld([productExample('despawner'), containerPart('tote'), productExample('box')], [
       sink('all', 0, ''), at(tote, 0), at(kase, 0),
       sink('totes', 5, 'oip.tote'), at(tote, 5), at(kase, 5),
     ])
@@ -635,7 +635,7 @@ describe('the Spawner drop point, light items and a small Despawner', () => {
       ['unit load', { product: 'oip.unit-load', productSettings: '{"courses":2}' }],
     ]
     for (const [what, params] of products) {
-      w = productWorld([productExample('box-spawner'), productExample('box'), libraryPart('containers', 'tote'), productExample('unit-load'), productExample('pallet')], [spawner(params)])
+      w = productWorld([productExample('box-spawner'), productExample('box'), containerPart('tote'), productExample('unit-load'), productExample('pallet')], [spawner(params)])
       w.step()
       expect(w.frame().count, what).toBeGreaterThan(0)
       expect(lowestUnderside(w), what).toBeGreaterThan(5 - 0.4 - 0.005)

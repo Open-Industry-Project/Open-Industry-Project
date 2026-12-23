@@ -25,8 +25,6 @@ const steps = [
   ['typecheck', 'npm run typecheck'],
   ['unit tests', 'npm test'],
   ['CLI tests', 'npm run test:cli'],
-  // reads the indexes from parts.openindustryproject.org, so it needs the network
-  ['this build trusts the published part libraries', 'node scripts/check-libraries.mjs'],
   ['repo is self-contained', 'node e2e/verify-repo-self-contained.mjs'],
   ['ST capability list matches the engine', 'npm run capabilities -- --check'],
   ['part SDK matches src/core', 'npm run build-part-sdk -- --check'],

@@ -1,8 +1,7 @@
 /// <reference types="node" />
 // This build's first-party parts, read from the repository and baked the way the app bakes its bundle
-// (editor/parts/bundledPackageData.ts): the built-ins (rig.json with behavior.oips) and the first-party
-// library parts (libraries/<library>/<dir>/{manifest.json, behavior.oips}). For the node-side tests that run parts
-// against this build: the old-parts corpus (partCorpus.test.ts).
+// (editor/parts/bundledPackageData.ts): the built-ins (rig.json with behavior.oips). For the node-side tests that run
+// parts against this build: the old-parts corpus (partCorpus.test.ts).
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -26,8 +25,9 @@ function folderBehavior(dir: string): string {
   return behavior.source.replace(/\r\n/g, '\n')
 }
 
-export function libraryPart(library: string, name: string, repo: string = REPO_ROOT): PartPackage {
-  const dir = join(repo, 'libraries', library, name)
+/** The drum, IBC tote and tote the cargo tests use (fixtures/containers). */
+export function containerPart(name: 'drum' | 'ibc-tote' | 'tote'): PartPackage {
+  const dir = join(REPO_ROOT, 'src', 'sim', 'fixtures', 'containers', name)
   const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as PackageManifest
   return buildPackage(manifest, folderBehavior(dir))
 }
@@ -38,14 +38,6 @@ export function shippedParts(repo: string = REPO_ROOT): PartPackage[] {
   for (const e of readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory())) {
     const rig = join(root, e.name, 'rig.json')
     if (existsSync(rig)) parts.push(buildPackage(JSON.parse(readFileSync(rig, 'utf8')) as PackageManifest, shippedBehavior(e.name, repo)))
-  }
-  const libs = join(repo, 'libraries')
-  for (const lib of existsSync(libs) ? readdirSync(libs, { withFileTypes: true }).filter((d) => d.isDirectory()) : []) {
-    for (const e of readdirSync(join(libs, lib.name), { withFileTypes: true }).filter((d) => d.isDirectory())) {
-      const dir = join(libs, lib.name, e.name)
-      const manifest = join(dir, 'manifest.json')
-      if (existsSync(manifest)) parts.push(libraryPart(lib.name, e.name, repo))
-    }
   }
   return parts
 }

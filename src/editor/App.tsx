@@ -150,7 +150,6 @@ const ExportProjectDialog = lazy(() => import('./components/ExportProjectDialog'
 const SettingsOverlay = lazy(() => import('./components/SettingsOverlay').then((m) => ({ default: m.SettingsOverlay })))
 const BenchOverlay = lazy(() => import('./components/BenchOverlay').then((m) => ({ default: m.BenchOverlay })))
 const ProjectsOverlay = lazy(() => import('./components/ProjectsOverlay').then((m) => ({ default: m.ProjectsOverlay })))
-const GetPartsWindow = lazy(() => import('./components/GetPartsWindow').then((m) => ({ default: m.GetPartsWindow })))
 const TestResultsOverlay = lazy(() => import('./components/TestResultsOverlay').then((m) => ({ default: m.TestResultsOverlay })))
 // desktop only, and loaded at an agent's first call, so it stays off the first frame
 // LAZY: the watch dock is a background tab until a program is being debugged, and it brings the declaration reader
@@ -543,7 +542,6 @@ export function App({ store, sim, ctrlRef }: AppProps) {
   // null = closed; otherwise the tab the dialog opens on (Keyboard from '?' and the Help menu,
   // Preferences from the Settings command)
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
-  const [getPartsOpen, setGetPartsOpen] = useState(false)
   // the projects list (File > Projects). Plain boolean: it reads the library itself and holds no
   // state of its own worth lifting - every action in it ends in a reload (documentStore).
   const [projectsOpen, setProjectsOpen] = useState(false)
@@ -654,7 +652,6 @@ export function App({ store, sim, ctrlRef }: AppProps) {
       },
       showShortcuts: () => setSettingsTab('shortcuts'),
       showSettings: () => setSettingsTab('preferences'),
-      showGetParts: () => setGetPartsOpen(true),
       showCommandPalette: () => setPaletteOpen(true),
       showControllerProperties: () => setControllerPropsOpen(true),
       showAssignController: () => setAssignControllerOpen(true),
@@ -1650,15 +1647,6 @@ export function App({ store, sim, ctrlRef }: AppProps) {
             state={state}
             initialTab={settingsTab}
             onClose={() => setSettingsTab(null)}
-          />
-        </Suspense>
-      )}
-      {getPartsOpen && (
-        <Suspense fallback={null}>
-          <GetPartsWindow
-            store={store}
-            state={state}
-            onClose={() => setGetPartsOpen(false)}
           />
         </Suspense>
       )}

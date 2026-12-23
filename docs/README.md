@@ -44,7 +44,6 @@ and building a part from a model.
 - [Seam resolvers](seam-resolvers.md) - geometry the host computes across neighbouring parts
 - [Part sources](part-sources.md) - why every part a project uses is the project's own copy
 - [Parts shelf](parts-shelf.md) - sharing parts between projects
-- [Part libraries](part-libraries.md) - parts published outside the app: the index, signing and publishing
 - [Cargo bodies](cargo-bodies.md) - cargo that declares its own shape: drums that roll, totes that nest
 - [Inline checkweigher](checkweigher.md) and [two-platform pallet scale](pallet-scale.md) - example setups, PLC signals and tests
 - [Part sandbox](part-sandbox.md) - how untrusted part code runs

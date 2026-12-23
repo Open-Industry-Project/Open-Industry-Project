@@ -17,7 +17,7 @@ import { downloadPart } from '../parts/partFile'
 import { shippedAssetBytes, warmShippedAssets } from '../parts/shippedAssetCache'
 import { preloadBehaviorEditor } from './behaviorEditorChunk'
 import { ScriptIcon } from './toolbarIcons'
-import { commandEnabledOn, runCommand, runCommandOn } from '../commands'
+import { commandEnabledOn, runCommandOn } from '../commands'
 import { ExportIcon, ImportIcon, PartGlyph, PencilIcon, TrashIcon } from './toolbarIcons'
 import { PartUpdatesNotice } from './PartUpdatesNotice'
 import { UNLISTED_BUILT_INS, editedSinceCopied, sameAsBuiltIn } from '../../core/builtInVersion'
@@ -82,8 +82,6 @@ const M = defineMessages('catalog', {
   importFolder: 'A folder of parts…',
   importFolderTitle: "Import every part in a folder, such as another project's parts folder, into this project",
   importPart: 'Import part',
-  getPartsTitle: 'Get parts from the part libraries: containers, machines and more, added to this project',
-  getParts: '⬇ Get parts',
   catEquipment: 'Equipment',
   catDevices: 'Devices',
   catProducts: 'Products',
@@ -97,7 +95,6 @@ const M = defineMessages('catalog', {
   customPart: '{name} · custom part',
   buildError: 'build error',
   updateFromApp: 'The app has a newer “{name}” than this project. Click to see what changes.',
-  updateFromLibrary: '“{library}” has a newer “{name}” than this project. Click to see what changes.',
   updateFromShelf: 'The shelf has a newer “{name}” than this project. Click to see what changes.',
   updateEditedToo: "This project changed its own copy too, and updating discards those changes.",
   editInPartEditor: 'Edit “{name}” in the Part Editor',
@@ -134,9 +131,6 @@ const M = defineMessages('catalog', {
   putUpToDate: '“{name}” is on the shelf as it is here',
   putSameId: "The shelf has a different part with this id. Rename this project's first.",
 })
-
-// Part libraries are reached through Get parts (components/GetPartsWindow.tsx), not a tab here: the dock shows what
-// this project can place. The shelf's parts are placeable here, so they sit in their category tabs beside the rest.
 
 // each standard tab's heading; a category a part names itself is shown as the part spells it
 const CATEGORY_LABEL: Record<PartDef['category'], MessageId> = {
@@ -192,12 +186,7 @@ function legacyBadge(pkg: PartPackage) {
 /** what a card's "Update" badge says when hovered: where the newer version is, and what taking it costs */
 function updateTitle(u: PartUpdate): string {
   const name = u.name
-  const where =
-    u.source === 'app'
-      ? t(M.updateFromApp, { name })
-      : u.source === 'library'
-        ? t(M.updateFromLibrary, { name, library: u.from ?? '' })
-        : t(M.updateFromShelf, { name })
+  const where = u.source === 'app' ? t(M.updateFromApp, { name }) : t(M.updateFromShelf, { name })
   return u.edited ? `${where} ${t(M.updateEditedToo)}` : where
 }
 
@@ -570,16 +559,6 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
         >
           <ImportIcon size="1em" /> {t(M.importPart)}
         </button>
-        {/* parts this project does not have yet, from the part libraries (commands.ts file.getParts) */}
-        <button
-          className="catalog-author"
-          data-testid="catalog-get-parts"
-          disabled={state.readOnly}
-          title={state.readOnly ? t(M.viewOnly) : t(M.getPartsTitle)}
-          onClick={() => runCommand('file.getParts')}
-        >
-          {t(M.getParts)}
-        </button>
         <input ref={importRef} type="file" accept={`.oippart,.json,application/json,${MODEL_ACCEPT},.urdf,.xacro,.zip`} multiple hidden onChange={onImportFile} />
         <input ref={importModelRef} type="file" accept={MODEL_ACCEPT} hidden onChange={onImportFile} data-testid="catalog-import-model-input" />
         <input ref={importProductRef} type="file" accept=".glb,model/gltf-binary" hidden onChange={onPickProduct} data-testid="catalog-import-product-input" />
@@ -786,7 +765,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                       // the phrase actually means to a reader: a part they imported or authored - provenance
                       // nothing else on the card shows. A first-party package gets its bare name: the tooltip is
                       // still useful because the label ellipsizes, but its category is just the tab you are on.
-                      // A library copy says who made it (editor/parts/partCredit.ts).
+                      // A credited copy says who made it (editor/parts/partCredit.ts).
                       bundledSet.has(pkg) ? pkg.name : pkg.credit ? t(M.credited, { name: pkg.name, credit: partCreditText(pkg) }) : t(M.customPart, { name: pkg.name })
               }
               onClick={(e) => keyboardPlace(e, 'part', pkg.id)}
@@ -837,7 +816,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
             {/* always-visible badges, stacked in the corner: what to decide about this part, not hover tools */}
             {(update || shelfStatus || legacy) && (
               <span className="catalog-card-badges">
-                {/* a newer version where the part came from: the app, a part library or the shelf */}
+                {/* a newer version where the part came from: the app or the shelf */}
                 {update && controller && (
                   <button
                     className={`catalog-card-badge is-${update.edited ? 'warn' : 'act'}`}

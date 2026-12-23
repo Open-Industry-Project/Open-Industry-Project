@@ -3,9 +3,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-// App code names capabilities, never part ids (docs/part-libraries.md, "App code names capabilities, not parts"). A built-in is a part the app
-// happens to ship: when app code names one by id, that part can never move to a library, and a part from a library
-// can never do what it does. So app code may name a part only where it is content (a scene, a tutorial, the list of
+// App code names capabilities, never part ids (docs/part-sources.md, "App code names capabilities, not parts"). A built-in is a
+// part the app happens to ship: when app code names one by id, no part a user makes can do what it does. So app code may name a part only where it is content (a scene, a tutorial, the list of
 // parts the app ships), or on the list below, which says why and only ever shrinks. Comments are not counted: an id
 // in a comment is an example, not a dependency.
 

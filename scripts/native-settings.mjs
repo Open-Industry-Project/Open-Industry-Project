@@ -54,7 +54,7 @@ try {
   const contacts = await (await load('sim/contactModule')).default()
 
   const parts = [...packages]
-  for (const root of ['examples/oip-script', 'libraries/containers']) {
+  for (const root of ['examples/oip-script', 'src/sim/fixtures/containers']) {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
       const { pkg, error } = await bakeFolder(vite, resolve(root, entry.name))

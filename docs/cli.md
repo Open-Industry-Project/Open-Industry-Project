@@ -247,23 +247,6 @@ Its outputs are `Line_Busy` and `Line_Count`.
   - `-- --check` writes nothing. Without a path it is the CI gate: it fails when the compiler cache of the built-in
     scripts is old. With a path it fails on a file that differs from the build of its `part.js`, and names the source
     to edit.
-- **`npm run build-library -- <out-dir> --id <library-id> --name <name> (--from <dir> | --category <c> | --part <id>...)`**
-  - packs parts as a part library (docs/part-libraries.md): an `index.json` beside one `.oippart` per version, models
-  and textures inside each file. `--from libraries/<name>` packs a library's own sources, one part folder each, with
-  its `thumbnail.webp` and `description.txt`; `--category` and `--part` pack built-ins. A new version must already be
-  in the old-parts corpus (`npm run parts:record`). Append-only: an unchanged part gets nothing new, a changed one a new version. Every
-  version is read back the way the app installs it before anything is written. `--dry` writes nothing. A part
-  whose source folder is gone leaves the index. The index it writes is unsigned.
-- **`PART_LIBRARY_SIGNING_KEY=<pem> npm run sign-library -- <index.json> [--published <index.json>]`** - signs a
-  library index with the project's key (core/librarySignature.ts), checks the signature, and says when the key is not
-  one this build trusts. Runs no part code, so the CI step that holds the key never runs a part. With `--published`
-  (the index the bucket serves now) it signs only an index that appends to it (`checkLibraryAppend`) and whose new
-  files hash to the names they are listed under.
-- **`npm run library-key -- --repo <owner/name>...`** - makes the project's signing key: the private key goes to each
-  repository's `PART_LIBRARY_SIGNING_KEY` Actions secret through `gh secret set` and nowhere else, and the public key is
-  added to `src/core/librarySigningKeys.ts`, to commit. Run again to add a key beside the old one.
-- **`npm run check-libraries [-- --index <url>]`** - reads the official libraries' indexes and checks that each is valid
-  and that this build has the key it is signed with. CI runs it.
 - **`npm run sdk-usage [-- --all | --json]`** - how many first-party parts use each thing the Part SDK lets a part
   say, read from the schema + index.d.ts. Unused and one-user entries are the ones to review.
 - **`npm run retired-kinds [-- --db <collab.sqlite>]`** - whether a `RETIRED_SHAPE_KINDS` entry may be deleted yet:

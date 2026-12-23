@@ -31,6 +31,11 @@ function scriptName(partName: string): string {
   return /^[A-Z]/.test(name) ? name : 'Robot' + name
 }
 
+/** A script that only declares settings, as passive cargo has. */
+export function passiveScript(partName: string, params: ParamSchema): string {
+  return [`oip ${scriptName(partName)} {`, ...Object.entries(params).map(([name, spec]) => paramText(name, spec as unknown as Record<string, unknown>)), '  passive;', '}', ''].join('\n')
+}
+
 /** `comment` is the lines above the script, each starting with //. */
 export function robotScript(partName: string, comment: readonly string[], decl: RobotDeclaration, params: ParamSchema): string {
   const { joints, gripper, lamp, tool, gripJoint, hand } = decl

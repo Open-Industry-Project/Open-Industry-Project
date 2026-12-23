@@ -35,7 +35,7 @@ at startup. Benchmark profiles use their own `shelf` directory.
   actions, or the command palette (`part.putOnShelf`). It is offered for a part the project made or changed. A stock
   built-in is in every project already.
 - **Card images.** A part that is only on the shelf is not loaded in the project, so the app cannot render its card.
-  Put on shelf writes the card image beside the part as `thumbnail.png`, the way a part library ships one. The image
+  Put on shelf writes the card image beside the part as `thumbnail.png`. The image
   is not part of the part's content, so it never changes which version a copy reads as. A part changed on disk by
   hand keeps the image of the version last put there until it is put on the shelf again.
 - The shelf is read after the scene first paints, again when the window regains focus (a teammate or a git pull
@@ -85,7 +85,7 @@ names the part (held cargo, a unit load's pieces), since that part's script woul
 ## Scope
 
 Each shelf entry holds one part version. Copy any other parts it references
-separately. For public distribution, use [part libraries](part-libraries.md).
+separately.
 
 [`shelfListing.ts`](../src/editor/parts/shelfListing.ts) supplies the editor's
 listing. [`shelfActions.ts`](../src/editor/parts/shelfActions.ts) handles updates
