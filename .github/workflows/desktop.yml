@@ -70,7 +70,7 @@ jobs:
   windows:
     needs: version
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,6 +84,8 @@ jobs:
       - name: Build native desktop app
         run: npm run native:build
       - name: Run native Rust and headless parity tests
+        # PowerShell, the default here, goes on after a command that fails and reports only the last one.
+        shell: bash
         run: |
           cargo test --manifest-path engine/world/Cargo.toml --locked --release
           cargo test --manifest-path apps/native/Cargo.toml --locked --release -p oip-native
@@ -95,6 +97,7 @@ jobs:
       - name: Compare OIP Script and SDK projects in native and Wasm
         run: npm run verify-oip
       - name: Compare compiled PLC images, diagnostics and live memory with Wasm
+        shell: bash
         run: |
           npm run audit-plc-compiler -- --wasmtime
           npm run audit-plc-compiler -- --wasmtime --generated

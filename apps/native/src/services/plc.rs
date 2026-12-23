@@ -69,6 +69,17 @@ fn failure(e: &io::Error, port: u16) -> Value {
     json!({"code":code,"port":port})
 }
 
+/// The settings of a connection that one thread reads. On Windows a read that times out can end another read of
+/// the same socket with an error, so only that thread may read it.
+fn prepare(stream: &TcpStream) -> io::Result<()> {
+    stream.set_nodelay(true)?;
+    // An accepted socket never waits, like its listener, and then the timeouts do not count.
+    stream.set_nonblocking(false)?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    // On Windows a read on a duplicated socket may stay blocked after shutdown.
+    stream.set_read_timeout(Some(Duration::from_millis(250)))
+}
+
 impl Page {
     pub(super) fn plc_command(self: &Arc<Self>, op: &str, data: &Value) -> Value {
         if op == "pollTags" {
@@ -229,12 +240,7 @@ impl Page {
     ) -> io::Result<u64> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let remote = stream.peer_addr()?.to_string();
-        stream.set_nodelay(true)?;
-        // An accepted socket never waits, like its listener, and then the timeouts do not count.
-        stream.set_nonblocking(false)?;
-        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-        // On Windows a read on a duplicated socket may stay blocked after shutdown.
-        stream.set_read_timeout(Some(Duration::from_millis(250)))?;
+        prepare(&stream)?;
         {
             let mut sockets = self.plc.lock().unwrap();
             if sockets.links.get(&link) != Some(&generation) || sockets.peers.len() >= 64 {
@@ -372,7 +378,20 @@ mod tests {
     }
 
     #[test]
-    fn an_accepted_connection_waits_for_data() {
+    fn an_accepted_socket_waits_for_data() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let _peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        // The connection is waiting, so this accept does not have to.
+        listener.set_nonblocking(true).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        prepare(&stream).unwrap();
+        let start = Instant::now();
+        assert!(stream.read(&mut [0]).is_err());
+        assert!(start.elapsed() > Duration::from_millis(200));
+    }
+
+    #[test]
+    fn an_accepted_connection_stays_open_until_data_comes() {
         let (page, rx) = Page::new("test");
         let next = || rx.recv_timeout(Duration::from_secs(3)).unwrap();
         let free = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -381,12 +400,11 @@ mod tests {
         page.plc.lock().unwrap().links.insert(4, 1);
         page.start_tcp(4, 1, "listen", "127.0.0.1", port).unwrap();
         let mut peer = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let id = next()[1]["id"].as_u64().unwrap();
-        let mut same = page.plc.lock().unwrap().peers[&id].1.try_clone().unwrap();
-        let start = Instant::now();
-        assert!(same.read(&mut [0]).is_err());
-        assert!(start.elapsed() > Duration::from_millis(200));
+        assert_eq!(next()[1]["open"], true);
+        // Longer than one read waits.
+        thread::sleep(Duration::from_millis(300));
         peer.write_all(&[7]).unwrap();
-        assert_eq!(next()[1]["bytes"], STANDARD.encode([7]));
+        let data = next();
+        assert_eq!(data[1]["bytes"], STANDARD.encode([7]), "{data}");
     }
 }
