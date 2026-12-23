@@ -3,12 +3,14 @@
 //
 //   node scripts/native-install-check.mjs <Setup.exe>             over the released app, as its updater does
 //   node scripts/native-install-check.mjs <Setup.exe> --all-users under Program Files, as software management does
-//   node scripts/native-install-check.mjs --start <program>       only start an installed program (Linux)
+//   node scripts/native-install-check.mjs --start <program>       only start an installed program, ten times (Linux)
+//
+// With OIP_CORES, the folder where the system writes core files, a crash prints where the program was.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -33,15 +35,31 @@ async function until(what, check) {
 async function start(exe) {
   const { page, child } = await openNative({ dir: mkdtempSync(join(tmpdir(), 'oip-start-')), exe,
     size: { width: 1200, height: 800 }, launcher: exe.endsWith('.AppImage') })
+  child.on('exit', (code, signal) => { if (code !== 0) console.error('The program ended with', signal ?? code) })
   await page.waitForFunction(() => window.__oip?.store?.getState().projectName, null, { timeout: 60000 })
   assert.ok(await page.evaluate(() => window.crossOriginIsolated))
   const ended = once(child, 'exit')
   // The page has window buttons only on Windows. Elsewhere Chromium closes the page, and the program ends with it.
   if (process.platform === 'win32') await page.evaluate(() => window.__oipNative.window.close(''))
   else await page.close()
-  const [code] = await Promise.race([ended, delay(30000, ['still running'], { ref: false })])
-  assert.equal(code, 0, 'The program did not end cleanly')
+  const [code, signal] = await Promise.race([ended, delay(30000, ['still running'], { ref: false })])
+  assert.equal(signal ?? code, 0, 'The program did not end cleanly')
   console.log('Started', exe)
+}
+
+/** Print the stacks from every core file that is not in `old`. */
+function traces(exe, old) {
+  // An AppImage is no longer mounted by now. The .deb of the same build has the same files.
+  const program = exe.endsWith('.AppImage') ? '/opt/Open Industry Project/open-industry-project' : exe
+  const cores = readdirSync(process.env.OIP_CORES).filter(name => !old.includes(name))
+  if (!cores.length) console.error('No core file in', process.env.OIP_CORES)
+  for (const name of cores) {
+    console.error('Core file', name)
+    // The library addresses let a frame in Chromium, which has no symbols here, be looked up in its SDK.
+    spawnSync('gdb', ['-batch', '-nx', '-ex', 'set solib-search-path ' + dirname(program), '-ex', 'core-file ' + join(process.env.OIP_CORES, name),
+      '-ex', 'bt 60', '-ex', 'info registers rip', '-ex', 'info sharedlibrary', '-ex', 'thread apply all bt 20', program],
+    { stdio: ['ignore', 2, 2], timeout: 300000 })
+  }
 }
 
 function entry(hive) {
@@ -65,7 +83,21 @@ async function released() {
 }
 
 if (starts) {
-  await start(resolve(target))
+  // A crash at the end can depend on timing, so one clean run shows little.
+  for (let i = 1; i <= 10; i++) {
+    const old = process.env.OIP_CORES ? readdirSync(process.env.OIP_CORES) : []
+    try {
+      await start(resolve(target))
+    } catch (error) {
+      console.error('Start', i, 'of 10 failed')
+      if (process.env.OIP_CORES) {
+        // The page can close before the system has written the whole file.
+        await delay(5000)
+        traces(resolve(target), old)
+      }
+      throw error
+    }
+  }
   process.exit(0)
 }
 const hive = allUsers ? 'HKLM' : 'HKCU'

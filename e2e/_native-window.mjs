@@ -32,7 +32,7 @@ export async function openNative({ dir, size, exe, scale = 1, project, link, lau
     }
     const deadline = performance.now() + 90000
     while (performance.now() < deadline) {
-      if (child.exitCode !== null) throw Error('Native host exited with ' + child.exitCode)
+      if (child.exitCode !== null || child.signalCode) throw Error('Native host exited with ' + (child.signalCode ?? child.exitCode))
       // CDP can attach to a provisional browser target before the
       // cross-origin isolated editor commits. Wait for its actual swapchain.
       const marker = presented()

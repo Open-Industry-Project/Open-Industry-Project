@@ -205,13 +205,21 @@ jobs:
       - name: Install and start the .deb
         # Ubuntu 24.04 desktops keep programs from making user namespaces, which Chromium's sandbox needs. The .deb
         # installs an AppArmor profile that allows it.
+        env:
+          OIP_CORES: /tmp/oip-cores
         run: |
+          mkdir -p "$OIP_CORES"
+          sudo sysctl -w kernel.core_pattern="$OIP_CORES/%e.%p"
+          ulimit -c unlimited
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
-          sudo apt-get install -y ./apps/native/target/installers/open-industry-project_*_amd64.deb xvfb mesa-vulkan-drivers
+          sudo apt-get install -y ./apps/native/target/installers/open-industry-project_*_amd64.deb xvfb mesa-vulkan-drivers gdb
           xvfb-run -a node scripts/native-install-check.mjs --start "/opt/Open Industry Project/open-industry-project"
       - name: Start the AppImage
         # Without that rule, as on Debian, Fedora and Arch. An AppImage cannot carry a profile.
+        env:
+          OIP_CORES: /tmp/oip-cores
         run: |
+          ulimit -c unlimited
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get install -y libfuse2t64
           xvfb-run -a node scripts/native-install-check.mjs --start "$(ls apps/native/target/installers/*.AppImage)"
