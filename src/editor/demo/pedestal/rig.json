@@ -1,0 +1,23 @@
+{
+  "id": "demo.pedestal",
+  "name": "Robot Pedestal",
+  "category": "Structure",
+  "description": "A welded steel riser that holds a robot or another machine at a set height above the floor.",
+  "geometry": {
+    "kind": "drawn",
+    "bounds": {
+      "length": 1.5,
+      "width": 1.5,
+      "top": 0.7,
+      "params": [
+        { "field": "length", "param": "diameter" },
+        { "field": "width", "param": "diameter" },
+        { "field": "top", "param": "height" }
+      ]
+    }
+  },
+  "materials": [
+    { "id": "pedestalSteel", "color": [0.05, 0.062, 0.08], "metalness": 0.1, "roughness": 0.52 },
+    { "id": "pedestalHardware", "color": [0.42, 0.43, 0.45], "metalness": 0.7, "roughness": 0.38 }
+  ]
+}

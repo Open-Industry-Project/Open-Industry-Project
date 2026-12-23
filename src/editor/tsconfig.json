@@ -15,5 +15,5 @@
     { "path": "../plc" },
     { "path": "../collab" }
   ],
-  "include": ["./**/*.ts", "./**/*.tsx", "./locales/*.json"]
+  "include": ["./**/*.ts", "./**/*.tsx", "./locales/*.json", "./demo/pedestal/rig.json"]
 }

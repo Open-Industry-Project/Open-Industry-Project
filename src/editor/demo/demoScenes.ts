@@ -25,7 +25,7 @@
 // south of it, and the cell's gate is on its south run (CELL_SOUTH_Z, the larger z). Comments and names both follow
 // it: a "north" anything has the smaller z.
 //
-// Every part in the demo is a bundled SDK part (examples/parts/*) placed as a `custom` instance, so the
+// Every part in the demo but the robot's pedestal is a bundled SDK part (examples/parts/*) placed as a `custom` instance, so the
 // demo runs entirely on parts authored against the public part SDK, wired to the PLC over the device-IO tag bridge. The only built-in types left are the
 // pure-container `group` nodes and the warehouse `building` shell, which have no SDK equivalent.
 
@@ -39,9 +39,12 @@ import { reseatContainers } from '../../core/scene/hierarchy'
 import { holdPositions, holdsOf } from '../../core/heldStock'
 import type { PartPackage } from '../../core/parts/partPackage'
 import { buildPackage } from '../../sim/buildPackage'
+import type { PackageManifest } from '../../sim/buildPackage'
 // Import bundledPartById from bundledExamples (a re-export), not './bundledPackageData' directly: a direct
 // importer with no HMR accept makes committed-part edits full-reload instead of hot-swap (see bundledExamples).
 import { bundledPartById } from '../parts/bundledExamples'
+import { catalogSources } from '../../core/parts/oipBuiltins.generated'
+import pedestalRig from './pedestal/rig.json'
 import {
   AGV_LOAD_AHEAD,
   AGV_LOAD_UNDER_LIFT,
@@ -82,6 +85,12 @@ function bundledPackage(id: string): PartPackage | null {
     return null
   }
 }
+
+/**
+ * The robot's riser, a part of the demo's own: the scene carries it, and it is not in the catalog. Its files are in
+ * demo/pedestal. After an edit to its behavior.oips run `npm run build-parts`, which compiles it into the script cache.
+ */
+const demoPedestal = (): PartPackage => buildPackage(pedestalRig as unknown as PackageManifest, catalogSources['demo-pedestal']!)
 
 // The default building is in core/scene/scene, so the render layer can build the same warehouse as a viewport
 // backdrop without importing the editor. Re-exported here for importers (New, the blank default scene)
@@ -1824,7 +1833,7 @@ function scenePlacer(): {
   packages: Map<string, PartPackage>
   sceneSoFar: () => SceneJSON
   place: (type: PartType, pos: [number, number, number], rotY: number, name: string, params?: Record<string, unknown>) => PartInstance
-  placeSdk: (packageId: string, pos: [number, number, number], rotY: number, name: string, params?: Record<string, unknown>) => PartInstance
+  placeSdk: (part: string | PartPackage, pos: [number, number, number], rotY: number, name: string, params?: Record<string, unknown>) => PartInstance
 } {
   const parts: PartInstance[] = []
   const packages = new Map<string, PartPackage>()
@@ -1846,11 +1855,11 @@ function scenePlacer(): {
     parts.push(p)
     return p
   }
-  // Place a bundled SDK part: baked package defaults + the given overrides, and the package collected
-  // for embedding in scene.packages. A package that fails to build (never, once committed) degrades to
+  // Place a bundled SDK part by id, or a package of the demo's own: baked package defaults + the given
+  // overrides, and the package collected for embedding in scene.packages. A package that fails to build (never, once committed) degrades to
   // an empty group container so the rest of the scene still loads.
-  const placeSdk = (packageId: string, pos: [number, number, number], rotY: number, name: string, params?: Record<string, unknown>): PartInstance => {
-    const pkg = bundledPackage(packageId)
+  const placeSdk = (part: string | PartPackage, pos: [number, number, number], rotY: number, name: string, params?: Record<string, unknown>): PartInstance => {
+    const pkg = typeof part === 'string' ? bundledPackage(part) : part
     if (!pkg) return place('group', pos, rotY, name)
     packages.set(pkg.id, pkg)
     const p = createSdkPart(pkg, nextId(sceneSoFar(), 'part'), pos, rotY)
@@ -2348,8 +2357,8 @@ export function createPlcDemoScene(): SceneJSON {
     pose: [P.home],
   })
   // The riser the arm stands on. See PALLETIZER.robotPosition: it gives the wrist enough pitch travel to hold the
-  // plate flat over the top course, so the poses depend on it. Built to pedestalHeight exactly: an oip.shape
-  // cylinder grows from y = 0, so its top face is where the base sits.
+  // plate flat over the top course, so the poses depend on it. Built to pedestalHeight exactly: the
+  // pedestal grows from y = 0, so its top face is where the base sits.
   //
   // 1.5 m across because that is the arm's actual foot, measured off the rendered casting: the base plate is
   // ~1.28 m round (max radius 0.743 at scale 1.7), so a 0.75 m radius caps it with a little pedestal showing, the
@@ -2357,8 +2366,8 @@ export function createPlcDemoScene(): SceneJSON {
   // on an oversized drum. The one lug that does overhang is the connector box on its -x flank, as on a real arm.
   // It stays centred on the arm's own j1 axis, not on the casting's visual centre, because that is the axis it
   // slews about.
-  const armStand = placeSdk('oip.shape', [P.robotPosition[0], 0, P.robotPosition[2]], 0, 'Palletizer pedestal', {
-    shape: 'cylinder', length: 1.5, width: 1.5, height: P.pedestalHeight, sides: 24, color: '#3f4650',
+  const armStand = placeSdk(demoPedestal(), [P.robotPosition[0], 0, P.robotPosition[2]], 0, 'Palletizer pedestal', {
+    height: P.pedestalHeight, diameter: 1.5,
   })
   // The build deck. The load is built on a powered deck, not on the floor, so it can leave the cell on its own
   // instead of waiting to be carried off. It is held stopped for the whole build and only runs once the third

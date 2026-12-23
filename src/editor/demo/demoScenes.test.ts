@@ -775,8 +775,8 @@ describe('PLC demo scene', () => {
   // shoulder exactly pedestalHeight off the floor (it gives j5 enough pitch travel to hold the plate flat
   // over the top course; see PALLETIZER.robotPosition). So two things have to hold, and nothing else pins them.
   //
-  // First, the part holding the arm up has to put it exactly there. Second - and this is why the riser is an
-  // oip.shape and not the oip.platform used as a stand elsewhere in this scene - its height has to be an
+  // First, the part holding the arm up has to put it exactly there. Second - and this is why the riser is a
+  // pedestal and not the oip.platform used as a stand elsewhere in this scene - its height has to be an
   // authored number. A platform's height carries `rest: 'surfaceBelow'`: the origin is the deck top and the host
   // re-resolves the height from whatever is under it at every drop, snap and translate. That is right for a deck
   // people stand on and wrong for a dimension seven joint solutions are pinned to, because it can move without
@@ -788,7 +788,7 @@ describe('PLC demo scene', () => {
     const riser = scene.parts.find((p) => p.name === 'Palletizer pedestal')!
     const rp = paramsOf(riser)
     expect(arm.position[1]).toBeCloseTo(PALLETIZER.pedestalHeight, 9)
-    // top face = origin + height (an oip.shape grows from its own y), and that IS the arm's base plane
+    // top face = origin + height (the pedestal grows from its own y), and that IS the arm's base plane
     expect((riser.position[1] ?? 0) + (rp.height as number)).toBeCloseTo(arm.position[1]!, 9)
     // and it stands under the arm, not beside it
     expect(riser.position[0]).toBeCloseTo(arm.position[0]!, 9)

@@ -1,0 +1,90 @@
+oip Pedestal {
+  param height: number = 0.7 {
+    min: 0.15,
+    max: 3,
+    step: 0.05,
+    label: "Height (m)",
+    handle: { kind: "face", axis: "y" },
+    desc: "Height of the mounting face above the floor. A robot's taught poses depend on it, so it changes only when you change it here."
+  };
+  param diameter: number = 1.5 {
+    min: 0.3,
+    max: 3,
+    step: 0.05,
+    label: "Diameter (m)",
+    handle: { kind: "face", axis: "x" },
+    desc: "Diameter of the mounting plate and of the base plate. Make it a little larger than the foot of the machine it carries."
+  };
+  param color: color = "#3f4650" { label: "Color", desc: "Paint on the steel." };
+
+  draw {
+    // One hull round the two plates is the solid. The part is drawn, not a rig: the layout check would report the
+    // robot's own base as passing through a rig solid that it stands on.
+    mesh steel { material: "pedestalSteel", colorParam: "color", collision: "hull" };
+    mesh hardware { material: "pedestalHardware" };
+
+    // The plates stand 0.23 m out from the column, or less on a narrow pedestal, where the hardware gets smaller too.
+    let rim = diameter / 2;
+    let column = max(rim - 0.23, rim * 0.6);
+    let ledge = rim - column;
+    let s = ledge / 0.23;
+    let floorPlate = 0.03;
+    let mount = height - 0.035;
+
+    // One piece of the profile. Each is a lathe of its own, which keeps the edge between two pieces sharp.
+    fn turned(from: [number; 2], to: [number; 2]) { lathe steel("y", 72, 0, true, [from, to]); }
+    turned([rim, 0], [rim, floorPlate - 0.003]);
+    turned([rim, floorPlate - 0.003], [rim - 0.003, floorPlate]);
+    turned([rim - 0.003, floorPlate], [column, floorPlate]);
+    // A weld bead runs round each end of the column.
+    let bead = 0.012 * s;
+    turned([column + bead, floorPlate], [column, floorPlate + bead]);
+    turned([column, floorPlate + bead], [column, mount - bead]);
+    turned([column, mount - bead], [column + bead, mount]);
+    turned([column, mount], [rim - 0.003, mount]);
+    turned([rim - 0.003, mount], [rim, mount + 0.003]);
+    turned([rim, mount + 0.003], [rim, height - 0.004]);
+    turned([rim, height - 0.004], [rim - 0.004, height]);
+    turned([rim - 0.004, height], [0, height]);
+
+    // Ribs stand about 0.39 m apart round the rim. Each reaches out along both plates and is narrower in between.
+    let ribs = clamp(floor(diameter * 8 + 0.5), 6, 24);
+    let span = mount - floorPlate;
+    let lip = min(0.026, span * 0.05);
+    let taper = min(0.175, span * 0.3);
+    let outer = rim - 0.035 * s;
+    let neck = column + 0.08 * s;
+    // Bolts stand in the middle of the bays between the ribs.
+    let bolts = column + 0.135 * s;
+    let washer = floorPlate + 0.005;
+    let nut = washer + 0.02 * s;
+    for i in 0..ribs {
+      place (vec3(0, 0, 0), axisAngle(vec3(0, 1, 0), 2 * pi * i / ribs)) {
+        extrude steel("z", -0.008 * s, 0.008 * s, [[column - 0.005, floorPlate - 0.001], [outer, floorPlate - 0.001],
+          [outer, floorPlate + lip], [neck, floorPlate + lip + taper], [neck, mount - lip - taper], [outer, mount - lip],
+          [outer, mount + 0.001], [column - 0.005, mount + 0.001]], [], 0.0015 * s);
+      }
+      place (vec3(0, 0, 0), axisAngle(vec3(0, 1, 0), 2 * pi * (i + 0.5) / ribs)) {
+        let at = vec3(bolts, 0, 0);
+        lathe hardware("y", 20, 0, true, [[0.034 * s, floorPlate], [0.034 * s, washer], [0, washer]], at);
+        lathe hardware("y", 6, 0, false, [[0.024 * s, washer], [0.024 * s, nut - 0.003 * s], [0.021 * s, nut], [0, nut]], at);
+        lathe hardware("y", 10, 0, true, [[0.0125 * s, nut], [0.0125 * s, nut + 0.024 * s], [0, nut + 0.024 * s]], at);
+        // The nut of a bolt that comes down through the mounting plate.
+        lathe hardware("y", 6, 0, false, [[0, mount - 0.02 * s], [0.022 * s, mount - 0.02 * s], [0.022 * s, mount + 0.001]], at);
+      }
+    }
+
+    // A cover over the cable opening. It is left out where the bay is too small for it.
+    let bay = 2 * pi * column / ribs;
+    if bay > 0.25 && span > 0.4 {
+      let middle = floorPlate + span / 2;
+      place (vec3(0, middle, 0), axisAngle(vec3(0, 1, 0), -3 * pi / ribs)) {
+        bevelBox steel(vec3(0.03, 0.27, 0.19), vec3(column - 0.002, 0, 0), 0.003);
+        for y in [-0.11, 0.11] { for z in [-0.075, 0.075] {
+          lathe hardware("x", 6, 0, false, [[0.009, column + 0.012], [0.009, column + 0.02], [0, column + 0.02]], vec3(0, y, z));
+        } }
+      }
+    }
+  }
+  passive;
+}
