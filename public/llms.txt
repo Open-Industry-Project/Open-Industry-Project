@@ -45,4 +45,4 @@
 
 ## Privacy
 
-- [Privacy](https://www.openindustryproject.org/privacy/): part libraries and publishing
+- [Privacy](https://www.openindustryproject.org/privacy/): part libraries

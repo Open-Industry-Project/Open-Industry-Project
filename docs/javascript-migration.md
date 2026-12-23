@@ -2,8 +2,7 @@
 
 Use [OIP Script](part-authoring-guide.md#oip-script) for all new parts. The
 JavaScript SDK (`definePart`, `PartContext`, `GeometryBuilder` and `part.js`) is
-**frozen** at Part SDK level 63. No new JavaScript APIs will be added, and
-Community library submissions require OIP Script. The agent tools and `check-part` refuse a
+**frozen** at Part SDK level 63. No new JavaScript APIs will be added. The agent tools and `check-part` refuse a
 new JavaScript part (`check-part --existing-js` checks one you already have).
 
 **Support for JavaScript parts ends on February 1, 2027.** Until then existing JavaScript parts

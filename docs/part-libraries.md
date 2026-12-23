@@ -1,9 +1,8 @@
 # Part libraries
 
 A part library distributes versioned parts independently of the app. Installing a part
-copies it into the project. To publish in the Community library, [submit a pull
-request](#publishing) through the editor. The project hosts accepted versions and
-signs the index.
+copies it into the project. The project publishes and signs its own libraries.
+Anyone can host another one, and a project reads it by its address.
 
 ## The pieces
 
@@ -15,8 +14,8 @@ signs the index.
   `libraryStatus` gives the four statuses from the listed fingerprint, so a listing needs no download.
   `checkLibraryDownload` requires a file to hash to its listed SHA-256 and build into its listed fingerprint.
 - **Fetching and installing:** [src/editor/parts/partLibraries.ts](../src/editor/parts/partLibraries.ts).
-- [`partLibraryUrls.ts`](../src/editor/parts/partLibraryUrls.ts) lists Containers and
-  Community. **Settings > Parts > Part libraries** lets you disable either one and
+- [`partLibraryUrls.ts`](../src/editor/parts/partLibraryUrls.ts) lists the official
+  libraries. **Settings > Parts > Part libraries** lets you disable one and
   add or remove your own libraries. The app checks each new address and reports
   invalid indexes and CORS failures. To read only selected indexes for one
   session, supply `?library=<index-url>`. Repeat the parameter for more indexes.
@@ -32,8 +31,7 @@ signs the index.
   such as fork pickup or stacking. Select a publisher to filter the list.
   **Add to project** copies a definition into the library without placing it.
   **Update** opens the change dialog. **Update all** asks for confirmation first.
-  Use **Add a library** to supply another index URL, or **Publish a part** under
-  **Your parts** to submit a project part.
+  Use **Add a library** to supply another index URL.
 - **Credit:** a copy added from a library keeps who made it (`PartPackage.credit`, core/parts/partPackage.ts
   `PartCredit`): the listed publisher and their GitHub page, the Open Industry Project for its own libraries, or only
   the library's name. The app writes it from the listing. It is kept through edits and Save as New Part and travels
@@ -66,7 +64,7 @@ signs the index.
   (`manifest.json` and either `behavior.oips` or `behavior.js`), its `thumbnail.webp` (`npm run thumbnails -- --libraries`) and a
   `description.txt` shown in Get parts. The old-parts corpus records these parts as it records `examples/parts`.
 - **Packing:** `npm run build-library` packs a library, append-only (docs/cli.md): `--from libraries/<name>` for a
-  library's sources, `--category` or `--part` for built-ins, `--listed` for the parts repository (below). It refuses a
+  library's sources, `--category` or `--part` for built-ins. It refuses a
   new first-party version that is not in the old-parts corpus (`test-corpus/parts/`), so every later build runs every
   published version. A library built from a source folder lists what the folder holds: a part whose source is removed
   leaves the index (delisted), while its published files stay and projects that added it keep their copies. The
@@ -74,14 +72,12 @@ signs the index.
   zip stores local time.
 - **Signing step:** `npm run sign-library` signs, in a step of its own that runs no part code.
 - **Publishing:** [library.yml](../.github/workflows/library.yml), started by hand, reads the published index and packs
-  a library's source folder (`from`), a category of built-ins or the listed library (`listed`). It signs the index
+  a library's source folder (`from`) or a category of built-ins. It signs the index
   when the `PART_LIBRARY_SIGNING_KEY` secret is set and uploads only the new files to the `oip-parts` bucket, the
   index last. Packing and uploading are separate jobs, so the job that runs parts holds no secret. Part files are
   cached for a year and the index for a minute. The bucket allows GET from any origin
   ([library-bucket-cors.json](../.github/library-bucket-cors.json)), so the site, a self-hosted copy and the desktop
   shell can all read it. The app's fetches need only CORS, so no CORP header is set.
-- **The listed library:** the Publish dialog, the sign-in Worker, the submission checks, the parts repository's
-  workflows and the listed corpus ([Publishing](#publishing)).
 - **Gates:** `e2e/verify-part-library.mjs` packs Containers and Structure and serves them from a second origin with
   the bucket's headers. It adds a part through Get parts, publishes and takes an update with Update and Update all,
   checks the demo's built-ins, and checks that the same index from another host claims none of them unless it is
@@ -98,8 +94,6 @@ signs the index.
   After `npm run native:headless:build`, run `node scripts/native-catalog.mjs --containers`
   to compare default and customized project archives on native Rust and Wasm with the editor's
   contact simulation. The check also compares shape identifiers, sizes and poses in the Wasm frame.
-- `oip.community` ("Community"): the listed library, built from the parts repository and in
-  `OFFICIAL_PART_LIBRARIES`.
 
 ## Why libraries
 
@@ -116,7 +110,6 @@ Everything in [part-sources.md](part-sources.md) holds. A library is one more so
 - **Updates are explicit.** The four statuses and the update dialog are the shelf's and the built-ins'.
 - **One layout everywhere a part is stored.** A library version is the same part folder a project's `parts/` holds.
 - **No account to use the app.** Building, simulating, installing parts and self-hosting never ask anyone to sign in.
-  Only publishing does.
 
 ## What a library is
 
@@ -133,13 +126,9 @@ Everything in [part-sources.md](part-sources.md) holds. A library is one more so
 
 ## Where it lives
 
-- **Code: oip-web.** The index format and the library source (`src/core`), the Get parts window, the Publish
-  dialog, the sign-in Worker (its own folder with its `wrangler` config, as `server/` holds the collab server), the
-  corpus step, and the command-line tools the release pipeline runs. A part is checked by the same code the app runs.
-- **Parts: their own GitHub repository** (`Open-Industry-Project/parts`), one folder per part under `parts/<id>/`, plus
-  the namespace file, the review checklist (REVIEW.md), the pull request template and the licence texts. It is
-  separate so a library release never needs an oip-web commit or deploy, and a reviewer can be given access to parts
-  without access to the app. Its workflows run oip-web's own scripts, checked out from oip-web's main.
+- **Code: oip-web.** The index format and the library source (`src/core`), the Get parts window, the sources of the
+  first-party libraries (`libraries/`), and the command-line tools the release pipeline runs. A part is checked by the
+  same code the app runs.
 - **Published files: an R2 bucket on its own subdomain** (`parts.openindustryproject.org`), set up like
   `downloads.openindustryproject.org`. Files are copies, never links to an author's repository, because a listed
   version is a permanent test (below) and must not disappear. `/app/` is cross-origin isolated, so the bucket must
@@ -152,104 +141,23 @@ Everything in [part-sources.md](part-sources.md) holds. A library is one more so
 
 ## How a deploy keeps working with published parts
 
-Each deploy checks compatibility with published parts. The
-[part corpus](part-sources.md#gates) covers first-party versions. For Community parts,
-`build-library --listed` runs each version in isolation with
-[`partBehaviour.ts`](../src/sim/partBehaviour.ts) and records a `behaviour` digest
-in the signed index. During CI, [`library-corpus.mjs`](../scripts/library-corpus.mjs)
-checks the signature and caches each version by hash in `.cache/library-corpus/`.
-[`libraryCorpus.test.ts`](../src/sim/libraryCorpus.test.ts) fails if installation
-or the recorded behavior changes.
+Every published first-party version is in the [part corpus](part-sources.md#gates), which each build runs, and
+`build-library` refuses a new version that is not. CI also runs
+[`check-libraries.mjs`](../scripts/check-libraries.mjs), which reads the official indexes and fails when this build
+lacks the key one is signed with. A part from anywhere else loads through `upgradeStoredPackage`, and the Part SDK
+level warns when it is newer than the app, but no deploy is bound to it.
 
-## Two tiers
+## Signing and publishers
 
-- **Listed.** In an index, reviewed, in the corpus, protected by every deploy.
-- **Unlisted.** Any part file or shelf, shared however people like. It still loads through `upgradeStoredPackage`,
-  and the Part SDK level warns when it is newer than the app, but no deploy is bound to it.
-
-Review decides what is listed, never what may exist. Sharing an unlisted part needs nobody's approval or identity.
-
-## Publishing
-
-The part is authored in the app, so publishing starts there: **Publish to Part Library…** (`part.publish`, on one
-of the project's own parts that is not `oip.*`; the Scene dock's part menu, the Inspector header and Get parts' Publish
-a part), which opens
-[PublishPartDialog.tsx](../src/editor/components/PublishPartDialog.tsx).
-
-1. **Checks on the author's machine.** The rules are [core/parts/partSubmission.ts](../src/core/parts/partSubmission.ts), the
-   same CI applies: OIP Script behavior (`behavior.oips`; the JavaScript SDK is frozen, while already listed JavaScript
-   versions remain in the corpus), every model and texture inside the part, at most 300,000 triangles, textures at most
-   4096 pixels a side, a part file at most 20 MB, a behavior at most 512 KB. After sign-in, the namespace (below). A
-   problem shows in the dialog, where it can be fixed, before anything is sent. Running the part is left to CI, in a
-   capped process, so a part that hangs never freezes the author's tab.
-2. **The listing.** A description for Get parts and the rights line ticked (`RIGHTS_LINE`, one line, not a DCO
-   sign-off). Licences are under [Rules for listed parts](#rules-for-listed-parts).
-3. **Sign-in.** The [app](../src/editor/publish/github.ts) displays a code to enter at
-   `github.com/login/device`. The [sign-in Worker](../workers/github-signin/) forwards the
-   device requests and returns the token without storing it. The app stores the token
-   (scope `public_repo`) on this device and contacts GitHub directly for repository operations.
-   Signing out clears the local token. The publisher can revoke access in GitHub settings.
-4. **The pull request.** The app reads the part's folder on main and forks the parts repository.
-   [The submission](../src/editor/publish/submission.ts) contains the part as a `.oippart` holds it,
-   `description.txt` and its card picture. When an update switches between `behavior.js` and
-   `behavior.oips`, the same commit removes the replaced source. The app creates a branch from
-   the revision it checked and opens a pull request from the fork with the rights line ticked.
-5. **Its state.** The dialog shows whether the pull request is in review, needs changes,
-   was merged or was closed. It includes the reviewers' comments and check results. The author
-   can submit a changed part as a new version. A version already in review cannot be submitted again.
-6. **Checks in CI.** The parts repository passes the pull request number from
-   `submission.yml` to `check.yml`. The check reads namespace data from the main
-   branch and treats the proposed part folders as input. [`check-submission`](../scripts/check-submission.mjs)
-   runs each part in a child process with a 120-second timeout and a 1,536 MiB
-   V8 old-space limit. It compares two runs at defaults, then exercises numeric
-   limits, boolean alternatives and enum choices. A separate job posts the
-   results as a comment and the `parts/check` status.
-7. **Listing.** After merging, a maintainer runs [library.yml](../.github/workflows/library.yml)
-   with `listed` selected. The build job reads the parts repository and runs
-   `build-library --listed`. It records each new version's behavior and publisher.
-   The publish job reads the published index again. With the signing key configured
-   on `main`, `sign-library` verifies that existing versions are unchanged and that
-   new files match their hashes before signing. The workflow uploads the new files
-   before the index. Only the publish job has access to the signing and upload secrets.
-
-## Publisher identity
-
-- The pull request identifies the submitter. `LibraryPart.publisher` records the
-  account for a `u.<login>.*` ID or the organization that owns the namespace.
-- **A namespace can be published under a name of its own.** Its entry in the namespace file may give a `name` and a
-  `url` (`LibraryPart.publishedAs`). Get parts and a project copy's credit then name that, and the GitHub account
-  stays in the index as the record of who submitted. This is how a maintainer lists parts for a maker who does not
-  submit them: the project's organization holds the namespace and the listing names the maker. Handing the
-  namespace over later changes the organization in the namespace file and nothing a user sees. The site is linked
-  only from an index the project signed, since any library can be added by address.
-- **Namespaces follow GitHub organizations.** `acme.*` belongs to the GitHub organization that has verified the domain
-  `acme.com`, and any member may publish under it. A personal account gets `u.<login>.*`. `oip.*` is reserved for
-  first-party parts. The namespace file in the parts repository records which organization owns which namespace, and
-  CI refuses a pull request whose author is not a public member of it (`namespaceProblem`); the app checks the same
-  before sending.
-- The project signs the index, including the hashes of the published files.
-  The private key belongs in CI secrets. Publishers need no signing key.
-
-## Review
-
-The automated checks run again in CI. A person then checks what a machine cannot:
-
-- **Provenance.** Where the models and textures came from. Nothing derived from a vendor's CAD, software or
-  documentation (the vendor boundary in AGENTS.md applies to published parts as it does to the app).
-- **Confidentiality.** No customer or real-project names, layouts or data.
-- **Fit.** The part serves designing, programming, simulating or validating a line, and it is worth a permanent place
-  in the corpus.
-
-The project owner approves every new publisher and every new namespace. After a few clean versions, a publisher's
-later versions under their own namespace may be merged on the automated checks alone. The checklist lives in the
-parts repository (REVIEW.md), so a second reviewer works from the same text.
+- The project signs the index, including the hashes of the published files. The private key belongs in CI secrets.
+- An index may name who made a part: `publisher`, a GitHub account or organization, and `publishedAs`, a name and site
+  shown in its place. The site is linked only from an index the project signed, since any library can be added by
+  address.
 
 ## Trust
 
 The host compiles OIP Script in Rust and runs JavaScript parts in the
-[part sandbox](part-sandbox.md). The submission checks exercise the defaults
-and individual parameter variations under time and memory limits. They cannot
-cover every combination. A JavaScript `geometry()` call can still hang the page.
+[part sandbox](part-sandbox.md). A JavaScript `geometry()` call can still hang the page.
 
 During a run, the [watchdog](part-sandbox.md#hangs-in-the-simulation) checks for
 worker progress. It allows 30 seconds before the first frame and 10 seconds
@@ -262,18 +170,12 @@ Agents can [search the index and install parts](agent-tools.md). Treat publisher
 text, including names, descriptions and script comments, as untrusted data.
 The tools group listing text under `publisherText`.
 
-## Rules for listed parts
+## Licences and takedowns
 
-1. Listed parts use MIT for behavior code and CC BY 4.0 for models and textures.
-   Publishing makes the part public. Review the [policy on training AI models](../privacy/index.html)
-   before submitting.
-2. Send takedown requests to [parts@openindustryproject.org](mailto:parts@openindustryproject.org).
-   The project removes credibly reported infringing parts from the index and deletes
-   their files within seven days. Projects that already copied the part keep their copies.
-3. Publishing requires GitHub sign-in and confirmation that you have the rights to
-   publish all included files. Installing parts requires no account.
-4. The [privacy policy](../privacy/index.html) explains which GitHub account details
-   appear with a submission.
+The project's libraries use MIT for behavior code and CC BY 4.0 for models and textures. Send takedown requests to
+[parts@openindustryproject.org](mailto:parts@openindustryproject.org). The project removes credibly reported infringing
+parts from the index and deletes their files within seven days. Projects that already copied the part keep their
+copies. The [privacy policy](../privacy/index.html) covers what getting a part sends.
 
 ## App code names capabilities, not parts
 

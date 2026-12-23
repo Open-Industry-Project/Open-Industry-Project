@@ -1,6 +1,5 @@
-// The project's signature on a part library's index (docs/part-libraries.md, "Publisher identity"). One key, the
-// project's, signs every index the project publishes: its own libraries and the listed library built from the parts
-// repository. The index names each part file by its SHA-256, and a part file holds its models and textures, so the
+// The project's signature on a part library's index (docs/part-libraries.md, "Signing and publishers"). One key, the
+// project's, signs every index the project publishes. The index names each part file by its SHA-256, and a part file holds its models and textures, so the
 // signature covers every byte a listed part brings.
 //
 // What is signed is the index without its `signature` field, in canonical JSON (keys sorted, no spaces), so the
@@ -47,7 +46,7 @@ export type SignatureCheck = 'signed' | 'unsigned' | 'unknownKey' | 'invalid'
 /**
  * Check an index's signature against `keys`. 'unsigned' when it carries none. 'unknownKey' when a key this build does
  * not have signed it: a build made before a new key was added, which a reader takes as unsigned, so an installed app
- * still reads the project's libraries after a key is added (oip-web's CI fails on it instead, scripts/library-corpus.mjs).
+ * still reads the project's libraries after a key is added (oip-web's CI fails on it instead, scripts/check-libraries.mjs).
  * 'invalid' when a key this build trusts did not sign these bytes (a changed file, or a runtime without Ed25519), which a
  * reader must refuse rather than read as unsigned.
  */

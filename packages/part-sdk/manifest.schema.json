@@ -2818,7 +2818,7 @@
           "type": "string"
         },
         "library": {
-          "description": "the library's name, e.g. \"Community\"",
+          "description": "the library's name, e.g. \"Containers\"",
           "type": "string"
         },
         "url": {

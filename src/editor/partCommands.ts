@@ -10,7 +10,6 @@ export function partCommandIds(openInEditor: boolean): readonly string[] {
     'part.saveAsNew',
     'part.openExternal',
     'part.reveal',
-    'part.publish',
     'part.putOnShelf',
   ]
 }

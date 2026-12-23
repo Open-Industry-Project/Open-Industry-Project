@@ -5,10 +5,6 @@
 //
 // Each listed part's offered version is downloaded and checked when the window opens (a few KB each), so Add and Update
 // act at once. An update is asked first, in the shelf's change dialog, listing what changes in this project.
-//
-// Publishing goes the other way, and is offered here because this is where people see what others published: Publish
-// a part opens Publish to Part Library (components/PublishPartDialog.tsx) for the selected part, or the project's only
-// part of its own, or lets the user choose one.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
@@ -45,10 +41,6 @@ const M = defineMessages('getParts', {
   carriesStack: 'Carries a stack on top',
   wrapBase: 'A stretch wrap starts from its base',
   nests: 'Stacks foot-in-rim on another of its kind',
-  publishSelectedTitle: 'Publish “{name}” to the listed library',
-  publishTitle: 'Publish a part of your project to the listed library, for everyone to get here',
-  publishSelected: 'Publish “{name}”…',
-  publish: 'Publish a part…',
   updateFrom: 'Update “{name}” from {library}',
   updateIntroBoth:
     "This part has changed both in this project and in the library. Updating replaces this project's changes, and every placed copy changes. What changes here, including undoing this project's edits:",
@@ -93,10 +85,8 @@ const M = defineMessages('getParts', {
   addHintShelf:
     "Another publisher's library or a mirror: the address of its index.json. Settings, Part libraries removes one. To share parts within a team, use the parts shelf.",
   addLibrary: '+ Add a library',
-  yourParts: 'Your parts',
-  noOwnParts: 'Publishing starts from a part of your own: make one with New part in the Parts dock, or Save as New Part on a built-in.',
   noLibrary: "No part library yet. Add one with Add a library: another publisher's library, or a mirror of one, by the address of its index.json.",
-  emptyLibrary: 'No parts listed here yet. A part you make can be the first.',
+  noParts: 'No parts listed here yet.',
   choose: 'Choose a part to see what it is.',
 })
 
@@ -104,8 +94,6 @@ interface Props {
   store: EditorStore
   state: EditorState
   onClose: () => void
-  /** open Publish to Part Library for this part of the project's library (this window closes) */
-  onPublish: (packageId: string) => void
 }
 
 type Download = { pkg: PartPackage } | { error: string }
@@ -135,7 +123,7 @@ function whatItDoes(pkg: PartPackage): string[] {
   return out
 }
 
-export function GetPartsWindow({ store, state, onClose, onPublish }: Props): ReactElement {
+export function GetPartsWindow({ store, state, onClose }: Props): ReactElement {
   const dialogRef = useRef<HTMLDivElement>(null)
   const [host] = useState(dialogHost)
   const [urls, setUrls] = useState(libraryUrls)
@@ -215,32 +203,6 @@ export function GetPartsWindow({ store, state, onClose, onPublish }: Props): Rea
     return d && 'pkg' in d ? d.pkg : undefined
   }
   const editable = !state.readOnly
-
-  // the project's own parts: the ones Publish to Part Library takes (commands.ts part.publish)
-  const ownParts = state.userPackages.filter((p) => !p.id.startsWith('oip.'))
-  const selectedOwn = (() => {
-    if (state.selectedIds.length !== 1) return null
-    const placed = documentSceneOf(state).parts.find((p) => p.id === state.selectedIds[0])
-    return placed?.type === 'part' ? (ownParts.find((p) => p.id === placed.packageId) ?? null) : null
-  })()
-  const [picking, setPicking] = useState(false)
-  const publishOne = (): void => {
-    const only = selectedOwn ?? (ownParts.length === 1 ? ownParts[0]! : null)
-    if (only) onPublish(only.id)
-    else setPicking((v) => !v)
-  }
-  const publishButton = (
-    <button
-      type="button"
-      className="getparts-secondary getparts-publish"
-      data-testid="get-parts-publish"
-      disabled={!editable}
-      title={selectedOwn ? t(M.publishSelectedTitle, { name: selectedOwn.name }) : t(M.publishTitle)}
-      onClick={publishOne}
-    >
-      {selectedOwn ? t(M.publishSelected, { name: selectedOwn.name }) : t(M.publish)}
-    </button>
-  )
 
   // who made it, kept with the project's copy (core/parts/partPackage.ts PartCredit)
   const creditOf = (l: LibraryListing, partId: string) => libraryCredit(l.index!, l.index!.parts.find((p) => p.id === partId), l.firstParty, l.signed === true)
@@ -481,32 +443,13 @@ export function GetPartsWindow({ store, state, onClose, onPublish }: Props): Rea
                 {t(M.addLibrary)}
               </button>
             )}
-            <div className="getparts-section getparts-publish-head">{t(M.yourParts)}</div>
-            {publishButton}
-            {picking && (
-              <div className="getparts-pick" data-testid="get-parts-publish-pick">
-                {ownParts.length === 0 ? (
-                  <p className="getparts-hint">{t(M.noOwnParts)}</p>
-                ) : (
-                  ownParts.map((p) => (
-                    <button key={p.id} type="button" className="getparts-source" data-testid="get-parts-publish-choice" data-part-id={p.id} onClick={() => onPublish(p.id)}>
-                      <span className="getparts-source-name">{p.name}</span>
-                      <span className="getparts-source-meta">{p.id}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
           </nav>
           <div className="getparts-grid" role="list">
             {urls.length === 0 && (
               <p className="getparts-hint">{t(M.noLibrary)}</p>
             )}
             {source?.index && source.index.parts.length === 0 && (
-              <div className="getparts-empty" data-testid="get-parts-empty">
-                <p className="getparts-hint">{t(M.emptyLibrary)}</p>
-                {publishButton}
-              </div>
+              <p className="getparts-hint" data-testid="get-parts-empty">{t(M.noParts)}</p>
             )}
             {source?.index &&
               parts.map((part) => {

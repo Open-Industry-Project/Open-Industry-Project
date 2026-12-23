@@ -3,7 +3,7 @@
 TypeScript definitions and JSON Schema for **Open Industry Project** custom parts.
 
 The JavaScript behavior API (`definePart`, `PartContext`, `GeometryBuilder` and `part.js`) is **frozen** at Part SDK
-level 63. No new JavaScript callbacks or options will be added, and Community library submissions require OIP Script.
+level 63. No new JavaScript callbacks or options will be added.
 Use OIP Script (`behavior.oips`) for new parts. Existing JavaScript parts still run in compatibility mode. The manifest
 definitions (`manifest.d.ts` and `manifest.schema.json`) remain active for OIP Script parts. See the
 [migration guide](../../docs/javascript-migration.md) to convert an existing JavaScript part and verify its PLC

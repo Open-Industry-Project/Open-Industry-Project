@@ -45,7 +45,7 @@ export interface LibraryListing {
   error?: string
   /** a first-party library: copies of the app's built-ins read as made from it (core/parts/partLibrary.ts) */
   firstParty: boolean
-  /** it carries the project's signature: the project published it (the listed library, or one of its own) */
+  /** it carries the project's signature: the project published it */
   signed?: boolean
 }
 

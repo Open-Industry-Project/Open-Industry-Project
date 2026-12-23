@@ -151,7 +151,6 @@ const SettingsOverlay = lazy(() => import('./components/SettingsOverlay').then((
 const BenchOverlay = lazy(() => import('./components/BenchOverlay').then((m) => ({ default: m.BenchOverlay })))
 const ProjectsOverlay = lazy(() => import('./components/ProjectsOverlay').then((m) => ({ default: m.ProjectsOverlay })))
 const GetPartsWindow = lazy(() => import('./components/GetPartsWindow').then((m) => ({ default: m.GetPartsWindow })))
-const PublishPartDialog = lazy(() => import('./components/PublishPartDialog').then((m) => ({ default: m.PublishPartDialog })))
 const TestResultsOverlay = lazy(() => import('./components/TestResultsOverlay').then((m) => ({ default: m.TestResultsOverlay })))
 // desktop only, and loaded at an agent's first call, so it stays off the first frame
 // LAZY: the watch dock is a background tab until a program is being debugged, and it brings the declaration reader
@@ -545,8 +544,6 @@ export function App({ store, sim, ctrlRef }: AppProps) {
   // Preferences from the Settings command)
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
   const [getPartsOpen, setGetPartsOpen] = useState(false)
-  // the part Publish to Part Library is open for, by package id
-  const [publishPartId, setPublishPartId] = useState<string | null>(null)
   // the projects list (File > Projects). Plain boolean: it reads the library itself and holds no
   // state of its own worth lifting - every action in it ends in a reload (documentStore).
   const [projectsOpen, setProjectsOpen] = useState(false)
@@ -658,7 +655,6 @@ export function App({ store, sim, ctrlRef }: AppProps) {
       showShortcuts: () => setSettingsTab('shortcuts'),
       showSettings: () => setSettingsTab('preferences'),
       showGetParts: () => setGetPartsOpen(true),
-      showPublishPart: (packageId) => setPublishPartId(packageId),
       showCommandPalette: () => setPaletteOpen(true),
       showControllerProperties: () => setControllerPropsOpen(true),
       showAssignController: () => setAssignControllerOpen(true),
@@ -1663,24 +1659,9 @@ export function App({ store, sim, ctrlRef }: AppProps) {
             store={store}
             state={state}
             onClose={() => setGetPartsOpen(false)}
-            onPublish={(id) => {
-              setGetPartsOpen(false)
-              setPublishPartId(id)
-            }}
           />
         </Suspense>
       )}
-      {publishPartId !== null &&
-        (() => {
-          const pkg = state.userPackages.find((p) => p.id === publishPartId)
-          if (!pkg) return null
-          const thumbnail = pkg.thumbnail ?? packageThumbnails.get(pkg.id)
-          return (
-            <Suspense fallback={null}>
-              <PublishPartDialog store={store} pkg={pkg} {...(thumbnail ? { thumbnail } : {})} onClose={() => setPublishPartId(null)} onRenamed={setPublishPartId} />
-            </Suspense>
-          )
-        })()}
       {/* the projects list: every project this browser holds. Not a start screen - /app/ still opens onto the
           working copy, and this is what a returning user reaches for when there is a second one */}
       {projectsOpen && (

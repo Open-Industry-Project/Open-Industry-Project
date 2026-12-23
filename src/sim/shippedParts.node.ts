@@ -2,7 +2,7 @@
 // This build's first-party parts, read from the repository and baked the way the app bakes its bundle
 // (editor/parts/bundledPackageData.ts): the built-ins (rig.json with behavior.oips) and the first-party
 // library parts (libraries/<library>/<dir>/{manifest.json, behavior.oips}). For the node-side tests that run parts
-// against this build: the old-parts corpus (partCorpus.test.ts) and the listed library (libraryCorpus.test.ts).
+// against this build: the old-parts corpus (partCorpus.test.ts).
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

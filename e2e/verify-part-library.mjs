@@ -181,7 +181,7 @@ try {
   await select('oip.ibc-tote')
   const detail = win.locator('[data-testid="get-parts-detail"]')
   const text = await detail.innerText()
-  check('a part shows its description', text.includes('1000 litre'))
+  check('a part shows its description', text.includes(libs.containers.index.parts.find((p) => p.id === 'oip.ibc-tote').description))
   check("a part of the project's own library is credited to the project", (await detail.locator('[data-testid="get-parts-publisher"]').innerText().catch(() => '')) === 'Open Industry Project')
   await waitFor(async () => (await detail.innerText()).includes('A forklift can pick it up'), 'the part to download', 15000).catch(() => {})
   check('...and what it is to the machines around it, read from the part', (await detail.innerText()).includes('A forklift can pick it up'))

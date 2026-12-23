@@ -28,7 +28,7 @@ export interface PartLibraryIndex {
   id: string
   /** display name */
   name: string
-  /** the licences every listed part is published under (docs/part-libraries.md, "Rules for listed parts") */
+  /** the licences every listed part is published under (docs/part-libraries.md, "Licences and takedowns") */
   licence: { code: string; assets: string }
   parts: LibraryPart[]
   /** the project's signature over the rest of the index; absent on a library the project did not publish */
@@ -42,10 +42,9 @@ export interface LibraryPart {
   category?: string
   /** what it is and what it is for, a paragraph of plain text (shown in Get parts) */
   description?: string
-  /** who submitted it, in the listed library: a GitHub account or organization (core/parts/partSubmission.ts publisherOf) */
+  /** who made it: a GitHub account or organization */
   publisher?: string
-  /** the name and site it is published as, when its namespace gives one (core/parts/partSubmission.ts publishedAsOf).
-   *  Shown in place of the GitHub account. */
+  /** the name and site it is published as, shown in place of the GitHub account */
   publishedAs?: { name: string; url?: string }
   /** oldest first; a version is never removed or rewritten */
   versions: LibraryVersion[]
@@ -64,9 +63,6 @@ export interface LibraryVersion {
   published: string
   /** a thumbnail image, relative to the index */
   thumbnail?: string
-  /** what this version does when it runs alone (sim/partBehaviour.ts), recorded when it was listed: every later build
-   *  must run it the same (src/sim/libraryCorpus.test.ts). A first-party version is in test-corpus/ instead. */
-  behaviour?: string
 }
 
 const SHA256 = /^[0-9a-f]{64}$/
@@ -138,7 +134,6 @@ export function validateLibraryIndex(raw: unknown): { index: PartLibraryIndex } 
       if (v.thumbnail !== undefined && (!isLibraryPath(v.thumbnail) || !/\.(webp|png|jpe?g)$/.test(v.thumbnail))) {
         bad(`${vat}.thumbnail must be a .webp, .png or .jpg path inside the library`)
       }
-      if (v.behaviour !== undefined && (typeof v.behaviour !== 'string' || !/^[0-9a-f]{16}$/.test(v.behaviour))) bad(`${vat}.behaviour must be a behaviour digest (16 hex digits)`)
     })
   })
   const sig = raw.signature
@@ -157,8 +152,8 @@ const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) 
 /**
  * Check that `next` only appends to `published`, the index the bucket serves now, the way build-library changes it.
  * The signer runs this so a build job that ran part code cannot get a rewritten entry signed. Allowed: the library's
- * name, a part's name and description, the newest published version's thumbnail, new versions, new parts, and (in
- * the listed library) a part's removal by takedown. Every new file must be named by its hash; the caller checks the
+ * name, a part's name and description, the newest published version's thumbnail, new versions, new parts, and a
+ * part's removal. Every new file must be named by its hash; the caller checks the
  * bytes against `newFiles`. `published` is null before a library's first release.
  */
 export function checkLibraryAppend(published: PartLibraryIndex | null, next: PartLibraryIndex): { problems: string[]; removed: string[]; newFiles: LibraryNewFile[] } {
@@ -282,14 +277,14 @@ export function checkLibraryDownload(version: LibraryVersion, partId: string, by
 /** The site the project's own libraries credit. */
 export const PROJECT_CREDIT_URL = 'https://www.openindustryproject.org'
 
-/** The name a listed part is published under: its namespace's name, or the GitHub account that submitted it. */
+/** The name a listed part is published under: the one the index gives, or the GitHub account. */
 export function publisherName(part: Pick<LibraryPart, 'publisher' | 'publishedAs'>): string | undefined {
   return part.publishedAs?.name ?? part.publisher
 }
 
 /**
- * Where a listed part's publisher is found. A namespace's own site is followed only from an index the project signed,
- * since any library can be added by address and could name any site. Otherwise it is the submitter's GitHub page.
+ * Where a listed part's publisher is found. A publisher's own site is followed only from an index the project signed,
+ * since any library can be added by address and could name any site. Otherwise it is the account's GitHub page.
  */
 export function publisherUrl(part: Pick<LibraryPart, 'publisher' | 'publishedAs'>, signed: boolean): string | undefined {
   if (signed && part.publishedAs?.url) return part.publishedAs.url

@@ -131,6 +131,13 @@ async function demoSeed(roomSuffix: string): Promise<DemoSeed> {
 initKeymapPrefs()
 // the camera's mouse style (middle orbits or pans), before the view reads it (editor/navigationPrefs.ts)
 initNavPrefs()
+// earlier versions signed in to GitHub and kept an access token here: nothing reads it, so it must not stay on the device
+try {
+  localStorage.removeItem('oip-web/github-sign-in')
+  localStorage.removeItem('oip-web/part-submissions')
+} catch {
+  // storage blocked (a private window): there is nothing saved to remove
+}
 // the browser's language, before anything renders a string (editor/autoTranslate.ts)
 const languageReady = initLanguage()
 // compile core Wasm assets in parallel with working-copy and renderer startup

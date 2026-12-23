@@ -7,7 +7,7 @@ physical devices, [conveyor drives](#combining-devices-and-logic), [catalog cont
 
 The [JavaScript SDK](#components) is frozen at Part SDK level 63. Existing JavaScript parts
 run in compatibility mode until support for them ends on February 1, 2027, and no new JavaScript APIs will be added. Write new parts
-(including Community library submissions) in OIP Script. For routine edits on an existing
+in OIP Script. For routine edits on an existing
 JavaScript part, keep its language until you migrate it with the [migration guide](javascript-migration.md).
 
 To build a blade stop in the editor without writing code, follow these four guides.

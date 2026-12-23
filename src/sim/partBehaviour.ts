@@ -1,5 +1,4 @@
-// What a part does when it runs alone: the old-parts corpus's measure (src/sim/partCorpus.test.ts), shared with the
-// listed-library corpus (libraryCorpus.test.ts) and the submission checks (scripts/check-submission.mjs).
+// What a part does when it runs alone: the old-parts corpus's measure (src/sim/partCorpus.test.ts).
 //
 // The part is placed alone in a scene and run for two seconds of sim time. The digest records what it did in units
 // coarse enough to be the same on every machine: cargo to the millimetre, joints, lamps, displays and values to the

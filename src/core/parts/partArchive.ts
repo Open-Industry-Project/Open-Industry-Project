@@ -33,7 +33,7 @@ const ARCHIVE_MTIME = new Date(2000, 0, 1)
 export { isZipData }
 
 /** A part's manifest, behavior and assets, with paths relative to the folder. What
- *  a .oippart zips, and what a submission to the parts repository commits (editor/publish/). */
+ *  a .oippart zips. */
 export function partFolderFiles(pkg: PartPackage, opts?: SplitOptions): { path: string; bytes: Uint8Array }[] {
   const split = splitAssetFiles(manifestOfPackage(pkg), opts)
   const enc = new TextEncoder()

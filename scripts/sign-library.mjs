@@ -1,11 +1,11 @@
-// Sign a part library's index with the project's key (docs/part-libraries.md, "Publisher identity").
+// Sign a part library's index with the project's key (docs/part-libraries.md, "Signing and publishers").
 //
 //   PART_LIBRARY_SIGNING_KEY=<pkcs8 pem> npm run sign-library -- <index.json> [--published <index.json>]
 //
 // Writes the index back with its `signature`: Ed25519 over the index without it, in canonical JSON
 // (core/librarySignature.ts). The signature is checked against the key's own public half before the file is written,
 // and a key this build does not trust (src/core/librarySigningKeys.ts) is reported, since the app would refuse the
-// index. This step loads no part: the job that holds the key (library.yml, the parts repository's publish job) runs
+// index. This step loads no part: the job that holds the key (library.yml) runs
 // it on an index another step built, and nothing a part's code does can reach the key.
 //
 // --published names the index the bucket serves now, fetched by the signing job itself (absent file = first release).

@@ -17,7 +17,7 @@ export function partCreditLine(pkg: Pick<PartPackage, 'id' | 'credit'> | undefin
   return null
 }
 
-/** The credit as one line of text, for a tooltip: "by jdoe, from Community". */
+/** The credit as one line of text, for a tooltip: "by jdoe, from Acme Parts". */
 export function partCreditText(pkg: Pick<PartPackage, 'id' | 'credit'> | undefined): string {
   const line = partCreditLine(pkg)
   if (!line) return ''

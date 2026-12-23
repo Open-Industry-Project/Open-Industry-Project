@@ -252,11 +252,8 @@ Its outputs are `Line_Busy` and `Line_Count`.
   and textures inside each file. `--from libraries/<name>` packs a library's own sources, one part folder each, with
   its `thumbnail.webp` and `description.txt`; `--category` and `--part` pack built-ins. A new version must already be
   in the old-parts corpus (`npm run parts:record`). Append-only: an unchanged part gets nothing new, a changed one a new version. Every
-  version is read back the way the app installs it before anything is written. `--dry` writes nothing. `--listed
-  --namespaces <file>` packs the parts repository's `parts/` as the listed library: the listing rules of
-  `core/parts/partSubmission.ts`, each part's publisher from its id, each new
-  version's behaviour digest recorded in the index instead of a corpus entry, the realm locked down while parts run,
-  and a part whose folder is gone dropped. The index it writes is unsigned.
+  version is read back the way the app installs it before anything is written. `--dry` writes nothing. A part
+  whose source folder is gone leaves the index. The index it writes is unsigned.
 - **`PART_LIBRARY_SIGNING_KEY=<pem> npm run sign-library -- <index.json> [--published <index.json>]`** - signs a
   library index with the project's key (core/librarySignature.ts), checks the signature, and says when the key is not
   one this build trusts. Runs no part code, so the CI step that holds the key never runs a part. With `--published`
@@ -265,14 +262,8 @@ Its outputs are `Line_Busy` and `Line_Count`.
 - **`npm run library-key -- --repo <owner/name>...`** - makes the project's signing key: the private key goes to each
   repository's `PART_LIBRARY_SIGNING_KEY` Actions secret through `gh secret set` and nowhere else, and the public key is
   added to `src/core/librarySigningKeys.ts`, to commit. Run again to add a key beside the old one.
-- **`npm run check-submission -- <parts-dir> --namespaces <file> --author <login> [--orgs <a,b>] [--part <id>...]
-  [--pr-body <file>]`** - the parts repository's pull-request check, and what an author can run first. Each part is
-  built, checked against the listing rules and its namespace, and run alone at its defaults (twice) and at each
-  setting's extremes, in a child process capped at 1.5 GB and 120 s, in the SES sandbox; this process runs no part
-  code. `--pr-body` requires the rights line ticked. Exit 1 lists every problem.
-- **`npm run library-corpus [-- --index <url>] [-- --no-run]`** - downloads every listed version from the official
-  libraries (by hash, into `.cache/library-corpus/`), checks each index's signature, and runs
-  `src/sim/libraryCorpus.test.ts` on them: each must install and behave as it did when listed. CI runs it.
+- **`npm run check-libraries [-- --index <url>]`** - reads the official libraries' indexes and checks that each is valid
+  and that this build has the key it is signed with. CI runs it.
 - **`npm run sdk-usage [-- --all | --json]`** - how many first-party parts use each thing the Part SDK lets a part
   say, read from the schema + index.d.ts. Unused and one-user entries are the ones to review.
 - **`npm run retired-kinds [-- --db <collab.sqlite>]`** - whether a `RETIRED_SHAPE_KINDS` entry may be deleted yet:

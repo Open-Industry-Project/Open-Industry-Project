@@ -103,5 +103,3 @@ Examples_Dont_Commit/
 *.p12
 *.key
 *.log
-# listed library part versions, downloaded by hash to run against this build (scripts/library-corpus.mjs)
-/.cache/library-corpus

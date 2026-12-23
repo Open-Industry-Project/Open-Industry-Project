@@ -75,8 +75,6 @@ export interface CommandUi {
   showSettings(): void
   /** Get parts: the part libraries' parts, to add to the project (components/GetPartsWindow.tsx) */
   showGetParts(): void
-  /** Publish to Part Library, for one part of the project's library (components/PublishPartDialog.tsx) */
-  showPublishPart(packageId: string): void
   /** this list, as a searchable overlay */
   showCommandPalette(): void
   /** the projects list: every document this browser holds, with open / new / rename / delete */
@@ -894,21 +892,6 @@ const COMMAND_DEFS: readonly Command[] = [
       const id = pkg && ctx.controller ? ctx.controller.saveAsNewPart(pkg) : null
       const made = id ? ctx.store.getState().userPackages.find((p) => p.id === id) : undefined
       if (made) ctx.store.flashViewportHint(t(MSG_SAVED_AS_NEW, { name: made.name }))
-    },
-  },
-  {
-    // to the listed library, as a pull request under the author's GitHub account (docs/part-libraries.md, "Publishing").
-    // Only a part of this project's own library, and never the project's own oip.* parts, which oip-web publishes.
-    id: 'part.publish',
-    label: 'Publish to Part Library…',
-    group: 'Edit',
-    enabled: (ctx) => {
-      const id = targetPackage(ctx)
-      return id !== null && !id.startsWith('oip.') && ctx.state.userPackages.some((p) => p.id === id)
-    },
-    run: (ctx) => {
-      const id = targetPackage(ctx)
-      if (id) ctx.ui.showPublishPart(id)
     },
   },
   {

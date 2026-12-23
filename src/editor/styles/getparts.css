@@ -117,32 +117,6 @@
   width: 100%;
 }
 
-.getparts-publish-head {
-  margin-top: 18px;
-}
-
-.getparts-publish {
-  width: 100%;
-}
-
-.getparts-pick {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 6px;
-}
-
-.getparts-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.getparts-empty .getparts-publish {
-  width: auto;
-}
-
 .getparts-add-form {
   display: flex;
   flex-direction: column;

@@ -1310,7 +1310,7 @@ export interface PartPackage {
 export interface PartCredit {
     /** the publisher; absent for a library that names none */
     by?: string;
-    /** the library's name, e.g. "Community" */
+    /** the library's name, e.g. "Containers" */
     library: string;
     /** where to find the publisher: their own site, their GitHub page, or the project's site */
     url?: string;

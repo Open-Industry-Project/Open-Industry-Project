@@ -22,7 +22,7 @@ Check that the part loads, inspect its position and motion, then test its behavi
   `examples/parts/fence`.
 - The **JavaScript SDK** (`behavior.js` and `part.js`) is frozen. Write all new parts in OIP Script: the tools
   refuse a new JavaScript part, and `check-part` needs `--existing-js` to check one that already exists. Existing
-  JavaScript parts run in compatibility mode until support for them ends on February 1, 2027, and Community library submissions require OIP Script.
+  JavaScript parts run in compatibility mode until support for them ends on February 1, 2027.
 - To convert a JavaScript part to OIP Script, keep its part ID, manifest, parameters and tag names, rewrite its
   logic or drawing using `get_part_sdk({ capabilities: 'oip' })`, check it with `check_part` and prove parity with
   `run_test`.

@@ -3,15 +3,13 @@ name: Part library
 # Publish a part library (docs/part-libraries.md) to the oip-parts R2 bucket, served at
 # parts.openindustryproject.org/<library-id>/index.json. Started by hand ("Run workflow"):
 #
-#   listed ticked     the listed library, oip.community, from the parts repository's main
-#                     (Open-Industry-Project/parts, public, so read without a token): run it after merging a submission
 #   from set          a first-party library's own sources (libraries/<name>)
 #   otherwise         the built-ins of `category`
 #   upload ticked     the new files are uploaded, the index last; unticked, the run ends in a list of what would be
 #
 # Two jobs. `build` reads the published index and packs the parts (npm run build-library, append-only). It runs part
-# code (the listed library's parts are other people's), so it holds no secret. `publish` signs the index (npm run
-# sign-library, which runs no part code) and uploads. It holds the secrets and never runs a part.
+# code, so it holds no secret. `publish` signs the index (npm run sign-library, which runs no part code) and uploads. It
+# holds the secrets and never runs a part.
 #
 # A published file is never rewritten: it is named by its hash and listed forever. The index is uploaded after the
 # files it names, so a reader never sees a version whose file is missing. Secrets: CLOUDFLARE_API_TOKEN ("Workers R2
@@ -21,10 +19,6 @@ name: Part library
 on:
   workflow_dispatch:
     inputs:
-      listed:
-        description: The listed library (oip.community) from the parts repository; the fields below are then ignored
-        type: boolean
-        default: false
       library:
         description: Library id
         default: oip.structure
@@ -44,7 +38,7 @@ on:
 
 concurrency:
   # two releases of one library at once would each append to the index they read
-  group: library-${{ inputs.listed && 'oip.community' || inputs.library }}
+  group: library-${{ inputs.library }}
   cancel-in-progress: false
 
 permissions:
@@ -54,7 +48,7 @@ env:
   BUCKET: oip-parts
   PUBLIC: https://parts.openindustryproject.org
   UPLOAD: ${{ inputs.upload && github.ref == 'refs/heads/main' }}
-  LIBRARY: ${{ inputs.listed && 'oip.community' || inputs.library }}
+  LIBRARY: ${{ inputs.library }}
   # Get parts reads from every origin a copy of the app runs on (the site, a self-hosted copy, the desktop
   # shell), so the bucket allows any origin to GET: .github/library-bucket-cors.json
 
@@ -65,13 +59,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-      - name: The parts repository
-        if: inputs.listed
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Open-Industry-Project/parts
-          path: parts-repository
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -96,21 +83,12 @@ jobs:
       - name: Pack the parts
         # inputs reach the shell as variables, never pasted into the script
         env:
-          LISTED: ${{ inputs.listed }}
           LIBRARY_NAME: ${{ inputs.name }}
           FROM: ${{ inputs.from }}
           CATEGORY: ${{ inputs.category }}
         run: |
           out="$RUNNER_TEMP/library"
-          if [ "$LISTED" = true ]; then
-            parts=parts-repository/parts
-            if [ -z "$(find "$parts" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
-              # no part yet: an empty library, so the app can list it from the start
-              [ -f "$out/index.json" ] || printf '{\n  "format": 1,\n  "id": "%s",\n  "name": "Community",\n  "licence": { "code": "MIT", "assets": "CC-BY-4.0" },\n  "parts": []\n}\n' "$LIBRARY" > "$out/index.json"
-            else
-              npm run build-library -- "$out" --id "$LIBRARY" --name Community --from "$parts" --listed --namespaces parts-repository/namespaces.json
-            fi
-          elif [ -n "$FROM" ]; then
+          if [ -n "$FROM" ]; then
             npm run build-library -- "$out" --id "$LIBRARY" --name "$LIBRARY_NAME" --from "$FROM"
           else
             npm run build-library -- "$out" --id "$LIBRARY" --name "$LIBRARY_NAME" --category "$CATEGORY"

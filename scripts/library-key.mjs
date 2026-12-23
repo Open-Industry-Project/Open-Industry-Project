@@ -1,4 +1,4 @@
-// Make the project's part-library signing key (docs/part-libraries.md, "Publisher identity").
+// Make the project's part-library signing key (docs/part-libraries.md, "Signing and publishers").
 //
 //   npm run library-key -- --repo <owner/name> [--repo <owner/name>...]
 //

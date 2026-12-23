@@ -42,7 +42,6 @@ const M = defineMessages('inspector.rig', {
   saveAsNew: 'Save as New Part: a copy of this part under its own name, to change beside the original. Placed parts are unchanged',
   openExternal: "Open this part's behavior file in your own editor. What you save there comes back into the app.",
   reveal: "Show this part's behavior file in the file manager.",
-  publish: 'Publish to Part Library: send this part for listing, as a pull request from your GitHub account',
   putOnShelf: 'Put on Shelf: keep this part on the parts shelf, for other projects to place and update from',
 })
 
@@ -201,7 +200,6 @@ export function PartActions({ part, focused, readOnly }: { part: SdkPart; focuse
     'part.saveAsNew': t(M.saveAsNew),
     'part.openExternal': t(M.openExternal),
     'part.reveal': t(M.reveal),
-    'part.publish': t(M.publish),
     'part.putOnShelf': t(M.putOnShelf),
   }
   const shown = partCommandIds(focused)

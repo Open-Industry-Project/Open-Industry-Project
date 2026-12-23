@@ -39,7 +39,7 @@ with `npm run build-engine` or `npm run build-renderer` when changing the corres
 | Dev on prod assets | `OIP_DEV_PROD_ASSETS=1 npm run dev` (serves `/models` + `/textures` from `dist/`) |
 | ST oracles | `npm run st-oracle` (MATIEC) · `st-oracle:ed3` (STruC++) · `st-oracle:xml` · `st-oracle:openplc` · `st-oracle:dry`; on Windows `wsl -u root -- bash scripts/oracle-wsl.sh all` |
 | PLC in the loop | `npm run openplc-loop` (OpenPLC over Modbus TCP) · `npm run openplc-loop:cells` (OpenPLC as a second controller beside the program) · `npm run s7-loop` (snap7 over S7) |
-| Headless CLIs | `catalog`, `check-part`, `add-part`, `edit-part`, `edit-rig`, `remove-part`, `duplicate-parts`, `rename-tag`, `set-program`, `assign-io`, `add-module`, `check-module`, `snap-part`, `solve-robot-pose`, `shot-part`, `shot-project`, `inspect-glb`, `import-model`, `import-urdf`, `validate-project`, `check-st`, `check-wiring`, `check-layout`, `test-project`, `build-test-project`, `check-flow`, `bench-sim`, `replay-recording`, `capabilities`, `build-part-sdk`, `build-parts`, `build-library`, `sign-library`, `library-key`, `check-submission`, `library-corpus`, `bake-walls`, `sdk-usage`, `retired-kinds` |
+| Headless CLIs | `catalog`, `check-part`, `add-part`, `edit-part`, `edit-rig`, `remove-part`, `duplicate-parts`, `rename-tag`, `set-program`, `assign-io`, `add-module`, `check-module`, `snap-part`, `solve-robot-pose`, `shot-part`, `shot-project`, `inspect-glb`, `import-model`, `import-urdf`, `validate-project`, `check-st`, `check-wiring`, `check-layout`, `test-project`, `build-test-project`, `check-flow`, `bench-sim`, `replay-recording`, `capabilities`, `build-part-sdk`, `build-parts`, `build-library`, `sign-library`, `library-key`, `check-libraries`, `bake-walls`, `sdk-usage`, `retired-kinds` |
 
 The headless CLIs, the oracles and the PLC loops are documented in [docs/cli.md](docs/cli.md): no browser, real exit
 codes, the door an agent or a pre-commit hook uses. Never hand-edit a project's scene.json; use `add-part` /
@@ -168,7 +168,7 @@ eslint enforces both.
   Over MCP, use `get_part_sdk({ capabilities: 'oip' })`, `get_part_sdk({ example: 'cycle-counter' })` and `check_part`.
   The JavaScript Part SDK (`behavior.js`, `part.js` and callback types in [packages/part-sdk/](packages/part-sdk/)) is
   frozen at level 63 (`JS_SDK_FROZEN_LEVEL`, enforced by `npm run build-part-sdk -- --check`). Existing JavaScript parts
-  run in compatibility mode until support for them ends on February 1, 2027, and Community library submissions require OIP Script. Keep the
+  run in compatibility mode until support for them ends on February 1, 2027. Keep the
   [authoring guide](docs/part-authoring-guide.md) in step with manifest and OIP Script capabilities.
 - **`docs/`** - design docs for the non-obvious systems. Read the matching doc before reworking an area:
   `architecture.md` (one core, two shells), `scene-composition.md`, `part-sandbox.md` (SES + Compartments, folder

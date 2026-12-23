@@ -138,9 +138,8 @@
     "lint": "eslint --cache --cache-location .types/.eslintcache --cache-strategy content src",
     "health": "node scripts/health.mjs",
     "check:e2e": "node scripts/check-e2e-hook.mjs",
-    "check-submission": "node scripts/check-submission.mjs",
     "library-key": "node scripts/library-key.mjs",
-    "library-corpus": "node scripts/library-corpus.mjs",
+    "check-libraries": "node scripts/check-libraries.mjs",
     "sign-library": "node scripts/sign-library.mjs"
   },
   "dependencies": {
