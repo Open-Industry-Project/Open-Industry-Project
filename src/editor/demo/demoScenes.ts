@@ -758,13 +758,11 @@ const RACK_PALLET_GAP = (RACK_BAY - 0.08 - 2 * PALLET_SIZE[0]) / 3
  *  the upright beside it and one gap off its neighbour */
 const RACK_SPOTS = [-1, 0, 1].flatMap((b) =>
   [-1, 1].map((s) => RACK_X + b * RACK_BAY + s * (RACK_PALLET_GAP / 2 + PALLET_SIZE[0] / 2)))
-/** shelf `level`'s slab top (1 = the bottom shelf): where a pallet stands (level x spacing + half the 0.04 slab,
- *  examples/parts/rack) */
-const rackShelfTop = (level: number): number => level * RACK_SHELF_SPACING + 0.02
-/** ...and the top of that level's shelf-edge lip beams (0.08 square, centred on the shelf level), which stand
- *  0.02 proud of the slab - so they, not the slab, are what a load and the tines under it clear on the way in */
-const rackLipTop = (level: number): number => level * RACK_SHELF_SPACING + 0.04
-/** the bottom shelf's slab top - where the dressing stock stands */
+/** The top of shelf `level`'s load beams (1 = the bottom shelf), where a pallet stands. The beams are 0.03 m above the
+ *  shelf level (examples/parts/rack) and the decking between them is 0.01 m lower. A pallet is deeper than the frame,
+ *  so it rests on the beams and never reaches the decking: a load lowered to the decking is pushed into the beams. */
+const rackShelfTop = (level: number): number => level * RACK_SHELF_SPACING + 0.03
+/** the bottom shelf's beam tops, where the dressing stock stands */
 const RACK_SHELF_TOP = rackShelfTop(1)
 /**
  * The shelf levels the rack truck puts away on: the bottom two of the rack's four. Not all four, because of the
@@ -901,11 +899,11 @@ const forkWithdraw = (standing: number): number => standing + 0.03 - AGV_TINE_RI
 
 const FORK_ENTER = forkEnter(PALLET_DECK_H) //         thread the pockets of a load standing on the lane deck
 const FORK_CARRY = liftFor(PALLET_DECK_H + 0.05) //    ...then pick it up off the lane
-/** stand the load down on shelf `level`'s slab */
+/** stand the load down on shelf `level`'s beams */
 const forkShelf = (level: number): number => liftFor(rackShelfTop(level))
-/** in over the beams: the load is what has to clear the lip now, and it hangs below the blade, so it sets this */
-const forkOver = (level: number): number => liftFor(rackLipTop(level) + 0.02)
-/** and back out through the pockets, above the slab: dropping the tines to withdraw drags them through the shelf
+/** in over the beams: the load has to clear them, and it hangs below the blade, so it sets this */
+const forkOver = (level: number): number => liftFor(rackShelfTop(level) + 0.03)
+/** and back out through the pockets, above the beams: dropping the tines to withdraw drags them through the shelf
  *  the load was just set on. */
 const forkWithdrawShelf = (level: number): number => forkWithdraw(rackShelfTop(level))
 /**
@@ -1056,9 +1054,13 @@ const INFEED_GAP_NORTH_Z = CELL.palletZ - PALLET_INFEED_W / 2 - ROLLER_FRAME_PRO
 const CURTAIN_SETBACK = 0.13
 /** a curtain column's half-width across the opening (the part's 0.036 m profile), so its width is the post gap less both */
 const CURTAIN_COLUMN_HALF = 0.018
-/** the lowest beam, over the conveying surface: nothing passes between that and the deck */
+/** the lowest beam, over a pallet line's conveying surface: nothing passes between that and the deck */
 const CURTAIN_OVER_DECK = 0.1
-/** from the lowest beam to the highest: on a 1.0 m deck that is 1.9 m up, and the columns top out at 2.0, level with the fence */
+/** ...and over the case line's. The beams are 0.1 m apart and a case is 0.4 m high, so from 0.1 m a beam would lie
+ *  exactly on the top of a case and flicker as it passes. From here the nearest beam is 30 mm above the top, and
+ *  the lowest is still over the muting eyes' lenses. */
+const CASE_CURTAIN_OVER_DECK = 0.13
+/** from the lowest beam to the highest: on the case line's 1.0 m deck the columns top out at 2.03, level with the fence to 30 mm */
 const CURTAIN_SPAN = 0.8
 /** the curtain's `width` for an opening whose end posts stand at `a` and `b` */
 const curtainWidth = (a: number, b: number): number => Math.abs(a - b) - 2 * CURTAIN_COLUMN_HALF
@@ -1109,7 +1111,7 @@ const pickRows = (beam: number, dir: 1 | -1, deg: number, across: number): numbe
     [ax, az, deg, FORK_CARRY], //    5 straight back out to the spot it can turn on
   ]
 }
-/** one bay's put-away onto shelf `level`: line up square with it → in over the beams → down onto the slab → back
+/** one bay's put-away onto shelf `level`: line up square with it → in over the beams → down onto them → back
  *  out through the pockets. Rows 1 and 4 are the same spot at two fork heights - the truck comes back out to the
  *  place it turned on, which is the only place in the run where it is clear to turn again. */
 const putAway = (bayX: number, rackZ: number, deg: number, level: number): number[][] => {
@@ -2486,9 +2488,9 @@ export function createPlcDemoScene(): SceneJSON {
   // ...and the three conveyor openings, each with its light curtain (see CURTAIN_SETBACK) and the two photo-eyes that
   // mute it for a load, which the program reads (MutingSeq): A1 A2 before the curtain along the conveyor's travel. The
   // curtain is a plain device; the muting is the program's.
-  const curtain = (pos: [number, number, number], rotY: number, name: string, width: number, deck: number, tag: string, lampTag: string): PartInstance =>
+  const curtain = (pos: [number, number, number], rotY: number, name: string, width: number, fieldBottom: number, tag: string, lampTag: string): PartInstance =>
     placeSdk('oip.light-curtain', pos, rotY, name, {
-      width, fieldBottom: deck + CURTAIN_OVER_DECK, fieldHeight: CURTAIN_SPAN, tag, mutingLampTag: lampTag,
+      width, fieldBottom, fieldHeight: CURTAIN_SPAN, tag, mutingLampTag: lampTag,
     })
   /**
    * An opening's two muting eyes, on the conveyor's side the way the line's other eyes are mounted (on the guard line,
@@ -2516,15 +2518,15 @@ export function createPlcDemoScene(): SceneJSON {
   }
   const casePos: [number, number, number] = [CELL_FENCE_WEST_X - CURTAIN_SETBACK, 0, (CELL_FENCE_RETURN_Z + CELL_FENCE_FAR_RETURN_Z) / 2]
   const caseCurtain = curtain(casePos, Math.PI / 2,
-    'Case infeed curtain', curtainWidth(CELL_FENCE_RETURN_Z, CELL_FENCE_FAR_RETURN_Z), C.surface, 'CaseCurtain', 'CaseMuted')
+    'Case infeed curtain', curtainWidth(CELL_FENCE_RETURN_Z, CELL_FENCE_FAR_RETURN_Z), C.surface + CASE_CURTAIN_OVER_DECK, 'CaseCurtain', 'CaseMuted')
   const caseEyes = mutingEyes(casePos, [1, 0], C.surface, C.bedWidth, 0.55, 'Case', 'Case infeed')
   const feedPos: [number, number, number] = [CELL_FENCE_WEST_X - CURTAIN_SETBACK, 0, C.palletZ]
   const feedCurtain = curtain(feedPos, Math.PI / 2,
-    'Pallet infeed curtain', curtainWidth(INFEED_GAP_SOUTH_Z, INFEED_GAP_NORTH_Z), PALLET_INFEED_H, 'FeedCurtain', 'FeedMuted')
+    'Pallet infeed curtain', curtainWidth(INFEED_GAP_SOUTH_Z, INFEED_GAP_NORTH_Z), PALLET_INFEED_H + CURTAIN_OVER_DECK, 'FeedCurtain', 'FeedMuted')
   const feedEyes = mutingEyes(feedPos, [1, 0], PALLET_INFEED_H, PALLET_INFEED_W, 0.9, 'Feed', 'Pallet infeed', PALLET_EYE_SEAT)
   const outPos: [number, number, number] = [PALLET_X, 0, CELL_NORTH_Z - CURTAIN_SETBACK]
   const outCurtain = curtain(outPos, 0,
-    'Outfeed curtain', curtainWidth(OUTFEED_GAP_EAST_X, OUTFEED_GAP_WEST_X), PALLET_DECK_H, 'OutCurtain', 'OutMuted')
+    'Outfeed curtain', curtainWidth(OUTFEED_GAP_EAST_X, OUTFEED_GAP_WEST_X), PALLET_DECK_H + CURTAIN_OVER_DECK, 'OutCurtain', 'OutMuted')
   const outEyes = mutingEyes(outPos, [0, -1], PALLET_DECK_H, PALLET_LINE_W, 0.9, 'Out', 'Outfeed', PALLET_EYE_SEAT)
   // floor markings: a yellow border framing the cell, a green pallet-station box, and a hazard strip at the gate.
   // The border tracks the fence footprint rather than being its own rectangle - it is the painted line for the
@@ -2760,8 +2762,8 @@ export function createPlcDemoScene(): SceneJSON {
   const storageG = group('Storage')
   under(storageG, rackTruck)
   const rackedG = group('Racked stock', storageG)
-  // SDK rack = corner posts + full-width shelves on a 1.6 m pitch; the bottom slab top is at
-  // RACK_SHELF_TOP (1.62 m) - the same shelf height the loads below were stacked for.
+  // SDK rack = corner posts + full-width shelves on a 1.6 m pitch; the bottom load beams' tops are at
+  // RACK_SHELF_TOP (1.63 m) - the same shelf height the loads below were stacked for.
   // Each rack carries its aisle number on a sign across both end frames, and (the part's default) a location
   // label on every bay's beams - the numbering a warehouse system would put there.
   RACK_Z.forEach((z, i) => under(storageG, placeSdk('oip.rack', [RACK_X, 0, z], 0, 'Storage rack', {
@@ -2771,7 +2773,7 @@ export function createPlcDemoScene(): SceneJSON {
   // read alike), each in one of the run's six pallet positions (RACK_SPOTS: two per bay) but different positions per
   // rack, so they don't line up across the racks (storage fills unevenly). Each also stands where no truck
   // delivers, so the stock and the deliveries never contend for a slot - demoScenes.test.ts pins that (every
-  // delivery > 1 m from stock). Pallet centre y = slab top + half a pallet; the ~1.2 m stack clears the next shelf
+  // delivery > 1 m from stock). Pallet centre y = beam top + half a pallet; the ~1.2 m stack clears the next shelf
   // at 3.2.
   //
   // A display decision rather than a warehouse one: a rack is 6 positions x 4 levels, so the line is 72 slots and

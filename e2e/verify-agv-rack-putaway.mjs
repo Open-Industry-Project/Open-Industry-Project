@@ -35,8 +35,8 @@ const { port: PORT, vite } = await startServer()
 const PALLET_W = 1.22
 const UPRIGHT = 0.08
 const SHELF_SPACING = 1.6 // oip.rack's default shelfSpacing
-/** shelf `level`'s slab top (1 = the bottom shelf): level x spacing + half the 0.04 slab */
-const slabTop = (level) => +(level * SHELF_SPACING + 0.02).toFixed(3)
+/** the top of shelf `level`'s load beams, which a pallet rests on (1 = the bottom shelf): level x spacing + 0.03 */
+const beamTop = (level) => +(level * SHELF_SPACING + 0.03).toFixed(3)
 // core/types AGV_TINE_* - the blade, in truck-local terms (x = forward, z = across, y from the lift datum)
 const TINE = { heel: 0.82, length: 1.26, offset: 0.365, width: 0.11, thickness: 0.051, rise: 0.003 }
 // ...and core PALLET_POCKET_HEIGHT: the opening the blade has to be inside once it is in a load
@@ -302,8 +302,8 @@ async function main() {
       if (!delivered[n]) { check(`${t.tag} delivery: the truck completed the put-away`, false, 'never finished within the window'); continue }
       const bay = await page.evaluate((tt) => window.__bay(tt), t)
       check(`${t.tag} delivery: the whole load is in the bay (pallet + 15 cases)`, bay.n === 16, `${bay.n} bodies`)
-      check(`${t.tag} delivery: it is standing ON the level ${t.level} slab, not fallen through or dropped short`,
-        Math.abs(bay.bottom - slabTop(t.level)) < 0.04, `underside y=${bay.bottom} vs slab ${slabTop(t.level)}`)
+      check(`${t.tag} delivery: it is standing ON the level ${t.level} beams, not fallen through or dropped short`,
+        Math.abs(bay.bottom - beamTop(t.level)) < 0.04, `underside y=${bay.bottom} vs beams ${beamTop(t.level)}`)
       // Two clearances, one per axis. X: a 2.8 m bay holds two 1.22 m loads with ~0.09 m between each and its
       // neighbour or upright. The bound is 0.04 because what is measured is the centroid of pallet + cases, and the
       // case pattern's centroid sits 13 mm off the pallet centre (which way round depends on how the load was laid),

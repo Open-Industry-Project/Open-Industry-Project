@@ -697,6 +697,9 @@ describe('PLC demo scene', () => {
       const bottom = cp.fieldBottom as number
       expect(bottom - deck, c.name).toBeGreaterThan(0.05)
       expect(bottom - deck, c.name).toBeLessThan(0.135)
+      // ...and no beam lies on the top face of a case (0.4 m) or a bare pallet, where it would flicker
+      const loadTop = cp.tag === 'CaseCurtain' ? 0.4 : PALLET_SIZE[1]
+      for (let y = bottom - deck; y < 1; y += 0.1) expect(Math.abs(y - loadTop), `${c.name} beam at a load's top`).toBeGreaterThan(0.02)
       // ...so muting carries the line: two photo-eyes, A1 then A2 before the curtain in the bed's travel, each on the
       // bed's side looking straight across it through the load (just over the rollers for a case, through a pallet's
       // top slab), and spaced for the shortest load that
@@ -928,11 +931,11 @@ describe('PLC demo scene', () => {
 
   // Putting a load ON a shelf is a geometry claim about the rack it goes in, so pin it here rather than leave it
   // to a screenshot. oip.rack's level L (1 = bottom): slab top at L x spacing + S/2 (1.62, 3.22, ...), load beams
-  // standing 0.01 proud of it, an end frame every poleInterval: one bay, two pallets wide.
+  // standing 0.01 proud of it, which is what a pallet deeper than the frame rests on, an end frame every poleInterval: one bay, two pallets wide.
   it('has the rack truck stand each load in a free rack bay, on a shelf it can reach', () => {
     const SPACING = 1.6
     const slabTop = (level: number): number => level * SPACING + 0.02
-    const lipTop = (level: number): number => level * SPACING + 0.03
+    const beamTop = (level: number): number => level * SPACING + 0.03
     const slabBottom = (level: number): number => level * SPACING - 0.02
     /** a delivered load: pallet + three 0.4 m courses - what has to fit under the next shelf up on the way in */
     const LOAD_H = PALLET_SIZE[1] + 3 * 0.4
@@ -990,14 +993,14 @@ describe('PLC demo scene', () => {
         expect(Math.hypot(lineup[0]! - over[0]!, lineup[1]! - over[1]!)).toBeGreaterThan(1.4)
         // ...and it reverses back out to that same spot, which is where it is free to turn for home
         expect([out[0], out[1], out[2]]).toEqual([lineup[0], lineup[1], lineup[2]])
-        // the load ends up standing on a slab, and came in over its lip beams. The load is what has to clear
+        // the load ends up standing on the shelf's load beams, and came in over them. The load is what has to clear
         // them: it hangs CARRY.rise below the lift datum, because the blade is inside its pockets, not under it.
         const level = Math.round((down[3]! + CARRY.rise) / SPACING)
         expect(level).toBeGreaterThanOrEqual(1)
         expect(level).toBeLessThanOrEqual(3) // a real shelf of the rack's four, with one above it
         const SLAB_TOP = slabTop(level), SLAB_BOTTOM = slabBottom(level)
-        expect(down[3]! + CARRY.rise).toBeCloseTo(SLAB_TOP, 3)
-        expect(over[3]! + CARRY.rise).toBeGreaterThan(lipTop(level))
+        expect(down[3]! + CARRY.rise).toBeCloseTo(beamTop(level), 3)
+        expect(over[3]! + CARRY.rise).toBeGreaterThan(beamTop(level))
         // ...and the top of that load clears the next shelf's slab on the way in
         expect(over[3]! + CARRY.rise + LOAD_H).toBeLessThan(slabBottom(level + 1))
         // ...in a free pallet position of a real rack, centred in its depth: inside one bay, clear of both its
@@ -1032,8 +1035,8 @@ describe('PLC demo scene', () => {
         // 0.8 m to pull them out, which from 1.541 m goes straight down through the 1.58 to 1.62 slab the load
         // was just set on. The blades stay in the pocket: clear above the slab, clear below the deck of the load
         // resting on it, and slide straight out sideways.
-        expect(out[3]! + AGV_TINE_RISE).toBeGreaterThan(SLAB_TOP)
-        expect(out[3]! + AGV_TINE_RISE + AGV_TINE_THICKNESS).toBeLessThan(SLAB_TOP + PALLET_POCKET_HEIGHT)
+        expect(out[3]! + AGV_TINE_RISE).toBeGreaterThan(beamTop(level))
+        expect(out[3]! + AGV_TINE_RISE + AGV_TINE_THICKNESS).toBeLessThan(beamTop(level) + PALLET_POCKET_HEIGHT)
         expect(SLAB_BOTTOM).toBeLessThan(SLAB_TOP) // (the slab it must not pass through)
       }
     }

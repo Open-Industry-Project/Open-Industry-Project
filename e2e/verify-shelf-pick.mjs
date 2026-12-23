@@ -44,8 +44,8 @@ const pickRows = ({ ax, az, sx, sz, deg, thread, over }) => [
  *  in three equal gaps (src/editor/demo/demoScenes.ts RACK_SPOTS) */
 const PALLET_W = 1.22
 const UPRIGHT = 0.08
-/** the bottom shelf's slab top: level 1 x the 1.6 shelf spacing + half the 0.04 slab */
-const SLAB_TOP = 1.62
+/** the bottom shelf's load beam tops, which a load rests on: level 1 x the 1.6 shelf spacing + 0.03 */
+const SHELF_TOP = 1.63
 
 let pass = 0, fail = 0
 const check = (name, ok, detail) => {
@@ -121,7 +121,7 @@ async function main() {
       const load = { ...proto, id: 'probe_shelf_load', name: 'Probe shelf load', parent: undefined, position: [bx, proto.position[1], rz], rotationY: proto.rotationY ?? 0 }
       store.commit('Stock the shelf-pick bay', { ...s, parts: [...s.parts, load] })
       return { protoId: proto.id, y: proto.position[1] }
-    }, [BAY_X, RACK_Z, SLAB_TOP])
+    }, [BAY_X, RACK_Z, SHELF_TOP])
     check('a copy of the demo\'s racked stock is set into that bay', !!staged, staged ? `copied ${staged.protoId}, y=${staged.y.toFixed(3)}` : 'no bottom-shelf oip.unit-load in the demo to copy')
     if (!staged) throw new Error('no stock to copy')
 
@@ -221,8 +221,8 @@ async function main() {
     check('the cell is running', running, running ? 'program attached' : 'the program never attached')
 
     const before = await page.evaluate(([x, z]) => window.__bay(x, z), [BAY_X, RACK_Z])
-    check('the bay starts with a whole load standing on the shelf', before.n >= 1 && Math.abs(before.bottom - SLAB_TOP) < 0.04 && before.stack > 1.0,
-      `${before.n} bodies, stack ${before.stack} m, underside y=${before.bottom} (slab ${SLAB_TOP})`)
+    check('the bay starts with a whole load standing on the shelf', before.n >= 1 && Math.abs(before.bottom - SHELF_TOP) < 0.04 && before.stack > 1.0,
+      `${before.n} bodies, stack ${before.stack} m, underside y=${before.bottom} (beams ${SHELF_TOP})`)
     await page.evaluate((n) => { window.__loadN = n }, Math.max(1, before.n))
 
     // stand a load on the staging lane's eye so the dispatcher sends this truck out at all: a copy of the demo's
@@ -238,7 +238,7 @@ async function main() {
       const load = { ...proto, id: 'probe_lane_load', name: 'Probe lane load', parent: undefined, position: [eye.position[0] - 0.3, y, lane.position[2]], rotationY: proto.rotationY ?? 0 }
       store.commit('Stage a load on the staging lane', { ...s, parts: [...s.parts, load] })
       return { x: load.position[0], y, z: load.position[2] }
-    }, SLAB_TOP)
+    }, SHELF_TOP)
     check('a load is staged on the lane eye to dispatch the truck', !!laneLoad, laneLoad ? JSON.stringify(laneLoad) : "no 'Staging lane' / 'Lane staged' eye")
 
     // ...then watch the pick happen. Watch the load, not the program's step number: a step says a move has been
@@ -280,9 +280,9 @@ async function main() {
     // the highest it was ever held while carrying, not wherever it happens to be when the poll runs: the truck
     // lowers the load to travel height as soon as it is clear, which is correct and not what this checks
     const peak = await page.evaluate(() => window.__peak)
-    // the lip beams stand 0.02 proud of the slab, so clearing them means the underside rose > 0.02 off where it stood
+    // the load stands on the lip beams, so clearing them means the underside rose > 0.02 off where it stood
     check('...carried clear of the shelf beams', peak.bottom > before.bottom + 0.025,
-      `held as high as y=${peak.bottom} (it stood at ${before.bottom}, lip 0.02 above the slab), now y=${forks.bottom}`)
+      `held as high as y=${peak.bottom} (it stood at ${before.bottom}), now y=${forks.bottom}`)
     check('nothing was left standing in the bay', bay.n === 0, `${bay.n} bodies still on the shelf`)
 
     // The shot frames the truck's live pose from well back. A fixed camera aimed at the bay shows an empty
