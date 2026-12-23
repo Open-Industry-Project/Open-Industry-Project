@@ -278,11 +278,28 @@ jobs:
           path: apps/native/target/packages/oip-native-macos-arm64.zip
 
   publish:
-    # Both platforms or neither. macOS has no package on the feed, but its tests have to pass.
+    # Both platforms or neither. macOS has no package on the feed, but a failure of its tests stops the release.
     needs: [windows, linux, macos]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: >-
+      !cancelled() && needs.windows.result == 'success' && needs.linux.result == 'success' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - name: Stop unless macOS passed or never got a machine
+        # GitHub cancels a job that no Mac was free for. A job that ran out of time is cancelled too, but had a machine.
+        if: needs.macos.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          waited=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "macos") | .conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0')
+          if [ "$waited" != true ]; then
+            echo '::error::The macOS job ran and did not pass.'
+            exit 1
+          fi
+          echo '::warning::GitHub had no Mac free, so this commit is not tested on macOS.'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

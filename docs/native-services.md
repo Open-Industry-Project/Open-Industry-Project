@@ -152,7 +152,8 @@ AppImage cannot carry one, and the app refuses to start without the sandbox.
 Run the [Desktop workflow](../.github/workflows/desktop.yml) by hand on `main` with `upload`. It builds and tests all
 platforms, signs the Windows files with the key in DigiCert KeyLocker, and installs and starts the packages. The Windows
 installer also runs over the released version. Then [native-release.mjs](../scripts/native-release.mjs) publishes both
-platforms together. The version is `YYYY.M.N`, where `N` counts the month's releases. Without `upload` the
+platforms together. A macOS job that ran and did not pass stops the release. One that GitHub had no Mac for does not.
+The version is `YYYY.M.N`, where `N` counts the month's releases. Without `upload` the
 workflow does the same and stops before publishing, but it still uses signatures.
 
 ## MSIX package
