@@ -2409,17 +2409,16 @@ export function createPlcDemoScene(): SceneJSON {
   const palletStop = placeSdk('oip.shape', [PALLET_STOP_FACE_X + 0.02, PALLET_DECK_H + PALLET_STOP_GAP, C.palletZ], 0, 'Pallet stop', {
     shape: 'box', length: 0.04, width: PALLET_STOP_LEN, height: PALLET_STOP_TOP - PALLET_STOP_GAP, color: '#f2bd0f',
   })
-  // ...and the eye that says a pallet is there, looking -x at the pallet's east face from a post clear of the deck,
-  // in the strip between the stop's end and the pallet's corner, so its beam never crosses the bar. Its beam runs
-  // 0.07 m over the deck, which is inside the pallet raised (0.065-0.2) and lowered (0-0.135) and under the first
-  // course, so it only ever means the pallet. The beam leaves the lens 0.1 m above the sensor's origin
-  // (examples/parts/diffuse-sensor), and it stands on the same floor stand as every other eye with no rail under it
-  // (standEye), which keeps the beam on this line and its far end where it was.
-  const palletInEyeX = PALLET_STOP_FACE_X + 0.3
-  const palletInEyeY = PALLET_DECK_H + 0.07 - 0.1
-  const palletInEyeZ = C.palletZ + (PALLET_STOP_LEN / 2 + PALLET_SIZE[2] / 2) / 2
-  const [palletInEye] = standEye([palletInEyeX, palletInEyeY, palletInEyeZ], -Math.PI / 2, 'Pallet in place', {
-    maxRange: 0.4, tag: 'PalletIn',
+  // ...and the eye that says a pallet is there, on the deck's east frame rail where a drag onto it would seat it, looking
+  // -x at the pallet's east face. It is in the strip between the stop's end and the pallet's corner, so its beam never
+  // crosses the bar. The beam runs PALLET_EYE_BEAM_Y over the deck, which is inside the pallet raised (0.065-0.2) and
+  // lowered (0-0.135) and under the first course, so it only ever means the pallet.
+  //
+  // Its range is not the whole bed a drag would fit. The beam ends 0.14 m past the stop's face, so a pallet that the
+  // chains are still carrying across the deck reads only once it is nearly at the stop.
+  const palletInEyeX = palletX + PALLET_LINE_W / 2 + EYE_LENS_Z + EYE_MOUNT_OUTWARD
+  const palletInEye = placeSdk('oip.diffuse-sensor', [palletInEyeX, PALLET_DECK_H + PALLET_EYE_SEAT, C.palletZ + (PALLET_STOP_LEN / 2 + PALLET_SIZE[2] / 2) / 2], -Math.PI / 2, 'Pallet in place', {
+    maxRange: palletInEyeX - EYE_LENS_Z - (PALLET_STOP_FACE_X - 0.14), tag: 'PalletIn', bracketDrop: -PALLET_EYE_SEAT,
   })
   // Guarding. The boundary encloses the hazard: the south run at CELL_SOUTH_Z, clear of the conveyor's +z rail,
   // puts the arm, the pallet station and the layer it picks from on one side of the fence, with the gate the only
