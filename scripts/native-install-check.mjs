@@ -4,18 +4,22 @@
 //   node scripts/native-install-check.mjs <Setup.exe>             over the released app, as its updater does
 //   node scripts/native-install-check.mjs <Setup.exe> --all-users under Program Files, as software management does
 //   node scripts/native-install-check.mjs --start <program>       only start an installed program, ten times (Linux)
+//   node scripts/native-install-check.mjs --signed                start a copy of the staged build that is signed with
+//                                                                 a throwaway certificate (Windows, as administrator)
 //
 // With OIP_CORES, the folder where the system writes core files, a crash prints where the program was.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { openNative } from '../e2e/_native-window.mjs'
-import { FEED } from './native-installer.mjs'
+import { releaseFolder } from './lib/nativePaths.mjs'
+import { assemble, FEED, signProgram } from './native-installer.mjs'
 
 if (!process.env.CI) throw Error('This installs and removes the desktop app. It runs only in CI.')
 const allUsers = process.argv.includes('--all-users')
@@ -82,6 +86,46 @@ async function released() {
   return path
 }
 
+/** Chromium's starter checks signatures only in a signed program, so the unsigned packages cannot show that a signed
+ *  one starts. The certificate is trusted on this machine only, and only during this check. */
+async function startSigned() {
+  const root = resolve(import.meta.dirname, '../apps/native')
+  const { signtoolPath } = createRequire(import.meta.url)(join(root, 'packaging/sign.cjs'))
+  const stage = join(root, 'target', releaseFolder)
+  const folder = mkdtempSync(join(root, 'target/signed-'))
+  const keys = mkdtempSync(join(tmpdir(), 'oip-cert-'))
+  const pfx = join(keys, 'test.pfx'), cer = join(keys, 'test.cer')
+  const thumbprint = execFileSync('powershell.exe', ['-NoProfile', '-Command', `
+$ErrorActionPreference = 'Stop'
+$key = [Security.Cryptography.RSA]::Create(2048)
+$request = New-Object Security.Cryptography.X509Certificates.CertificateRequest('CN=OIP signing test', $key, 'SHA256', [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+$uses = New-Object Security.Cryptography.OidCollection
+$null = $uses.Add((New-Object Security.Cryptography.Oid('1.3.6.1.5.5.7.3.3')))
+$request.CertificateExtensions.Add((New-Object Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension($uses, $false)))
+$cert = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
+[IO.File]::WriteAllBytes($env:OIP_TEST_PFX, $cert.Export('Pfx', 'test'))
+[IO.File]::WriteAllBytes($env:OIP_TEST_CER, $cert.Export('Cert'))
+$cert.Thumbprint`], { encoding: 'utf8', env: { ...process.env, OIP_TEST_PFX: pfx, OIP_TEST_CER: cer } }).trim()
+  try {
+    execFileSync('certutil', ['-f', '-addstore', 'Root', cer], { stdio: 'inherit' })
+    assemble(stage, folder, '0.0.1')
+    signProgram(stage, folder, file => {
+      execFileSync(signtoolPath(), ['sign', '/q', '/f', pfx, '/p', 'test', '/fd', 'sha256', file], { stdio: 'inherit' })
+      execFileSync(signtoolPath(), ['verify', '/q', '/pa', file], { stdio: 'inherit' })
+      return 'the test certificate'
+    })
+    await start(join(folder, 'Open Industry Project.exe'))
+  } finally {
+    spawnSync('certutil', ['-delstore', 'Root', thumbprint], { stdio: 'inherit' })
+    for (const path of [folder, keys]) rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+  }
+}
+
+if (process.argv.includes('--signed')) {
+  await startSigned()
+  console.log('PASS: a signed copy starts')
+  process.exit(0)
+}
 if (starts) {
   // A crash at the end can depend on timing, so one clean run shows little.
   for (let i = 1; i <= 10; i++) {

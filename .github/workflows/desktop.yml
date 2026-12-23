@@ -105,6 +105,9 @@ jobs:
         run: node scripts/native-package.mjs
       - name: Install the packaging tool
         run: npm --prefix apps/native/packaging ci --ignore-scripts --no-audit --no-fund
+      - name: Start a copy signed with a throwaway certificate
+        # Before the real signing, so that a program that refuses its signatures spends none.
+        run: node scripts/native-install-check.mjs --signed
       - name: KeyLocker client
         id: keylocker
         if: env.SIGN == 'true'

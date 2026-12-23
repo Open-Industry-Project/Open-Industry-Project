@@ -47,6 +47,21 @@ export function assemble(stage, folder, version) {
   writeFileSync(join(folder, 'release.json'), JSON.stringify({ version, feed: FEED, publisher: PUBLISHER }) + '\n')
 }
 
+/** Chromium's starter refuses to run when it is signed and chrome_elf.dll or the app's library is not, or is signed
+ *  by someone else. */
+const SIGNED = ['oip-native.exe', 'oip-native.dll', 'oip-headless.exe', 'chrome_elf.dll', 'libcef.dll']
+
+/** Sign the program's own files in an assembled folder. */
+export function signProgram(stage, folder, signFile) {
+  for (const file of SIGNED) {
+    // Signing writes into the file, which is still the staged one through its link.
+    const path = join(folder, installedName(file, 'win32'))
+    rmSync(path)
+    copyFileSync(join(stage, file), path)
+    console.log(basename(path), 'signed by', signFile(path))
+  }
+}
+
 function build() {
   if (!['win32', 'linux'].includes(process.platform) || process.arch !== 'x64') throw Error('Installers are built on Windows x64 and Linux x64.')
   const windows = process.platform === 'win32'
@@ -63,13 +78,7 @@ function build() {
     assemble(stage, folder, version)
     if (sign) {
       const { signFile } = createRequire(import.meta.url)(join(packaging, 'sign.cjs'))
-      for (const file of ['Open Industry Project.exe', 'Open Industry Project.dll', 'oip-headless.exe']) {
-        // Signing writes into the file, which is still the staged one through its link.
-        const path = join(folder, file)
-        rmSync(path)
-        copyFileSync(join(stage, file.replace('Open Industry Project', 'oip-native')), path)
-        console.log(file, 'signed by', signFile(path))
-      }
+      signProgram(stage, folder, signFile)
     }
     // The .deb keeps the folder's mode, and mkdtemp makes one that only its owner can open. Installed, that is root.
     if (!windows) for (const path of [folder, join(folder, 'open-industry-project'), join(folder, 'oip-headless')]) chmodSync(path, 0o755)
