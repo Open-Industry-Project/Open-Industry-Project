@@ -1,5 +1,49 @@
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, onTestFinished } from 'vitest'
+import { fromTRS } from '../../core/geometry/affine'
+import { PACKAGE_FORMAT, type PartPackage } from '../../core/parts/partPackage'
+import { clearPackages } from '../../core/parts/partRegistry'
+import { Assets } from './assets'
+import { mount } from './fixture'
+import { CUBE } from './mesh'
+import type { Model } from './model'
 import { RollerPhases } from './rollers'
+
+afterEach(clearPackages)
+
+/** A 24 mm tube with a 6 mm axle through it, in a file that is half size. */
+class Roller extends Assets {
+  async model(): Promise<Model> {
+    return {
+      roots: [0, 1],
+      nodes: [
+        { name: 'Axle', children: [], matrix: fromTRS(undefined, undefined, [0.006, 0.006, 0.6]), mesh: 0 },
+        { name: 'Tube', children: [], matrix: fromTRS(undefined, undefined, [0.024, 0.024, 0.5]), mesh: 0 },
+      ],
+      meshes: [[{ mesh: CUBE, tint: false, material: { name: 'steel', color: [1, 1, 1], alpha: 1,
+        metalness: 1, roughness: 0.3, doubleSided: false, unlit: false, blend: false } }]],
+      images: [],
+    }
+  }
+}
+
+it('turns a repeated imported roller at the surface speed for its own radius', async () => {
+  const f = mount({
+    format: PACKAGE_FORMAT, id: 'test.rollers', name: 'Rollers', behavior: 'definePart({ step() {} })',
+    params: { speed: { type: 'number', default: 0.6 }, width: { type: 'number', default: 3 } },
+    assets: [{ id: 'roller', data: '', mime: 'model/gltf-binary' }],
+    geometry: { kind: 'rig', joints: [], links: [{ name: 'roller', offset: [0, 0, 0], finish: 'roller',
+      array: { copies: 3, step: [0.075, 0, 0] },
+      shape: { kind: 'mesh', asset: 'roller', scale: 2, sizeParams: [{ axis: 2, param: 'width' }] } }] },
+    conveyor: { surface: 'roller', speedParam: 'speed' },
+  } as PartPackage, {}, new Roller())
+  onTestFinished(f.dispose)
+  await Promise.all(f.model.template.models)
+  expect(f.model.slots).toHaveLength(6)
+  f.advance(0.1)
+  // 0.6 m/s on a 24 mm radius is 25 rad/s. The axle turns with the tube, and the length has no effect.
+  const phases = f.table.rollers.snapshot()
+  for (const { slot } of f.model.slots) expect(phases[2 * slot.surface.roller! + 1]).toBeCloseTo(25, 6)
+})
 
 it('anchors each drive once until its angular speed changes', () => {
   const phases = new RollerPhases()

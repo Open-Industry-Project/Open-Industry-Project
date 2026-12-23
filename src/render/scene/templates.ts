@@ -24,7 +24,7 @@ import { Finishes, paramColor } from './finishes'
 import { labelPiece } from './labels'
 import { formedBank, frameMember, guardPanels, seatGuard, supports } from './hardware'
 import { BOX_EDGES, CUBE, cylinder, CYLINDER, MeshCache, type Mesh } from './mesh'
-import { modelMeshes } from './model'
+import { modelMeshes, type PlacedMesh } from './model'
 import type { Piece } from './piece'
 import { rollerFinish } from './rollers'
 import { BLEND, finish, FRONT, rgb, tiled, TINT, TRIPLANAR, UNLIT, WORLD, volumeSurface } from './surface'
@@ -131,6 +131,18 @@ function primitive(link: RigLink, paints: Finishes, incline: number, shapes: Mes
   return compress([piece], link.squash)
 }
 
+/** The radius in metres of a roller modelled along local Z, after the link's scale. The largest piece sets it, so an
+ * axle turns with its tube. The smaller half extent is the radius when one mesh holds a row of rollers. */
+function modelRollerRadius(parts: readonly PlacedMesh[], placement: readonly number[]): number {
+  let radius = 0
+  for (const { mesh, model } of parts) {
+    const m = mul(placement, model)
+    const half = (axis: 0 | 1) => (mesh.max[axis]! - mesh.min[axis]!) / 2 * Math.hypot(m[axis * 4]!, m[axis * 4 + 1]!, m[axis * 4 + 2]!)
+    radius = Math.max(radius, Math.min(half(0), half(1)))
+  }
+  return radius
+}
+
 async function imported(assets: Assets, geo: RigGeometry, link: RigLink, paints: Finishes, seam: SeamContext): Promise<Piece[]> {
   const shape = link.shape
   if (shape.kind !== 'mesh') return []
@@ -144,6 +156,7 @@ async function imported(assets: Assets, geo: RigGeometry, link: RigLink, paints:
   const scale = resolvedMeshScale(shape.sizeParams, params)
   const placement = fromTRS(origin, undefined, scale)
   const parts = modelMeshes(model, { ...shape, drawnElsewhere: drawnElsewhere(geo.links, link) })
+  let rollerRadius: number | undefined
   const pieces = parts.map(part => {
     let surface = warming ? runSpeculativeWarm(() => paints.model(file, model, part, link)) : paints.model(file, model, part, link)
     if (surface.map && shape.tileUv) {
@@ -156,8 +169,8 @@ async function imported(assets: Assets, geo: RigGeometry, link: RigLink, paints:
       link.lamps?.length === 1 && link.colorParam ? params[link.colorParam] : undefined)
     const piece: Piece = { mesh: part.mesh, link: link.name, name: part.name, local: mul(placement, part.model), surface, lamps, motion }
     if (link.finish === 'roller' && (surface.flags & (TRIPLANAR | WORLD)) === TRIPLANAR) {
-      // The model's nominal roller radius is in metres. Spin the grain around local Z.
-      piece.grain = 1 / 0.12
+      const radius = rollerRadius ??= modelRollerRadius(parts, placement)
+      if (radius > 0) piece.grain = 1 / radius
       if (typeof surface.lightMap === 'number') surface.lightMap &= 0xffff
     } else if (link.finish === 'belt' && surface.map) piece.fabric = []
     return piece

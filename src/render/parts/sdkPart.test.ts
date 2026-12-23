@@ -291,13 +291,14 @@ describe('conveyor motion', () => {
     f.dispose()
   })
 
-  it('spins the grain on an imported roller at the nominal model radius', async () => {
+  it('spins the grain on an imported roller at its own radius', async () => {
     const f = mount(model(1, true, 0, true))
     await Promise.all(f.model.template.models)
     const roller = f.model.slots[1]!
-    expect(roller.piece.grain).toBeCloseTo(1 / 0.12, 9)
+    // the fixture is 1 m across, so its radius is 0.5 m
+    expect(roller.piece.grain).toBeCloseTo(1 / 0.5, 9)
     const before = roller.slot.model
-    f.advance(0.12, { conveyorSpeeds: { a: 1 } })
+    f.advance(0.5, { conveyorSpeeds: { a: 1 } })
     expect(roller.slot.model).toBe(before)
     expect(f.table.rollers.get(roller.slot.surface.roller!)).toBe(pair(Math.cos(1) - 1, Math.sin(1)))
     f.dispose()
