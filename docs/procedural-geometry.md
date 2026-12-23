@@ -68,8 +68,8 @@ moves with the hinged link.
 ## Code or model? (when a part uses `geometry()`, and when a GLB)
 
 Use [the authoring guide](part-authoring-guide.md#code-or-a-model-decide-first)
-to choose between a procedural shape and a model. The six-axis robot, gantry
-and AGV all use models from `public/models/`.
+to choose between a procedural shape and a model, and for how a part made of model pieces
+resizes. The six-axis robot, gantry and AGV all use models from `public/models/`.
 
 Both GLB primitives and procedural meshes can share [instance batches](webgpu-instancing.md)
 across copies, including moving links. A different mesh, render pass or texture page can add a draw.

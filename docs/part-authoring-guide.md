@@ -1402,13 +1402,49 @@ For maintainers: `npm run sdk-usage` counts how many first-party parts use each 
 
 ### Code or a model? Decide first
 
-Use rig primitives, OIP Script `geometry` or `draw`, or a JavaScript `geometry()`
-callback for hardware described by dimensions. A plate, rail or bracket is easier
-to resize when the drawing and collider share the same parameters. This also
-keeps snap positions in sync as the dimensions change.
+The look of a part can come from a model, from code or from both. Either can resize.
 
-Keep a model for details such as the robot arm's baked textures or building
-scenery. Use original assets or ones you have permission to use.
+- **Import a model** when the look matters or a good model already exists. A script that writes a GLB or a STEP
+  file counts as a model. Use original assets or ones you have permission to use.
+- **Draw in code** when the part is a few plain shapes, or when its shape changes in a way that stretching, moving
+  and repeating pieces cannot follow: a curve with an adjustable radius, or a filler that appears only where two
+  beds meet. In OIP Script use `geometry` for solid and moving pieces and `draw` for shapes that are only looks.
+
+A model is only looks. In both cases the part declares its colliders, conveying decks, bed, ports, joints and
+sensors, and the behavior script declares its PLC signals. Drive the look and the colliders from the same params,
+or cargo will not ride where the drawing shows it.
+
+#### A resizable part from model pieces
+
+Put each piece in the GLB as a node of its own, and give each a link in `manifest.json`. For a straight conveyor
+with `length` and `width` params:
+
+| Piece | How it follows the size |
+|---|---|
+| Rails, tubes, belts: plain lengths with one cross-section | Stretch: `sizeParams` in the mesh link's `shape` |
+| End plates, bearings, motor | Move: `offsetParams` on the link |
+| Rollers, legs, bolts | Repeat: `array.distribute` on the link, with `finish: "roller"` for rollers that turn |
+| Conveying deck and other colliders | Hidden box links whose `sizeParams` read the same params |
+| Footprint | `bounds.params` |
+| Ends of the bed | Nothing to add: `conveyor.bed: "straight"` takes them from `length` |
+| A side port | `atParams` on the port |
+
+```json
+{ "name": "railR", "offset": [0, 0, 0],
+  "shape": { "kind": "mesh", "asset": "pieces", "node": "Rail", "sizeParams": [{ "axis": 0, "param": "length" }] },
+  "offsetParams": [{ "axis": 2, "param": "width", "scale": 0.5 }] }
+```
+
+Keep bolts, holes and end plates off a piece that stretches, since they would stretch with it. An `array` runs in a
+line or a grid, not around an arc, so a curve made of model pieces has one fixed size.
+
+Check the part at its smallest, default and largest size. Compare the model and collider sizes `npm run check-part`
+prints, read its `trial` lines, and run `npm run snap-part` against each end and port.
+
+For a machine of one size, mark the decks, joints, sensors and ports in the GLB instead and import it whole
+([sim-ready-models.md](sim-ready-models.md)).
+
+#### Examples in this repository
 
 Worked conversions from GLB to code include the conveyor roller (`tube` in
 [rollers.rs](../engine/drawing/src/belt/rollers.rs)), the Blade Stop
@@ -2486,7 +2522,15 @@ Drive the joint from a tag as a primitive rig does (`ctx.setJoint`, gated on `ta
 
 A model of a machine with a belt through it (a checkweigher, a detector, a wrapper) carries cargo on hidden
 `conveys` box links placed on its belts. That makes it run, and it does not yet join a line: other conveyors snap to
-a part's declared bed, never to a deck, so without one the machine can only be placed by coordinates. Give it a bed:
+a part's declared bed or to its ports, never to a deck. Ports alone let conveyors seat on the machine, but the
+machine itself is then placed by coordinates. A bed also lets it snap onto a line.
+
+A model marked for import ([sim-ready-models.md](sim-ready-models.md)) declares its bed in the file. Put a node at
+mid-deck on the deck top, and name it as `origin` in the scene's `extras.oip` beside
+`"conveyor": { "bed": "straight", "surface": "belt", "speedParam": "speed" }`. The import measures the decks and
+writes the bed, its locked `length` and `width`, and the `speed` param. The script still has to drive the decks.
+
+To give a bed to a part whose manifest you write by hand:
 
 1. Move the model so the part's origin is midway between the two ends of the deck, on the deck's top. Add the same
    offset to every top-level link, and give `bounds` a negative `bottom` (the floor is now below the origin): a
@@ -2500,9 +2544,9 @@ a part's declared bed, never to a deck, so without one the machine can only be p
    "conveyor": { "bed": "straight", "surface": "belt", "speedParam": "speed" }
    ```
 
-   ```js
-   length: { type: 'number', default: 3, min: 3, max: 3, hidden: true, handle: { kind: 'face', axis: 'x' }, desc: 'Bed length, fixed by the model.' },
-   width: { type: 'number', default: 0.4, min: 0.4, max: 0.4, hidden: true, handle: { kind: 'face', axis: 'z' }, desc: 'Bed width, fixed by the model.' },
+   ```
+   param length: number = 3 { min: 3, max: 3, hidden: true, handle: { kind: "face", axis: "x" }, desc: "Bed length, fixed by the model." };
+   param width: number = 0.4 { min: 0.4, max: 0.4, hidden: true, handle: { kind: "face", axis: "z" }, desc: "Bed width, fixed by the model." };
    ```
 
 3. Run `npm run check-part`. It warns when the decks are not where the bed is, with the offset that puts them there,
@@ -2517,15 +2561,16 @@ a part's declared bed, never to a deck, so without one the machine can only be p
 4. Run `npm run snap-part -- <folder> --onto oip.roller-conveyor --at 3,0,0` to see a neighbour's end meet the
    machine's. In a line, seat the machine with `snap-part --write` like any conveyor.
 
-The bed has two ends, on the part's X axis. A machine with a side exit (a transfer) takes a neighbour on its flank as
+The bed has two ends, on the part's X axis. Both take a neighbour, even an end where no cargo leaves, such as the far
+end of a transfer that sends everything out of its side. A machine with a side exit (a transfer) takes a neighbour on its flank as
 a side merge. The neighbour's end stands against the side of the body the `bounds` declare, where that is further out
 than the bed's edge, so it never stands inside the machine's frame. A deck a joint moves (a lift table) is not part of the bed.
 
 Where the side exit is one fixed place, name it as a port. A port is a point in the part's frame, the direction that
 points away from the part there, and which way cargo crosses it:
 
-```js
-ports: [{ name: 'side', at: [0, 0, -0.5], out: [0, -1], flow: 'out', width: 0.5, frame: 0.01 }]
+```json
+"ports": [{ "name": "side", "at": [0, 0, -0.5], "out": [0, -1], "flow": "out", "width": 0.5, "frame": 0.01 }]
 ```
 
 `at` is on the deck top at the edge cargo leaves by, and `atParams` moves it with a size param the way a link's

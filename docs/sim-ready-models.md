@@ -146,6 +146,10 @@ All three call one pure function, `simReadyPart` in
 ## Left out
 
 - Implement machine logic in [OIP Script or JavaScript](part-authoring-guide.md).
+- Resize rules. The file has no field that ties a node to a param, so the part imports at one size. An update puts
+  the links and ports the model makes back as the model has them, which drops a `sizeParams`, `offsetParams` or
+  `atParams` added to one. For a resizable part, write the links by hand
+  ([A resizable part from model pieces](part-authoring-guide.md#a-resizable-part-from-model-pieces)).
 - PLC tags, cycle steps, product definitions and timing tables. The machine's documentation keeps them, and the
   behavior and program are written from it.
 - A friction pair. OIP's contacts take one coefficient, so `friction` is one number. An exporter with a static and

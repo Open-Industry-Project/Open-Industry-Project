@@ -67,8 +67,14 @@ Start from a matching OIP Script example or the closest built-in (`get_catalog`,
 param, snap and conveyor conventions.
 A belt's origin is its tail, a roller conveyor's is its centre, and placement and snapping use the footprint.
 
-Decide early between a rig (links and joints, Tier 1) and procedural geometry (`geometry()`, Tier 2). A model
-from CAD is a rig: each moving piece is its own link. The two mix: a rig's moving links can take their look from
+Decide early where the look comes from. Import a model when the look matters or one exists. Draw in code when the
+part is a few plain shapes or its shape changes in a way that stretching, moving and repeating pieces cannot follow.
+Both can resize: the guide's "Code or a model? Decide first" has the recipe for model pieces. Either way the part
+declares its colliders, decks, bed, ports and joints, driven by the same params as the look, and the script its tags.
+A conveyor's two ends come from its bed. A side exit or an odd infeed is a `ports` entry, and a GLB can carry ports,
+decks and joints in `extras.oip` (docs/sim-ready-models.md).
+
+A model from CAD is a rig: each moving piece is its own link. A rig and a drawing mix: a rig's moving links can take their look from
 `geometry()` (`MeshPart.link`). A row of identical moving solids (a sorter's slats or shoes, pushers, buckets) is
 one posable array link, never numbered links: see "Rows of moving carriers" in docs/part-authoring-guide.md.
 An arm that picks and places is a robot: declare `robot` and teach it waypoints and jobs as params, never write the
@@ -102,7 +108,7 @@ test cannot see:
 - moving links turn about the right point: drive a joint from the behavior and look again.
 
 A machine from a model that carries cargo through it needs a conveyor bed before a line can use it: other conveyors
-snap to a declared bed, never to a `conveys` deck. The guide's "A machine that conveys" has the steps (origin
+snap to a declared bed or a port, never to a `conveys` deck, and only a bed lets the machine itself snap to a line. The guide's "A machine that conveys" has the steps (origin
 at mid-deck on the deck top, `conveyor.bed: "straight"`, locked `length` and `width`). `check-part` says when a rig
 conveys with no bed, when the decks are not where the bed is, and when a solid stands in the lane. Its `trial`
 lines say what a case and a pallet did when set down at the infeed with the part running alone, and whether they
