@@ -59,7 +59,6 @@ Run these [browser checks](e2e-and-budgets.md) from the repository root.
 
 | Command | What it checks |
 | --- | --- |
-| `node e2e/verify-webgpu-resize-no-recompile.mjs` | An extension that fits in the spare rows keeps the draw IDs and capacities. |
 | `node e2e/verify-webgpu-resize-drag-mints.mjs` | A continuous drag adds hardware while bounding the number of replaced draws. |
 | `node e2e/verify-webgpu-resize-no-gpu-errors.mjs` | A pointer drag leaves the device free of validation errors. |
 | `node e2e/verify-webgpu-duplicate-amortizes.mjs` | Repeated hardware in two duplicates still shares the original batches. |
