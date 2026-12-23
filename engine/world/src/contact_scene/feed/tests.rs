@@ -1,9 +1,13 @@
 use super::*;
 
 fn compile(kind: &str, params: Value) -> Value {
+    compile_at(kind, params, 2.)
+}
+
+fn compile_at(kind: &str, params: Value, height: f64) -> Value {
     let part = json!({
         "id":"feed","type":"part","packageId":format!("oip.{kind}-spawner"),
-        "params":params,"position":[0,2,0],"rotationY":0
+        "params":params,"position":[0,height,0],"rotationY":0
     });
     crate::compile_project(
         include_bytes!("../../../web/catalog.json"),
@@ -235,4 +239,73 @@ fn another_product_ignores_the_box_size_and_leaves_at_the_set_rate() {
     for item in &world.cargo.boxes {
         assert_eq!((item.spec.kind, item.half), (1, [0.61, 0.0675, 0.51]));
     }
+}
+
+/// Height of a body's lowest corner and the vertical part of each of its axes.
+fn stance(pose: &[f32; 7], half: [f64; 3]) -> (f64, [f64; 3]) {
+    let [_, py, _, x, y, z, w] = pose.map(f64::from);
+    let up = [
+        2. * (x * y + w * z),
+        1. - 2. * (x * x + z * z),
+        2. * (y * z - w * x),
+    ];
+    let reach: f64 = up.iter().zip(half).map(|(u, h)| u.abs() * h).sum();
+    (py - reach, up)
+}
+
+#[test]
+fn tumbled_items_start_at_the_cone_tip_at_every_angle() {
+    // High enough for the pile on the floor to stay clear of the cone tip.
+    const HEIGHT: f64 = 20.;
+    for params in [
+        json!({}),
+        json!({"randomSize":true}),
+        json!({"product":"oip.pallet"}),
+        json!({"productSettings":r#"{"cargoModel":"softParcel"}"#}),
+    ] {
+        let mut settings = params.clone();
+        settings["tumble"] = true.into();
+        // Slow enough for each item to fall clear of the next.
+        settings["boxesPerMinute"] = 60.into();
+        let mut world = crate::World::from_plan(compile_at("box", settings, HEIGHT)).unwrap();
+        let (mut seen, mut on_end, mut on_side) = (0, 0, 0);
+        for _ in 0..900 {
+            world.step().unwrap();
+            for item in &world.cargo.boxes[seen..] {
+                let (low, up) = stance(&item.pose, item.half);
+                // The first step of the fall is under 3 mm.
+                assert!((low - (HEIGHT - 0.4)).abs() < 5e-3, "{params} {low}");
+                on_end += usize::from(up[0].abs() > 0.7);
+                on_side += usize::from(up[2].abs() > 0.7);
+            }
+            seen = world.cargo.boxes.len();
+        }
+        assert!(seen >= 15, "{params} {seen}");
+        assert!(on_end > 1 && on_side > 1, "{params} {on_end} {on_side}");
+    }
+}
+
+#[test]
+fn a_tumbled_feed_replays_exactly() {
+    let plan = crate::ProjectPlan::from_plan(compile(
+        "box",
+        json!({"tumble":true,"fixedRate":false,"boxesPerMinute":240}),
+    ));
+    let mut run = plan.start_recorded().unwrap();
+    run.step(150).unwrap();
+    let mut replay = plan.replay(run.recording().unwrap()).unwrap();
+    run.step(120).unwrap();
+    replay.step(120).unwrap();
+    assert_eq!(run.frame().unwrap(), replay.frame().unwrap());
+}
+
+#[test]
+fn tumble_changes_the_random_sequence_only_when_it_is_on() {
+    let old = json!({"boxesPerMinute":45,"turnSpread":15});
+    let mut new = old.clone();
+    new["tumble"] = false.into();
+    let none = json!({});
+    assert_eq!(seed(&new, &none), seed(&old, &none));
+    assert_eq!(seed(&new, &json!({"tumble":false})), seed(&old, &none));
+    assert_ne!(seed(&new, &json!({"tumble":true})), seed(&old, &none));
 }

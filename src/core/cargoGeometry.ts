@@ -43,6 +43,7 @@ interface WasmGeometry {
   grow_dressing(maxY: number, existing: boolean): number
   feed(enabled: boolean, rearm: boolean, spacing: boolean, period: number, dt: number, limit: number): number
   spawn_batch(fx: number, fz: number): void
+  spawn_tumble(): void
   spawn_body(kind: number, product: boolean, base: boolean, boxMass: number, toteMass: number): void
   spawn_marks(count: number, joined: boolean): number
   unit_plan(): number

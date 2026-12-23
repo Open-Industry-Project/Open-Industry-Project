@@ -124,6 +124,9 @@ try {
     'soft parcels in random sizes': { productSettings: soft, randomSize: true },
     'labelled boxes': { mixAttribute: 'lot,ok', mixValues: '003|true,004|false', boxColors: '#ff0000,#00ff00', randomColors: true },
     'turned pallets': { product: 'oip.pallet', turn: 20, turnSpread: 10, fixedRate: false },
+    'tumbled boxes': { tumble: true, randomSize: true, fixedRate: false },
+    'tumbled pallets': { product: 'oip.pallet', tumble: true },
+    'tumbled soft parcels': { productSettings: soft, tumble: true },
   })) {
     const feed = part('unit', 'oip.box-spawner', { position: [0, 1.6, 0], params: { ...params, boxesPerMinute: 120 } })
     add('box spawner with ' + name, false, feed)

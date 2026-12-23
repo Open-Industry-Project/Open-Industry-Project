@@ -449,7 +449,9 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     const reference = components && componentReference(components, row => posableRestPlaces(arraysJson, row, params as RigParams))
     const def: PartDefinition = reference ? { ...captured, react: reference } : captured
     const handle = nextHandle++
-    const seed = seedFrom(JSON.stringify(params))
+    // Off, the spawner's tumble setting leaves its random sequence as it was before the setting existed.
+    const seeding = params.tumble === false && oipController(captured)?.kind === 'boxFeed' ? { ...params, tumble: undefined } : params
+    const seed = seedFrom(JSON.stringify(seeding))
     const rng = new Rng(seed)
     const indexed = mode === 'indexed'
     const servos = buildServos(rigJoints, params, indexed)
@@ -981,6 +983,10 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
         if (opts?.base === true) req.base = true
         const turn = finiteOrUndef(opts?.yaw)
         if (turn !== undefined && turn !== 0) req.yaw = turn
+        if (builtin?.kind === 'boxFeed') {
+          const { tumble } = opts as SpawnReq
+          if (tumble) req.tumble = tumble
+        }
         const mass = finiteOrUndef(opts?.mass)
         if (mass !== undefined && mass > 0) req.mass = mass
         // the facts it starts with, copied value by value like `params`

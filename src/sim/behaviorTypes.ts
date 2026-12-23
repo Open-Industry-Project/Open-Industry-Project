@@ -26,6 +26,7 @@ export type SpawnReq = {
   mass?: number
   offset?: [number, number, number]
   yaw?: number
+  tumble?: [number, number, number, number]
   marks?: Record<string, CargoMark>
   base?: true
 }

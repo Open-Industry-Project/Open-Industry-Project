@@ -22,10 +22,12 @@ struct Settings {
     spread: f64,
     #[serde(default)]
     random_size: bool,
+    #[serde(default)]
+    tumble: bool,
 }
 
-const HEADER: usize = 22;
-const STRIDE: usize = 6;
+const HEADER: usize = 23;
+const STRIDE: usize = 10;
 
 #[derive(Clone, Deserialize)]
 #[serde(from = "Settings")]
@@ -48,6 +50,7 @@ impl From<Settings> for Variation {
         data[13] = settings.random_size.into();
         data[14] = 1.;
         data[15] = settings.seed.into();
+        data[22] = settings.tumble.into();
         Self {
             data,
             colors: settings.colors,
@@ -121,8 +124,9 @@ impl Variation {
         // A label adds to the attributes the product starts with.
         if let Some(Some(label)) = self.marks.get(row[1] as usize) {
             match &mut item.marks {
-                Some(marks) => Arc::make_mut(marks)
-                    .extend(label.iter().map(|(k, v)| (k.clone(), v.clone()))),
+                Some(marks) => {
+                    Arc::make_mut(marks).extend(label.iter().map(|(k, v)| (k.clone(), v.clone())))
+                }
                 none => *none = Some(Arc::clone(label)),
             }
         }
@@ -130,6 +134,9 @@ impl Variation {
         if self.data[13] != 0. {
             item.half = [row[3] * 0.5, row[4] * 0.5, row[5] * 0.5];
             item.floor = -item.half[1];
+        }
+        if self.data[22] != 0. {
+            item.tumble = Some([row[6], row[7], row[8], row[9]]);
         }
     }
 }

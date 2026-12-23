@@ -119,7 +119,7 @@ pub(super) fn configure(row: &mut Value, part: &Value, key: &str, value: &Value)
     }
     match key {
         "fixedRate" if value.is_boolean() => (),
-        "randomSize" | "randomColors" if !pallet && value.is_boolean() => (),
+        "randomSize" | "randomColors" | "tumble" if !pallet && value.is_boolean() => (),
         "boxColors" | "mixAttribute" | "mixValues" | "productSettings"
             if !pallet && value.is_string() => {}
         "turnSpread" if !pallet && value.is_number() => (),

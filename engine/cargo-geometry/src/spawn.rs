@@ -1,5 +1,8 @@
 //! Cargo creation, authored stock and unit assembly.
-use super::{run, wrap};
+use super::{
+    geometry::{apply, mul, quat, vec},
+    run, wrap,
+};
 
 // A product overrides a requested kind. A unit supplies its own cargo pieces.
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
@@ -21,6 +24,26 @@ pub extern "C" fn spawn_batch(fx: f64, fz: f64) {
                 _ => -2.,
             };
         }
+    });
+}
+
+/// The rotation of a tumbled item, and the height of its lowest corner from its
+/// origin. Reads the Y and W of the heading's quaternion, the drawn quaternion and the item's own bounds.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn spawn_tumble() {
+    run(|d| {
+        let q = mul([0., d[0], 0., d[1]], quat(&d[2..]));
+        let (lo, hi) = (vec(&d[6..]), vec(&d[9..]));
+        let mut floor = f64::INFINITY;
+        for x in [lo[0], hi[0]] {
+            for y in [lo[1], hi[1]] {
+                for z in [lo[2], hi[2]] {
+                    floor = floor.min(apply(q, [x, y, z])[1]);
+                }
+            }
+        }
+        d[..4].copy_from_slice(&q);
+        d[4] = floor;
     });
 }
 
@@ -147,6 +170,27 @@ mod tests {
                 8.,
             ]
         );
+    }
+
+    #[test]
+    fn a_tumbled_item_stands_on_its_lowest_corner() {
+        let floor = |heading: f64, q: [f64; 4]| {
+            super::super::cargo_data(12);
+            run(|d| {
+                (d[0], d[1]) = (heading / 2.).sin_cos();
+                d[2..6].copy_from_slice(&q);
+                d[6..].copy_from_slice(&[-0.3, -0.2, -0.1, 0.3, 0.2, 0.1]);
+            });
+            spawn_tumble();
+            run(|d| d[4])
+        };
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        // Upright, on its end and on its side, and at 45 degrees about Z.
+        assert!((floor(1., [0., 0., 0., 1.]) + 0.2).abs() < 1e-12);
+        assert!((floor(1., [0., 0., s, s]) + 0.3).abs() < 1e-12);
+        assert!((floor(1., [s, 0., 0., s]) + 0.1).abs() < 1e-12);
+        let (sin, cos) = (std::f64::consts::PI / 8.).sin_cos();
+        assert!((floor(1., [0., 0., sin, cos]) + 0.5 * s).abs() < 1e-12);
     }
 
     #[test]

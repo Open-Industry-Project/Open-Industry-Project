@@ -104,6 +104,27 @@ pub(super) struct Spec {
     sensor: Vec<f64>,
 }
 
+impl Spec {
+    /// The item's own bounds about its origin. A custom body need not be centred there.
+    fn bounds(&self, half: [f64; 3]) -> geo::Bounds {
+        if self.kind != 3 || self.sensor.is_empty() {
+            return geo::Bounds {
+                lo: half.map(|h| -h),
+                hi: half,
+            };
+        }
+        let mut data = self.sensor.clone();
+        for piece in data.as_chunks_mut::<10>().0 {
+            // A cylinder stores its negative radius and half height.
+            if piece[7] < 0. {
+                piece[7] = -piece[7];
+                piece[9] = piece[7];
+            }
+        }
+        geo::piece_extents(&data)
+    }
+}
+
 #[derive(Deserialize)]
 struct Stock {
     marks: Option<Tags>,
@@ -247,6 +268,8 @@ struct Change {
 
 struct Release {
     yaw: f64,
+    /// A rotation applied before the heading. The lowest corner then stands at the point.
+    tumble: Option<geo::Q>,
     floor: f64,
     half: [f64; 3],
     color: [f64; 3],
@@ -964,6 +987,7 @@ impl Source {
     fn release(&self, yaw: f64, floor: f64) -> Release {
         Release {
             yaw,
+            tumble: None,
             floor,
             half: self.spec.half,
             color: self.spec.color.unwrap_or([1.; 3]),
@@ -986,18 +1010,23 @@ impl Source {
         geometry.command(Group::Geometry, &mut d, || {
             geo::spawn_batch(self.fwd[0], self.fwd[2])
         });
-        let turn = d[6] * 0.5;
-        let pose = [
-            d[3],
-            d[4] - release.floor,
-            d[5],
-            0.,
-            libm::sin(turn),
-            0.,
-            libm::cos(turn),
-        ]
-        .map(|x| x as f32);
         let spec = self.spec.as_ref();
+        let turn = d[6] * 0.5;
+        let (y, w) = (libm::sin(turn), libm::cos(turn));
+        let (q, floor) = match release.tumble {
+            Some(tumble) => {
+                let bounds = spec.bounds(release.half);
+                let mut t = [0.; 12];
+                t[..2].copy_from_slice(&[y, w]);
+                t[2..6].copy_from_slice(&tumble);
+                t[6..9].copy_from_slice(&bounds.lo);
+                t[9..].copy_from_slice(&bounds.hi);
+                geometry.command(Group::Geometry, &mut t, || geo::spawn_tumble());
+                ([t[0], t[1], t[2], t[3]], t[4])
+            }
+            None => ([0., y, 0., w], release.floor),
+        };
+        let pose = [d[3], d[4] - floor, d[5], q[0], q[1], q[2], q[3]].map(|x| x as f32);
         let body = loose_body(world, pose, [0.; 6], spec, release.half, restitution);
         if body == 0 {
             return Err(format!("Invalid cargo collider for {}", self.id));

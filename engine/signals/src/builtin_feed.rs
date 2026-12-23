@@ -9,8 +9,9 @@ const REMAINING: usize = 18;
 const SPAWNED: usize = 19;
 const LIST_INDEX: usize = 20;
 const COUNT: usize = 21;
-const ITEMS: usize = 22;
-const STRIDE: usize = 6;
+const TUMBLE: usize = 22;
+const ITEMS: usize = 23;
+const STRIDE: usize = 10;
 const WIDTH: usize = ITEMS + 8 * STRIDE;
 
 // Mulberry32, including the wrapping multiplies from core/rng.ts.
@@ -20,6 +21,18 @@ fn draw(seed: &mut u32) -> f64 {
     t = (t ^ (t >> 15)).wrapping_mul(t | 1);
     t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
     f64::from(t ^ (t >> 14)) / 4294967296.
+}
+
+/// A quaternion drawn evenly from all orientations (Shoemake's method).
+fn orientation(seed: &mut u32) -> [f64; 4] {
+    let (u, a, b) = (draw(seed), draw(seed) * 2. * PI, draw(seed) * 2. * PI);
+    let (r, s) = ((1. - u).sqrt(), u.sqrt());
+    [
+        r * libm::sin(a),
+        r * libm::cos(a),
+        s * libm::sin(b),
+        s * libm::cos(b),
+    ]
 }
 
 pub fn step(data: &mut [f64]) -> bool {
@@ -101,6 +114,9 @@ pub fn step(data: &mut [f64]) -> bool {
                 d[at + 4] = 0.3 + draw(&mut seed) * 0.2;
                 d[at + 5] = 0.3 + draw(&mut seed) * 0.2;
             }
+            if d[TUMBLE] != 0. {
+                d[at + 6..at + 10].copy_from_slice(&orientation(&mut seed));
+            }
         }
         d[COUNT] += 1.;
         d[SPAWNED] += 1.;
@@ -137,6 +153,39 @@ mod tests {
         assert_eq!(d[ITEMS + 3], 0.4 + 627933444. / unit * 0.4);
         assert_eq!(d[ITEMS + 4], 0.3 + 2007157716. / unit * 0.2);
         assert_eq!(d[ITEMS + 5], 0.3 + 2340967985. / unit * 0.2);
+    }
+
+    #[test]
+    fn tumble_points_items_evenly_in_every_direction() {
+        let mut d = feed();
+        d[0] = 1.;
+        d[5] = 1.;
+        d[TUMBLE] = 1.;
+        // The mean of each axis's square is 1/3 only when all directions are equally likely.
+        let (mut mean, mut square) = ([0.; 3], [0.; 3]);
+        const N: usize = 20_000;
+        for _ in 0..N {
+            step(&mut d);
+            assert!(d[COUNT] >= 1.);
+            let [x, y, z, w] = d[ITEMS + 6..ITEMS + 10] else {
+                panic!()
+            };
+            assert!((x * x + y * y + z * z + w * w - 1.).abs() < 1e-12);
+            // Where the item's own up axis points.
+            let up = [
+                2. * (x * y - w * z),
+                1. - 2. * (x * x + z * z),
+                2. * (y * z + w * x),
+            ];
+            for i in 0..3 {
+                mean[i] += up[i] / N as f64;
+                square[i] += up[i] * up[i] / N as f64;
+            }
+        }
+        for i in 0..3 {
+            assert!(mean[i].abs() < 0.02, "{mean:?}");
+            assert!((square[i] - 1. / 3.).abs() < 0.01, "{square:?}");
+        }
     }
 
     #[test]

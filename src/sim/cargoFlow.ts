@@ -27,6 +27,7 @@ import { filmWeb, LoadFitCache, loadInZone, markPiece, packageMaterialColor, wri
 import { GRID_MIN_ROWS, type CargoRegistry } from './cargoRegistry'
 import type { ZoneBox } from './cargoSensing'
 import type { CargoOp } from './embeddedBehavior'
+import { motionTrig } from '../core/motionTrig'
 import { massOf } from './cargoPort'
 import type { SensorRegistry } from './sensorRegistry'
 import type { BehaviorRecord, LiveBox, PartGroup, RigInstance, StepClock } from './worldTypes'
@@ -42,6 +43,8 @@ export interface SpawnRequest {
   offset?: [number, number, number]
   /** its turn about the vertical from the part's heading (ctx.spawn `yaw`) */
   yaw?: number
+  /** a rotation applied before the heading; the lowest corner then stands at the point */
+  tumble?: Quat
   /** facts the item starts with (ctx.spawn `marks`) */
   marks?: Record<string, CargoMarkValue>
   /** the point is where the item's underside stands, whatever the product (ctx.spawn `base`) */
@@ -607,8 +610,11 @@ export class CargoFlow {
   /** A placed product, a spawned product and a unit piece all use the catalogue's collision shape. */
   private createPiece(packageId: string, params: Record<string, number | boolean | string>, view: CargoView, at: Vec3, turn: number | Quat, request?: SpawnRequest, unitPiece = false): LiveBox | undefined {
     const own = view.body ? { key: view.body.key, pieces: view.body.pieces, product: packageId, params: view.body.params } : { key: cargoRefKey(packageId, params), product: packageId, params }
+    // Before spawnFields, which returns the scratch memory this also uses.
+    const tumble = request?.tumble && typeof turn === 'number' ? tumbled(turn, request.tumble, view) : undefined
     const d = spawnFields(at, view.kind, request, view)
-    const rotation: number | [number, number, number, number] = typeof turn === 'number' ? turn : [turn[0], turn[1], turn[2], turn[3]]
+    if (tumble) d[1] = at[1] - tumble.floor
+    const rotation: number | [number, number, number, number] = tumble?.q ?? (typeof turn === 'number' ? turn : [turn[0], turn[1], turn[2], turn[3]])
     const id = this.cargo.createDynamicBox(at[0], d[1]!, at[2], d[4]!, d[5]!, d[6]!, rotation, d[7]!, view.body?.friction ?? cargoFriction(view.kind), view.kind, null, vecAt(d, 8), own, view.caps, view.softParcel)
     if (id < 0) return undefined
     const born = this.boxes[this.boxes.length - 1]!
@@ -635,6 +641,21 @@ export class CargoFlow {
     this.applyUnits([{ part: load, start, filed: [], stacked }])
     return null
   }
+}
+
+/** The rotation of a tumbled item, and how far its lowest corner is from its origin. */
+function tumbled(turn: number, tumble: Quat, view: CargoView): { q: [number, number, number, number]; floor: number } {
+  const [x, y, z] = view.halfExtents
+  const bounds = view.body && cargoPiecesBounds(view.body.pieces)
+  const { min, max } = bounds || { min: [-x, -y, -z], max: [x, y, z] }
+  const t = geometry.data(12)
+  t[0] = motionTrig.sin(turn / 2)
+  t[1] = motionTrig.cos(turn / 2)
+  t.set(tumble, 2)
+  t.set(min, 6)
+  t.set(max, 9)
+  geometry.wasm.spawn_tumble()
+  return { q: [t[0]!, t[1]!, t[2]!, t[3]!], floor: t[4]! }
 }
 
 /** Resolve catalogue dimensions before Rust applies defaults, overrides and base alignment. */

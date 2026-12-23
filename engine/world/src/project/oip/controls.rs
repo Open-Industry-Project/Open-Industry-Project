@@ -64,7 +64,12 @@ pub(super) fn specialized(
             continue;
         }
         probe["id"] = template["id"].clone();
-        if super::super::signature(&probe, authored)? != template[field] {
+        let mut same = super::super::signature(&probe, authored)? == template[field];
+        if !same && let Some(earlier) = template["earlier"].as_array() {
+            let digest = super::super::signature(&probe, true)?;
+            same = earlier.iter().any(|d| *d == digest);
+        }
+        if !same {
             needed = Some(part);
             continue;
         }
@@ -158,7 +163,8 @@ pub(super) fn prepare(
         .keys()
         .filter(|_| !robot["joints"].is_array())
     {
-        if !keys.contains_key(key) {
+        // A project can hold a copy of the spawner from before the tumble setting.
+        if !keys.contains_key(key) && key != "tumble" {
             return Err(format!("Controller {kind} requires parameter {key}"));
         }
     }
@@ -215,9 +221,13 @@ pub(super) fn assemble(
         row["parts"][0]["rig"]["params"] = params.clone();
         let mut settings = row["defaults"].clone();
         for (key, value) in settings.as_object_mut().ok_or("Missing feeder defaults")? {
+            // A setting the part's copy predates keeps the catalog's default.
+            let Some(given) = params.get(key) else {
+                continue;
+            };
             // JSON source numbers and catalog integers denote the same parameter.
-            if !value.is_number() || value.as_f64() != params[key].as_f64() {
-                *value = params[key].clone();
+            if !value.is_number() || value.as_f64() != given.as_f64() {
+                *value = given.clone();
             }
         }
         crate::contact_scene::configure(row, &json!({"params":settings}), false)

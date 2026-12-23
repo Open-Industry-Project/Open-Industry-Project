@@ -1113,3 +1113,47 @@ fn renamed_and_customized_unit_load_compiles_without_sandbox() {
     }
     assert_eq!(world.products(), 11);
 }
+
+#[test]
+fn a_spawner_from_before_the_tumble_setting_runs_as_the_current_one_does() {
+    let new = source_controller("box-spawner");
+    let source = new["behavior"].as_str().unwrap();
+    let from = source.find("  param tumble").unwrap();
+    let to = from + source[from..].find("  param disable").unwrap();
+    let mut old = new.clone();
+    old["behavior"] = format!("{}{}", &source[..from], &source[to..])
+        .replace(r#", visibleWhen: { param: "tumble", is: false }"#, "")
+        .into();
+    assert!(!old["behavior"].as_str().unwrap().contains("tumble"));
+    // An unchanged copy keeps the lane solver. An edited one is bound from its source.
+    let catalog: Value = serde_json::from_slice(CATALOG).unwrap();
+    let templates = catalog["binding"]["catalog"]["contact"].as_array().unwrap();
+    let mut edited = old.clone();
+    edited["behavior"] = format!("{}\n", old["behavior"].as_str().unwrap()).into();
+    assert!(recipe(&old, "test", templates).unwrap()["guidedRecipe"].is_object());
+    assert!(recipe(&edited, "test", templates).unwrap()["guidedRecipe"].is_null());
+    for (old, params) in [
+        (&old, json!({})),
+        (&edited, json!({})),
+        (&edited, json!({"turnSpread":40,"randomSize":true,"fixedRate":false})),
+    ] {
+        let [old, new] = [old, &new].map(|pkg| {
+            let project = json!({"packages":[pkg], "scene":{"version":scene()["version"], "parts":[
+                {"id":"feed","type":"part","packageId":pkg["id"],"position":[0,3,0],"rotationY":0.2,"params":params}
+            ]}});
+            let mut world =
+                World::from_plan(compile_project(CATALOG, &project, 60).unwrap()).unwrap();
+            for _ in 0..180 {
+                world.step().unwrap();
+            }
+            world
+                .cargo
+                .boxes
+                .iter()
+                .map(|b| (b.half, b.pose))
+                .collect::<Vec<_>>()
+        });
+        assert!(old.len() >= 2);
+        assert_eq!(old, new, "{params}");
+    }
+}

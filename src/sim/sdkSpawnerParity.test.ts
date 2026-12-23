@@ -448,6 +448,26 @@ describe('a spawned item is turned as the spawner says', () => {
     for (const it of items) expect(Math.abs(it.turn - 90)).toBeLessThan(0.01)
   })
 
+  it('Random tumble leaves items at any angle, with the lowest corner at the cone tip', () => {
+    w = spawnerWorld('box-spawner', { tumble: true, boxesPerMinute: 120, length: 0.8, height: 0.3, width: 0.5 })
+    let seen = 0, onEnd = 0, onSide = 0
+    for (let i = 0; i < 1200; i++) {
+      w.step()
+      const f = w.frame()
+      for (; seen < f.count; seen++) {
+        const [x, y, z, q] = Array.from(f.quats.slice(seen * 4, seen * 4 + 4)) as [number, number, number, number]
+        const up = [2 * (x * y + q * z), 1 - 2 * (x * x + z * z), 2 * (y * z - q * x)]
+        const reach = Math.abs(up[0]!) * 0.4 + Math.abs(up[1]!) * 0.15 + Math.abs(up[2]!) * 0.25
+        expect(Math.abs(f.positions[seen * 3 + 1]! - reach - 4.6)).toBeLessThan(0.005)
+        onEnd += +(Math.abs(up[0]!) > 0.7)
+        onSide += +(Math.abs(up[2]!) > 0.7)
+      }
+    }
+    expect(seen).toBe(40)
+    expect(onEnd).toBeGreaterThan(3)
+    expect(onSide).toBeGreaterThan(3)
+  })
+
   it('Random turn spreads the items either side of Turn, and never further', () => {
     const items = dropped({ turn: 20, turnSpread: 30 }, 39.5)
     expect(items.length).toBe(40)

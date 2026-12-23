@@ -62,13 +62,19 @@ fn labels(attributes: &str, values: &str) -> Vec<Value> {
 /// Tags enter the seed before address normalization.
 pub(crate) fn seed(params: &Value, overrides: &Value) -> Option<u32> {
     let mut text = String::from("{");
-    for (i, (key, value)) in params.as_object()?.iter().enumerate() {
-        if i > 0 {
+    let mut first = true;
+    for (key, value) in params.as_object()? {
+        let value = overrides.get(key).unwrap_or(value);
+        // Off, tumble leaves the random sequence as it was before the setting existed.
+        if key == "tumble" && value == false {
+            continue;
+        }
+        if !std::mem::take(&mut first) {
             text.push(',');
         }
         text.push_str(&serde_json::to_string(key).ok()?);
         text.push(':');
-        crate::project::canonical(overrides.get(key).unwrap_or(value), &mut text);
+        crate::project::canonical(value, &mut text);
     }
     text.push('}');
     Some(text.encode_utf16().fold(0x811c_9dc5, |h, unit| {
@@ -157,6 +163,7 @@ pub(super) fn variable(row: &Value, part: &Value) -> bool {
             || get("fixedRate") == false
             || get(rate_key(makes_pallets(row))).as_f64() == Some(0.)
             || get("randomSize") == true
+            || get("tumble") == true
             || get("turnSpread").as_f64().is_some_and(|v| v != 0.)
             || ["boxColors", "mixValues", "productSettings"]
                 .iter()
@@ -197,6 +204,9 @@ pub(super) fn configure(row: &mut Value, part: &Value) -> Option<()> {
         variation["turn"] = params["turn"].as_f64()?.into();
         variation["spread"] = spread.into();
         variation["randomSize"] = size.into();
+        if params["tumble"] == true {
+            variation["tumble"] = true.into();
+        }
         let product = product_settings(params);
         match product.get("cargoModel").filter(|_| !other) {
             Some(model) if model == "softParcel" => super::stock::parcel_feed(row)?,

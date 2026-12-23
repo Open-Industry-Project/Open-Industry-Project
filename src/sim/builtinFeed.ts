@@ -2,7 +2,8 @@ import { CARGO_KIND_BOX, CARGO_KIND_PALLET, cargoKindProduct } from '../core/fra
 import type { PartContext } from '../core/parts/partApi'
 
 type Fields = Record<string, string | number | boolean>
-type Spawn = NonNullable<Parameters<PartContext['spawn']>[0]>
+// `tumble` is only for this controller. ctx.spawn ignores it from a script.
+type Spawn = NonNullable<Parameters<PartContext['spawn']>[0]> & { tumble?: [number, number, number, number] }
 type Emit = (ctx: PartContext, at: number) => void
 
 function settings(json: string): Fields {
@@ -94,6 +95,7 @@ function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit 
   d[12] = Number(p.turnSpread)
   d[13] = +randomSize
   d[14] = +!!p.product
+  d[22] = +!!p.tumble
 
   return (ctx, at) => {
     if (colors.length) request.color = colors[d[at]!]
@@ -104,6 +106,7 @@ function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit 
       params.height = d[at + 4]!
       params.width = d[at + 5]!
     }
+    if (d[22]) request.tumble = [d[at + 6]!, d[at + 7]!, d[at + 8]!, d[at + 9]!]
     ctx.spawn(request)
   }
 }
@@ -120,14 +123,15 @@ export function feedPlan(p: PartContext['params'], pallet: boolean, seed: number
     variation: {
       rate, fixed: !!p.fixedRate, seed, colors, marks, randomSize,
       ...(!pallet && { shuffle: !!p.randomColors, turn: Number(p.turn), spread: Number(p.turnSpread) }),
+      ...(!pallet && !!p.tumble && { tumble: true }),
     },
   }
 }
 
 /** builtin_feed.rs owns the countdown, latch, counters and PRNG in columns
- * 15-21. Each of up to eight items uses six words after the header. */
+ * 15-21. Each of up to eight items uses ten words after the header. */
 export function feed(run: (data: Float64Array) => void, seed: number, pallet: boolean) {
-  const d = new Float64Array(22 + 8 * 6)
+  const d = new Float64Array(23 + 8 * 10)
   d[15] = seed
   let emit: Emit | undefined
   const tick = (ctx: PartContext) => {
@@ -139,7 +143,7 @@ export function feed(run: (data: Float64Array) => void, seed: number, pallet: bo
     const stopped = !ctx.conveyorRunning(p.conveyorId as string) || (ctx.tagDriven(runTag) && !ctx.readTag(runTag))
     d[2] = +(!p.disable && !stopped)
     run(d)
-    for (let i = 0; i < d[21]!; i++) emit(ctx, 22 + i * 6)
+    for (let i = 0; i < d[21]!; i++) emit(ctx, 23 + i * 10)
     ctx.display('spawned', d[19]!)
     if (p.countTag) ctx.writeNumber(p.countTag as string, d[19]!)
   }

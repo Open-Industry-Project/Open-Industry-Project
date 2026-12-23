@@ -56,12 +56,16 @@ oip ProductSpawner {
     desc: "Mass given to every spawned box, whatever its size."
   };
   param turn: number = 0 {
-    unit: "°", min: -180, max: 180, step: 1, label: "Turn",
+    unit: "°", min: -180, max: 180, step: 1, label: "Turn", visibleWhen: { param: "tumble", is: false },
     desc: "How far each item is turned about the vertical from the way the spawner faces, positive counter-clockwise seen from above. 90 drops a box crosswise."
   };
   param turnSpread: number = 0 {
-    unit: "°", min: 0, max: 180, step: 5, label: "Random turn (±)",
+    unit: "°", min: 0, max: 180, step: 5, label: "Random turn (±)", visibleWhen: { param: "tumble", is: false },
     desc: "Turn each item a random amount up to this far either side of Turn. 0 drops every item the same way. 15 is an untidy feed for a squaring bed or a length check; 180 is any way round, as parcels tipped from a chute lie."
+  };
+  param tumble: bool = false {
+    label: "Random tumble",
+    desc: "Give each item a random orientation on all three axes, as bulk parcels tipped into a pile have. Its lowest corner appears at the tip of the drop cone. Turn and Random turn do not apply. A Unit Load stays upright."
   };
   param disable: bool = false {
     label: "Paused",

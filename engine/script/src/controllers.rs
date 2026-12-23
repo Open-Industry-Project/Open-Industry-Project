@@ -93,7 +93,7 @@ const CONTROLLERS: &[Controller] = &[
             ),
             (
                 "boolean",
-                "fixedRate randomColors randomSize disable keepSpacing",
+                "fixedRate randomColors randomSize tumble disable keepSpacing",
             ),
             ("string", "product productSettings mixAttribute mixValues"),
             ("color", "boxColor boxColors"),
@@ -391,6 +391,10 @@ impl Compiler<'_> {
         let tools = arm.as_ref().is_none_or(|a| a.get("tool").is_some());
         for (name, ty) in controller.signature() {
             if !tools && TOOL.split(' ').any(|t| t == name) {
+                continue;
+            }
+            // A project can hold a copy of the spawner from before this setting.
+            if name == "tumble" && !self.params.contains_key(name) {
                 continue;
             }
             let ty = match &columns {

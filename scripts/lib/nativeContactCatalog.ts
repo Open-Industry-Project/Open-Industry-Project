@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { conveyorEndsOf } from '../../src/core/parts/partGeometry'
 import { canonicalJson } from '../../src/core/librarySignature'
 import { sha256Hex } from '../../src/core/sha256'
@@ -61,6 +62,16 @@ function motionRig(pkg: PartPackage) {
   }
 }
 
+// Revisions of a built-in that run exactly as the current one does with its new
+// settings at their defaults. A project's unchanged copy keeps the stock layout.
+const EARLIER: Record<string, string[]> = {
+  'oip.box-spawner': ['14536-1u61owdpckk'], // before the tumble setting
+}
+
+function earlierSources(id: string) {
+  return EARLIER[id]?.map(file => (JSON.parse(readFileSync('test-corpus/parts/' + id + '/' + file + '.json', 'utf8')) as PartPackage).behavior)
+}
+
 // Use the same authored source as the editor. The catalog stores local geometry
 // and port references, never simulated state or recorded motion.
 export async function contactCatalog(packages: PartPackage[]) {
@@ -115,14 +126,16 @@ export async function contactCatalog(packages: PartPackage[]) {
     // A folder stores authored geometry and source, without derived script links or metadata.
     const { id, geometry, materials, conveyor, commsParam, holds, cargo, assembly, ports: declared } = manifestOfPackage(pkg)
     const snap = structureSnap(pkg.snap)
-    const authored = sha256Hex(canonicalJson({ id, geometry, materials, conveyor, ports: declared, commsParam, snap,
-      holds, cargo, assembly, behavior: pkg.behavior.replace(/\r\n/g, '\n') }))
+    const digest = (behavior: string) => sha256Hex(canonicalJson({ id, geometry, materials, conveyor, ports: declared, commsParam, snap,
+      holds, cargo, assembly, behavior: behavior.replace(/\r\n/g, '\n') }))
+    const authored = digest(pkg.behavior)
+    const earlier = earlierSources(pkg.id)?.map(digest)
     // Shape overrides change both the contact bodies and the links carrying
     // them. Send the authored rig to the same binder as project-local parts.
     const rig = pkg.geometry.kind === 'rig' && !pkg.conveyor && !row.cargo.stock.length &&
       (row.parts[0]?.kind === 'passive' || device) &&
       !pkg.geometry.links.some(link => link.conveys || link.zone?.counts === 'overlap')
-    return { ...identities[index], name: pkg.name, authored, defaults, ports, tagFields, commsParam, device, ends, snap,
+    return { ...identities[index], name: pkg.name, authored, earlier, defaults, ports, tagFields, commsParam, device, ends, snap,
       motionRig: motionRig(pkg),
       draw: row.parts[0]?.kind === 'passive' ? drawingBinding(pkg) : undefined,
       geometry: rig ? pkg.geometry : undefined, mayGuide: mayCompile([signature(pkg)]), ...row }
