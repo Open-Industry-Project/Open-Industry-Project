@@ -54,7 +54,7 @@ export function fixedFeed(kind: FeedKind, p: Record<string, ParamValue>, key: (t
     if (typeof p.palletSize !== 'string') return
     request.params = { size: p.palletSize }
   } else {
-    if (p.boxColors || p.mixValues || p.randomSize || p.turnSpread || p.tumble || releaseArea(p) ||
+    if (p.boxColors || p.mixValues || p.randomSize || p.turnSpread || p.orientation === 'any' || releaseArea(p) ||
         typeof p.length !== 'number' || typeof p.height !== 'number' || typeof p.width !== 'number' ||
         typeof p.turn !== 'number') return
     request.params = { length: p.length, height: p.height, width: p.width }

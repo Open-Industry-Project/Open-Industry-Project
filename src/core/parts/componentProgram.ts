@@ -142,6 +142,8 @@ export type ComponentOp =
       runFrom?: string; runSlot?: number
       /** `offset` is where the product's underside goes, not its centre */
       base?: true
+      /** several products a release, over an area or tumbled, each waiting for room */
+      batch?: { length: number; width: number; items: number; scatter: boolean; tumble: boolean; seed: number }
       /** the product's own parameters: what the person chose, then what the part fixes */
       settings?: Record<string, number | boolean | string>; params?: Record<string, number | boolean | string> }
   | { kind: 'despawner'; zone: string; only: string; tag: string; count: string; rate: string; cycle: string }

@@ -264,7 +264,7 @@ fn tumbled_items_start_at_the_cone_tip_at_every_angle() {
         json!({"productSettings":r#"{"cargoModel":"softParcel"}"#}),
     ] {
         let mut settings = params.clone();
-        settings["tumble"] = true.into();
+        settings["orientation"] = "any".into();
         // Slow enough for each item to fall clear of the next.
         settings["boxesPerMinute"] = 60.into();
         let mut world = crate::World::from_plan(compile_at("box", settings, HEIGHT)).unwrap();
@@ -289,7 +289,7 @@ fn tumbled_items_start_at_the_cone_tip_at_every_angle() {
 fn a_tumbled_feed_replays_exactly() {
     let plan = crate::ProjectPlan::from_plan(compile(
         "box",
-        json!({"tumble":true,"fixedRate":false,"boxesPerMinute":240}),
+        json!({"orientation":"any","fixedRate":false,"boxesPerMinute":240}),
     ));
     let mut run = plan.start_recorded().unwrap();
     run.step(150).unwrap();
@@ -303,11 +303,11 @@ fn a_tumbled_feed_replays_exactly() {
 fn tumble_changes_the_random_sequence_only_when_it_is_on() {
     let old = json!({"boxesPerMinute":45,"turnSpread":15});
     let mut new = old.clone();
-    new["tumble"] = false.into();
+    new["orientation"] = "upright".into();
     let none = json!({});
     assert_eq!(seed(&new, &none), seed(&old, &none));
-    assert_eq!(seed(&new, &json!({"tumble":false})), seed(&old, &none));
-    assert_ne!(seed(&new, &json!({"tumble":true})), seed(&old, &none));
+    assert_eq!(seed(&new, &json!({"orientation":"upright"})), seed(&old, &none));
+    assert_ne!(seed(&new, &json!({"orientation":"any"})), seed(&old, &none));
 }
 
 /// Whether two boxes share space, by the exact test the sensors use.
@@ -328,7 +328,7 @@ fn overlap(a: &crate::cargo::Product, b: &crate::cargo::Product) -> bool {
 
 #[test]
 fn one_release_drops_a_level_layer_of_boxes() {
-    let params = json!({"areaLength":3.5,"areaWidth":2.5,"perRelease":25,"boxesPerMinute":50});
+    let params = json!({"releaseFrom":"area","areaLength":3.5,"areaWidth":2.5,"perRelease":25,"boxesPerMinute":50});
     let mut world = crate::World::from_plan(compile_at("box", params, 20.)).unwrap();
     for _ in 0..4 {
         world.step().unwrap();
@@ -358,9 +358,9 @@ fn one_release_drops_a_level_layer_of_boxes() {
 fn released_items_never_start_inside_another() {
     for params in [
         json!({"perRelease":6}),
-        json!({"perRelease":30,"areaLength":1.5,"areaWidth":1.5,"arrangement":"scattered","tumble":true}),
-        json!({"perRelease":12,"areaLength":2,"areaWidth":1.5,"turnSpread":180,"randomSize":true}),
-        json!({"perRelease":8,"areaLength":2,"areaWidth":2,"product":"oip.pallet"}),
+        json!({"releaseFrom":"area","perRelease":30,"areaLength":1.5,"areaWidth":1.5,"arrangement":"scattered","orientation":"any"}),
+        json!({"releaseFrom":"area","perRelease":12,"areaLength":2,"areaWidth":1.5,"turnSpread":180,"randomSize":true}),
+        json!({"releaseFrom":"area","perRelease":8,"areaLength":2,"areaWidth":2,"product":"oip.pallet"}),
     ] {
         let mut settings = params.clone();
         settings["boxesPerMinute"] = 1000.into();
@@ -388,7 +388,7 @@ fn released_items_never_start_inside_another() {
 
 #[test]
 fn a_release_area_turns_with_the_spawner_and_replays_exactly() {
-    let params = json!({"areaLength":4,"perRelease":2,"boxesPerMinute":60});
+    let params = json!({"releaseFrom":"area","areaLength":4,"areaWidth":0,"perRelease":2,"boxesPerMinute":60});
     let part = json!({"id":"feed","type":"part","packageId":"oip.box-spawner","params":params,
         "position":[0,5,0],"rotationY":std::f64::consts::FRAC_PI_2});
     let plan = crate::compile_project(
@@ -414,7 +414,7 @@ fn a_release_area_turns_with_the_spawner_and_replays_exactly() {
 
     let plan = crate::ProjectPlan::from_plan(compile(
         "box",
-        json!({"tumble":true,"perRelease":20,"areaLength":2,"areaWidth":2,"arrangement":"scattered","boxesPerMinute":600}),
+        json!({"releaseFrom":"area","orientation":"any","perRelease":20,"areaLength":2,"areaWidth":2,"arrangement":"scattered","boxesPerMinute":600}),
     ));
     let mut run = plan.start_recorded().unwrap();
     run.step(150).unwrap();
@@ -429,8 +429,9 @@ fn the_release_area_changes_the_random_sequence_only_when_it_is_used() {
     let old = json!({"boxesPerMinute":45,"turnSpread":15});
     let mut new = old.clone();
     for (key, value) in [
-        ("areaLength", json!(0)),
-        ("areaWidth", json!(0)),
+        ("releaseFrom", json!("point")),
+        ("areaLength", json!(2)),
+        ("areaWidth", json!(2)),
         ("perRelease", json!(1)),
         ("arrangement", json!("grid")),
     ] {

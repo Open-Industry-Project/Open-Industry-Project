@@ -124,18 +124,40 @@ try {
     'soft parcels in random sizes': { productSettings: soft, randomSize: true },
     'labelled boxes': { mixAttribute: 'lot,ok', mixValues: '003|true,004|false', boxColors: '#ff0000,#00ff00', randomColors: true },
     'turned pallets': { product: 'oip.pallet', turn: 20, turnSpread: 10, fixedRate: false },
-    'tumbled boxes': { tumble: true, randomSize: true, fixedRate: false },
-    'tumbled pallets': { product: 'oip.pallet', tumble: true },
-    'tumbled soft parcels': { productSettings: soft, tumble: true },
-    'a layer of boxes': { areaLength: 3.5, areaWidth: 2.5, perRelease: 25 },
+    'tumbled boxes': { orientation: 'any', randomSize: true, fixedRate: false },
+    'tumbled pallets': { product: 'oip.pallet', orientation: 'any' },
+    'tumbled soft parcels': { productSettings: soft, orientation: 'any' },
+    'a layer of boxes': { releaseFrom: 'area', areaLength: 3.5, areaWidth: 2.5, perRelease: 25 },
     'a full release point': { perRelease: 6 },
-    'a scattered, tumbled pile': { areaLength: 1.5, areaWidth: 1.5, perRelease: 30, arrangement: 'scattered', tumble: true, randomSize: true },
-    'a row of pallets with random turns': { product: 'oip.pallet', areaLength: 4, perRelease: 3, turnSpread: 180, fixedRate: false },
-    'an area of soft parcels': { productSettings: soft, areaLength: 2, areaWidth: 2, perRelease: 9 },
+    'a scattered, tumbled pile': { releaseFrom: 'area', areaLength: 1.5, areaWidth: 1.5, perRelease: 30, arrangement: 'scattered', orientation: 'any', randomSize: true },
+    'a row of pallets with random turns': { product: 'oip.pallet', releaseFrom: 'area', areaLength: 4, areaWidth: 0, perRelease: 3, turnSpread: 180, fixedRate: false },
+    'an area of soft parcels': { productSettings: soft, releaseFrom: 'area', areaLength: 2, areaWidth: 2, perRelease: 9 },
   })) {
     const feed = part('unit', 'oip.box-spawner', { position: [0, 1.6, 0], params: { ...params, boxesPerMinute: 120 } })
     add('box spawner with ' + name, false, feed)
     add('box spawner with ' + name + ' beside a tilted belt', true, feed, tilted)
+  }
+  // A script's own spawner releases through the same queue.
+  registerPackage({ ...getPackage('oip.box-spawner'), id: 'test.dump', origin: undefined, behavior: `oip Dump {
+    param item: string = "oip.box" { product: true };
+    param every: number = 0.4;
+    param items: number = 1;
+    param long: number = 0;
+    param wide: number = 0;
+    param tumble: bool = false;
+    output made: int = "Made";
+    component spawner { productParam: "item", intervalParam: "every", offset: [0.2, 0.5, 0.1], countTagParam: "made",
+      perReleaseParam: "items", areaLengthParam: "long", areaWidthParam: "wide", tumbleParam: "tumble", OPTIONS };
+  }` }, true)
+  const { behavior } = getPackage('test.dump')
+  for (const [name, options, params] of [
+    ['a layer', 'offsetTo: "underside"', { items: 12, long: 2.4, wide: 1.8 }],
+    ['a loose pile', 'arrangement: "scattered", offsetTo: "underside"', { items: 20, long: 1.5, wide: 1.5, tumble: true }],
+    ['tumbled boxes about their centres', 'offsetTo: "center"', { tumble: true, items: 2 }],
+    ['tumbled pallets', 'offsetTo: "underside"', { item: 'oip.pallet', tumble: true }],
+  ]) {
+    registerPackage({ ...getPackage('test.dump'), behavior: behavior.replace('OPTIONS', options) }, true)
+    add('script spawner with ' + name, false, part('unit', 'test.dump', { position: [0, 1.6, 0], rotationY: 0.3, params }))
   }
 
   // Binding a plan replaces the page's part registry, so one case uses it at a time.

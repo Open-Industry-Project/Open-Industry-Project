@@ -1,5 +1,6 @@
 import { apply, column, cross, direction, dot, inverse, minus, mul, plus, times, unit } from '../../core/geometry/affine'
 import type { RigJoint } from '../../core/parts/partPackage'
+import { showParamShows } from '../../core/rig/rigLinkBody'
 import { jointLimits, type RigParams, type Vec3 } from '../../core/rig/rigPose'
 import { solveRobotIk } from '../../core/robot/robotIk'
 import type { IRenderView, RobotHandle } from '../api'
@@ -88,10 +89,12 @@ export class Robot {
     const out: Handle[] = []
     const ee: Vec3 = spec.end ? column(m.world(spec.end), 3) : [0, 0, 0]
     if (spec.chain.length >= 2) out.push({ name: 'ee', center: ee, at: ee, turn: false, scale: 1 })
+    const links = m.pkg.geometry.kind === 'rig' ? m.pkg.geometry.links : []
     const rectangles = new Map<string, { x?: number; z?: number; y: number }>()
     for (const [key, param] of Object.entries(m.pkg.params)) {
       const h = param.handle
       if (h?.kind !== 'rigSize' || !m.template.indices.has(h.link)) continue
+      if (!showParamShows(links.find(l => l.name === h.link)?.showParam, m.template.params)) continue
       const size = m.template.params[key]
       if (typeof size !== 'number' || !Number.isFinite(size)) continue
       const world = m.world(h.link), y = h.frameY ?? 0

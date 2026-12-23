@@ -624,7 +624,7 @@ export class CargoFlow {
     const fields = spawnFields(at, view.kind, request, view)
     // The space check uses the same scratch memory.
     const d = request?.placed ? fields.slice() : fields
-    if (tumble) d[1] = at[1] - tumble.floor
+    if (tumble && request!.base) d[1] = at[1] - tumble.floor
     const rotation: number | [number, number, number, number] = tumble?.q ?? (typeof turn === 'number' ? turn : [turn[0], turn[1], turn[2], turn[3]])
     if (request?.placed && !this.clear([at[0], d[1]!, at[2]], rotation, boundsOf([d[4]!, d[5]!, d[6]!], view.kind, view.body?.pieces))) return undefined
     const id = this.cargo.createDynamicBox(at[0], d[1]!, at[2], d[4]!, d[5]!, d[6]!, rotation, d[7]!, view.body?.friction ?? cargoFriction(view.kind), view.kind, null, vecAt(d, 8), own, view.caps, view.softParcel)

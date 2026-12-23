@@ -982,7 +982,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
         if (opts?.base === true) req.base = true
         const turn = finiteOrUndef(opts?.yaw)
         if (turn !== undefined && turn !== 0) req.yaw = turn
-        if (builtin?.kind === 'boxFeed') {
+        if (builtin?.kind === 'boxFeed' || reference) {
           const { tumble, placed } = opts as SpawnReq
           if (tumble) req.tumble = tumble
           if (placed) req.placed = placed

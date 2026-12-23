@@ -243,6 +243,11 @@ fn malformed_options_have_located_errors() {
             r#""run""#,
         ),
         (
+            r#"spawner { productParam: "item", intervalParam: "n", offset: [0, 0, 0], tumbleParam: "n" }"#,
+            code::TYPE_MISMATCH,
+            r#""n""#,
+        ),
+        (
             r#"surfaceDrive { speedParam: "n", runFrom: "on", runTagParam: "run" }"#,
             code::INVALID_TARGET,
             "surfaceDrive",

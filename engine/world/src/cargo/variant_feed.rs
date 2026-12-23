@@ -36,6 +36,24 @@ struct Area {
     scatter: bool,
 }
 
+/// The queue of a component spawner that makes several items at once, over an
+/// area or at a random orientation. The component decides when a release starts.
+#[derive(Clone, Deserialize)]
+pub(super) struct Batch {
+    pub floor: f64,
+    pub centred: bool,
+    pub variation: Variation,
+}
+
+impl Batch {
+    pub(super) fn bind(&mut self, half: &[f64; 3]) {
+        let d = &mut self.variation.data;
+        // Every start signal begins a release of its own.
+        d[6] = 1.;
+        d[27..30].copy_from_slice(half);
+    }
+}
+
 const HEADER: usize = 35;
 const STRIDE: usize = 12;
 
@@ -140,6 +158,11 @@ impl Variation {
     /// Say how many of the items offered this step were placed.
     pub(super) fn placed(&mut self, count: usize) {
         self.data[30] = count as f64;
+    }
+
+    /// Every item made so far.
+    pub(super) fn total(&self) -> f64 {
+        self.data[19] + self.data[30]
     }
 
     /// Where the item leaves the spawner, from its usual point.

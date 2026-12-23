@@ -1,32 +1,41 @@
 // A product param's settings, under its dropdown in the Inspector (paramField.tsx loads this on demand): the chosen
 // product's own params, stored on the part as one JSON object in the hidden settings param.
 import type { ReactNode } from 'react'
-import type { PartInstance } from '../../../core/types'
+import type { ParamSpec, PartInstance } from '../../../core/types'
 import type { PartPackage } from '../../../core/parts/partPackage'
-import { labelHead, packageParamSpecs, switchValue, visibleWhenHolds } from '../../../core/packageParams'
+import { labelHead, packageParamSpecs, partParamSpecs, switchValue, visibleWhenHolds } from '../../../core/packageParams'
 import { titleCase } from './shared'
 import type { Update } from './shared'
 
 /**
  * A product param's settings ({@link TextParamSpec.settings}): the chosen product's own params, edited as fields under
  * the dropdown and stored on the part as one JSON object in the hidden settings param. Only what differs from the
- * product's default is kept, so an untouched field follows the product if its definition changes.
+ * product's default is kept, so an untouched field follows the product if its definition changes. A setting the part
+ * has a field of its own for while this product is chosen (the Spawner's Box length) is left out: the part reads
+ * its own, so this one would do nothing.
  */
 export function ProductSettings({
   pkg,
+  owner,
+  productKey,
   settingsKey,
   stored,
   disabled,
   update,
 }: {
   pkg: PartPackage
+  owner: PartInstance
+  productKey: string
   settingsKey: string
   stored: unknown
   disabled: boolean
   update: Update
 }) {
   const values = parseProductSettings(stored)
-  const specs = packageParamSpecs(pkg).filter((s) => !s.hidden && (s.kind === 'enum' || s.kind === 'number' || s.kind === 'boolean' || (s.kind === 'color' && !s.list) || (s.kind === 'text' && !s.product)))
+  const own = partParamSpecs(owner).filter((s) => s.visibleWhen?.param === productKey && visibleWhenHolds(s.visibleWhen, pkg.id))
+  // A color goes by its kind, since the Spawner names it boxColor and the Box color.
+  const replaced = (s: ParamSpec) => own.some((o) => o.key === s.key || (o.kind === 'color' && !o.list && s.kind === 'color'))
+  const specs = packageParamSpecs(pkg).filter((s) => !s.hidden && !replaced(s) && (s.kind === 'enum' || s.kind === 'number' || s.kind === 'boolean' || (s.kind === 'color' && !s.list) || (s.kind === 'text' && !s.product)))
   const all = packageParamSpecs(pkg)
   const set = (key: string, value: string | number | boolean, def: unknown): void =>
     update(`Edit ${pkg.name} setting`, settingsKey, (p) => {

@@ -119,12 +119,12 @@ pub(super) fn configure(row: &mut Value, part: &Value, key: &str, value: &Value)
     }
     match key {
         "fixedRate" if value.is_boolean() => (),
-        "randomSize" | "randomColors" | "tumble" if !pallet && value.is_boolean() => (),
+        "randomSize" | "randomColors" if !pallet && value.is_boolean() => (),
         "boxColors" | "mixAttribute" | "mixValues" | "productSettings"
             if !pallet && value.is_string() => {}
         "turnSpread" | "areaLength" | "areaWidth" | "perRelease"
             if !pallet && value.is_number() => {}
-        "arrangement" if !pallet && value.is_string() => (),
+        "releaseFrom" | "arrangement" | "orientation" if !pallet && value.is_string() => (),
         "palletSize" if pallet => return feed_shape(row, part),
         "length" | "height" | "width" if !pallet => return feed_shape(row, part),
         "release" if !pallet && matches!(value.as_str()?, "enable" | "interval") => {

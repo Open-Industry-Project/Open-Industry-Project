@@ -448,8 +448,8 @@ describe('a spawned item is turned as the spawner says', () => {
     for (const it of items) expect(Math.abs(it.turn - 90)).toBeLessThan(0.01)
   })
 
-  it('Random tumble leaves items at any angle, with the lowest corner at the cone tip', () => {
-    w = spawnerWorld('box-spawner', { tumble: true, boxesPerMinute: 120, length: 0.8, height: 0.3, width: 0.5 })
+  it('Any way up leaves items at any angle, with the lowest corner at the cone tip', () => {
+    w = spawnerWorld('box-spawner', { orientation: 'any', boxesPerMinute: 120, length: 0.8, height: 0.3, width: 0.5 })
     let seen = 0, onEnd = 0, onSide = 0
     for (let i = 0; i < 1200; i++) {
       w.step()
@@ -469,7 +469,7 @@ describe('a spawned item is turned as the spawner says', () => {
   })
 
   it('drops a layer of boxes over the release area at one height', () => {
-    w = spawnerWorld('box-spawner', { areaLength: 2.1, areaWidth: 1.5, perRelease: 9, boxesPerMinute: 60 })
+    w = spawnerWorld('box-spawner', { releaseFrom: 'area', areaLength: 2.1, areaWidth: 1.5, perRelease: 9, boxesPerMinute: 60 })
     for (let i = 0; i < 2; i++) w.step()
     const f = w.frame()
     expect(f.count).toBe(9)

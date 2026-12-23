@@ -18,7 +18,14 @@ struct Controller {
 }
 
 /// Spawner settings that an older copy of the part does not have.
-const ADDED_FEED: [&str; 5] = ["tumble", "areaLength", "areaWidth", "perRelease", "arrangement"];
+const ADDED_FEED: [&str; 6] = [
+    "releaseFrom",
+    "areaLength",
+    "areaWidth",
+    "arrangement",
+    "orientation",
+    "perRelease",
+];
 
 const CONTROLLERS: &[Controller] = &[
     Controller {
@@ -96,11 +103,11 @@ const CONTROLLERS: &[Controller] = &[
             ),
             (
                 "boolean",
-                "fixedRate randomColors randomSize tumble disable keepSpacing",
+                "fixedRate randomColors randomSize disable keepSpacing",
             ),
             ("string", "product productSettings mixAttribute mixValues"),
             ("color", "boxColor boxColors"),
-            ("enum", "release arrangement"),
+            ("enum", "release releaseFrom arrangement orientation"),
             ("partRef", "conveyorId"),
             ("in:BOOL", "runTag"),
             ("out:DINT", "countTag"),

@@ -60,7 +60,7 @@ interface Kernel {
 let wasm: Kernel | undefined
 let capacity = 0
 let address = 0
-function runner(kind: number) {
+export function runner(kind: number) {
   const kernel = wasm ??= signalInstance() as Kernel
   let scratch: Float64Array | undefined
   // No callbacks or allocations inside builtin_step. Reacquire the view

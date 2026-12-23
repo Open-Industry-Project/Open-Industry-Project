@@ -69,6 +69,27 @@ it('releases a spawner on the step after the script output, with the product par
   }
 })
 
+it('offers a release again until each product has room, and counts what was placed', () => {
+  const maker = open(`oip Maker {
+    param item: string = "oip.box" { product: true };
+    param every: number = 100;
+    param items: number = 3;
+    param long: number = 3;
+    input go: bool = "Go";
+    output made: int = "Made";
+    component spawner { productParam: "item", intervalParam: "every", offset: [0, 1, 0], runTagParam: "go",
+      countTagParam: "made", perReleaseParam: "items", areaLengthParam: "long" };
+  }`)
+  // Room for one product on the first step, for none on the second, then for the rest.
+  const steps = [1, 0, 2, 0].map((room, i) => {
+    const out = tick(maker, { tags: { Go: i === 0 }, driven: { Go: true } })
+    const at = out.spawns.map(s => s.offset![0])
+    out.spawns.slice(0, room).forEach(s => s.placed!())
+    return [at, out.tags.Made]
+  })
+  expect(steps).toEqual([[[-1, 0, 1], 0], [[0, 1], 1], [[0, 1], 1], [[], 3]])
+})
+
 it('advances a source clock only with its own handle and clears it on release', () => {
   const { source } = feederScene('oip')
   const params = { extend: 0.25, retract: 0.5, interval: 0.5 }

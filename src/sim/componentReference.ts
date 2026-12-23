@@ -2,6 +2,8 @@ import type { PartContext } from '../core/parts/partApi'
 import { ComponentIR } from '../core/parts/componentIR'
 import type { ComponentOp, RowPoseOp, TextOp, VehicleOp, ZoneOp } from '../core/parts/componentProgram'
 import { logicReference } from './componentLogicReference'
+import { releaseQueue } from './builtinFeed'
+import { runner } from './builtinRuntime'
 import { directMotion } from './componentReferenceMotion'
 import type { BehaviorInput, BehaviorOutput, CargoOp } from './behaviorTypes'
 import { cargoRequest, cargoSample, spawnRequest } from './cargoPort'
@@ -74,6 +76,7 @@ function bind(ops: readonly ComponentOp[]) {
 export function componentReference(ops: readonly ComponentOp[], rowPlaces?: (row: string) => readonly (readonly number[])[]) {
   let plan: ReturnType<typeof bind> | undefined
   const script = ops[ops.length - 1]
+  let queue: ReturnType<typeof releaseQueue> | undefined
   const places = new Map<string, readonly (readonly number[])[]>()
   /** A drive's target in PLC units, or NaN while it has none. The script runs last, so its outputs hold the
    *  preceding step's values. */
@@ -213,9 +216,13 @@ export function componentReference(ops: readonly ComponentOp[], rowPlaces?: (row
         if (r.kind === 'spawner') {
           const local = r.runFrom || r.runSlot !== undefined
           const command = !!r.product && (local ? !!level('', r.runFrom, r.runSlot, plan, ctx, outputs) : !r.tag || ctx.readTag(r.tag))
-          if (wasm.component_source(row, extension, command, ctx.dt)) ctx.spawn(spawnRequest(r))
+          const release = !!wasm.component_source(row, extension, command, ctx.dt)
+          let count = devices.physicalResult[0]!
+          if (r.batch) {
+            queue ??= releaseQueue(runner(6), r.batch, spawnRequest(r))
+            count = queue(ctx, release)
+          } else if (release) ctx.spawn(spawnRequest(r))
           if (wasm.component_enabled(extension, command)) ctx.again()
-          const count = devices.physicalResult[0]!
           ctx.display('spawned', count)
           if (r.count) ctx.writeNumber(r.count, count)
         } else {

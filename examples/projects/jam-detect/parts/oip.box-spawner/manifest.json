@@ -59,6 +59,7 @@
       },
       {
         "name": "releaseArea",
+        "showParam": "releaseFrom=area",
         "shape": {
           "kind": "box",
           "size": [

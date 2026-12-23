@@ -381,6 +381,142 @@ fn a_spawner_refuses_parameters_its_product_cannot_take() {
     }
 }
 
+/// A dump 3 m up that releases when On is given. The box is 0.6 x 0.3 x 0.5 m.
+fn dump(options: &str, params: Value) -> Value {
+    let mut project = gate(
+        &format!(
+            r#"oip Dump {{
+            param item: string = "oip.box" {{ product: true }};
+            param tall: number = 0.3;
+            param wide: number = 0.5;
+            param every: number = 100;
+            param long: number = 0;
+            param across: number = 0;
+            param items: number = 1;
+            param tumble: bool = false;
+            input on: bool = "On";
+            output made: int = "Made";
+            component spawner {{ productParam: "item", intervalParam: "every", offset: [0, 3, 0],
+                runTagParam: "on", countTagParam: "made", productParams: {{ height: "tall", width: "wide" }},
+                areaLengthParam: "long", areaWidthParam: "across", perReleaseParam: "items",
+                tumbleParam: "tumble", {options} }};
+        }}"#
+        ),
+        json!([]),
+    );
+    project["scene"]["parts"][0]["params"] = params;
+    project
+}
+
+/// The least and greatest height of a box's corners.
+fn heights(b: &crate::cargo::Product) -> [f64; 2] {
+    let [x, y, z, w] = [3, 4, 5, 6].map(|i| f64::from(b.pose[i]));
+    let up = [
+        2. * (x * y + w * z),
+        1. - 2. * (x * x + z * z),
+        2. * (y * z - w * x),
+    ];
+    let reach: f64 = (0..3).map(|i| (up[i] * b.half[i]).abs()).sum();
+    [f64::from(b.pose[1]) - reach, f64::from(b.pose[1]) + reach]
+}
+
+#[test]
+fn a_component_spawner_releases_a_level_grid_once_per_command() {
+    let params = json!({"long":2.4,"across":1.8,"items":12});
+    let mut world = run(&dump(r#"offsetTo: "underside""#, params), &["On"]);
+    set(&mut world, json!({"On":true}));
+    // Eight of the twelve appear on the first step and the rest on the second.
+    steps(&mut world, 1);
+    assert_eq!(world.cargo.boxes.len(), 8);
+    assert_eq!(tag(&world, "Made"), 0.);
+    // The command turns off part way, and the release still finishes.
+    set(&mut world, json!({"On":false}));
+    steps(&mut world, 1);
+    assert_eq!(world.cargo.boxes.len(), 12);
+    assert_eq!(tag(&world, "Made"), 8.);
+    let mut at: Vec<_> = (world.cargo.boxes.iter())
+        .map(|b| [b.pose[0], b.pose[2]].map(|v| (f64::from(v) * 1000.).round()))
+        .collect();
+    at.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    at.dedup();
+    // Four columns 0.6 m apart and three rows 0.6 m apart, about the offset.
+    let want: Vec<_> = (0..12)
+        .map(|i| [f64::from(i / 3) * 600. - 900., f64::from(i % 3) * 600. - 600.])
+        .collect();
+    assert_eq!(at, want);
+    // The part stands 0.05 m up, and every underside starts at the offset.
+    near(heights(&world.cargo.boxes[11])[0], 3.05, 2e-3);
+    steps(&mut world, HZ);
+    assert_eq!(world.cargo.boxes.len(), 12);
+    assert_eq!(tag(&world, "Made"), 12.);
+    set(&mut world, json!({"On":true}));
+    steps(&mut world, 5);
+    assert_eq!(world.cargo.boxes.len(), 24);
+}
+
+#[test]
+fn a_component_spawner_tumbles_about_the_centre_or_above_the_underside() {
+    for (place, lowest) in [("center", false), ("underside", true)] {
+        let params = json!({"tumble":true});
+        let project = dump(&format!(r#"offsetTo: "{place}""#), params);
+        let mut world = run(&project, &["On"]);
+        set(&mut world, json!({"On":true}));
+        steps(&mut world, 1);
+        let b = &world.cargo.boxes[0];
+        assert!(b.pose[4].abs() < 0.99, "{:?}", b.pose);
+        let at = if lowest {
+            heights(b)[0]
+        } else {
+            f64::from(b.pose[1])
+        };
+        near(at, 3.05, 2e-3);
+    }
+}
+
+#[test]
+fn scattered_items_wait_for_room_and_never_start_inside_each_other() {
+    // Forty boxes cannot share this area at once, so later ones wait for the first to fall.
+    let params = json!({"long":1.6,"across":1.6,"items":40,"tumble":true});
+    let project = dump(r#"arrangement: "scattered""#, params);
+    let mut world = run(&project, &["On"]);
+    set(&mut world, json!({"On":true}));
+    steps(&mut world, 1);
+    assert!((1..8).contains(&world.cargo.boxes.len()));
+    for _ in 0..HZ * 10 {
+        let before = world.cargo.boxes.len();
+        steps(&mut world, 1);
+        for b in &world.cargo.boxes[before..] {
+            // A box pushed out of another one would start with a sideways or upward speed.
+            assert!(b.pose[0].abs() < 0.8 && b.pose[2].abs() < 0.8);
+            near(f64::from(b.pose[1]), 3.05, 2e-3);
+        }
+    }
+    assert_eq!(world.cargo.boxes.len(), 40);
+    assert_eq!(tag(&world, "Made"), 40.);
+    // Everything has come to rest on the floor or on another box.
+    let low = (world.cargo.boxes.iter()).map(|b| heights(b)[0]);
+    assert!(low.fold(f64::MAX, f64::min) > -0.01);
+}
+
+#[test]
+fn a_release_is_skipped_while_the_last_one_waits_and_every_run_is_the_same() {
+    let params = json!({"items":3,"every":0.05,"tumble":true});
+    let poses = || {
+        let mut world = run(&dump(r#"offsetTo: "center""#, params.clone()), &["On"]);
+        set(&mut world, json!({"On":true}));
+        steps(&mut world, HZ * 2);
+        // From one point only a fallen box makes room for the next. Falling its
+        // own size takes about 0.3 s, far longer than the interval.
+        assert!((4..12).contains(&world.cargo.boxes.len()));
+        set(&mut world, json!({"On":false}));
+        steps(&mut world, HZ * 2);
+        let made = world.cargo.boxes.len();
+        assert_eq!(made % 3, 0, "{made}");
+        world.cargo.boxes.iter().map(|b| b.pose).collect::<Vec<_>>()
+    };
+    assert_eq!(poses(), poses());
+}
+
 #[test]
 fn a_spawner_makes_a_project_product() {
     let mut project = gate(

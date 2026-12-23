@@ -582,6 +582,9 @@ impl World {
                     if let Some(offset) = d.spawn.take() {
                         self.cargo.dispense_at(&p.id, [offset])?;
                     }
+                    if let Some(q) = &mut d.queue {
+                        q.made = self.cargo.release_batch(&p.id, q.offset, q.start, dt)?;
+                    }
                     velocity = d.velocity;
                     if d.mark_scanned
                         && let Some(row) = readings.read

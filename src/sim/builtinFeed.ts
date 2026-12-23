@@ -80,8 +80,8 @@ function release(p: PartContext['params'], pallet: boolean) {
 }
 
 // Spawner settings that a project's older copy does not have, and the value of
-// each that changes nothing.
-const ADDED: Fields = { tumble: false, areaLength: 0, areaWidth: 0, perRelease: 1, arrangement: 'grid' }
+// each in a new one.
+const ADDED: Fields = { releaseFrom: 'point', areaLength: 2, areaWidth: 2, arrangement: 'grid', orientation: 'upright', perRelease: 1 }
 
 /** The parameters the random sequence is seeded from. At its default, a newer
  * setting leaves the sequence as it was before the setting existed. */
@@ -91,9 +91,10 @@ export function feedSeeding<P extends object>(params: P): P {
 
 /** The release area of a spawner that has one, or releases several items at once. */
 export function releaseArea(p: PartContext['params']) {
-  const length = Math.max(0, Number(p.areaLength ?? 0)), width = Math.max(0, Number(p.areaWidth ?? 0))
+  const spread = p.releaseFrom === 'area'
+  const length = spread ? Math.max(0, Number(p.areaLength)) : 0, width = spread ? Math.max(0, Number(p.areaWidth)) : 0
   const items = Math.min(200, Math.max(1, Math.floor(Number(p.perRelease ?? 1))))
-  if (length > 0 || width > 0 || items > 1) return { length, width, items, scatter: p.arrangement === 'scattered' }
+  if (length > 0 || width > 0 || items > 1) return { length, width, items, scatter: spread && p.arrangement === 'scattered' }
 }
 
 // ctx.spawn copies the selected fields on each release.
@@ -112,7 +113,7 @@ function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit 
   d[12] = Number(p.turnSpread)
   d[13] = +randomSize
   d[14] = +!!p.product
-  d[22] = +!!p.tumble
+  d[22] = +(p.orientation === 'any')
   const area = releaseArea(p)
   if (area) {
     d.set([area.items, area.length, area.width, +area.scatter], 23)
@@ -149,7 +150,7 @@ export function feedPlan(p: PartContext['params'], pallet: boolean, seed: number
     variation: {
       rate, fixed: !!p.fixedRate, seed, colors, marks, randomSize,
       ...(!pallet && { shuffle: !!p.randomColors, turn: Number(p.turn), spread: Number(p.turnSpread) }),
-      ...(!pallet && !!p.tumble && { tumble: true }),
+      ...(!pallet && p.orientation === 'any' && { tumble: true }),
       ...(area && { area }),
     },
   }
@@ -176,4 +177,36 @@ export function feed(run: (data: Float64Array) => void, seed: number, pallet: bo
     if (p.countTag) ctx.writeNumber(p.countTag as string, d[19]!)
   }
   return { tick, state: d }
+}
+
+/** The queue of a component spawner that makes several items at once, over an area or tumbled. The component decides
+ *  when a release starts. Answers how many items it has made. */
+export function releaseQueue(run: (data: Float64Array) => void, batch: { length: number; width: number; items: number; scatter: boolean; tumble: boolean; seed: number },
+  request: Spawn & { offset: [number, number, number] }) {
+  const d = new Float64Array(35 + 8 * 12)
+  // Every start signal begins a release of its own, however soon it follows the last.
+  d[4] = 1e9
+  d[5] = d[6] = d[14] = 1
+  d[15] = batch.seed
+  d[22] = +batch.tumble
+  d.set([batch.items, batch.length, batch.width, +batch.scatter], 23)
+  const view = cargoView({ id: '', type: 'part', packageId: request.part!, position: [0, 0, 0], rotationY: 0, params: request.params ?? {} })
+  if (view) d.set(view.halfExtents, 27)
+  const placed = () => { d[30]!++ }
+  const [x, y, z] = request.offset
+  return (ctx: PartContext, start: boolean): number => {
+    const made = d[19]! + d[30]!
+    d[0] = ctx.dt
+    d[2] = +start
+    run(d)
+    for (let i = 0; i < d[21]!; i++) {
+      const at = 35 + i * 12
+      const item: Spawn = { ...request, offset: [x + d[at + 10]!, y, z + d[at + 11]!], placed }
+      if (batch.tumble) item.tumble = [d[at + 6]!, d[at + 7]!, d[at + 8]!, d[at + 9]!]
+      ctx.spawn(item)
+    }
+    // A waiting item looks for room on the next step, and a placed one is counted there.
+    if (d[21]) ctx.again()
+    return made
+  }
 }

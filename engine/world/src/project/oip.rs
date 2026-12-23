@@ -571,14 +571,25 @@ fn install_device(row: &mut Value, mut ops: Vec<Value>) -> Result<(), String> {
         if op["kind"] == "spawner" && op["product"] != "" {
             let key = op["product"].as_str().ok_or("Missing spawner product")?;
             let product = spawned(row, op, key)?;
-            if op["base"] == true {
+            let mut source =
+                json!({"id":"unit","pos":[0,0,0],"fwd":[1,0,0],"spec":product["spec"]});
+            let based = op["base"] == true;
+            let floor = if based {
+                crate::contact_scene::feed::underside(&product["spec"])
+                    .ok_or("Missing product bounds")?
+            } else {
+                0.
+            };
+            let batch = &op["batch"];
+            if batch.is_object() {
+                // A turned item has its own underside, so the queue places it.
+                source["batch"] = json!({"floor":floor,"centred":!based,"variation":{
+                    "seed":batch["seed"],"rate":1e9,"fixed":true,"tumble":batch["tumble"],"area":batch}});
+            } else if based {
                 let y = op["offset"][1].as_f64().ok_or("Invalid spawn offset")?;
-                let floor = crate::contact_scene::feed::underside(&product["spec"])
-                    .ok_or("Missing product bounds")?;
                 op["offset"][1] = (y - floor).into();
             }
-            row["cargo"]["dispensers"] =
-                json!([{"id":"unit","pos":[0,0,0],"fwd":[1,0,0],"spec":product["spec"]}]);
+            row["cargo"]["dispensers"] = json!([source]);
             row["cargo"]["shapeRefs"] = product["shapeRefs"].clone();
         }
     }

@@ -366,6 +366,8 @@ export function ParamField({
             <ProductSettings
               key={chosen.id}
               pkg={chosen}
+              owner={part}
+              productKey={spec.key}
               settingsKey={spec.settings}
               stored={sharedParam(parts, spec.settings).value}
               disabled={disabled}

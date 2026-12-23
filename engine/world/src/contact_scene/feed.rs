@@ -59,7 +59,6 @@ fn labels(attributes: &str, values: &str) -> Vec<Value> {
 }
 
 enum Off {
-    No,
     Number(f64),
     Text(&'static str),
 }
@@ -67,7 +66,6 @@ enum Off {
 impl Off {
     fn matches(&self, value: &Value) -> bool {
         match self {
-            Self::No => value == false,
             Self::Number(n) => value.as_f64() == Some(*n),
             Self::Text(s) => value == s,
         }
@@ -75,11 +73,12 @@ impl Off {
 }
 
 /// Spawner settings that a project's older copy does not have, and the value of
-/// each that changes nothing.
-const ADDED: [(&str, Off); 5] = [
-    ("tumble", Off::No),
-    ("areaLength", Off::Number(0.)),
-    ("areaWidth", Off::Number(0.)),
+/// each in a new one.
+const ADDED: [(&str, Off); 6] = [
+    ("releaseFrom", Off::Text("point")),
+    ("orientation", Off::Text("upright")),
+    ("areaLength", Off::Number(2.)),
+    ("areaWidth", Off::Number(2.)),
     ("perRelease", Off::Number(1.)),
     ("arrangement", Off::Text("grid")),
 ];
@@ -89,12 +88,17 @@ pub(crate) fn added(key: &str) -> bool {
 }
 
 /// The release area of a spawner that has one, or releases several items at once.
-fn area(params: &Value) -> Option<Value> {
-    let get = |key: &str| params[key].as_f64().unwrap_or(0.);
-    let (length, width) = (get("areaLength").max(0.), get("areaWidth").max(0.));
-    let items = get("perRelease").floor().clamp(1., 200.);
+fn area<'a>(get: impl Fn(&str) -> &'a Value) -> Option<Value> {
+    let spread = get("releaseFrom") == "area";
+    let side = |key: &str| {
+        let size = get(key).as_f64().filter(|_| spread);
+        size.unwrap_or(0.).max(0.)
+    };
+    let (length, width) = (side("areaLength"), side("areaWidth"));
+    let items = get("perRelease").as_f64().unwrap_or(1.);
+    let items = items.floor().clamp(1., 200.);
     (length > 0. || width > 0. || items > 1.).then(|| {
-        json!({"length":length,"width":width,"items":items,"scatter":params["arrangement"] == "scattered"})
+        json!({"length":length,"width":width,"items":items,"scatter":spread && get("arrangement") == "scattered"})
     })
 }
 
@@ -203,11 +207,8 @@ pub(super) fn variable(row: &Value, part: &Value) -> bool {
             || get("fixedRate") == false
             || get(rate_key(makes_pallets(row))).as_f64() == Some(0.)
             || get("randomSize") == true
-            || get("tumble") == true
-            || ["areaLength", "areaWidth"]
-                .iter()
-                .any(|key| get(key).as_f64().is_some_and(|v| v > 0.))
-            || get("perRelease").as_f64().is_some_and(|v| v > 1.)
+            || get("orientation") == "any"
+            || area(get).is_some()
             || get("turnSpread").as_f64().is_some_and(|v| v != 0.)
             || ["boxColors", "mixValues", "productSettings"]
                 .iter()
@@ -248,10 +249,10 @@ pub(super) fn configure(row: &mut Value, part: &Value) -> Option<()> {
         variation["turn"] = params["turn"].as_f64()?.into();
         variation["spread"] = spread.into();
         variation["randomSize"] = size.into();
-        if params["tumble"] == true {
+        if params["orientation"] == "any" {
             variation["tumble"] = true.into();
         }
-        if let Some(area) = area(params) {
+        if let Some(area) = area(|key| &params[key]) {
             variation["area"] = area;
         }
         let product = product_settings(params);

@@ -189,6 +189,8 @@ pub(super) struct Source {
     fwd: [f64; 3],
     #[serde(deserialize_with = "shared_spec")]
     spec: Arc<Spec>,
+    #[serde(default)]
+    batch: Option<Box<variant_feed::Batch>>,
 }
 
 fn shared_spec<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Arc<Spec>, D::Error> {
@@ -270,6 +272,8 @@ struct Release {
     yaw: f64,
     /// A rotation applied before the heading. The lowest corner then stands at the point.
     tumble: Option<geo::Q>,
+    /// The point is the item's centre however it is turned.
+    centred: bool,
     floor: f64,
     half: [f64; 3],
     color: [f64; 3],
@@ -471,6 +475,9 @@ impl Cargo {
                 .into_iter()
                 .map(|mut s| {
                     Arc::make_mut(&mut s.spec).origin = Some(s.id.clone());
+                    if let Some(batch) = &mut s.batch {
+                        batch.bind(&s.spec.half);
+                    }
                     (s.id.clone(), s)
                 })
                 .collect(),
@@ -947,6 +954,44 @@ impl Cargo {
         self.publish_dispensed(first, id)
     }
 
+    /// Offer the items of a component spawner's releases, and answer how many
+    /// it has made in all. The first with no room keeps the rest waiting.
+    pub(super) fn release_batch(
+        &mut self,
+        id: &str,
+        offset: [f64; 3],
+        start: bool,
+        dt: f64,
+    ) -> Result<f64, String> {
+        let missing = || format!("Missing release queue {id}");
+        let source = self.dispensers.get_mut(id).ok_or_else(missing)?;
+        let mut batch = source.batch.take().ok_or_else(missing)?;
+        let first = self.boxes.len();
+        let (n, _) = batch.variation.advance(dt, false, start)?;
+        for i in 0..n {
+            let mut release = source.release(0., batch.floor);
+            release.centred = batch.centred;
+            batch.variation.select(i, &mut release);
+            let [x, z] = batch.variation.shift(i);
+            let at = [offset[0] + x, offset[1], offset[2] + z];
+            let pose = source.pose(&mut self.geometry, at, &release);
+            let bounds = source.spec.bounds(release.half);
+            if !clear(&mut self.geometry, &self.boxes, pose, bounds) {
+                break;
+            }
+            let mut item = source.make(self.world, self.restitution, pose, release)?;
+            item.pose = pose;
+            item.born_step = self.step_count;
+            self.parcels.add(&item);
+            self.boxes.push(item);
+        }
+        batch.variation.placed(self.boxes.len() - first);
+        let total = batch.variation.total();
+        source.batch = Some(batch);
+        self.publish_dispensed(first, id)?;
+        Ok(total)
+    }
+
     pub(super) fn make_stock(
         &mut self,
         source: &Source,
@@ -994,6 +1039,7 @@ impl Source {
             pos,
             fwd,
             spec: Arc::new(spec),
+            batch: None,
         }
     }
 
@@ -1006,6 +1052,7 @@ impl Source {
         Release {
             yaw,
             tumble: None,
+            centred: false,
             floor,
             half: self.spec.half,
             color: self.spec.color.unwrap_or([1.; 3]),
@@ -1045,7 +1092,8 @@ impl Source {
                 t[6..9].copy_from_slice(&bounds.lo);
                 t[9..].copy_from_slice(&bounds.hi);
                 geometry.command(Group::Geometry, &mut t, || geo::spawn_tumble());
-                ([t[0], t[1], t[2], t[3]], t[4])
+                let floor = if release.centred { 0. } else { t[4] };
+                ([t[0], t[1], t[2], t[3]], floor)
             }
             None => ([0., y, 0., w], release.floor),
         };

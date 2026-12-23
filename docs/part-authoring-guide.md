@@ -970,6 +970,32 @@ not positive. The values are read for each placement when the run is built, not 
 A product parameter's `settings` also reach the product. `productParams` wins where both name a parameter, and a
 setting that the product does not have is ignored.
 
+A spawner can also release a layer or a loose pile, for a machine such as a tipper or a layer former:
+
+```text
+param perDump: number = 40;
+param bedLength: number = 2.4;
+param bedWidth: number = 1.6;
+param loose: bool = true;
+component spawner {
+  productParam: "product", intervalParam: "again", offset: [0, 2, 0], runFrom: "release",
+  perReleaseParam: "perDump", areaLengthParam: "bedLength", areaWidthParam: "bedWidth",
+  arrangement: "scattered", tumbleParam: "loose"
+};
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `perReleaseParam` | 1 | products in each release, 1 to 200 |
+| `areaLengthParam`, `areaWidthParam` | 0 | the size in metres of the rectangle the products appear over, along the part's X and Z and centred on `offset` |
+| `arrangement` | `"grid"` | `"grid"` for even rows, `"scattered"` for random places inside the rectangle |
+| `tumbleParam` | false | true gives each product a random orientation. With `offsetTo: "underside"` its lowest corner stands at `offset` |
+
+When any of these changes the release, each product waits until no other cargo is in its space. At most eight appear in
+one step. A release that has begun finishes even if the command turns off. A command or an interval that comes due while products still wait
+is skipped. `countTagParam` counts products, one step after they appear. The same settings give the same places and
+orientations on every run.
+
 ### Reusing a catalog controller or drawing
 
 Start from a copy of a part with the right rig. Keep its parameter names, types, tag

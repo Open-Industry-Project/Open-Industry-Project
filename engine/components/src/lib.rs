@@ -155,6 +155,28 @@ impl<'a> Placement<'a> {
         Ok(())
     }
 
+    /// A release of several products, over an area or at a random orientation.
+    /// Absent when every option is at the value that changes nothing.
+    fn batch(&self, row: &mut Value, c: &Value) -> Result<()> {
+        let length = self.optional_number(&c["areaLengthParam"], 0.)?.max(0.);
+        let width = self.optional_number(&c["areaWidthParam"], 0.)?.max(0.);
+        let items = self.optional_number(&c["perReleaseParam"], 1.)?;
+        let items = items.floor().clamp(1., 200.);
+        let tumble = c.get("tumbleParam").is_some() && self.param(&c["tumbleParam"], "boolean")? == true;
+        if length > 0. || width > 0. || items > 1. || tumble {
+            let mut batch = json!({"length":length,"width":width,"items":items,
+                "scatter":c["arrangement"] == "scattered","tumble":tumble});
+            // The same settings give the same run in every host.
+            let text = format!("{}{batch}", row["product"]);
+            let seed = text.bytes().fold(0x811c_9dc5_u32, |h, b| {
+                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+            });
+            batch["seed"] = seed.into();
+            row["batch"] = batch;
+        }
+        Ok(())
+    }
+
     fn numeric(&self, key: &Value) -> Result<f64> {
         number(self.param(key, "number")?)
     }
@@ -794,6 +816,7 @@ impl<'a> Placement<'a> {
                     row["base"] = true.into();
                 }
                 self.product_settings(&mut row, c)?;
+                self.batch(&mut row, c)?;
                 row
             }
             "despawner" => {

@@ -92,6 +92,7 @@ enum Operation {
         display: Field,
         configured: bool,
         offset: [f64; 3],
+        batch: bool,
         run: Target,
     },
     Sink(Box<Sink>),
@@ -220,6 +221,14 @@ struct Sink {
     cycle: f64,
 }
 
+/// A spawner whose items wait for room. The cargo owns the items that wait.
+#[derive(Clone)]
+pub(super) struct Queue {
+    pub offset: [f64; 3],
+    pub start: bool,
+    pub made: f64,
+}
+
 #[derive(Clone)]
 pub struct Device {
     presence: Option<Presence>,
@@ -239,6 +248,7 @@ pub struct Device {
     color: [f64; 3],
     has_source: bool,
     pub(super) spawn: Option<[f64; 3]>,
+    pub(super) queue: Option<Queue>,
     sink: Option<usize>,
 }
 
@@ -576,7 +586,21 @@ impl Device {
             return Err("Multiple despawners require the part host".into());
         }
         let mut sources = components.iter().filter(|c| c.code == SOURCE);
-        let has_source = sources.next().is_some();
+        let source = sources.next();
+        let has_source = source.is_some();
+        let queue = source.and_then(|c| match c.op {
+            Operation::Source {
+                offset,
+                configured: true,
+                batch: true,
+                ..
+            } => Some(Queue {
+                offset,
+                start: false,
+                made: 0.,
+            }),
+            _ => None,
+        });
         if sources.next().is_some() {
             return Err("Multiple spawners require the part host".into());
         }
@@ -624,6 +648,7 @@ impl Device {
             mark_scanned: false,
             has_source,
             spawn: None,
+            queue,
         })
     }
 
@@ -1003,6 +1028,7 @@ impl Device {
                         offset,
                         display,
                         run,
+                        ..
                     } = &mut component.op
                     else {
                         unreachable!()
@@ -1015,12 +1041,14 @@ impl Device {
                         }
                     };
                     let enabled = *configured && on;
-                    self.spawn = if self.plan.component_source(row, extension, enabled, dt) {
-                        Some(*offset)
+                    let release = self.plan.component_source(row, extension, enabled, dt);
+                    let total = if let Some(queue) = &mut self.queue {
+                        queue.start = release;
+                        queue.made
                     } else {
-                        None
+                        self.spawn = release.then_some(*offset);
+                        self.plan.physical_result()[0]
                     };
-                    let total = self.plan.physical_result()[0];
                     count.set(&mut frame.tags, total);
                     display.set(&mut frame.displays, total);
                     continue;

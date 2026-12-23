@@ -1115,14 +1115,14 @@ fn renamed_and_customized_unit_load_compiles_without_sandbox() {
 }
 
 #[test]
-fn a_spawner_from_before_the_tumble_setting_runs_as_the_current_one_does() {
+fn a_spawner_from_before_the_placement_settings_runs_as_the_current_one_does() {
     let new = source_controller("box-spawner");
     let mut old: Value = serde_json::from_slice(include_bytes!(
         "../../../../../test-corpus/parts/oip.box-spawner/14536-1u61owdpckk.json"
     ))
     .unwrap();
     old["id"] = new["id"].clone();
-    assert!(!old["behavior"].as_str().unwrap().contains("tumble"));
+    assert!(!old["behavior"].as_str().unwrap().contains("orientation"));
     // An unchanged copy keeps the lane solver. An edited one is bound from its source.
     let catalog: Value = serde_json::from_slice(CATALOG).unwrap();
     let templates = catalog["binding"]["catalog"]["contact"].as_array().unwrap();
