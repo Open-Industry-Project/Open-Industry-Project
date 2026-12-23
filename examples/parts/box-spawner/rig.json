@@ -56,6 +56,46 @@
           0.8714
         ],
         "opacity": 0.8
+      },
+      {
+        "name": "releaseArea",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.002,
+            0.002,
+            0.002
+          ],
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "areaLength",
+              "min": 0.002
+            },
+            {
+              "axis": 2,
+              "param": "areaWidth",
+              "min": 0.002
+            }
+          ]
+        },
+        "offset": [
+          0,
+          -0.4,
+          0
+        ],
+        "color": [
+          0.3467,
+          0.6445,
+          0.8714
+        ],
+        "opacity": 0.3,
+        "outline": [
+          0.3467,
+          0.6445,
+          0.8714
+        ],
+        "collision": "none"
       }
     ],
     "joints": [],

@@ -18,9 +18,9 @@ type Drag = { handle: Handle; camera: Projection; machine: Machine; at: number; 
 
 function layout(m: Machine): Layout | null {
   const { rig, robot, indices } = m.template
-  if (!rig?.posable) return null
-  const all = rig.joints.filter(j => !j.cosmetic && !j.mimic)
-  if (!all.length) return null
+  const all = rig?.posable ? rig.joints.filter(j => !j.cosmetic && !j.mimic) : []
+  // A rig with nothing to pose can still have links with size dots.
+  if (!rig || !all.length) return Object.values(m.pkg.params).some(p => p.handle?.kind === 'rigSize') ? { shown: [], chain: [], end: '' } : null
   const end = robot?.end ?? rig.tool ?? all.at(-1)!.link
   const parents: string[] = []
   for (let name: string | undefined = end; name && !parents.includes(name);) {
@@ -52,6 +52,11 @@ export class Robot {
     return !!(m && this.of(m))
   }
 
+  hasJoints(id: string) {
+    const m = this.lookup(id)
+    return !!(m && this.of(m)?.shown.length)
+  }
+
   angle(id: string, i: number) {
     const m = this.lookup(id)
     const j = m && this.of(m)?.shown[i]
@@ -81,7 +86,7 @@ export class Robot {
     const spec = this.of(m)
     if (!spec) return []
     const out: Handle[] = []
-    const ee = column(m.world(spec.end), 3)
+    const ee: Vec3 = spec.end ? column(m.world(spec.end), 3) : [0, 0, 0]
     if (spec.chain.length >= 2) out.push({ name: 'ee', center: ee, at: ee, turn: false, scale: 1 })
     const rectangles = new Map<string, { x?: number; z?: number; y: number }>()
     for (const [key, param] of Object.entries(m.pkg.params)) {

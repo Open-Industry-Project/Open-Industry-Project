@@ -1,4 +1,4 @@
-import { feedPlan } from './builtinFeed'
+import { feedPlan, feedSeeding } from './builtinFeed'
 import { compileBuiltin, type Builtin } from './builtinRuntime'
 import { oipController } from '../core/parts/oipCompiler'
 import { isOipScript } from '../core/parts/oipSource'
@@ -449,8 +449,7 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
     const reference = components && componentReference(components, row => posableRestPlaces(arraysJson, row, params as RigParams))
     const def: PartDefinition = reference ? { ...captured, react: reference } : captured
     const handle = nextHandle++
-    // Off, the spawner's tumble setting leaves its random sequence as it was before the setting existed.
-    const seeding = params.tumble === false && oipController(captured)?.kind === 'boxFeed' ? { ...params, tumble: undefined } : params
+    const seeding = oipController(captured)?.kind === 'boxFeed' ? feedSeeding(params) : params
     const seed = seedFrom(JSON.stringify(seeding))
     const rng = new Rng(seed)
     const indexed = mode === 'indexed'
@@ -984,8 +983,9 @@ export function create(source: string, paramsJson = '{}', jointsJson?: string, a
         const turn = finiteOrUndef(opts?.yaw)
         if (turn !== undefined && turn !== 0) req.yaw = turn
         if (builtin?.kind === 'boxFeed') {
-          const { tumble } = opts as SpawnReq
+          const { tumble, placed } = opts as SpawnReq
           if (tumble) req.tumble = tumble
+          if (placed) req.placed = placed
         }
         const mass = finiteOrUndef(opts?.mass)
         if (mass !== undefined && mass > 0) req.mass = mass

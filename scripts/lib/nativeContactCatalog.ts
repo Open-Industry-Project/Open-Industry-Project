@@ -65,11 +65,18 @@ function motionRig(pkg: PartPackage) {
 // Revisions of a built-in that run exactly as the current one does with its new
 // settings at their defaults. A project's unchanged copy keeps the stock layout.
 const EARLIER: Record<string, string[]> = {
-  'oip.box-spawner': ['14536-1u61owdpckk'], // before the tumble setting
+  'oip.box-spawner': ['14536-1u61owdpckk', '15305-14ocns8ywd5'], // before the tumble and release area settings
 }
 
-function earlierSources(id: string) {
-  return EARLIER[id]?.map(file => (JSON.parse(readFileSync('test-corpus/parts/' + id + '/' + file + '.json', 'utf8')) as PartPackage).behavior)
+function earlierPackages(id: string) {
+  return EARLIER[id]?.map(file => JSON.parse(readFileSync('test-corpus/parts/' + id + '/' + file + '.json', 'utf8')) as PartPackage)
+}
+
+/** The source of a package as a project folder stores it, without derived script links or metadata. */
+function authoredDigest(pkg: PartPackage) {
+  const { id, geometry, materials, conveyor, commsParam, holds, cargo, assembly, ports } = manifestOfPackage(pkg)
+  return sha256Hex(canonicalJson({ id, geometry, materials, conveyor, ports, commsParam, snap: structureSnap(pkg.snap),
+    holds, cargo, assembly, behavior: pkg.behavior.replace(/\r\n/g, '\n') }))
 }
 
 // Use the same authored source as the editor. The catalog stores local geometry
@@ -123,13 +130,10 @@ export async function contactCatalog(packages: PartPackage[]) {
         if (paths.length && JSON.stringify(variant, (_, v) => v === marker ? defaults[name] : v) === clean) ports[name] = paths
       } catch { /* A tag which changes the device layout needs the full compiler. */ }
     }
-    // A folder stores authored geometry and source, without derived script links or metadata.
-    const { id, geometry, materials, conveyor, commsParam, holds, cargo, assembly, ports: declared } = manifestOfPackage(pkg)
+    const { commsParam } = manifestOfPackage(pkg)
     const snap = structureSnap(pkg.snap)
-    const digest = (behavior: string) => sha256Hex(canonicalJson({ id, geometry, materials, conveyor, ports: declared, commsParam, snap,
-      holds, cargo, assembly, behavior: behavior.replace(/\r\n/g, '\n') }))
-    const authored = digest(pkg.behavior)
-    const earlier = earlierSources(pkg.id)?.map(digest)
+    const authored = authoredDigest(pkg)
+    const earlier = earlierPackages(pkg.id)?.map(authoredDigest)
     // Shape overrides change both the contact bodies and the links carrying
     // them. Send the authored rig to the same binder as project-local parts.
     const rig = pkg.geometry.kind === 'rig' && !pkg.conveyor && !row.cargo.stock.length &&

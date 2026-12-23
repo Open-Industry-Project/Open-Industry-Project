@@ -58,6 +58,46 @@ fn labels(attributes: &str, values: &str) -> Vec<Value> {
         .collect()
 }
 
+enum Off {
+    No,
+    Number(f64),
+    Text(&'static str),
+}
+
+impl Off {
+    fn matches(&self, value: &Value) -> bool {
+        match self {
+            Self::No => value == false,
+            Self::Number(n) => value.as_f64() == Some(*n),
+            Self::Text(s) => value == s,
+        }
+    }
+}
+
+/// Spawner settings that a project's older copy does not have, and the value of
+/// each that changes nothing.
+const ADDED: [(&str, Off); 5] = [
+    ("tumble", Off::No),
+    ("areaLength", Off::Number(0.)),
+    ("areaWidth", Off::Number(0.)),
+    ("perRelease", Off::Number(1.)),
+    ("arrangement", Off::Text("grid")),
+];
+
+pub(crate) fn added(key: &str) -> bool {
+    ADDED.iter().any(|(k, _)| *k == key)
+}
+
+/// The release area of a spawner that has one, or releases several items at once.
+fn area(params: &Value) -> Option<Value> {
+    let get = |key: &str| params[key].as_f64().unwrap_or(0.);
+    let (length, width) = (get("areaLength").max(0.), get("areaWidth").max(0.));
+    let items = get("perRelease").floor().clamp(1., 200.);
+    (length > 0. || width > 0. || items > 1.).then(|| {
+        json!({"length":length,"width":width,"items":items,"scatter":params["arrangement"] == "scattered"})
+    })
+}
+
 /// Hash JSON.stringify of the resolved parameters, in declaration order.
 /// Tags enter the seed before address normalization.
 pub(crate) fn seed(params: &Value, overrides: &Value) -> Option<u32> {
@@ -65,8 +105,8 @@ pub(crate) fn seed(params: &Value, overrides: &Value) -> Option<u32> {
     let mut first = true;
     for (key, value) in params.as_object()? {
         let value = overrides.get(key).unwrap_or(value);
-        // Off, tumble leaves the random sequence as it was before the setting existed.
-        if key == "tumble" && value == false {
+        // At its default, a newer setting leaves the random sequence as it was before.
+        if ADDED.iter().any(|(k, off)| k == key && off.matches(value)) {
             continue;
         }
         if !std::mem::take(&mut first) {
@@ -164,6 +204,10 @@ pub(super) fn variable(row: &Value, part: &Value) -> bool {
             || get(rate_key(makes_pallets(row))).as_f64() == Some(0.)
             || get("randomSize") == true
             || get("tumble") == true
+            || ["areaLength", "areaWidth"]
+                .iter()
+                .any(|key| get(key).as_f64().is_some_and(|v| v > 0.))
+            || get("perRelease").as_f64().is_some_and(|v| v > 1.)
             || get("turnSpread").as_f64().is_some_and(|v| v != 0.)
             || ["boxColors", "mixValues", "productSettings"]
                 .iter()
@@ -206,6 +250,9 @@ pub(super) fn configure(row: &mut Value, part: &Value) -> Option<()> {
         variation["randomSize"] = size.into();
         if params["tumble"] == true {
             variation["tumble"] = true.into();
+        }
+        if let Some(area) = area(params) {
+            variation["area"] = area;
         }
         let product = product_settings(params);
         match product.get("cargoModel").filter(|_| !other) {

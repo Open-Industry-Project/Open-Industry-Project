@@ -27,6 +27,8 @@ export type SpawnReq = {
   offset?: [number, number, number]
   yaw?: number
   tumble?: [number, number, number, number]
+  /** Called once the item exists. An item with it waits until its space is clear. */
+  placed?: () => void
   marks?: Record<string, CargoMark>
   base?: true
 }

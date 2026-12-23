@@ -127,6 +127,11 @@ try {
     'tumbled boxes': { tumble: true, randomSize: true, fixedRate: false },
     'tumbled pallets': { product: 'oip.pallet', tumble: true },
     'tumbled soft parcels': { productSettings: soft, tumble: true },
+    'a layer of boxes': { areaLength: 3.5, areaWidth: 2.5, perRelease: 25 },
+    'a full release point': { perRelease: 6 },
+    'a scattered, tumbled pile': { areaLength: 1.5, areaWidth: 1.5, perRelease: 30, arrangement: 'scattered', tumble: true, randomSize: true },
+    'a row of pallets with random turns': { product: 'oip.pallet', areaLength: 4, perRelease: 3, turnSpread: 180, fixedRate: false },
+    'an area of soft parcels': { productSettings: soft, areaLength: 2, areaWidth: 2, perRelease: 9 },
   })) {
     const feed = part('unit', 'oip.box-spawner', { position: [0, 1.6, 0], params: { ...params, boxesPerMinute: 120 } })
     add('box spawner with ' + name, false, feed)

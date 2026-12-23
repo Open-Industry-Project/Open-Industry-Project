@@ -163,8 +163,8 @@ pub(super) fn prepare(
         .keys()
         .filter(|_| !robot["joints"].is_array())
     {
-        // A project can hold a copy of the spawner from before the tumble setting.
-        if !keys.contains_key(key) && key != "tumble" {
+        // A project can hold a copy of the spawner from before its newer settings.
+        if !keys.contains_key(key) && !crate::contact_scene::added_feed_setting(key) {
             return Err(format!("Controller {kind} requires parameter {key}"));
         }
     }

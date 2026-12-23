@@ -24,10 +24,20 @@ struct Settings {
     random_size: bool,
     #[serde(default)]
     tumble: bool,
+    area: Option<Area>,
 }
 
-const HEADER: usize = 23;
-const STRIDE: usize = 10;
+/// A release of several items at once, or over an area.
+#[derive(Deserialize)]
+struct Area {
+    length: f64,
+    width: f64,
+    items: f64,
+    scatter: bool,
+}
+
+const HEADER: usize = 35;
+const STRIDE: usize = 12;
 
 #[derive(Clone, Deserialize)]
 #[serde(from = "Settings")]
@@ -51,6 +61,12 @@ impl From<Settings> for Variation {
         data[14] = 1.;
         data[15] = settings.seed.into();
         data[22] = settings.tumble.into();
+        if let Some(area) = settings.area {
+            data[23] = area.items;
+            data[24] = area.length;
+            data[25] = area.width;
+            data[26] = area.scatter.into();
+        }
         Self {
             data,
             colors: settings.colors,
@@ -92,6 +108,7 @@ impl Feed {
             spec.sampled_box = true;
         }
         v.data[3] = pallet.into();
+        v.data[27..30].copy_from_slice(&spec.half);
         v.data[6] = self.rearm.into();
         v.data[7] = self.keep_spacing.into();
         Ok(())
@@ -113,6 +130,22 @@ impl Variation {
             return Err("Invalid feed state".into());
         }
         Ok((d[21] as usize, d[19]))
+    }
+
+    /// Whether each item waits for its space to be clear.
+    pub(super) fn waits(&self) -> bool {
+        self.data[23] > 0.
+    }
+
+    /// Say how many of the items offered this step were placed.
+    pub(super) fn placed(&mut self, count: usize) {
+        self.data[30] = count as f64;
+    }
+
+    /// Where the item leaves the spawner, from its usual point.
+    pub(super) fn shift(&self, index: usize) -> [f64; 2] {
+        let at = HEADER + index * STRIDE;
+        [self.data[at + 10], self.data[at + 11]]
     }
 
     pub(super) fn select(&self, index: usize, item: &mut Release) {

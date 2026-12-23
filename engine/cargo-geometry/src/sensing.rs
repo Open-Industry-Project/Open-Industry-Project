@@ -50,6 +50,33 @@ pub extern "C" fn boxes_overlap() -> bool {
     run(|d| overlap(vec(d), vec(&d[3..]), quat(&d[6..]), vec(&d[10..])))
 }
 
+/// Whether a new item's space is free. Each row is a pose and the item's own
+/// bounds. The new item is first. Items that only touch do not overlap.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn spawn_clear() -> bool {
+    const TOUCH: f64 = 0.001;
+    let read = |d: &[f64; 13]| {
+        let (pose, b) = (Pose::read(d), Bounds::read(&d[7..]));
+        let half: V = std::array::from_fn(|i| (b.hi[i] - b.lo[i]) * 0.5);
+        let center = std::array::from_fn(|i| (b.hi[i] + b.lo[i]) * 0.5);
+        let p = add(pose.p, apply(pose.q, center));
+        (Pose { p, q: pose.q }, half, norm2(half).sqrt())
+    };
+    run(|d| {
+        let [first, rest @ ..] = d.as_chunks::<13>().0 else {
+            return true;
+        };
+        let (pose, half, reach) = read(first);
+        let half = half.map(|h| (h - TOUCH).max(0.));
+        !rest.iter().any(|row| {
+            let (other, size, far) = read(row);
+            let between = pose.relative(other);
+            norm2(between.p) < (reach + far) * (reach + far)
+                && overlap(half, between.p, between.q, size)
+        })
+    })
+}
+
 #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub extern "C" fn zone_point(
     x: f64,

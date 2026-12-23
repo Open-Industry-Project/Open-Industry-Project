@@ -468,6 +468,31 @@ describe('a spawned item is turned as the spawner says', () => {
     expect(onSide).toBeGreaterThan(3)
   })
 
+  it('drops a layer of boxes over the release area at one height', () => {
+    w = spawnerWorld('box-spawner', { areaLength: 2.1, areaWidth: 1.5, perRelease: 9, boxesPerMinute: 60 })
+    for (let i = 0; i < 2; i++) w.step()
+    const f = w.frame()
+    expect(f.count).toBe(9)
+    const origin = [f.positions[12]!, f.positions[14]!] // the middle box is under the spawner
+    for (let i = 0; i < 9; i++) {
+      expect(f.positions[i * 3]! - origin[0]!).toBeCloseTo((i % 3 - 1) * 0.7, 3)
+      expect(f.positions[i * 3 + 2]! - origin[1]!).toBeCloseTo((Math.floor(i / 3) - 1) * 0.5, 3)
+      expect(Math.abs(f.positions[i * 3 + 1]! - 4.8)).toBeLessThan(0.01)
+    }
+  })
+
+  it('holds the next box of a release at one point until the last has fallen clear', () => {
+    w = spawnerWorld('box-spawner', { perRelease: 4, boxesPerMinute: 60 })
+    const born: number[] = []
+    for (let i = 0; i < 120; i++) {
+      w.step()
+      while (born.length < w.frame().count) born.push(i)
+    }
+    expect(born.length).toBe(4)
+    // A 0.4 m box takes 0.286 s, about 17 steps, to fall its own height.
+    for (let i = 1; i < 4; i++) expect(Math.abs(born[i]! - born[i - 1]! - 17)).toBeLessThanOrEqual(1)
+  })
+
   it('Random turn spreads the items either side of Turn, and never further', () => {
     const items = dropped({ turn: 20, turnSpread: 30 }, 39.5)
     expect(items.length).toBe(40)

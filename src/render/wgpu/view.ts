@@ -121,7 +121,7 @@ class WgpuView implements IRenderView {
   hasRigGizmo(id: string) { return this.tools.robot.has(id) }
   rigGizmoJointAngle(id: string, i: number) { return this.tools.robot.angle(id, i) }
   poseRigGizmoJoint(id: string, i: number, value: number) { this.tools.robot.set(id, i, value); this.tools.invalidate() }
-  rigJointPose(id: string) { return this.hasRigGizmo(id) ? { ...this.factory.machines.get(id)!.joints } : null }
+  rigJointPose(id: string) { return this.tools.robot.hasJoints(id) ? { ...this.factory.machines.get(id)!.joints } : null }
   setRigJointPose(id: string, pose: Record<string, number>) { this.tools.robot.pose(id, pose); this.tools.invalidate() }
   rigJogged(id: string) { return this.factory.machines.get(id)?.jogged ?? false }
   resetRigJog(id: string) { this.factory.machines.get(id)?.jog(); this.tools.invalidate() }

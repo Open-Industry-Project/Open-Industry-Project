@@ -7,7 +7,7 @@ mod diagnose;
 pub(super) use diagnose::diagnose;
 mod edit;
 pub(crate) mod feed;
-pub(crate) use feed::seed as feed_seed;
+pub(crate) use feed::{added as added_feed_setting, seed as feed_seed};
 mod motion;
 pub(crate) use motion::{jobs as robot_jobs, pattern as robot_pattern};
 mod pose;

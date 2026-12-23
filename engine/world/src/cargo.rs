@@ -863,21 +863,39 @@ impl Cargo {
         put(&mut frame.displays, "spawned", total);
         bus.publish(feed.output, Signal::number(total, false));
         let first = self.boxes.len();
+        let waits = feed.variation.as_ref().is_some_and(|v| v.waits());
         for i in 0..n {
             let mut release = feed.source.release(feed.yaw, feed.floor);
+            let mut offset = feed.offset;
             if let Some(v) = &feed.variation {
                 v.select(i, &mut release);
+                let [x, z] = v.shift(i);
+                offset[0] += x;
+                offset[2] += z;
             }
-            let mut item = feed.source.spawn(
-                self.world,
-                self.restitution,
-                &mut self.geometry,
-                feed.offset,
-                release,
-            )?;
+            let pose = feed.source.pose(&mut self.geometry, offset, &release);
+            if waits
+                && !clear(
+                    &mut self.geometry,
+                    &self.boxes,
+                    pose,
+                    feed.source.spec.bounds(release.half),
+                )
+            {
+                break;
+            }
+            let mut item = feed
+                .source
+                .make(self.world, self.restitution, pose, release)?;
+            // The next item of this release looks for this one before the next sample.
+            item.pose = pose;
             item.born_step = self.step_count;
             self.parcels.add(&item);
             self.boxes.push(item);
+        }
+        let n = self.boxes.len() - first;
+        if waits && let Some(v) = &mut feed.variation {
+            v.placed(n);
         }
         if n > 0 {
             self.layout_changed = true;
@@ -1003,6 +1021,11 @@ impl Source {
         offset: [f64; 3],
         release: Release,
     ) -> Result<Product, String> {
+        let pose = self.pose(geometry, offset, &release);
+        self.make(world, restitution, pose, release)
+    }
+
+    fn pose(&self, geometry: &mut Session, offset: [f64; 3], release: &Release) -> [f32; 7] {
         let mut d = [0.; 11];
         d[..3].copy_from_slice(&self.pos);
         d[3..6].copy_from_slice(&offset);
@@ -1026,7 +1049,17 @@ impl Source {
             }
             None => ([0., y, 0., w], release.floor),
         };
-        let pose = [d[3], d[4] - floor, d[5], q[0], q[1], q[2], q[3]].map(|x| x as f32);
+        [d[3], d[4] - floor, d[5], q[0], q[1], q[2], q[3]].map(|x| x as f32)
+    }
+
+    fn make(
+        &self,
+        world: usize,
+        restitution: f32,
+        pose: [f32; 7],
+        release: Release,
+    ) -> Result<Product, String> {
+        let spec = self.spec.as_ref();
         let body = loose_body(world, pose, [0.; 6], spec, release.half, restitution);
         if body == 0 {
             return Err(format!("Invalid cargo collider for {}", self.id));
@@ -1043,6 +1076,21 @@ impl Source {
         item.marks = release.marks;
         Ok(item)
     }
+}
+
+/// Whether no item is where a new one would appear.
+fn clear(geometry: &mut Session, boxes: &[Product], pose: [f32; 7], bounds: geo::Bounds) -> bool {
+    let mut d = Vec::with_capacity((boxes.len() + 1) * 13);
+    let mut row = |pose: [f32; 7], b: geo::Bounds| {
+        d.extend(pose.map(f64::from));
+        d.extend(b.lo);
+        d.extend(b.hi);
+    };
+    row(pose, bounds);
+    for item in boxes {
+        row(item.pose, item.spec.bounds(item.half));
+    }
+    geometry.command(Group::Geometry, &mut d, || geo::spawn_clear())
 }
 
 /// One body for a loose product, moving at `velocity`. Zero means it failed.

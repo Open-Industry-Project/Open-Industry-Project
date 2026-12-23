@@ -17,6 +17,9 @@ struct Controller {
     definition: &'static str,
 }
 
+/// Spawner settings that an older copy of the part does not have.
+const ADDED_FEED: [&str; 5] = ["tumble", "areaLength", "areaWidth", "perRelease", "arrangement"];
+
 const CONTROLLERS: &[Controller] = &[
     Controller {
         name: "agv",
@@ -89,7 +92,7 @@ const CONTROLLERS: &[Controller] = &[
         fields: &[
             (
                 "number",
-                "boxesPerMinute length width height mass turn turnSpread",
+                "boxesPerMinute length width height mass turn turnSpread areaLength areaWidth perRelease",
             ),
             (
                 "boolean",
@@ -97,7 +100,7 @@ const CONTROLLERS: &[Controller] = &[
             ),
             ("string", "product productSettings mixAttribute mixValues"),
             ("color", "boxColor boxColors"),
-            ("enum", "release"),
+            ("enum", "release arrangement"),
             ("partRef", "conveyorId"),
             ("in:BOOL", "runTag"),
             ("out:DINT", "countTag"),
@@ -393,8 +396,8 @@ impl Compiler<'_> {
             if !tools && TOOL.split(' ').any(|t| t == name) {
                 continue;
             }
-            // A project can hold a copy of the spawner from before this setting.
-            if name == "tumble" && !self.params.contains_key(name) {
+            // A project can hold a copy of the spawner from before these settings.
+            if ADDED_FEED.contains(&name) && !self.params.contains_key(name) {
                 continue;
             }
             let ty = match &columns {

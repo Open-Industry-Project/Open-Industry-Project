@@ -1,9 +1,9 @@
-import { CARGO_KIND_BOX, CARGO_KIND_PALLET, cargoKindProduct } from '../core/frame'
+import { CARGO_KIND_BOX, CARGO_KIND_PALLET, cargoKindProduct, cargoView } from '../core/frame'
 import type { PartContext } from '../core/parts/partApi'
 
 type Fields = Record<string, string | number | boolean>
-// `tumble` is only for this controller. ctx.spawn ignores it from a script.
-type Spawn = NonNullable<Parameters<PartContext['spawn']>[0]> & { tumble?: [number, number, number, number] }
+// The last two are only for this controller. ctx.spawn ignores them from a script.
+type Spawn = NonNullable<Parameters<PartContext['spawn']>[0]> & { tumble?: [number, number, number, number]; placed?: () => void }
 type Emit = (ctx: PartContext, at: number) => void
 
 function settings(json: string): Fields {
@@ -79,6 +79,23 @@ function release(p: PartContext['params'], pallet: boolean) {
   return { request, params, colors, marks, randomSize: box && !!p.randomSize }
 }
 
+// Spawner settings that a project's older copy does not have, and the value of
+// each that changes nothing.
+const ADDED: Fields = { tumble: false, areaLength: 0, areaWidth: 0, perRelease: 1, arrangement: 'grid' }
+
+/** The parameters the random sequence is seeded from. At its default, a newer
+ * setting leaves the sequence as it was before the setting existed. */
+export function feedSeeding<P extends object>(params: P): P {
+  return Object.fromEntries(Object.entries(params).filter(([key, value]) => !Object.hasOwn(ADDED, key) || ADDED[key] !== value)) as P
+}
+
+/** The release area of a spawner that has one, or releases several items at once. */
+export function releaseArea(p: PartContext['params']) {
+  const length = Math.max(0, Number(p.areaLength ?? 0)), width = Math.max(0, Number(p.areaWidth ?? 0))
+  const items = Math.min(200, Math.max(1, Math.floor(Number(p.perRelease ?? 1))))
+  if (length > 0 || width > 0 || items > 1) return { length, width, items, scatter: p.arrangement === 'scattered' }
+}
+
 // ctx.spawn copies the selected fields on each release.
 function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit {
   const { request, params, colors, marks, randomSize } = release(p, pallet)
@@ -96,6 +113,13 @@ function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit 
   d[13] = +randomSize
   d[14] = +!!p.product
   d[22] = +!!p.tumble
+  const area = releaseArea(p)
+  if (area) {
+    d.set([area.items, area.length, area.width, +area.scatter], 23)
+    const view = cargoView({ id: '', type: 'part', packageId: request.part!, position: [0, 0, 0], rotationY: 0, params: request.params ?? {} })
+    if (view) d.set(view.halfExtents, 27)
+    request.placed = () => { d[30]!++ }
+  }
 
   return (ctx, at) => {
     if (colors.length) request.color = colors[d[at]!]
@@ -107,6 +131,7 @@ function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit 
       params.width = d[at + 5]!
     }
     if (d[22]) request.tumble = [d[at + 6]!, d[at + 7]!, d[at + 8]!, d[at + 9]!]
+    if (area) request.offset = [d[at + 10]!, -0.4, d[at + 11]!]
     ctx.spawn(request)
   }
 }
@@ -115,6 +140,7 @@ function bind(d: Float64Array, p: PartContext['params'], pallet: boolean): Emit 
 export function feedPlan(p: PartContext['params'], pallet: boolean, seed: number, key: (tag: string) => string) {
   const { request, colors, marks, randomSize } = release(p, pallet)
   const rate = Number(pallet ? p.palletsPerMinute : p.boxesPerMinute)
+  const area = pallet ? undefined : releaseArea(p)
   return {
     request,
     run: key(p.runTag as string), count: p.countTag ? key(p.countTag as string) : '', conveyor: p.conveyorId as string,
@@ -124,14 +150,16 @@ export function feedPlan(p: PartContext['params'], pallet: boolean, seed: number
       rate, fixed: !!p.fixedRate, seed, colors, marks, randomSize,
       ...(!pallet && { shuffle: !!p.randomColors, turn: Number(p.turn), spread: Number(p.turnSpread) }),
       ...(!pallet && !!p.tumble && { tumble: true }),
+      ...(area && { area }),
     },
   }
 }
 
 /** builtin_feed.rs owns the countdown, latch, counters and PRNG in columns
- * 15-21. Each of up to eight items uses ten words after the header. */
+ * 15-21, and the queue of a release area in 30-34. Each of up to eight items
+ * uses twelve words after the header. */
 export function feed(run: (data: Float64Array) => void, seed: number, pallet: boolean) {
-  const d = new Float64Array(23 + 8 * 10)
+  const d = new Float64Array(35 + 8 * 12)
   d[15] = seed
   let emit: Emit | undefined
   const tick = (ctx: PartContext) => {
@@ -143,7 +171,7 @@ export function feed(run: (data: Float64Array) => void, seed: number, pallet: bo
     const stopped = !ctx.conveyorRunning(p.conveyorId as string) || (ctx.tagDriven(runTag) && !ctx.readTag(runTag))
     d[2] = +(!p.disable && !stopped)
     run(d)
-    for (let i = 0; i < d[21]!; i++) emit(ctx, 23 + i * 10)
+    for (let i = 0; i < d[21]!; i++) emit(ctx, 35 + i * 12)
     ctx.display('spawned', d[19]!)
     if (p.countTag) ctx.writeNumber(p.countTag as string, d[19]!)
   }

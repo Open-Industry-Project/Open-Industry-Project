@@ -309,3 +309,134 @@ fn tumble_changes_the_random_sequence_only_when_it_is_on() {
     assert_eq!(seed(&new, &json!({"tumble":false})), seed(&old, &none));
     assert_ne!(seed(&new, &json!({"tumble":true})), seed(&old, &none));
 }
+
+/// Whether two boxes share space, by the exact test the sensors use.
+fn overlap(a: &crate::cargo::Product, b: &crate::cargo::Product) -> bool {
+    let row = |item: &crate::cargo::Product| {
+        let mut d: Vec<f64> = item.pose.iter().map(|&v| v.into()).collect();
+        d.extend(item.half.map(|h| -h));
+        d.extend(item.half);
+        d
+    };
+    let mut d = [row(a), row(b)].concat();
+    !oip_cargo_geometry::host::Session::default().command(
+        oip_cargo_geometry::host::Group::Geometry,
+        &mut d,
+        || oip_cargo_geometry::host::spawn_clear(),
+    )
+}
+
+#[test]
+fn one_release_drops_a_level_layer_of_boxes() {
+    let params = json!({"areaLength":3.5,"areaWidth":2.5,"perRelease":25,"boxesPerMinute":50});
+    let mut world = crate::World::from_plan(compile_at("box", params, 20.)).unwrap();
+    for _ in 0..4 {
+        world.step().unwrap();
+    }
+    let boxes = &world.cargo.boxes;
+    assert_eq!(boxes.len(), 25);
+    for (i, item) in boxes.iter().enumerate() {
+        let [x, y, z, ..] = item.pose.map(f64::from);
+        // Rows of 0.6 x 0.4 m boxes, 0.7 m and 0.5 m apart.
+        assert!((x - ((i % 5) as f64 - 2.) * 0.7).abs() < 1e-4, "{i} {x}");
+        assert!((z - ((i / 5) as f64 - 2.) * 0.5).abs() < 1e-4, "{i} {z}");
+        // Four steps of free fall are 27 mm.
+        assert!((19.77..19.801).contains(&y), "{i} {y}");
+    }
+    // 25 boxes at 50 a minute are 30 s apart.
+    for _ in 0..1790 {
+        world.step().unwrap();
+    }
+    assert_eq!(world.cargo.boxes.len(), 25);
+    for _ in 0..12 {
+        world.step().unwrap();
+    }
+    assert_eq!(world.cargo.boxes.len(), 50);
+}
+
+#[test]
+fn released_items_never_start_inside_another() {
+    for params in [
+        json!({"perRelease":6}),
+        json!({"perRelease":30,"areaLength":1.5,"areaWidth":1.5,"arrangement":"scattered","tumble":true}),
+        json!({"perRelease":12,"areaLength":2,"areaWidth":1.5,"turnSpread":180,"randomSize":true}),
+        json!({"perRelease":8,"areaLength":2,"areaWidth":2,"product":"oip.pallet"}),
+    ] {
+        let mut settings = params.clone();
+        settings["boxesPerMinute"] = 1000.into();
+        // Low enough for the pile to reach the spawner.
+        let mut world = crate::World::from_plan(compile_at("box", settings, 1.6)).unwrap();
+        let mut seen = 0;
+        for _ in 0..600 {
+            world.step().unwrap();
+            let boxes = &world.cargo.boxes;
+            for (i, item) in boxes.iter().enumerate().skip(seen) {
+                // The first step of the fall can close a gap by up to 3 mm.
+                let mut item = item.clone();
+                item.half = item.half.map(|h| h - 0.005);
+                assert!(
+                    !boxes[..i].iter().any(|b| overlap(&item, b)),
+                    "{params} {i}"
+                );
+            }
+            seen = boxes.len();
+        }
+        // The pile fills the space under the spawner, and the feed then waits.
+        assert!((4..150).contains(&seen), "{params} {seen}");
+    }
+}
+
+#[test]
+fn a_release_area_turns_with_the_spawner_and_replays_exactly() {
+    let params = json!({"areaLength":4,"perRelease":2,"boxesPerMinute":60});
+    let part = json!({"id":"feed","type":"part","packageId":"oip.box-spawner","params":params,
+        "position":[0,5,0],"rotationY":std::f64::consts::FRAC_PI_2});
+    let plan = crate::compile_project(
+        include_bytes!("../../../web/catalog.json"),
+        &json!({"scene":{"version":4,"parts":[part]}}),
+        60,
+    )
+    .unwrap();
+    let mut world = crate::World::from_plan(plan).unwrap();
+    world.step().unwrap();
+    let at: Vec<_> = world
+        .cargo
+        .boxes
+        .iter()
+        .map(|b| [b.pose[0], b.pose[2]])
+        .collect();
+    assert_eq!(at.len(), 2);
+    assert!(
+        at.iter()
+            .all(|[x, z]| x.abs() < 1e-4 && (z.abs() - 1.).abs() < 1e-4),
+        "{at:?}"
+    );
+
+    let plan = crate::ProjectPlan::from_plan(compile(
+        "box",
+        json!({"tumble":true,"perRelease":20,"areaLength":2,"areaWidth":2,"arrangement":"scattered","boxesPerMinute":600}),
+    ));
+    let mut run = plan.start_recorded().unwrap();
+    run.step(150).unwrap();
+    let mut replay = plan.replay(run.recording().unwrap()).unwrap();
+    run.step(120).unwrap();
+    replay.step(120).unwrap();
+    assert_eq!(run.frame().unwrap(), replay.frame().unwrap());
+}
+
+#[test]
+fn the_release_area_changes_the_random_sequence_only_when_it_is_used() {
+    let old = json!({"boxesPerMinute":45,"turnSpread":15});
+    let mut new = old.clone();
+    for (key, value) in [
+        ("areaLength", json!(0)),
+        ("areaWidth", json!(0)),
+        ("perRelease", json!(1)),
+        ("arrangement", json!("grid")),
+    ] {
+        new[key] = value;
+    }
+    let none = json!({});
+    assert_eq!(seed(&new, &none), seed(&old, &none));
+    assert_ne!(seed(&new, &json!({"perRelease":2})), seed(&old, &none));
+}

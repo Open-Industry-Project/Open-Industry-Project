@@ -2,7 +2,8 @@
 // completions measurements() counts), the product state behaviors put on it (ctx.mark / dress / join), and authored
 // unit loads seeded at the first step. It works on the cargo through the registry and finds each part's zones in the
 // sensor registry. SimWorld owns one; tickBehaviors hands it each behavior's requests in call order.
-import { CARGO_CAP_LOAD_BASE, CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_TOTE, DEFAULT_DRESS_OPACITY, cargoRefKey, kindSpawnRef, cargoFriction, cargoView, partChildren, partQuat, unitMembers, unitPieces, unitStart } from '../core/frame'
+import { CARGO_CAP_LOAD_BASE, CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_PART, CARGO_KIND_TOTE, DEFAULT_DRESS_OPACITY, cargoRefKey, kindSpawnRef, cargoFriction, cargoView, partChildren, partQuat, unitMembers, unitPieces, unitStart } from '../core/frame'
+import type { CargoPiece } from '../core/cargoBody'
 import type { CargoView, FrameDressing, UnitStart } from '../core/frame'
 import { composePose } from '../core/cargoAssembly'
 import type { Pose } from '../core/cargoAssembly'
@@ -45,6 +46,8 @@ export interface SpawnRequest {
   yaw?: number
   /** a rotation applied before the heading; the lowest corner then stands at the point */
   tumble?: Quat
+  /** Called once the item exists. An item with it waits until its space is clear. */
+  placed?: () => void
   /** facts the item starts with (ctx.spawn `marks`) */
   marks?: Record<string, CargoMarkValue>
   /** the point is where the item's underside stands, whatever the product (ctx.spawn `base`) */
@@ -592,13 +595,19 @@ export class CargoFlow {
           if (typeof v === want) params[k] = v
         }
         const load = { id: '', type: 'part', packageId: pkg.id, position, rotationY: yaw, params } as PartInstance
-        if (action === SpawnAction.Unit) why = this.spawnUnit(load)
+        if (action === SpawnAction.Unit) {
+          if (s.placed && !this.unitClear(load)) return
+          why = this.spawnUnit(load)
+        }
         else {
           const view = cargoView(load)
-          if (view) this.createPiece(pkg.id, params, view, position, yaw, s)
-          else why = 'it is not cargo'
+          if (view) {
+            // The first item with no room keeps the ones after it waiting too.
+            if (!this.createPiece(pkg.id, params, view, position, yaw, s) && s.placed) return
+          } else why = 'it is not cargo'
         }
       }
+      s.placed?.()
       if (why && b.partId) reportPartDiagnostic({ source: 'step', partId: b.partId, message: `spawn of '${s.part}' skipped: ${why}`, simTime: this.clock.step / this.hz })
       if (s.marks) {
         const n = geometry.wasm.spawn_marks(this.boxes.length - before, !!this.boxes[before]?.unit)
@@ -612,9 +621,12 @@ export class CargoFlow {
     const own = view.body ? { key: view.body.key, pieces: view.body.pieces, product: packageId, params: view.body.params } : { key: cargoRefKey(packageId, params), product: packageId, params }
     // Before spawnFields, which returns the scratch memory this also uses.
     const tumble = request?.tumble && typeof turn === 'number' ? tumbled(turn, request.tumble, view) : undefined
-    const d = spawnFields(at, view.kind, request, view)
+    const fields = spawnFields(at, view.kind, request, view)
+    // The space check uses the same scratch memory.
+    const d = request?.placed ? fields.slice() : fields
     if (tumble) d[1] = at[1] - tumble.floor
     const rotation: number | [number, number, number, number] = tumble?.q ?? (typeof turn === 'number' ? turn : [turn[0], turn[1], turn[2], turn[3]])
+    if (request?.placed && !this.clear([at[0], d[1]!, at[2]], rotation, boundsOf([d[4]!, d[5]!, d[6]!], view.kind, view.body?.pieces))) return undefined
     const id = this.cargo.createDynamicBox(at[0], d[1]!, at[2], d[4]!, d[5]!, d[6]!, rotation, d[7]!, view.body?.friction ?? cargoFriction(view.kind), view.kind, null, vecAt(d, 8), own, view.caps, view.softParcel)
     if (id < 0) return undefined
     const born = this.boxes[this.boxes.length - 1]!
@@ -624,6 +636,30 @@ export class CargoFlow {
       if (Object.keys(view.attributes).length) born.marks = { ...view.attributes }
     }
     return born
+  }
+
+  /** Whether no item is where a new one would appear. */
+  private clear(at: Vec3, turn: number | Quat, bounds: number[]): boolean {
+    const q = typeof turn === 'number' ? [0, motionTrig.sin(turn / 2), 0, motionTrig.cos(turn / 2)] : turn
+    const poses = this.cargo.stepSnapshot()
+    const boxes = this.boxes
+    const d = geometry.data((boxes.length + 1) * 13)
+    // Bodies hold single precision, so compare the pose this one would have.
+    d.set([...at, ...q].map(Math.fround))
+    d.set(bounds, 7)
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i]!, row = (i + 1) * 13
+      for (let k = 0; k < 7; k++) d[row + k] = poses[i * 7 + k]!
+      d.set(boundsOf([b.hx, b.hy, b.hz], b.kind, b.pieces), row + 7)
+    }
+    return !!geometry.wasm.spawn_clear()
+  }
+
+  private unitClear(load: PartInstance): boolean {
+    return unitPieces([load], load).every(piece => {
+      const view = cargoView(piece)
+      return !view || piece.type !== 'part' || this.clear(piece.position, partQuat(piece), boundsOf(view.halfExtents, view.kind, view.body?.pieces))
+    })
   }
 
   private spawnUnit(load: PartInstance): string | null {
@@ -641,6 +677,12 @@ export class CargoFlow {
     this.applyUnits([{ part: load, start, filed: [], stacked }])
     return null
   }
+}
+
+/** The item's own bounds about its origin. A custom body need not be centred there. */
+function boundsOf([x, y, z]: Vec3, kind: number, pieces: readonly CargoPiece[] | null | undefined): number[] {
+  const own = kind === CARGO_KIND_PART && pieces ? cargoPiecesBounds(pieces) : null
+  return own ? [...own.min, ...own.max] : [-x, -y, -z, x, y, z]
 }
 
 /** The rotation of a tumbled item, and how far its lowest corner is from its origin. */

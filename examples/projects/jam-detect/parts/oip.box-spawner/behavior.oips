@@ -67,6 +67,28 @@ oip ProductSpawner {
     label: "Random tumble",
     desc: "Give each item a random orientation on all three axes, as bulk parcels tipped into a pile have. Its lowest corner appears at the tip of the drop cone. Turn and Random turn do not apply. A Unit Load stays upright."
   };
+  param areaLength: number = 0 {
+    unit: "m", min: 0, max: 20, step: 0.1, label: "Area length", group: "Release area",
+    handle: { kind: "rigSize", link: "releaseArea", axis: "x", frameY: 0 },
+    desc: "Length of the level rectangle items leave from, along the X axis of the spawner and centred on the tip of the drop cone. 0 with a width of 0 releases every item from the tip."
+  };
+  param areaWidth: number = 0 {
+    unit: "m", min: 0, max: 20, step: 0.1, label: "Area width", group: "Release area",
+    handle: { kind: "rigSize", link: "releaseArea", axis: "z", frameY: 0 },
+    desc: "Width of the release rectangle, along the Z axis of the spawner."
+  };
+  param perRelease: number = 1 {
+    min: 1, max: 200, step: 1, label: "Items per release", group: "Release area",
+    desc: "How many items each release drops. The feed rate still counts items, so 25 per release at 50 a minute is a release every 30 s. Up to 8 appear in one simulation step. With more than one, or with an area, each item waits until no other item is in its space, and a release that has begun finishes even if the feed is then held. The next release waits for it."
+  };
+  param arrangement: enum = "grid" {
+    label: "Arrangement", group: "Release area",
+    options: [
+      { value: "grid", label: "Even grid" },
+      { value: "scattered", label: "Scattered" }
+    ],
+    desc: "Where the items of a release leave from. Even grid: rows that share the area equally, for a layer of boxes. Scattered: a random place inside the area for each, for bulk. A scattered item with no room tries somewhere else on the next step."
+  };
   param disable: bool = false {
     label: "Paused",
     desc: "Stop spawning entirely. Use (C, or E while walking) is a separate hand stop: it pauses and resumes the feed during a run without changing this setting, and is cleared when the run stops."
