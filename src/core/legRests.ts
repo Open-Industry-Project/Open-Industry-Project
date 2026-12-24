@@ -1,6 +1,7 @@
 // Geometry-derived per-leg footing for a legged conveyor crossing a platform;
 // segment clipping and deck-elevation sweep run in Rust (engine/part-geometry/src/structure_cuts.rs).
 
+import { standToFloor } from './stand'
 import { FLOOR_SURFACE_Y } from './types'
 import type { PartInstance } from './types'
 import type { ParamValue } from './parts/partApi'
@@ -27,6 +28,8 @@ function legStandHeight(part: PartInstance): number | null {
   if (!standName) return null
   const v = (part.params as Record<string, unknown>)[standName]
   if (typeof v === 'number' && v > 0) return v
+  const floor = standToFloor(part.position[1])
+  if (floor !== undefined) return floor
   const d = pkg.params[standName]?.default
   return typeof d === 'number' && d > 0 ? d : null
 }

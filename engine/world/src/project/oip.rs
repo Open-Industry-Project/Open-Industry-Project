@@ -290,12 +290,30 @@ fn spawned(row: &Value, op: &Value, key: &str) -> Result<Value, String> {
 }
 
 pub(crate) fn recipe(pkg: &Value, signature: &str, templates: &[Value]) -> Result<Value, String> {
-    let id = pkg["id"].as_str().ok_or("Missing package id")?;
     let source = pkg["behavior"].as_str().ok_or("Missing OIP source")?;
     if !oip_project::is_oip_script(source) {
         return Err("JavaScript parts require the sandbox".into());
     }
-    let (mut script, interface) = crate::reload::compile(source)?;
+    let (script, interface) = crate::reload::compile(source)?;
+    let stand = script["params"].as_object().and_then(|params| {
+        let (param, spec) = params.iter().find(|(_, s)| s["rest"] == "surfaceBelow")?;
+        Some(json!({"param":param,"min":spec["min"]}))
+    });
+    let mut row = compiled(pkg, script, interface, signature, templates)?;
+    if let Some(stand) = stand {
+        row["stand"] = stand;
+    }
+    Ok(row)
+}
+
+fn compiled(
+    pkg: &Value,
+    mut script: Value,
+    interface: Option<String>,
+    signature: &str,
+    templates: &[Value],
+) -> Result<Value, String> {
+    let id = pkg["id"].as_str().ok_or("Missing package id")?;
     let cargo = pkg["geometry"]["kind"] == "cargo" || pkg.get("cargo").is_some();
     if !cargo && script["unit"].is_object() {
         return unit_recipe(pkg, &script, signature, templates);

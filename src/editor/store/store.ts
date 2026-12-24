@@ -4,6 +4,7 @@ import { sceneSettings } from '../../core/scene/scenePlcs'
 import { partDisplayName } from '../../core/parts/partDisplayName'
 import { dockOpeningBlocker } from '../../core/building/buildingDocks'
 import { builtInPackage, getPackage, registerPackage, registerScenePackages } from '../../core/parts/partRegistry'
+import { fillMissingStands } from '../../core/parts/partStand'
 import { definitionsUsedBy } from '../../core/parts/partPackage'
 import type { PartPackage } from '../../core/parts/partPackage'
 import type { PackageStatus } from '../parts/packageSource'
@@ -1419,6 +1420,8 @@ export class EditorStore {
     // (createCustomVisual) + the Inspector (partParamSpecs) can resolve each custom part's geometry +
     // param schema. The sim worker registers its own copy separately (SimWorld constructor).
     registerScenePackages(scene.packages)
+    const parts = fillMissingStands(scene.parts)
+    if (parts !== scene.parts) scene = { ...scene, parts: [...parts] }
     this.history.clear()
     this.sceneLoads++ // before the setState below: its listeners read it
     // walkDoors: the walk session's door state names buildings by id, and a different scene can reuse the id. A

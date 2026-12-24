@@ -6,6 +6,7 @@ import { readSavedUnits } from './sceneUnits'
 import { readIgnoredEvents } from '../flow/eventRules'
 import { readDisplayList } from './sceneDisplay'
 import { packageParamSpecs } from '../packageParams'
+import { standToFloor } from '../stand'
 import { getPackage, isAuthoritativePackage } from '../parts/partRegistry'
 import { validatePartPackage } from '../parts/partValidate'
 import { upgradeStoredPackage } from '../parts/partUpgrade'
@@ -124,6 +125,11 @@ function validateDoorKeys(v: unknown): string[] {
   const seen = new Set<string>()
   for (const k of v) if (typeof k === 'string' && k !== '') seen.add(k)
   return [...seen]
+}
+
+/** the value a saved part's param is read from: what the file gives, or for a missing stand the height of the deck */
+function savedValue(spec: ParamSpec, v: unknown, y: unknown): unknown {
+  return v === undefined && spec.kind === 'number' && spec.rest ? standToFloor(y) : v
 }
 
 function validateParam(spec: ParamSpec, v: unknown): ParamValue {
@@ -400,7 +406,7 @@ export function normalizePart(part: PartInstance, options?: { rejectRepairs: boo
   }
   const params: Record<string, ParamValue> = {}
   for (const spec of specs) {
-    const value = validateParam(spec, src[spec.key])
+    const value = validateParam(spec, savedValue(spec, src[spec.key], part.position?.[1]))
     if (options?.rejectRepairs) {
       const why = paramRepair(spec, src[spec.key], value)
       if (why) throw Error(part.id + '.params.' + spec.key + ': ' + why)
@@ -597,7 +603,7 @@ export function validateScene(data: unknown, runsAsEmbedded: ReadonlySet<string>
     const params: Record<string, ParamValue> = {}
     const who = `${at}${name !== undefined ? ` (${name})` : ''}.params`
     for (const spec of specs) {
-      params[spec.key] = validateParam(spec, rawParams[spec.key])
+      params[spec.key] = validateParam(spec, savedValue(spec, rawParams[spec.key], position?.[1]))
       const repair = paramRepair(spec, rawParams[spec.key], params[spec.key]!)
       if (repair) repairs.push(`${who}.${spec.key}: ${repair}`)
     }

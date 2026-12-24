@@ -108,6 +108,7 @@ export async function contactCatalog(packages: PartPackage[]) {
     const row = compile(part)
     const defaults = resolvePartParams(pkg.params, {})
     const ends = conveyorEndsOf(part).map(e => [e.x, e.y, e.z, e.outX, e.outZ])
+    const stand = Object.entries(pkg.params).find(([, spec]) => spec.rest === 'surfaceBelow')
     const tagFields = Object.entries(pkg.params).flatMap(([param, spec]) => spec.type === 'tag' ? [{ ...spec, param }] : [])
     const device = deviceBinding(pkg)
     const ports: Record<string, string[]> = Object.create(null)
@@ -139,7 +140,8 @@ export async function contactCatalog(packages: PartPackage[]) {
     const rig = pkg.geometry.kind === 'rig' && !pkg.conveyor && !row.cargo.stock.length &&
       (row.parts[0]?.kind === 'passive' || device) &&
       !pkg.geometry.links.some(link => link.conveys || link.zone?.counts === 'overlap')
-    return { ...identities[index], name: pkg.name, authored, earlier, defaults, ports, tagFields, commsParam, device, ends, snap,
+    return { ...identities[index], name: pkg.name, authored, earlier, defaults,
+      stand: stand && { param: stand[0], min: stand[1].min }, ports, tagFields, commsParam, device, ends, snap,
       motionRig: motionRig(pkg),
       draw: row.parts[0]?.kind === 'passive' ? drawingBinding(pkg) : undefined,
       geometry: rig ? pkg.geometry : undefined, mayGuide: mayCompile([signature(pkg)]), ...row }

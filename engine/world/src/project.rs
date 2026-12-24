@@ -188,10 +188,7 @@ fn install_packages(catalog: &mut Vec<Value>, local: Vec<Value>) {
     let original = catalog.len();
     // Each recipe was built from the templates alone, so give those that make
     // products the project's own as well.
-    let products: Vec<_> = local
-        .iter()
-        .filter_map(oip::product)
-        .collect();
+    let products: Vec<_> = local.iter().filter_map(oip::product).collect();
     let templates: Vec<_> = local.iter().filter_map(oip::product_template).collect();
     for row in local {
         if let Some(slot) = catalog[..original]
@@ -307,9 +304,7 @@ fn packages(plan: &mut Value, project: &Value) -> Result<Value, String> {
                 pending.push(product.to_owned());
             }
             for part in parts.iter().filter(|p| p["packageId"] == id) {
-                if let Some(product) = part["params"]["product"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
+                if let Some(product) = part["params"]["product"].as_str().filter(|s| !s.is_empty())
                 {
                     pending.push(product.to_owned());
                 }
@@ -347,6 +342,37 @@ pub fn compile_project(catalog: &[u8], project: &Value, hz: u32) -> Result<Value
     bind(plan, project, hz)
 }
 
+/// A deck saved without a stand stands on the floor, as it does when the editor
+/// loads it (core/stand.ts). The declared default suits only one height.
+fn fill_missing_stands(plan: &Value, scene: &mut Value) {
+    let stands: HashMap<&str, &Value> = plan["binding"]["catalog"]["contact"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["stand"].is_object())
+        .filter_map(|row| Some((row["id"].as_str()?, &row["stand"])))
+        .collect();
+    for part in scene["parts"].as_array_mut().into_iter().flatten() {
+        let Some(stand) = part["packageId"].as_str().and_then(|id| stands.get(id)) else {
+            continue;
+        };
+        let Some(param) = stand["param"].as_str() else {
+            continue;
+        };
+        let height = part["position"][1].as_f64().unwrap_or(0.);
+        if height <= 0. || part["params"].get(param).is_some() {
+            continue;
+        }
+        if part["params"].is_null() {
+            part["params"] = json!({});
+        }
+        if let Some(params) = part["params"].as_object_mut() {
+            let least = stand["min"].as_f64().unwrap_or(f64::NEG_INFINITY);
+            params.insert(param.to_owned(), height.max(least).into());
+        }
+    }
+}
+
 fn bind(mut plan: Value, project: &Value, hz: u32) -> Result<Value, String> {
     if plan.is_null() {
         return Err("No factory catalog".into());
@@ -354,8 +380,10 @@ fn bind(mut plan: Value, project: &Value, hz: u32) -> Result<Value, String> {
     if !(60..=1000).contains(&hz) {
         return Err("Invalid simulation rate".into());
     }
-    let scene = &project["scene"];
     let packages = packages(&mut plan, project)?;
+    let mut scene = project["scene"].clone();
+    fill_missing_stands(&plan, &mut scene);
+    let scene = &scene;
     let request = json!({"hz":hz, "scene":{"version":scene["version"],"parts":scene["parts"],"packages":packages},"commands":[],"standalone":true});
     let fields = crate::trials::bind_fields(&plan, scene);
     let plc = controller(project, &fields, hz)?;
@@ -376,6 +404,62 @@ mod tests {
             &mut text,
         );
         assert_eq!(text, "{\"\u{10000}\":[0,0.000001,1],\"\u{e000}\":1e-8}");
+    }
+
+    #[test]
+    fn a_deck_without_a_stand_reaches_the_floor() {
+        const CATALOG: &[u8] = include_bytes!("../web/catalog.json");
+        let part = |id: &str, y: f64, params: Value| json!({"id":id,"type":"part","packageId":id,"position":[0,y,0],"rotationY":0,"params":params});
+        let compile = |rows: Vec<Value>, packages: Vec<Value>| {
+            let doc = json!({"version":9,"name":"Stand","scene":{"version":4,"parts":rows},"packages":packages});
+            compile_project(CATALOG, &doc, 60).unwrap()
+        };
+        for id in ["oip.belt-conveyor", "oip.roller-conveyor"] {
+            let bare = compile(vec![part(id, 0.8, json!({}))], vec![]);
+            assert_eq!(
+                bare,
+                compile(vec![part(id, 0.8, json!({"standHeight":0.8}))], vec![])
+            );
+        }
+        // The legs of a roller bed are placed by the stand.
+        let id = "oip.roller-conveyor";
+        assert_ne!(
+            compile(vec![part(id, 0.8, json!({}))], vec![]),
+            compile(vec![part(id, 0.8, json!({"standHeight":2}))], vec![])
+        );
+
+        // A project's own part names its stand in its source.
+        let mut scene = json!({"parts":[
+            part("own", 0.8, json!({})), part("own", 0.05, json!({})), part("own", 0., json!({})),
+            part("own", 0.8, json!({"legs":2})), part("other", 0.8, json!({}))
+        ]});
+        let plan = json!({"binding":{"catalog":{"contact":[
+            {"id":"own","stand":{"param":"legs","min":0.1}}, {"id":"other"}
+        ]}}});
+        fill_missing_stands(&plan, &mut scene);
+        let params: Vec<_> = scene["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["params"].clone())
+            .collect();
+        assert_eq!(
+            params,
+            [
+                json!({"legs":0.8}),
+                json!({"legs":0.1}),
+                json!({}),
+                json!({"legs":2}),
+                json!({})
+            ]
+        );
+        let source = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples/parts/belt-conveyor/behavior.oips"),
+        )
+        .unwrap();
+        let (script, _) = crate::reload::compile(&source).unwrap();
+        assert_eq!(script["params"]["standHeight"]["rest"], "surfaceBelow");
     }
 
     #[test]

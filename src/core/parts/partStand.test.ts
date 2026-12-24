@@ -2,13 +2,15 @@
 // command lines (partStand.ts), through commitSnap and editPartPose.
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { carryStand, standOnFloor } from './partStand'
-import { editPartPose } from './partEdit'
+import { carryStand, fillMissingStands, standOnFloor } from './partStand'
+import { editPartParams, editPartPose } from './partEdit'
 import { PACKAGE_FORMAT, type PartPackage } from './partPackage'
 import { clearPackages, registerPackage } from './partRegistry'
 import { commitSnap } from '../snap/snapCommit'
 import type { SnapCandidate } from '../snap/snapFeatures'
-import type { PartInstance } from '../types'
+import { normalizePart, validateScene } from '../scene/scene'
+import { getPackage } from './partRegistry'
+import { SCENE_VERSION, type PartInstance, type SdkPart } from '../types'
 
 const LEGGED = 'acme.legged-belt'
 const PLAIN = 'acme.box'
@@ -45,9 +47,32 @@ describe('standOnFloor', () => {
   })
 })
 
+describe('a saved deck with no stand of its own', () => {
+  const bare = () => part('a', LEGGED, [0, 0.8, 0])
+
+  it('reaches the floor from its height on every load path', () => {
+    expect(standOf(normalizePart(bare()))).toBe(0.8)
+    const read = validateScene({ version: SCENE_VERSION, packages: [getPackage(LEGGED)], parts: [bare()] })
+    expect(read.ok && standOf(read.scene.parts[0])).toBe(0.8)
+    expect(read.ok && read.repairs).toBeUndefined()
+    expect(standOf(fillMissingStands([bare()])[0])).toBe(0.8)
+  })
+
+  it('keeps the stand a file gives, whatever its height', () => {
+    const given = part('a', LEGGED, [0, 0.8, 0], { standHeight: 2 })
+    expect(standOf(normalizePart(given))).toBe(2)
+    const parts = [given, part('b', PLAIN, [0, 0.8, 0])]
+    expect(fillMissingStands(parts)).toBe(parts)
+  })
+
+  it('can be given the package default by an edit', () => {
+    expect(editPartParams(bare() as SdkPart, 'standHeight=2').params.standHeight).toBe(2)
+  })
+})
+
 describe('carryStand', () => {
-  it('grows the stand by the rise, from the package default when the saved part has none', () => {
-    expect(standOf(carryStand(part('a', LEGGED, [0, 2.5, 0]), 0.5))).toBe(2.5)
+  it('grows the stand by the rise, from the floor when the saved part has none', () => {
+    expect(standOf(carryStand(part('a', LEGGED, [0, 1.3, 0]), 0.5))).toBeCloseTo(1.3, 9)
     expect(standOf(carryStand(part('a', LEGGED, [0, 0.6, 0], { standHeight: 0.8 }), -0.2))).toBeCloseTo(0.6, 9)
   })
 

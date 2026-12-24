@@ -9,7 +9,7 @@ import { descendantIds } from '../scene/hierarchy'
 import { packageParamSpecs } from '../packageParams'
 import { parseParamArgs, withParamArgs, type ParamArgs } from './partParamArgs'
 import { getPackage } from './partRegistry'
-import { carryStand } from './partStand'
+import { carryStand, standOnFloor } from './partStand'
 import { createSdkPart } from '../scene/scene'
 import type { PartInstance, SdkPart, SdkPartParams } from '../types'
 
@@ -32,7 +32,7 @@ export function editPartParams(part: SdkPart, paramsText: string | ParamArgs, wa
   const pkg = getPackage(part.packageId)
   if (!pkg) throw new Error(`params: ${part.packageId} is not registered`)
   // the part as loaded: absent params read as loading reads them (placed: false = a boolean's whenAbsent)
-  const loaded = createSdkPart(pkg, part.id, part.position, part.rotationY)
+  const loaded = standOnFloor(createSdkPart(pkg, part.id, part.position, part.rotationY))
   const base: SdkPart = { ...loaded, params: { ...loaded.params, ...part.params } }
   const next = withParamArgs(base, typeof paramsText === 'string' ? parseParamArgs(paramsText) : paramsText, warnings)
   const defaults = new Map(packageParamSpecs(pkg).map((s) => [s.key, s.default as unknown]))
