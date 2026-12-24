@@ -31,6 +31,8 @@ pub struct Parcel {
 #[derive(Clone, Default)]
 pub(crate) struct Parcels {
     moves: Vec<(BodyKey, Pose, Pose)>,
+    /// The surfaces of the moving tools, with their bounds at the end of the pass.
+    tools: Vec<(SurfaceKey, Aabb)>,
     shells: Vec<Shell>,
     frame: ParcelFrame,
     contacts: Vec<contact::Contacts>,
@@ -248,6 +250,22 @@ impl Factory {
         self.solve_group(dt, false);
     }
 
+    // Every shell looks through the tools on every short step, and a line can
+    // have hundreds. Their targets hold for the whole pass, so bound them once.
+    fn bound_tools(&mut self) {
+        let mut tools = std::mem::take(&mut self.parcels.tools);
+        tools.clear();
+        for &(h, _, _) in &self.parcels.moves {
+            let b = &self.world.bodies[h];
+            for &c in b.colliders() {
+                let co = &self.world.colliders[c];
+                let end = *b.next_position() * co.local;
+                tools.push((c, co.shape().compute_aabb(&end).loosened(contact::ROUNDING)));
+            }
+        }
+        self.parcels.tools = tools;
+    }
+
     fn solve_group(&mut self, dt: f32, apart: bool) {
         self.ready();
         let mut shells = std::mem::take(&mut self.parcels.shells);
@@ -259,6 +277,7 @@ impl Factory {
         contacts.resize_with(shells.len(), Default::default);
         self.wake_bags(&mut shells, &mut contacts, dt);
         pairs.begin();
+        self.bound_tools();
         let steps = (dt * 360. - 0.00001).ceil().max(1.) as usize;
         let h = dt / steps as f32;
         for _ in 0..steps {

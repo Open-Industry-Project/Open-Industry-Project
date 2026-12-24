@@ -5,6 +5,10 @@ use parry3d::{
 };
 use shell::Shell;
 
+/// Spare room in a bounds test that runs before an exact one, so rounding never
+/// drops a contact the exact test would find.
+pub(super) const ROUNDING: f32 = 1e-4;
+
 // A contact can land on one vertex or anywhere inside a face.
 #[derive(Clone, Copy)]
 pub(super) struct Site {
@@ -70,6 +74,8 @@ pub(super) struct Contacts {
     rows: Vec<Contact>,
     touched: Vec<bool>,
     pub(super) candidates: Vec<SurfaceKey>,
+    // The current solid's face directions, each with the solid's extent along it.
+    planes: Vec<(Vector, f32)>,
 }
 
 fn separation(shape: &dyn Shape, p: Vector, range: f32) -> Option<(Vector, f32)> {
@@ -148,11 +154,11 @@ impl Contacts {
                 self.candidates.push(c);
             }
         }
-        for &(target, _, _) in &f.parcels.moves {
-            for &c in f.world.bodies[target].colliders() {
-                if !self.candidates.contains(&c) {
-                    self.candidates.push(c);
-                }
+        // The tree holds a tool where it starts. Add those that end the pass here.
+        let near = bounds.loosened(range);
+        for (c, end) in &f.parcels.tools {
+            if end.intersects(&near) && !self.candidates.contains(c) {
+                self.candidates.push(*c);
             }
         }
         self.candidates.sort_unstable();
@@ -228,11 +234,40 @@ impl Contacts {
                         correction: Vector::ZERO,
                     });
                 };
+                // The exact distance to a convex solid is slow, and most points
+                // are clear of its box.
+                let solid = shape.compute_local_aabb();
+                let reach = solid.loosened(band + ROUNDING);
+                // A slanted plate fills little of its box. Whatever lies beyond
+                // one of its faces is clear of it too.
+                self.planes.clear();
+                if let Some(hull) = shape.as_convex_polyhedron() {
+                    self.planes.extend(hull.faces().iter().map(|face| {
+                        let along = hull.points().iter().map(|&p| face.normal.dot(p));
+                        (face.normal, along.fold(f32::MIN, f32::max))
+                    }));
+                    let (mid, half) = (bounds.center() - end.translation, bounds.half_extents());
+                    if self.planes.iter().any(|&(n, top)| {
+                        let n = end.rotation * n;
+                        n.dot(mid) - n.abs().dot(half) > top + band + ROUNDING
+                    }) {
+                        continue;
+                    }
+                }
                 let mut close = false;
                 self.touched.clear();
                 self.touched.resize(s.points.len(), false);
                 for (i, &p) in s.points.iter().enumerate() {
                     let local = inv * (p + rel);
+                    if local.cmplt(reach.mins).any()
+                        || local.cmpgt(reach.maxs).any()
+                        || self
+                            .planes
+                            .iter()
+                            .any(|&(n, top)| n.dot(local) > top + band + ROUNDING)
+                    {
+                        continue;
+                    }
                     let Some((n, gap)) = separation(shape, local, band) else {
                         continue;
                     };
@@ -250,6 +285,7 @@ impl Contacts {
                 {
                     let local_pose = Pose::from_parts(-rel, end.rotation);
                     let local_bounds = shape.compute_aabb(&local_pose).loosened(s.radius);
+                    let reach = solid.loosened(s.radius + ROUNDING);
                     for &face in s.faces() {
                         let [a, b, c] = face.map(|v| s.points[v as usize]);
                         if a.min(b).min(c).cmpgt(local_bounds.maxs).any()
@@ -257,13 +293,25 @@ impl Contacts {
                         {
                             continue;
                         }
+                        let corners = [a, b, c].map(|p| inv * (p + rel));
+                        let [u, v, w] = corners;
+                        if u.min(v).min(w).cmpgt(reach.maxs).any()
+                            || u.max(v).max(w).cmplt(reach.mins).any()
+                        {
+                            continue;
+                        }
                         if close
                             && (face.iter().all(|&v| self.touched[v as usize])
                                 || shape.as_round_cuboid().is_some_and(|cuboid| {
-                                    let corners = [a, b, c].map(|p| inv * (p + rel));
                                     over_one_side(cuboid.inner_shape.half_extents, corners)
                                 }))
                         {
+                            continue;
+                        }
+                        if self.planes.iter().any(|&(n, top)| {
+                            let limit = top + s.radius + ROUNDING;
+                            corners.iter().all(|&p| n.dot(p) > limit)
+                        }) {
                             continue;
                         }
                         let tri = Triangle::new(a, b, c);

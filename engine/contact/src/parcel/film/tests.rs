@@ -372,6 +372,47 @@ fn a_bag_slides_only_above_its_friction_angle() {
     }
 }
 
+/// A chute is drawn from plates whose corners are already tilted, so a plate
+/// fills little of its own box.
+#[test]
+fn a_bag_rests_on_a_slanted_plate_and_slides_off_a_steep_one() {
+    for hz in RATES {
+        for (degrees, slides) in [(12f32, false), (40., true)] {
+            let tilt = Rotation::from_rotation_z(-degrees.to_radians());
+            let corners = (0..8).map(|i| {
+                let sign = |bit: i32| if i & bit == 0 { -1. } else { 1. };
+                let p = Vector::new(0.6 * sign(1), 0.025 * sign(2) - 0.025, 0.4 * sign(4));
+                (tilt * p).to_array()
+            });
+            let mut f = Factory::new(false);
+            let hull = Geometry::Hull(corners.collect());
+            solid(&mut f, Motion::Fixed, Pose::IDENTITY, hull, 0.);
+            let up = tilt * Vector::Y;
+            let along = tilt * Vector::X;
+            let id = bag(&mut f, up * 0.12, 0.5);
+            let mut touched = false;
+            for _ in 0..(1.5 * hz) as usize {
+                run(&mut f, hz, 1. / hz);
+                for p in points(&f, id) {
+                    if p.dot(along).abs() < 0.59 && p.z.abs() < 0.39 && p.dot(up) > -0.05 {
+                        let gap = p.dot(up);
+                        assert!(gap > -0.002, "sank {gap} at {degrees} degrees");
+                        touched |= gap < 0.006;
+                    }
+                }
+            }
+            assert!(touched);
+            let state = Vector::from_array(f.state(id).unwrap().position);
+            if slides {
+                assert!(state.y < -0.6, "stayed at {state}");
+            } else {
+                assert!(state.dot(up) > 0. && state.dot(along).abs() < 0.1, "left to {state}");
+                assert!(speed(&f, id) < 0.02);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_beam_is_blocked_for_the_length_of_the_bag_after_a_belt_gap() {
     for hz in RATES {
