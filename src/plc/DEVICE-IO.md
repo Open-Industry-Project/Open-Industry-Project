@@ -539,9 +539,9 @@ device-specific subcommands, frame limits and nibble packing. The protocol error
 
 ## Publishing simulated PLC variables over OPC UA
 
-The editor defines an optional `OpcUaServerHost` (`window.oipOpcUaServer`). Neither the native
-desktop app nor a browser tab supplies this server. The following rules describe the editor's
-variable mapping, which the MQTT publisher also uses.
+The [desktop app](../../docs/native-services.md#links-by-tag-name) serves the variables through `OpcUaServerHost`
+(`window.oipOpcUaServer`). A browser tab cannot listen on a port, so it has no server. The following rules
+describe the editor's variable mapping, which the MQTT publisher also uses.
 
 **What is published** ([`editor/links/opcUaServer.ts`](../editor/links/opcUaServer.ts) `publishedVariables`): every
 variable of the program's watch table, under Objects / PLC, one folder per dot, so `Main.Start` is

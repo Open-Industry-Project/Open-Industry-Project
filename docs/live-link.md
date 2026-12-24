@@ -142,7 +142,8 @@ Streams belong to the current desktop session. A page reload ends the session an
 A [camera link](part-authoring-guide.md) such as the one on the Vision Camera part renders the
 scene from its own pose on request. Images exclude editor overlays such as gizmos, sensor beams,
 the grid and flow arrows. A vision client with write permission can return a result through
-`POST /v1/write`.
+`POST /v1/write`. The [vision guide](https://www.openindustryproject.org/guides/vision/) builds a line that
+returns it over OPC UA and passes the pictures on as RTSP.
 
 ### `GET /v1/cameras`
 
