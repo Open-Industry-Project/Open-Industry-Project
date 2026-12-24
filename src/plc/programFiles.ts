@@ -20,6 +20,7 @@
 import { declaredTypeName, parseDocument } from './document'
 import type { StBlock } from './document'
 import { controllerCompiler } from './controllerCompiler'
+import { KEYWORDS } from './keywords'
 import { matchInCode, triviaMask } from './sourceSplit'
 
 /** One file of a split program: a file name (no directory) and its text. */
@@ -43,17 +44,49 @@ export function holdsLadder(text: string): boolean {
   return /\bEND_LADDER\b/i.test(text) && matchInCode(text, triviaMask(text), /\bEND_LADDER\b/i) !== null
 }
 
+// The compiler loads on demand, and a project opens and saves before it has. A name read only through it would come
+// back empty then, and the folder's `Latch.st` would be rewritten as `function_block.st`. So the header is also read
+// lexically here.
+
+/** `text` with its comments and strings blanked. */
+function codeOf(text: string): string {
+  const mask = triviaMask(text)
+  return Array.from({ length: text.length }, (_, i) => (mask[i] === 1 ? ' ' : text[i])).join('')
+}
+
+const HEADER = /^\s*(?:(USING)\b|(?:FUNCTION_BLOCK|FUNCTION|CLASS|INTERFACE|NAMESPACE)\s+(?:(?:ABSTRACT|FINAL|INTERNAL|PUBLIC|PRIVATE|PROTECTED)\s+)*([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*))/i
+
+/** The name in a block's header, or '' when it declares none (yet). */
+function headerName(text: string): string {
+  const m = HEADER.exec(codeOf(text))
+  if (!m) return ''
+  if (m[1]) return 'USING'
+  const name = m[2]!.replace(/\s/g, '')
+  return KEYWORDS.has(name.toUpperCase()) ? '' : name
+}
+
+/** The diagram language `text` is written in, by its opening words. */
+function diagramExtension(text: string): string {
+  const code = codeOf(text)
+  for (const m of code.matchAll(/\b(?:(INITIAL_STEP)\s+[A-Za-z_]\w*\s*:(?!=)|FBD\s+(?=([A-Za-z_]\w*)))/gi)) {
+    if (m[1]) return 'sfc'
+    if (!KEYWORDS.has(m[2]!.toUpperCase()) && !/\b(?:PROGRAM|FUNCTION_BLOCK)\s+$/i.test(code.slice(0, m.index))) return 'fbd'
+  }
+  return 'st'
+}
+
 /** Reading even a half-written document must not require a full parse of its POUs. */
 function extension(text: string): string {
   if (holdsLadder(text)) return 'ld'
   if (!/\b(?:INITIAL_STEP|FBD)\b/i.test(text)) return 'st'
-  return controllerCompiler()?.queryJson<{ ext: string }>(2, text, { kind: 'programFileExtension' })?.ext ?? 'st'
+  return controllerCompiler()?.queryJson<{ ext: string }>(2, text, { kind: 'programFileExtension' })?.ext ?? diagramExtension(text)
 }
 
 function stem(block: StBlock): string {
   if (block.name !== '') return block.name
-  if (block.kind === 'type') return declaredTypeName(block.text) || KEYWORD.type
-  return KEYWORD[block.kind]
+  if (block.kind === 'type') return declaredTypeName(block.text) || headerName(block.text) || KEYWORD.type
+  // 'program' is code outside every POU, or source the split could not read
+  return (block.kind !== 'program' && headerName(block.text)) || KEYWORD[block.kind]
 }
 
 /** The program `source` as files, in its own order. An empty program is no files. */

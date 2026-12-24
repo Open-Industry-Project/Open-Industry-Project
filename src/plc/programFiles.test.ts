@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { joinProgramFiles } from '../core/project/projectFolder'
 import { flattenDocument, parseDocument } from './document'
 import { holdsLadder, programFiles } from './programFiles'
+import { installCompiler } from './rustCompiler'
 
 const PROGRAM = [
   'TYPE',
@@ -74,6 +75,28 @@ describe('a program as files', () => {
     expect(names('PROGRAM FBD\nFBD Motor := TRUE; END_FBD\nEND_PROGRAM')).toEqual(['FBD.fbd'])
     expect(names("VAR fbd, initial_step, end_fbd : INT; END_VAR fbd := initial_step + end_fbd;")).toEqual(['program.st'])
     expect(names("(* FBD END_FBD *) x := 'INITIAL_STEP Idle : END_STEP';")).toEqual(['program.st'])
+  })
+
+  it('gives the same names before the compiler has loaded, so opening a project renames nothing', () => {
+    const sources = [
+      PROGRAM,
+      '(* like FUNCTION_BLOCK Decoy *)\nFUNCTION_BLOCK SorterControl\nEND_FUNCTION_BLOCK\n\nFUNCTION_BLOCK FINAL SpiralSlot\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nEND_PROGRAM\n',
+      'USING Plant.Lib;\n\nNAMESPACE Plant.Cell\nEND_NAMESPACE\n\nCLASS Motor\nEND_CLASS\n',
+      'FUNCTION_BLOCK Seq\nINITIAL_STEP (* start *) Idle : END_STEP\nEND_FUNCTION_BLOCK\n\nPROGRAM FBD\nFBD Motor := TRUE; END_FBD\nEND_PROGRAM\n',
+      'PROGRAM FBD\nMotor := TRUE;\nEND_PROGRAM',
+      'VAR fbd, initial_step, end_fbd : INT; END_VAR fbd := initial_step + end_fbd;',
+      'VAR fbd : BOOL; END_VAR IF fbd THEN fbd := FALSE; END_IF;',
+      'FUNCTION_BLOCK\nVAR_INPUT\nEND_VAR\nEND_FUNCTION_BLOCK\n\nPROGRAM Main\nEND_PROGRAM\n',
+    ]
+    const loaded = sources.map(names)
+    expect(loaded[1]).toEqual(['SorterControl.st', 'SpiralSlot.st', 'Main.st'])
+    expect(loaded[3]).toEqual(['Seq.sfc', 'FBD.fbd'])
+    const restore = installCompiler(undefined)
+    try {
+      expect(sources.map(names)).toEqual(loaded)
+    } finally {
+      restore()
+    }
   })
 
   it('reads back as the same program, in the document model normal form with a closing newline', () => {
