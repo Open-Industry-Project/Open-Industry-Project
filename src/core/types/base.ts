@@ -652,6 +652,10 @@ export const BOX_RESTITUTION = 0
  *  where a carton grips (0.42), and still holds a belt incline to about 28 degrees (0.53). */
 export const TOTE_MASS = 2
 export const TOTE_FRICTION = 0.4
+/** A polybag slides on a belt at 0.387 where a carton slides at 0.427, the mean of the samples in
+ *  doi 10.2195/lj_rev_schadler_en_202201_01. The solver takes the geometric mean of a pair, so this is
+ *  BOX_FRICTION times the square of that ratio. */
+export const BAG_FRICTION = 0.41
 /**
  * The instanced cargo batch's starting capacity (render/viewport/boxes.ts), which it outgrows on demand. Despite
  * the name it is not a limit on anything: capping cargo here (deleting the oldest box) would collapse finished

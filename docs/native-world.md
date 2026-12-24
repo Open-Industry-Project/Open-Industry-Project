@@ -340,7 +340,8 @@ still present in that layout.
 Set `cargoModel` to `"softParcel"` in an authored Box's parameters or in
 a Box spawner's `productSettings` JSON. Both use contact physics.
 The [stock binder](../engine/world/src/contact_scene/stock/parcel.rs)
-scales a common 130-vertex shell to the dimensions of each box. Spawners
+scales a common 130-vertex shell to the dimensions of each box. The solver
+builds a [polybag's](cargo-bodies.md#polybags) mesh from its size and fill. Spawners
 take dimensions from the feed, including a random size sampled at release.
 
 [Detection zones](../engine/world/src/sensors.rs) use the rest pose of their

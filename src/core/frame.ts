@@ -5,7 +5,7 @@ import type { WrapBody } from './cargoWrap'
 import { hexToRgb, quatFromYXZ, quatToYXZ } from './math'
 import { getPackage, registryRevision } from './parts/partRegistry'
 import type { PartInstance } from './types'
-import { BOX_FRICTION, PALLET_FRICTION, PALLET_SIZE, TOTE_FRICTION, TOTE_MASS } from './types'
+import { BAG_FRICTION, BOX_FRICTION, PALLET_FRICTION, PALLET_SIZE, TOTE_FRICTION, TOTE_MASS } from './types'
 import { DEFAULT_PALLET_STANDARD, PALLET_STANDARDS, palletHeight, palletStandardSize } from './pallet'
 import { TOTE_FOOT_H, TOTE_STANDARDS, toteStandardSize } from './tote'
 import { rotateXZ } from './transforms'
@@ -100,6 +100,8 @@ export function cargoCapsOf(pkg: Pick<PartPackage, 'geometry' | 'cargo'>): { cap
 export interface CargoView {
   /** Deformable shell while loose. Only box geometry supports this model. */
   softParcel?: true
+  /** Set when the shell is a polybag: the lying height over the height the film allows. */
+  bagFill?: number
   /** CARGO_KIND_BOX | CARGO_KIND_PALLET | CARGO_KIND_TOTE - picks the batch geometry + the body friction */
   kind: number
   /** body half-extents, m (centre origin, like the built-in box/pallet) */
@@ -369,9 +371,19 @@ export function cargoView(part: PartInstance): CargoView | null {
     return { kind: CARGO_KIND_TOTE, halfExtents: [size[0] / 2, size[1] / 2, size[2] / 2], color, mass: num('mass', TOTE_MASS), attributes: attrs.values, attributeTypes: attrs.types, ...what }
   }
   const b = pkg.geometry.size
-  const model = pkg.params.cargoModel
-  const soft = model?.type === 'enum' && (part.params.cargoModel ?? model.default) === 'softParcel'
-  return { kind: CARGO_KIND_BOX, halfExtents: [num('length', b.length) / 2, num('height', b.height) / 2, num('width', b.width) / 2], color, mass: num('mass', 10), attributes: attrs.values, attributeTypes: attrs.types, ...what, ...(soft ? { softParcel: true as const } : {}) }
+  const soft = pkg.geometry.cargoKind === 'bag' ? { softParcel: true as const, bagFill: bagFill(part.params.fill ?? pkg.params.fill?.default) }
+    : pkg.params.cargoModel?.type === 'enum' && (part.params.cargoModel ?? pkg.params.cargoModel.default) === 'softParcel' ? { softParcel: true as const } : null
+  return { kind: CARGO_KIND_BOX, halfExtents: [num('length', b.length) / 2, num('height', b.height) / 2, num('width', b.width) / 2], color, mass: num('mass', 10), attributes: attrs.values, attributeTypes: attrs.types, ...what, ...soft }
+}
+
+/** The friction of the body a product gets. */
+export const viewFriction = (view: Pick<CargoView, 'body' | 'bagFill' | 'kind'>): number =>
+  view.body?.friction ?? (view.bagFill === undefined ? cargoFriction(view.kind) : BAG_FRICTION)
+
+/** A polybag's fill, held to what the solver takes. The Rust world reads it the same way
+ *  (engine/world/src/contact_scene/stock/parcel.rs `Model::bag`). */
+function bagFill(fill: unknown): number {
+  return typeof fill === 'number' && fill > 0 ? Math.min(1, Math.max(0.3, fill)) : 0.5
 }
 
 /**

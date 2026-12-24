@@ -5,7 +5,7 @@ import type { Quat, Vec3, resolvedGripTakes } from '../core/rig/rigPose'
 import type { BodyHolds } from './bodyHolds'
 import { GRID_MIN_ROWS, type CargoRegistry } from './cargoRegistry'
 import { writeCargoRow } from './cargoSensing'
-import type { BodyHolder, LiveBox, RigInstance } from './worldTypes'
+import type { BodyHolder, GripTool, LiveBox, RigInstance } from './worldTypes'
 
 type Pose = { pos: Vec3; quat: Quat }
 type Takes = NonNullable<ReturnType<typeof resolvedGripTakes>>
@@ -21,6 +21,13 @@ function header(d: Float64Array, frame: Pose, seat?: Takes): void {
     d.set(seat.at, 7)
     d.set(seat.quat, 10)
   }
+}
+
+/** The box a tool grips with, at its place in the world. */
+export function gripTool(link: RigLink, rig: Pick<RigInstance, 'params' | 'scale'>, frame: Pose): GripTool {
+  const zone = resolvedGrabZone(link, rig.params)
+  const scaled = (v: readonly number[]): Vec3 => [v[0]! * rig.scale, v[1]! * rig.scale, v[2]! * rig.scale]
+  return { ...frame, half: scaled(zone?.half ?? shapeHalfExtents(link.shape, linkCollisionBox(link))), offset: scaled(zone?.offset ?? [0, 0, 0]) }
 }
 
 /** Each world owns a slot table of captured loads and empty latches. */

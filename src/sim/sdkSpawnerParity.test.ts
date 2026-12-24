@@ -54,7 +54,7 @@ function spawnerScene(dir: string, params: Record<string, unknown>, y = 5, x = 0
   const { manifest, behavior } = loadExample(dir)
   const pkg = buildPackage(manifest, behavior)
   // the spawners' products, handed to the world as the editor's forSim hands them to the worker
-  const products = [loadExample('box'), loadExample('pallet')].map((e) => buildPackage(e.manifest, e.behavior))
+  const products = [loadExample('box'), loadExample('pallet'), loadExample('polybag')].map((e) => buildPackage(e.manifest, e.behavior))
   products.push(containerPart('tote'))
   const res = validateScene({
     version: SCENE_VERSION,
@@ -106,6 +106,22 @@ describe('SDK spawner sim parity (first-tick / colours / random size / jitter / 
     expect(frame.deformations).toHaveLength(1)
     expect(frame.deformations![0]!.id).toBe(frame.ids[0])
     expect(frame.halfExtents[0]).toBeCloseTo(.25)
+  })
+
+  it('feeds polybags with their own size, fill and colour', () => {
+    const productSettings = JSON.stringify({ fill: .4, length: .5, width: .3, height: .06, color: '#ff0000' })
+    const scene = spawnerScene('box-spawner', { product: 'oip.polybag', productSettings, length: .7, boxesPerMinute: 60 })
+    world = new SimWorld(Contacts, scene)
+    const reference = new SimWorld(Contacts, scene, { signalMode: 'reference' })
+    try {
+      for (let i = 0; i < 70; i++) { world.step(); reference.step() }
+      const frame = world.frame()
+      expect(frame).toEqual(reference.frame())
+      expect(frame.count).toBe(2)
+      expect(frame.deformations).toHaveLength(2)
+      expect(sizeOf(world, 1).map(v => +(v * 2).toFixed(4))).toEqual([.5, .06, .3])
+      expect(Object.values(frame.shapeRefs!)[0]).toMatchObject({ packageId: 'oip.polybag', params: { fill: .4 } })
+    } finally { reference.dispose() }
   })
 
   it('retains alternate product settings when the script changes its default product', () => {

@@ -1,0 +1,28 @@
+oip Polybag {
+  param length: number = 0.4 {
+    min: 0.1, step: 0.01, label: "Length (m)", handle: { kind: "face", axis: "x" },
+    desc: "Length of the filled bag lying flat, along local X. The flap closes over the +X end."
+  };
+  param width: number = 0.3 {
+    min: 0.1, step: 0.01, label: "Width (m)", handle: { kind: "face", axis: "z" },
+    desc: "Width of the filled bag lying flat, along local Z."
+  };
+  param height: number = 0.08 {
+    min: 0.02, step: 0.01, label: "Thickness (m)", handle: { kind: "face", axis: "y" },
+    desc: "Thickness at the middle of the bag lying flat, along local Y."
+  };
+  param fill: number = 0.5 {
+    min: 0.3, max: 1, step: 0.05, label: "Fill",
+    desc: "How full the bag is. A lower fill leaves more loose film around the same contents, so the bag sags more and its contents can slide to one end."
+  };
+  param mass: number = 0.5 {
+    min: 0.01, max: 50, step: 0.05, label: "Mass (kg)",
+    desc: "Mass of the bag and its contents."
+  };
+  param color: color = "#e4e7ea" {
+    label: "Color",
+    desc: "Color of the film. The shipping label stays white."
+  };
+
+  passive;
+}

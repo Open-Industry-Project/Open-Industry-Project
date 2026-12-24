@@ -676,7 +676,7 @@ function validateDrawnGeometry(g: { bounds?: unknown; material?: unknown; convey
 /** Validate a `cargo` geometry (C-cargo): a box/pallet/tote cargo kind + the positive baked bounds the
  *  footprint/placement read without running code (a box's live size still tracks its instance params). */
 function validateCargoGeometry(g: { cargoKind?: unknown; bounds?: unknown; size?: unknown }, problems: PackageProblem[]): void {
-  if (g.cargoKind !== 'box' && g.cargoKind !== 'pallet' && g.cargoKind !== 'tote') problems.push({ field: 'geometry.cargoKind', message: 'cargo cargoKind must be "box", "pallet" or "tote"' })
+  if (g.cargoKind !== 'box' && g.cargoKind !== 'pallet' && g.cargoKind !== 'tote' && g.cargoKind !== 'bag') problems.push({ field: 'geometry.cargoKind', message: 'cargo cargoKind must be "box", "pallet", "tote" or "bag"' })
   if (g.bounds !== undefined) problems.push({ field: 'geometry.bounds', message: "a cargo box's `bounds` is now its `size` { length, width, height } (package format 4)" })
   const b = g.size as { length?: unknown; width?: unknown; height?: unknown } | undefined
   const dim = (v: unknown): boolean => typeof v === 'number' && v > 0

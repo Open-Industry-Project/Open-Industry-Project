@@ -73,7 +73,7 @@ export class ContactWorld {
     // read it, and so does everything here (`boxes`).
     const boxes: LiveBox[] = []
     this.holds = new BodyHolds(this.system, boxes, this.partGroups,
-      (id, pos, rot) => this.cargo.placeBody(id, pos, rot), box => this.cargo.relayer(box), box => this.cargo.takeMotion(box))
+      (id, pos, rot) => this.cargo.placeBody(id, pos, rot), box => this.cargo.relayer(box), (box, tool) => this.cargo.takeMotion(box, tool))
     this.pilot = new PilotCapsule(this.system)
     this.cargo = new CargoRegistry(this.system, host.clock, host.hz, boxes, this.holds, this.partGroups)
     const nativeSensing = host.bus.mode === 'indexed' && !opts.benchReferenceSensors && !opts.castAllBeams && !opts.wakeAllParts

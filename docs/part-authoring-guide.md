@@ -1834,11 +1834,12 @@ More fields, each documented in [`manifest.d.ts`](../packages/part-sdk/manifest.
 - `label` takes `size: [w, h]` (m, default 0.05 × 0.05) and `color` (the text, r,g,b 0..1, default black).
 - The rig takes `inclineParam` (a degrees param that tilts the whole bed, legs regrown to the floor) and
   `maxInclineDeg` (its clamp, default 30).
-- `geometry: { kind: 'cargo', cargoKind: 'box' | 'pallet' | 'tote', size }` makes the part cargo (one dynamic body
+- `geometry: { kind: 'cargo', cargoKind: 'box' | 'pallet' | 'tote' | 'bag', size }` makes the part cargo (one dynamic body
   on the built-in cargo pipeline), as [box](../examples/parts/box/) and the
   [tote fixture](../src/sim/fixtures/containers/tote/) do. Box geometry can declare an enum
   parameter named `cargoModel` with values `rigid` and `softParcel`. The
-  latter opts into the [experimental deformable shell](cargo-bodies.md#soft-parcels).
+  latter opts into the [experimental deformable shell](cargo-bodies.md#soft-parcels). A `cargoKind` of `bag` makes a
+  [polybag](cargo-bodies.md#polybags), which also reads a number parameter named `fill`.
 - **Cargo with its own shape:** a top-level `cargo: { friction?, massParam?, colorParam? }` on a `rig` makes the rig
   one dynamic body, as the [drum fixture](../src/sim/fixtures/containers/drum/) does ([cargo-bodies.md](cargo-bodies.md)). Its collider is
   the rig's colliding links at rest: a box link is a box, and a cylinder link stays round, so a drum on its side

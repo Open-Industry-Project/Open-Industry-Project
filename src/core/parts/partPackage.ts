@@ -1201,12 +1201,13 @@ export interface DrawnGeometry {
 /** Dynamic cargo: the part is a piece of cargo, not a machine. The host builds one dynamic body for
  *  it and the part goes through the same pipeline as the built-in box and pallet. `cargoKind` picks the physics and
  *  visual family: 'box' (size from the instance's length/height/width params, falling back to `size`, drawn with the
- *  shared Box model), 'pallet' (a block pallet at the footprint its `size` param picks) or 'tote' (an open-top
- *  plastic container at the standard size its `size` param picks). Centre origin, like the built-ins. The behavior
+ *  shared Box model), 'pallet' (a block pallet at the footprint its `size` param picks), 'tote' (an open-top
+ *  plastic container at the standard size its `size` param picks) or 'bag' (a limp polybag: the box params give its
+ *  size lying flat, and a number param named `fill` from 0.3 to 1 says how full it is). Centre origin, like the built-ins. The behavior
  *  is passive by convention (an empty step), because cargo is payload. */
 export interface CargoGeometry {
   kind: 'cargo'
-  cargoKind: 'box' | 'pallet' | 'tote'
+  cargoKind: 'box' | 'pallet' | 'tote' | 'bag'
   /** the box, centred (package format 3 called it `bounds`) */
   size: CargoSize
 }

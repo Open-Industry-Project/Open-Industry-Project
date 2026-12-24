@@ -153,12 +153,17 @@ fn gripper_moves_the_whole_load_and_releases_it_once() {
 }
 
 fn parcel_world() -> crate::World {
+    soft_world(false)
+}
+
+fn soft_world(bag: bool) -> crate::World {
     let stock = |id: &str, y: f64, soft: bool| {
         let mut params = json!({"length":0.5,"width":0.5,"height":0.5,"mass":2});
-        if soft {
+        if soft && !bag {
             params["cargoModel"] = "softParcel".into();
         }
-        json!({"type":"part","id":id,"packageId":"oip.box","params":params,
+        let product = if soft && bag { "oip.polybag" } else { "oip.box" };
+        json!({"type":"part","id":id,"packageId":product,"params":params,
             "position":[1,y,0],"rotationY":0})
     };
     let project = json!({"scene":{"version":4,"parts":[stock("base",0.25,false),stock("bag",0.75,true)]},"packages":[]});
@@ -206,6 +211,48 @@ fn parcel_keeps_one_row_through_robot_pickup_pin_handoff_and_removal() {
     c.remove_rows(&[0]).unwrap();
     c.release_parcels().unwrap();
     assert!(c.parcel_ids().is_empty());
+}
+
+#[test]
+fn polybag_stays_soft_in_a_gripper_and_joins_a_load_once_released() {
+    let mut world = soft_world(true);
+    let c = &mut world.cargo;
+    let id = c.boxes[1].id;
+    assert_eq!(c.boxes[1].spec.friction, 0.41);
+    let body = c.boxes[1].body;
+    let mut pose = [1., 0.75, 0., 0., 0., 0., 1.];
+    let mut port = GripPort::default();
+    assert!(c.grip("robot", "pad", &mut port, true, pose).unwrap().0);
+    assert_eq!(c.boxes[1].holder, Holder::Grip);
+    for _ in 0..60 {
+        let c = &mut world.cargo;
+        pose[1] += 0.01;
+        c.grip("robot", "pad", &mut port, true, pose).unwrap();
+        world.step().unwrap();
+    }
+    let c = &mut world.cargo;
+    // The same shell went up with the tool. Its middle sags a little.
+    assert_eq!(c.parcel_ids().get(&body), Some(&id));
+    assert!(
+        (1.2..1.36).contains(&c.boxes[1].pose[1]),
+        "{:?}",
+        c.boxes[1].pose
+    );
+    // A held product never joins a load. Once let go, the bag becomes part of
+    // the rigid load it rests on.
+    let mut world = soft_world(true);
+    let c = &mut world.cargo;
+    let (mut port, pose) = (GripPort::default(), [1., 0.75, 0., 0., 0., 0., 1.]);
+    assert!(c.grip("robot", "pad", &mut port, true, pose).unwrap().0);
+    c.wrap("wrapper", true, &[0]).unwrap();
+    c.release_parcels().unwrap();
+    assert_eq!(c.parcel_ids().len(), 1);
+    assert_ne!(c.boxes[0].body, c.boxes[1].body);
+    c.grip("robot", "pad", &mut port, false, pose).unwrap();
+    c.wrap("wrapper", true, &[0]).unwrap();
+    c.release_parcels().unwrap();
+    assert!(c.parcel_ids().is_empty());
+    assert_eq!(c.boxes[0].body, c.boxes[1].body);
 }
 
 #[test]

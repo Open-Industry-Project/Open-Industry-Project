@@ -1,14 +1,13 @@
 import { rayAabb } from '../core/beamCast'
 import type { CargoDeformation } from '../core/frame'
-import { PARCEL_TRIANGLES } from '../core/parcelMesh'
+import { BAG_TRIANGLES, PARCEL_TRIANGLES } from '../core/parcelMesh'
 import type { Vec3 } from '../core/rig/rigPose'
 import type { CargoRegistry } from './cargoRegistry'
 
 // Two-sided Moller-Trumbore intersections. On a closed, outward-facing shell
 // the first crossing is an exit when the emitter is already inside.
-function surfaceDistance(p: Float32Array, o: Vec3, d: Vec3, inBounds: boolean): number {
+function surfaceDistance(p: Float32Array, tri: Uint32Array, o: Vec3, d: Vec3, inBounds: boolean): number {
   const dx = d[0], dy = d[1], dz = d[2]
-  const tri = PARCEL_TRIANGLES
   let nearest = Infinity, inside = false
   for (let i = 0; i < tri.length; i += 3) {
     const a = 3 * tri[i]!, b = 3 * tri[i + 1]!, c = 3 * tri[i + 2]!
@@ -36,6 +35,7 @@ function surfaceDistance(p: Float32Array, o: Vec3, d: Vec3, inBounds: boolean): 
 interface Surface {
   row: number
   positions: Float32Array
+  triangles: Uint32Array
   center: Vec3
   half: Vec3
 }
@@ -62,9 +62,10 @@ export class ParcelBeams {
     this.previous = frame
     for (let i = 0; i < frame.length; i++) {
       const { id, positions } = frame[i]!
-      const s = this.surfaces[i] ??= { row: 0, positions, center: [0, 0, 0], half: [0, 0, 0] }
+      const s = this.surfaces[i] ??= { row: 0, positions, triangles: PARCEL_TRIANGLES, center: [0, 0, 0], half: [0, 0, 0] }
       s.row = this.rows.get(id)!
       s.positions = positions
+      s.triangles = cargo.boxes[s.row]!.bagFill === undefined ? PARCEL_TRIANGLES : BAG_TRIANGLES
       for (let axis = 0; axis < 3; axis++) {
         let lo = Infinity, hi = -Infinity
         for (let j = axis; j < positions.length; j += 3) {
@@ -88,7 +89,7 @@ export class ParcelBeams {
       o[2] = origin[2] - s.center[2]
       const near = rayAabb(o, dir, s.half)
       if (near === null || near > range || near > distance) continue
-      const t = surfaceDistance(s.positions, origin, dir, near === 0)
+      const t = surfaceDistance(s.positions, s.triangles, origin, dir, near === 0)
       if (t <= range && (t < distance || (t === distance && s.row < row))) {
         distance = t
         row = s.row

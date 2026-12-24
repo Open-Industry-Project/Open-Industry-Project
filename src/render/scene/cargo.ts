@@ -1,9 +1,9 @@
 import { partPatchesSince, PoseCursor } from '../../core/cargoChanges'
 import { changedCargoRows } from '../../core/beamCast'
-import { CARGO_KIND_PALLET, CARGO_KIND_PART, CARGO_KIND_TOTE, cargoKindName, type BoxFrame, type CargoShapeRef } from '../../core/frame'
+import { CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_PART, CARGO_KIND_TOTE, cargoKindName, type BoxFrame, type CargoShapeRef } from '../../core/frame'
 import { column, fromTRS, ident, times } from '../../core/geometry/affine'
 import { quatToYXZ } from '../../core/math'
-import { PARCEL_VERTICES } from '../../core/parcelMesh'
+import { bagRestPositions, PARCEL_VERTICES } from '../../core/parcelMesh'
 import type { PartPackage } from '../../core/parts/partPackage'
 import { getPackage, registryRevision } from '../../core/parts/partRegistry'
 import type { Vec3, Quat } from '../../core/rig/rigPose'
@@ -11,13 +11,14 @@ import type { BoxPick } from '../api'
 import { cargoBoxMesh } from '../parts/cargoBoxMesh'
 import { palletMesh } from '../parts/palletMesh'
 import { toteMesh } from '../parts/toteMesh'
-import { CARGO_BOX_TEXTURES, PALLET_TEXTURES } from './cargoTextures'
+import { BagMesh } from './bagMesh'
+import { CARGO_BOX_TEXTURES, PALLET_TEXTURES, POLYBAG_TEXTURES } from './cargoTextures'
 import { Film } from './film'
 import { mesh, ParcelMesh, type Mesh } from './mesh'
 import type { Target } from './piece'
 import { product, type Product, type ProductPiece } from './product'
 import { rustCargoCarryMatrix } from './sceneMeshKernel'
-import { CAST, RECEIVE, finish, physical, linear, tiled, type Surface } from './surface'
+import { CAST, FRONT, RECEIVE, TINT, finish, physical, linear, tiled, type Surface } from './surface'
 import type { SceneTable, Instance } from './table'
 import type { Template, Templates } from './templates'
 
@@ -30,6 +31,8 @@ interface LivePoses {
 class Body {
   pkg?: PartPackage
   ref?: CargoShapeRef
+  /** Its mesh holds its colour, so a new one needs a new mesh. */
+  painted = false
   readonly slots: { item: Instance<Target>; local?: number[]; tinted: boolean; dressing?: boolean }[] = []
   private version = -1
   private base: number[]
@@ -90,6 +93,11 @@ function motion(before: BoxFrame, from: number, frame: BoxFrame, to: number) {
 
 const identity = ident()
 const box = mesh(cargoBoxMesh())
+
+function isBag(ref: CargoShapeRef | undefined) {
+  const geometry = ref && getPackage(ref.packageId)?.geometry
+  return geometry?.kind === 'cargo' && geometry.cargoKind === 'bag'
+}
 const byte = (c: number) => Math.min(255, Math.max(0, Math.round(c * 255)))
 const hex = ([r, g, b]: Vec3) => '#' + ((byte(r) << 16) | (byte(g) << 8) | byte(b)).toString(16).padStart(6, '0')
 const sameTint = (b: Body, f: BoxFrame, o: number) =>
@@ -105,6 +113,7 @@ export class Cargo {
   private shapes = new Map<string, Mesh>()
   private cardboard?: [Surface, Surface]
   private wood?: Surface
+  private bagFilm?: Surface
   private film: Film
   private version = 0
   private poses = new PoseCursor()
@@ -210,11 +219,11 @@ export class Cargo {
     item.color = [c[0] * linear(tint[0]), c[1] * linear(tint[1]), c[2] * linear(tint[2]), c[3]]
   }
 
-  private material(maps: typeof CARGO_BOX_TEXTURES | typeof PALLET_TEXTURES) {
+  private material(maps: typeof CARGO_BOX_TEXTURES | typeof PALLET_TEXTURES | typeof POLYBAG_TEXTURES) {
     const textures = this.templates.textures
     // The pallet packs contact shadows and steel nail heads beside roughness.
     const packed = maps === PALLET_TEXTURES
-    return physical(finish(0xffffff, undefined, 1, textures.map(maps.color)), packed ? 1 : 0, 1,
+    return physical(finish(0xffffff, FRONT | CAST | RECEIVE, 1, textures.map(maps.color)), packed ? 1 : 0, 1,
       textures.map(maps.normal), textures.map(maps.roughness, packed ? undefined : 'roughness'))
   }
 
@@ -228,12 +237,40 @@ export class Cargo {
     return this.cardboard[Math.imul(id, 0x9e3779b1) < 0 ? 1 : 0]
   }
 
-  private create(b: Body, ref: CargoShapeRef | undefined, deformation?: Float32Array) {
+  private bagSurface() {
+    if (!this.bagFilm) {
+      const surface = this.material(POLYBAG_TEXTURES)
+      this.bagFilm = { ...surface, flags: surface.flags | TINT }
+    }
+    return this.bagFilm
+  }
+
+  private shape(key: string, build: () => Mesh) {
+    let geometry = this.shapes.get(key)
+    if (!geometry) {
+      geometry = build()
+      if (this.shapes.size >= 256) this.shapes.delete(this.shapes.keys().next().value!)
+      this.shapes.set(key, geometry)
+    }
+    return geometry
+  }
+
+  private create(b: Body, ref: CargoShapeRef | undefined, deformation?: Float32Array, polybag = false) {
     const { id, partId, size, kind } = b
     const target: Target = { frameId: id, partId: partId ?? undefined }
+    if (polybag) {
+      // Its mesh carries the colour, so that the label can keep its own.
+      b.painted = true
+      const film: Vec3 = [linear(b.tint[0]), linear(b.tint[1]), linear(b.tint[2])]
+      const build = (points: Float32Array) => new BagMesh(points, size, film)
+      const geometry = deformation ? build(deformation)
+        : this.shape(['bag', ...size, ...film].join(), () => build(bagRestPositions([size[0] / 2, size[1] / 2, size[2] / 2])))
+      const item = this.table.add(target, geometry, this.bagSurface(), undefined, true, deformation ? undefined : b)
+      b.slots.push({ item, tinted: false })
+      return
+    }
     if (deformation) {
-      const geometry = new ParcelMesh(deformation)
-      const item = this.table.add(target, geometry, finish(0xffffff, CAST | RECEIVE))
+      const item = this.table.add(target, new ParcelMesh(deformation), finish(0xffffff, CAST | RECEIVE))
       this.tint(item, b.tint)
       b.slots.push({ item, tinted: true })
       return
@@ -266,17 +303,9 @@ export class Cargo {
       }
     }
     const pallet = kind === CARGO_KIND_PALLET, tote = kind === CARGO_KIND_TOTE
-    let geometry = box
-    if (pallet || tote) {
-      const key = kind + ':' + size.join(',')
-      const known = this.shapes.get(key)
-      if (known) geometry = known
-      else {
-        geometry = mesh(pallet ? palletMesh(size[0], size[2], size[1]) : toteMesh(...size))
-        if (this.shapes.size >= 256) this.shapes.delete(this.shapes.keys().next().value!)
-        this.shapes.set(key, geometry)
-      }
-    }
+    const geometry = pallet || tote
+      ? this.shape(kind + ':' + size.join(','), () => mesh(pallet ? palletMesh(size[0], size[2], size[1]) : toteMesh(...size)))
+      : box
     const surface = tote ? finish(0xffffff) : pallet
       ? this.wood ??= this.material(PALLET_TEXTURES)
       : this.carton(id)
@@ -413,6 +442,7 @@ export class Cargo {
       const replaced = b && kind === CARGO_KIND_PART && ((libraryChanged && b.pkg !== (ref && getPackage(ref.packageId))) ||
         (b.ref !== ref && JSON.stringify(b.ref) !== JSON.stringify(ref)))
       if (b && (replaced || b.kind !== kind || b.partId !== partId || b.shape !== shape || !!deformation !== b.soft ||
+          (b.painted && !sameTint(b, frame, t)) ||
           (!deformation && (sx !== b.size[0] || sy !== b.size[1] || sz !== b.size[2])))) {
         this.release(b)
         b = undefined
@@ -440,7 +470,7 @@ export class Cargo {
         b = new Body(id, partId, kind, tint, [sx, sy, sz], shape, !!deformation, seen, i, this.live, model, rotation)
         if (partId) this.owners = undefined
         this.bodies.set(id, b)
-        this.create(b, ref, deformation)
+        this.create(b, ref, deformation, kind === CARGO_KIND_BOX && !!shape && isBag(frame.shapeRefs?.[shape]))
       } else {
         b.seen = seen
         if (!published) b.setPose(frame, i)

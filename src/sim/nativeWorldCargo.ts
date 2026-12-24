@@ -3,7 +3,7 @@ import { parcelRadius } from './softParcel'
 import { LAYER_MOVING } from './layers'
 import { cargoKindPieces, writePieces } from '../core/beamCast'
 import { cargoPiecesBounds, type CargoPiece } from '../core/cargoBody'
-import { capsOfKind, cargoFriction, cargoKindProduct, cargoRefKey, cargoView, CARGO_KIND_PALLET, kindSpawnRef, partChildren, unitMembers, unitStart } from '../core/frame'
+import { capsOfKind, cargoFriction, viewFriction, cargoKindProduct, cargoRefKey, cargoView, CARGO_KIND_PALLET, kindSpawnRef, partChildren, unitMembers, unitStart } from '../core/frame'
 import { hexToRgb } from '../core/math'
 import { unitPiecesOf } from '../core/parts/partPackage'
 import { listPackages } from '../core/parts/partRegistry'
@@ -18,7 +18,10 @@ import { builtinKind, deviceSpec, variableFeed, type BehaviorOutput } from './em
 import type { Shape } from './rigidWorld'
 import type { SimWorld } from './world'
 
-function parcelSpec(half: [number, number, number]) {
+function parcelSpec(half: [number, number, number], bagFill?: number) {
+  if (bagFill !== undefined) {
+    return { soft: true, shell: { layer: LAYER_MOVING, radius: parcelRadius(half), vertices: [], triangles: [], fill: bagFill } }
+  }
   return { soft: true, shell: { layer: LAYER_MOVING, radius: parcelRadius(half),
     vertices: Array.from(parcelRestPositions(half)), triangles: Array.from(PARCEL_TRIANGLES) } }
 }
@@ -75,7 +78,7 @@ export function cargoConfig(world: ReturnType<SimWorld['initialBindings']>, proj
       id: b.id, body: b.key, anchor: b.unit?.members[0]?.id ?? 0, marks: b.marks,
       local: b.local && [...b.local.p, ...b.local.q],
       spec: {
-        ...(b.soft && parcelSpec([b.hx, b.hy, b.hz])),
+        ...(b.soft && parcelSpec([b.hx, b.hy, b.hz], b.bagFill)),
         product: b.product, half: [b.hx, b.hy, b.hz], kind: b.kind, caps: b.caps,
         color: b.color, partId: b.partId ?? b.ownerId, owned: !!b.ownerId, shape: b.shapeKey,
         mass: b.mass, friction: b.friction, sensor: sensor(b.pieces),
@@ -139,11 +142,11 @@ export function cargoConfig(world: ReturnType<SimWorld['initialBindings']>, proj
     const binding = {
       id: b.partId, pos: b.pos, fwd: b.fwd,
       spec: {
-        ...(view.softParcel && parcelSpec([hx, hy, hz])),
+        ...(view.softParcel && parcelSpec([hx, hy, hz], view.bagFill)),
         ...(Object.keys(view.attributes).length && { attributes: view.attributes }),
         product: s.part, half: view.halfExtents, kind: view.kind, caps: view.caps,
         shape: key, color: s.color ?? hexToRgb(view.color),
-        mass: s.mass ?? view.mass, friction: view.body?.friction ?? cargoFriction(view.kind), pieces: pieces(shape),
+        mass: s.mass ?? view.mass, friction: viewFriction(view), pieces: pieces(shape),
         sensor: sensor(view.body?.pieces ?? cargoKindPieces(view.kind, hx, hy, hz)),
       },
     }

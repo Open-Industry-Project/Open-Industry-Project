@@ -1,0 +1,83 @@
+{
+  "format": 7,
+  "id": "oip.polybag",
+  "name": "Polybag",
+  "params": {
+    "length": {
+      "default": 0.4,
+      "desc": "Length of the filled bag lying flat, along local X. The flap closes over the +X end.",
+      "handle": {
+        "axis": "x",
+        "kind": "face"
+      },
+      "label": "Length (m)",
+      "min": 0.1,
+      "step": 0.01,
+      "type": "number"
+    },
+    "width": {
+      "default": 0.3,
+      "desc": "Width of the filled bag lying flat, along local Z.",
+      "handle": {
+        "axis": "z",
+        "kind": "face"
+      },
+      "label": "Width (m)",
+      "min": 0.1,
+      "step": 0.01,
+      "type": "number"
+    },
+    "height": {
+      "default": 0.08,
+      "desc": "Thickness at the middle of the bag lying flat, along local Y.",
+      "handle": {
+        "axis": "y",
+        "kind": "face"
+      },
+      "label": "Thickness (m)",
+      "min": 0.02,
+      "step": 0.01,
+      "type": "number"
+    },
+    "fill": {
+      "default": 0.5,
+      "desc": "How full the bag is. A lower fill leaves more loose film around the same contents, so the bag sags more and its contents can slide to one end.",
+      "label": "Fill",
+      "max": 1,
+      "min": 0.3,
+      "step": 0.05,
+      "type": "number"
+    },
+    "mass": {
+      "default": 0.5,
+      "desc": "Mass of the bag and its contents.",
+      "label": "Mass (kg)",
+      "max": 50,
+      "min": 0.01,
+      "step": 0.05,
+      "type": "number"
+    },
+    "color": {
+      "default": "#e4e7ea",
+      "desc": "Color of the film. The shipping label stays white.",
+      "label": "Color",
+      "type": "color"
+    }
+  },
+  "behavior": "oip Polybag {\n  param length: number = 0.4 {\n    min: 0.1, step: 0.01, label: \"Length (m)\", handle: { kind: \"face\", axis: \"x\" },\n    desc: \"Length of the filled bag lying flat, along local X. The flap closes over the +X end.\"\n  };\n  param width: number = 0.3 {\n    min: 0.1, step: 0.01, label: \"Width (m)\", handle: { kind: \"face\", axis: \"z\" },\n    desc: \"Width of the filled bag lying flat, along local Z.\"\n  };\n  param height: number = 0.08 {\n    min: 0.02, step: 0.01, label: \"Thickness (m)\", handle: { kind: \"face\", axis: \"y\" },\n    desc: \"Thickness at the middle of the bag lying flat, along local Y.\"\n  };\n  param fill: number = 0.5 {\n    min: 0.3, max: 1, step: 0.05, label: \"Fill\",\n    desc: \"How full the bag is. A lower fill leaves more loose film around the same contents, so the bag sags more and its contents can slide to one end.\"\n  };\n  param mass: number = 0.5 {\n    min: 0.01, max: 50, step: 0.05, label: \"Mass (kg)\",\n    desc: \"Mass of the bag and its contents.\"\n  };\n  param color: color = \"#e4e7ea\" {\n    label: \"Color\",\n    desc: \"Color of the film. The shipping label stays white.\"\n  };\n\n  passive;\n}\n",
+  "geometry": {
+    "kind": "cargo",
+    "cargoKind": "bag",
+    "size": {
+      "length": 0.4,
+      "width": 0.3,
+      "height": 0.08
+    }
+  },
+  "category": "Products",
+  "materials": [],
+  "sdk": {
+    "level": 65,
+    "of": "v2:1370:13l3on6pagw"
+  }
+}

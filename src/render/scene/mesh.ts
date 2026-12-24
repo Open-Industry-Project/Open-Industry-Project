@@ -52,9 +52,10 @@ export function mesh(data: Triangles): Mesh {
  * request a complete mesh, even after the incoming frame has been transferred. */
 export class ParcelMesh implements Mesh {
   readonly positions: Float32Array
-  readonly indices = PARCEL_TRIANGLES
   private readonly full: Mesh
   private pending = false
+
+  readonly indices = PARCEL_TRIANGLES
 
   constructor(points: Float32Array) {
     if (points.length !== PARCEL_VERTICES * 3) throw Error('Invalid parcel mesh')

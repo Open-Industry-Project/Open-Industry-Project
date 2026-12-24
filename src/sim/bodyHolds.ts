@@ -6,7 +6,7 @@ import { GripState } from './gripState'
 import type { RigidWorld } from './rigidWorld'
 import { geometry, quatAt, vecAt } from '../core/cargoGeometry'
 import { boxById } from './worldTypes'
-import type { BodyHolder, LiveBox, PartGroup, PlaceBody } from './worldTypes'
+import type { BodyHolder, GripTool, LiveBox, PartGroup, PlaceBody } from './worldTypes'
 
 /** a rig gripper as a holder sees it (BodyHolder's `grip` rig) */
 type GripRig = NonNullable<Extract<BodyHolder, { kind: 'grip' }>['rig']>
@@ -55,7 +55,7 @@ export class BodyHolds {
     private readonly partGroups: ReadonlyMap<string, PartGroup>,
     private readonly placeBody: PlaceBody,
     private readonly relayer: (box: LiveBox) => void,
-    private readonly takeMotion: (box: LiveBox) => void,
+    private readonly takeMotion: (box: LiveBox, tool?: GripTool) => void,
   ) {}
 
   /** cargo the walking pilot is carrying: in a person's hands, not on the line. Zones never count or despawn it,
@@ -73,10 +73,11 @@ export class BodyHolds {
   /**
    * Make `holder` the only holder of `box` (see holders) and set the body up for it: a gripper or a pin takes it
    * kinematic, at rest, and sets its pose itself; the pilot keeps it dynamic with gravity off for drive()
-   * to steer. Whoever held it before lets go first (letGo), by its own rule.
+   * to steer. Whoever held it before lets go first (letGo), by its own rule. A bag stays soft in a gripper that says
+   * where its `tool` is.
    */
-  claim(box: LiveBox, holder: BodyHolder): void {
-    this.takeMotion(box)
+  claim(box: LiveBox, holder: BodyHolder, tool?: GripTool): void {
+    this.takeMotion(box, tool)
     this.letGo(box.id)
     holdCargo(this.bodies, box.id, this.holders, holder)
     this.transition(box, holder, false)

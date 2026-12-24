@@ -1,5 +1,6 @@
 //! A held or joined parcel needs a rigid transform. Only its solver body
 //! changes. The public cargo id, sensor row and authored shape stay fixed.
+//! A bag in a gripper is the exception. It stays soft and hangs from the tool.
 use super::*;
 
 #[derive(Clone, Default)]
@@ -74,6 +75,27 @@ impl Parcels {
         item.body = body;
         item.pose = pose;
         Ok(())
+    }
+
+    /// Let a tool carry a free bag by the film it touches.
+    pub(super) fn hang(
+        &self,
+        world: usize,
+        item: &Product,
+        pose: [f64; 7],
+        [half, offset]: [[f64; 3]; 2],
+    ) -> bool {
+        let bag = item.spec.shell.as_ref().is_some_and(|s| s.fill.is_some());
+        if !bag || !self.active(item) {
+            return false;
+        }
+        let mut data = [0.; 13];
+        let values = pose.into_iter().chain(half).chain(offset);
+        for (word, value) in data.iter_mut().zip(values) {
+            *word = value as f32;
+        }
+        scratch(world, &data);
+        physics::hold_bag(world, item.body)
     }
 
     pub(super) fn take(

@@ -143,6 +143,46 @@ fn parcel_feeds_keep_the_sampled_mesh_across_a_hold() {
 }
 
 #[test]
+fn polybag_feeds_use_the_bags_own_settings_across_a_hold() {
+    let plan = compile(
+        "box",
+        json!({
+            "product":"oip.polybag",
+            "productSettings":r#"{"fill":0.4,"length":0.5,"width":0.3,"height":0.06,"mass":2}"#,
+            "length":0.7, "mass":9, "boxesPerMinute":60
+        }),
+    );
+    let spec = &plan["cargo"]["feeds"][0]["spec"];
+    assert_eq!(spec["mass"].as_f64(), Some(2.));
+    assert_eq!(spec["friction"].as_f64(), Some(0.41));
+    let mut world = crate::World::from_plan(plan).unwrap();
+    for _ in 0..61 {
+        world.step().unwrap();
+    }
+    let layout = world.motion_layout();
+    let half = world.cargo.boxes[1].half;
+    assert_eq!(half, [0.25, 0.03, 0.15]);
+    let key = layout["shapes"][1].as_str().unwrap();
+    let shape = &layout["shapeRefs"][key];
+    assert_eq!(shape["packageId"], "oip.polybag");
+    assert_eq!(shape["params"]["fill"], 0.4);
+    assert!(world.cargo.pin_product(2, true).unwrap());
+    assert_eq!(world.cargo.parcel_ids().len(), 1);
+    assert!(world.cargo.pin_product(2, false).unwrap());
+    world.cargo.release_parcels().unwrap();
+    assert_eq!(world.cargo.parcel_ids().len(), 2);
+    let mut local = [0.; 390];
+    let body = world.cargo.boxes[1].body;
+    crate::bridge::with_buffers(world.contact_id(), |b| {
+        assert!(b.factory.parcel_vertices(body, true, &mut local));
+    });
+    for (i, h) in half.into_iter().enumerate() {
+        let extent = local.iter().skip(i).step_by(3).copied().fold(0., f32::max);
+        assert!((f64::from(extent) - h).abs() < 1e-5);
+    }
+}
+
+#[test]
 fn sampled_shape_references_leave_with_the_last_row() {
     let mut world = crate::World::from_plan(compile("box", json!({"randomSize":true}))).unwrap();
     world.step().unwrap();
@@ -306,7 +346,10 @@ fn tumble_changes_the_random_sequence_only_when_it_is_on() {
     new["orientation"] = "upright".into();
     let none = json!({});
     assert_eq!(seed(&new, &none), seed(&old, &none));
-    assert_eq!(seed(&new, &json!({"orientation":"upright"})), seed(&old, &none));
+    assert_eq!(
+        seed(&new, &json!({"orientation":"upright"})),
+        seed(&old, &none)
+    );
     assert_ne!(seed(&new, &json!({"orientation":"any"})), seed(&old, &none));
 }
 

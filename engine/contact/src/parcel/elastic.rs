@@ -96,7 +96,7 @@ impl Elastic {
     pub(super) fn solve(&mut self, mut shells: &mut [Shell], w: &Storage, h: f32, first: bool) {
         let mut offset = 0;
         while let Some(head) = shells.first() {
-            if !w.bodies[head.body].enabled {
+            if !head.live(w) || head.film.is_some() {
                 shells = &mut shells[1..];
                 continue;
             }
@@ -104,7 +104,9 @@ impl Elastic {
                 .iter()
                 .take(4)
                 .take_while(|s| {
-                    Arc::ptr_eq(&s.skin.pattern, &head.skin.pattern) && w.bodies[s.body].enabled
+                    Arc::ptr_eq(&s.skin.pattern, &head.skin.pattern)
+                        && s.film.is_none()
+                        && s.live(w)
                 })
                 .count();
             let (group, rest) = shells.split_at_mut(count);

@@ -273,6 +273,45 @@ pub extern "C" fn add_parcel(world: usize, points: usize, faces: usize) -> u32 {
     })
 }
 
+/// The parcel header, then the half size of the lying bag and its fill.
+#[cfg_attr(not(feature = "embedded"), unsafe(no_mangle))]
+pub extern "C" fn add_bag(world: usize) -> u32 {
+    with(world, |s| {
+        let row = &s.scratch;
+        let Some(&[hx, hy, hz, fill]) = row.get(17..21) else {
+            return 0;
+        };
+        let Some(pose) = pose(row) else { return 0 };
+        let body = Parcel {
+            pose,
+            velocity: Vector::from_slice(&row[7..]),
+            spin: Vector::from_slice(&row[10..]),
+            mass: row[13],
+            friction: row[14],
+            layer: row[15] as u32,
+            radius: row[16],
+            vertices: Vec::new(),
+            triangles: Vec::new(),
+        };
+        s.factory
+            .insert_bag(Bag::lying(body, [hx, hy, hz], fill))
+            .unwrap_or(0)
+    })
+}
+
+/// Hold a bag by a tool: its pose, then the half size and offset of its box.
+#[cfg_attr(not(feature = "embedded"), unsafe(no_mangle))]
+pub extern "C" fn hold_bag(world: usize, id: u32) -> bool {
+    with(world, |s| {
+        let d = &s.scratch;
+        let (Some(tool), true) = (pose(d), d.len() >= 13) else {
+            return false;
+        };
+        let [half, offset] = [7, 10].map(|i| Vector::from_slice(&d[i..]));
+        s.factory.hold_bag(id, tool, half, offset)
+    })
+}
+
 #[cfg_attr(not(feature = "embedded"), unsafe(no_mangle))]
 pub extern "C" fn parcel_mesh(world: usize, id: u32, n: usize, op: u32) -> bool {
     with(world, |s| {

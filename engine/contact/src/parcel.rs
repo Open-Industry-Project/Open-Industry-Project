@@ -1,13 +1,20 @@
 //! Deformable products share the contact graph and body identifiers of rigid cargo.
 mod contact;
 mod elastic;
+mod film;
+mod hold;
 mod pair;
+mod rest;
 mod shell;
 mod surface;
 use super::*;
+pub use film::Bag;
 use parry3d::bounding_volume::BoundingVolume;
 use shell::Shell;
 pub use surface::ParcelFrame;
+
+/// Constraint passes in each short step.
+const PASSES: usize = 4;
 
 pub struct Parcel {
     pub pose: Pose,
@@ -29,8 +36,11 @@ pub(crate) struct Parcels {
     contacts: Vec<contact::Contacts>,
     pairs: pair::Pairs,
     elastic: elastic::Elastic,
+    films: film::Films,
     impulses: Vec<(BodyKey, BodyKey, Vector)>,
     pub passes: usize,
+    /// Length of the last step.
+    dt: f32,
 }
 
 impl Parcels {
@@ -46,26 +56,53 @@ impl Parcels {
             self.impulses.push((a, b, impulse))
         }
     }
-    pub(crate) fn begin(&mut self) {
+    pub(crate) fn begin(&mut self, dt: f32) {
+        let last = std::mem::replace(&mut self.dt, dt);
+        for s in &mut self.shells {
+            if s.film.is_some() && !s.rest.asleep() {
+                let forces = forces(&self.impulses, s.body);
+                s.rest.press(forces, last);
+            }
+        }
         self.impulses.clear();
+        for hold in self.shells.iter_mut().filter_map(|s| s.hold.as_mut()) {
+            hold.begin(dt);
+        }
     }
     pub(crate) fn approx_bytes(&self) -> usize {
         self.shells.len() * 12 * 1024
     }
     pub(crate) fn forces(&self, h: BodyKey) -> impl Iterator<Item = (BodyKey, Vector)> + '_ {
-        self.impulses.iter().filter_map(move |&(a, b, imp)| {
-            if a == h {
-                Some((b, imp))
-            } else if b == h {
-                Some((a, -imp))
-            } else {
-                None
-            }
-        })
+        forces(&self.impulses, h)
     }
 }
 
+fn forces(
+    impulses: &[(BodyKey, BodyKey, Vector)],
+    h: BodyKey,
+) -> impl Iterator<Item = (BodyKey, Vector)> + '_ {
+    impulses.iter().filter_map(move |&(a, b, imp)| {
+        if a == h {
+            Some((b, imp))
+        } else if b == h {
+            Some((a, -imp))
+        } else {
+            None
+        }
+    })
+}
+
 impl Factory {
+    pub fn insert_bag(&mut self, bag: Bag) -> Option<u32> {
+        if !bag.valid() {
+            return None;
+        }
+        let (spec, film) = bag.build(self.parcels.shells.last());
+        let id = self.insert_parcel(spec)?;
+        self.parcels.shells.last_mut()?.film = Some(film);
+        Some(id)
+    }
+
     pub fn insert_parcel(&mut self, spec: Parcel) -> Option<u32> {
         if !valid_pose(spec.pose)
             || !spec.velocity.length_squared().is_finite()
@@ -115,7 +152,9 @@ impl Factory {
     pub(crate) fn parcel_mut(&mut self, h: BodyKey) -> Option<&mut Shell> {
         let i = self.parcel_index(h)?;
         self.parcels.frame.invalidate();
-        self.parcels.shells.get_mut(i)
+        let s = self.parcels.shells.get_mut(i)?;
+        s.rest.wake();
+        Some(s)
     }
 
     pub(crate) fn remove_parcel(&mut self, h: BodyKey) {
@@ -167,6 +206,7 @@ impl Factory {
         if vertices.len() != 3 * s.points.len() || vertices.iter().any(|v| !v.is_finite()) {
             return false;
         }
+        s.rest.wake();
         for (p, src) in s.points.iter_mut().zip(vertices.as_chunks::<3>().0) {
             *p = Vector::from_slice(src) - s.pose.translation;
         }
@@ -198,41 +238,63 @@ impl Factory {
         s.velocity = Vector::ZERO;
     }
 
-    pub(crate) fn solve_parcels(&mut self, dt: f32) {
+    /// Move the products for one collision pass. The shells that need no
+    /// passes wait for the last one and take the whole tick there.
+    pub(crate) fn solve_parcels(&mut self, dt: f32, last: bool) {
         self.parcels.frame.invalidate();
+        if last && self.parcels.shells.iter().any(|s| s.apart) {
+            self.solve_group(self.parcels.dt, true);
+        }
+        self.solve_group(dt, false);
+    }
+
+    fn solve_group(&mut self, dt: f32, apart: bool) {
         self.ready();
         let mut shells = std::mem::take(&mut self.parcels.shells);
         let mut contacts = std::mem::take(&mut self.parcels.contacts);
         let mut pairs = std::mem::take(&mut self.parcels.pairs);
+        for s in &mut shells {
+            s.turn = s.apart == apart;
+        }
         contacts.resize_with(shells.len(), Default::default);
+        self.wake_bags(&mut shells, &mut contacts, dt);
+        pairs.begin();
         let steps = (dt * 360. - 0.00001).ceil().max(1.) as usize;
         let h = dt / steps as f32;
         for _ in 0..steps {
             for (s, contact) in shells.iter_mut().zip(&mut contacts) {
-                if !self.world.bodies[s.body].enabled {
+                if !s.live(&self.world) {
                     continue;
                 }
                 if !s.predict(h, self.world.gravity * s.gravity) {
                     self.quarantine(s);
                     continue;
                 }
+                if let Some(hold) = &mut s.hold {
+                    hold.advance(h);
+                    hold.place(&mut s.points, s.pose.translation);
+                }
                 contact.collect(self, s, h);
             }
             pairs.collect(self, &shells, &contacts, h);
-            for i in 0..4 {
+            for i in 0..PASSES {
                 self.parcels
                     .elastic
                     .solve(&mut shells, &self.world, h, i == 0);
+                self.parcels.films.solve(&mut shells, &self.world, h, i);
                 pairs.solve(&mut shells);
                 for (s, c) in shells.iter_mut().zip(&mut contacts) {
-                    if self.world.bodies[s.body].enabled {
+                    if s.live(&self.world) {
                         c.solve(self, s, h);
+                        if let Some(hold) = &s.hold {
+                            hold.place(&mut s.points, s.pose.translation);
+                        }
                     }
                 }
             }
             pairs.report(&mut self.parcels, &shells, h);
             for (s, c) in shells.iter_mut().zip(&contacts) {
-                if !self.world.bodies[s.body].enabled {
+                if !s.live(&self.world) {
                     continue;
                 }
                 c.report(self, s, h);
@@ -243,10 +305,12 @@ impl Factory {
         }
         self.parcels.pairs = pairs;
         for s in &mut shells {
-            if !self.world.bodies[s.body].enabled {
+            if !s.live(&self.world) {
                 continue;
             }
             s.fit_rotation();
+            s.slide(s.start, self.world.gravity * s.gravity, dt);
+            s.start = s.velocity;
 
             {
                 // The shell has advanced already. Publish its new pose and
@@ -255,6 +319,8 @@ impl Factory {
                 self.edits.push(Self::refit(&mut self.world, s));
             }
         }
+        self.ready();
+        self.settle_bags(&mut shells, dt);
         self.parcels.shells = shells;
         self.parcels.contacts = contacts;
     }
@@ -263,14 +329,17 @@ impl Factory {
     }
 
     // Only close dynamic products and moving tools require multiple collision
-    // passes. An isolated parcel takes its short steps locally.
+    // passes. Shells that touch neither of them, nor a shell that does, take
+    // their short steps locally.
     pub(crate) fn parcel_passes(&mut self, dt: f32) -> usize {
         self.ready();
         let substeps = (dt * 360. - 0.00001).ceil() as usize;
         if substeps <= 1 {
             return 1;
         }
-        let mut coupled = false;
+        let mut sweeps = Vec::with_capacity(self.parcels.shells.len());
+        // The shells that need the passes, and those they can reach.
+        let mut coupled = Vec::new();
         let moves = &mut self.parcels.moves;
         moves.clear();
         for (h, b) in self.world.bodies.moving() {
@@ -278,16 +347,18 @@ impl Factory {
                 moves.push((h, *b.position(), *b.next_position()));
             }
         }
-        for sb in &self.parcels.shells {
+        for (i, sb) in self.parcels.shells.iter().enumerate() {
             let b = &self.world.bodies[sb.body];
             let Some(bounds) = self.bounds(b.key.0) else {
+                sweeps.push(Aabb::new_invalid());
                 continue;
             };
             let mut sweep = bounds.loosened(10. * dt + 0.01);
             let delta = sb.velocity * dt;
             sweep.mins += delta.min(Vector::ZERO);
             sweep.maxs += delta.max(Vector::ZERO);
-            coupled = self.surfaces_in(Some(sb.body), &sweep).any(|(_, c)| {
+            sweeps.push(sweep);
+            let near = self.surfaces_in(Some(sb.body), &sweep).any(|(_, c)| {
                 let h = c.parent;
                 let b = &self.world.bodies[h];
                 (b.is_dynamic() || b.is_kinematic() && b.position() != b.next_position())
@@ -301,11 +372,26 @@ impl Factory {
                         .intersects(&sweep)
                 })
             });
-            if coupled {
-                break;
+            if near {
+                coupled.push(i);
             }
         }
-        if coupled { substeps } else { 1 }
+        let passes = if coupled.is_empty() { 1 } else { substeps };
+        for s in &mut self.parcels.shells {
+            s.apart = passes > 1;
+        }
+        for &i in &coupled {
+            self.parcels.shells[i].apart = false;
+        }
+        while let Some(i) = coupled.pop() {
+            for (j, s) in self.parcels.shells.iter_mut().enumerate() {
+                if s.apart && sweeps[j].intersects(&sweeps[i]) {
+                    s.apart = false;
+                    coupled.push(j);
+                }
+            }
+        }
+        passes
     }
 
     pub(crate) fn move_tools(&mut self, i: usize, n: usize) {

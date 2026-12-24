@@ -11,7 +11,7 @@ import { transferLine } from './lineTransfer'
 import { applyInput, type Direct } from './runInputs'
 import { applyPackageEdit, type PackageEdit } from './scenePatch'
 import type { Body } from './rigidWorld'
-import { CARGO_KIND_BOX, cargoFriction, cargoRefKey, cargoView, kindSpawnRef, partQuat } from '../core/frame'
+import { CARGO_KIND_BOX, viewFriction, cargoRefKey, cargoView, kindSpawnRef, partQuat } from '../core/frame'
 import { unitPieces } from '../core/frame'
 import type { BoxFrame } from '../core/frame'
 import type { CargoPiece } from '../core/cargoBody'
@@ -689,11 +689,11 @@ export class SimWorld implements SimCore<BoxFrame> {
       const view = cargoView(part)
       if (view) {
         const [px, py, pz] = part.position
-        const friction = view.body?.friction ?? cargoFriction(view.kind)
+        const friction = viewFriction(view)
         const own = view.body
           ? { key: view.body.key, pieces: view.body.pieces, product: part.packageId, params: view.body.params }
           : { key: cargoRefKey(part.packageId, part.params), product: part.packageId, params: part.params as Record<string, ParamValue> }
-        const id = this.createDynamicBox(px, py, pz, view.halfExtents[0], view.halfExtents[1], view.halfExtents[2], partQuat(part), view.mass, friction, view.kind, true, part.id, hexToRgb(view.color), own, view.caps, view.softParcel)
+        const id = this.createDynamicBox(px, py, pz, view.halfExtents[0], view.halfExtents[1], view.halfExtents[2], partQuat(part), view.mass, friction, view.kind, true, part.id, hexToRgb(view.color), own, view.caps, view.softParcel, view.bagFill)
         // a product starts the run carrying its authored attributes, as its marks
         const born = id >= 0 ? this.boxes[this.boxes.length - 1] : undefined
         if (born) born.product = part.packageId
@@ -711,14 +711,14 @@ export class SimWorld implements SimCore<BoxFrame> {
         const view = cargoView(piece)
         if (!view) continue
         const [px, py, pz] = piece.position
-        const friction = view.body?.friction ?? cargoFriction(view.kind)
+        const friction = viewFriction(view)
         const own =
           piece.type !== 'part'
             ? undefined
             : view.body
               ? { key: view.body.key, pieces: view.body.pieces, product: piece.packageId, params: view.body.params }
               : { key: cargoRefKey(piece.packageId, piece.params), product: piece.packageId, params: piece.params as Record<string, ParamValue> }
-        const id = this.createDynamicBox(px, py, pz, view.halfExtents[0], view.halfExtents[1], view.halfExtents[2], partQuat(piece), view.mass, friction, view.kind, true, null, hexToRgb(view.color), own, view.caps, view.softParcel)
+        const id = this.createDynamicBox(px, py, pz, view.halfExtents[0], view.halfExtents[1], view.halfExtents[2], partQuat(piece), view.mass, friction, view.kind, true, null, hexToRgb(view.color), own, view.caps, view.softParcel, view.bagFill)
         const born = id >= 0 ? this.boxes[this.boxes.length - 1] : undefined
         if (born) {
           born.ownerId = part.id
@@ -1453,8 +1453,9 @@ export class SimWorld implements SimCore<BoxFrame> {
     own?: { key: string; pieces?: readonly CargoPiece[]; product: string; params: Readonly<Record<string, ParamValue>> },
     caps?: number,
     softParcel?: boolean,
+    bagFill?: number,
   ): number {
-    const id = this.cargo.createDynamicBox(x, y, z, hx, hy, hz, rotation, mass, friction, kind, partId, color, own, caps, softParcel)
+    const id = this.cargo.createDynamicBox(x, y, z, hx, hy, hz, rotation, mass, friction, kind, partId, color, own, caps, softParcel, bagFill)
     if (id < 0) return -1
     if (cargoPart) this.bodies.fileBox(id)
     return id

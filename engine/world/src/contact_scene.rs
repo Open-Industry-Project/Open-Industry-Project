@@ -55,7 +55,7 @@ pub(crate) fn configure(row: &mut Value, part: &Value, filed: bool) -> Option<()
     if stations::accepts(row) {
         return stations::configure(row, part);
     }
-    if matches!(row["id"].as_str(), Some("oip.box" | "oip.pallet")) {
+    if matches!(row["id"].as_str(), Some("oip.box" | "oip.pallet" | "oip.polybag")) {
         return stock::configure(row, part);
     }
     if stock::is_unit(row) {
@@ -507,7 +507,7 @@ pub(crate) fn tilted(part: &Value) -> bool {
 }
 
 pub(crate) fn product_needs_contact(row: &Value, part: &Value) -> bool {
-    stock::soft_box(row, part) || feed::variable(row, part)
+    stock::soft_box(row, part).is_some() || feed::variable(row, part)
 }
 
 /// The guided compiler passes its resolved beds only when the lane solver

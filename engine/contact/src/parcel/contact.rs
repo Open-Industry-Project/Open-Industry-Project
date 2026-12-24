@@ -34,12 +34,15 @@ impl Site {
         }
         points[a] * w.x + points[b] * w.y + points[c] * w.z
     }
+    /// How far each vertex moves for a unit impulse at the site.
+    pub fn light(self, s: &Shell) -> Vector {
+        self.weights * Vector::from_array(self.vertices.map(|i| s.light(i)))
+    }
     #[inline]
-    pub fn apply(self, points: &mut [Vector], shift: Vector) {
+    pub fn apply(self, points: &mut [Vector], shift: Vector, w: Vector) {
         let [a, b, c] = self.vertices;
-        let w = self.weights;
         points[a] += shift * w.x;
-        if w.x != 1. {
+        if self.weights.x != 1. {
             points[b] += shift * w.y;
             points[c] += shift * w.z;
         }
@@ -51,6 +54,7 @@ impl Site {
 #[derive(Clone)]
 struct Contact {
     site: Site,
+    light: Vector,
     other: BodyKey,
     normal: Vector,
     gap: f32,
@@ -64,6 +68,7 @@ struct Contact {
 #[derive(Default, Clone)]
 pub(super) struct Contacts {
     rows: Vec<Contact>,
+    touched: Vec<bool>,
     pub(super) candidates: Vec<SurfaceKey>,
 }
 
@@ -104,7 +109,25 @@ fn separation(shape: &dyn Shape, p: Vector, range: f32) -> Option<(Vector, f32)>
     Some((delta / gap, gap))
 }
 
+/// A triangle wholly over one side of a box comes nearest at a corner.
+fn over_one_side(half: Vector, corners: [Vector; 3]) -> bool {
+    (0..3).any(|axis| {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        let side = corners[0][axis].signum();
+        corners
+            .iter()
+            .all(|p| p[axis] * side > 0. && p[u].abs() <= half[u] && p[v].abs() <= half[v])
+    })
+}
+
 impl Contacts {
+    /// A resting bag has no contacts of its own. It meets these bags.
+    pub fn rest(&mut self, near: impl Iterator<Item = SurfaceKey>) {
+        self.rows.clear();
+        self.candidates.clear();
+        self.candidates.extend(near);
+    }
+
     pub fn collect(&mut self, f: &Factory, s: &Shell, h: f32) {
         self.rows.clear();
         let origin = s.pose.translation;
@@ -194,6 +217,7 @@ impl Contacts {
                     }
                     self.rows.push(Contact {
                         site,
+                        light: site.light(s),
                         other,
                         normal,
                         gap: gap - s.radius - (p - site.at(&s.prev)).dot(normal),
@@ -205,6 +229,8 @@ impl Contacts {
                     });
                 };
                 let mut close = false;
+                self.touched.clear();
+                self.touched.resize(s.points.len(), false);
                 for (i, &p) in s.points.iter().enumerate() {
                     let local = inv * (p + rel);
                     let Some((n, gap)) = separation(shape, local, band) else {
@@ -212,10 +238,12 @@ impl Contacts {
                     };
                     add(Site::vertex(i), end.rotation * n, gap);
                     close |= gap <= s.radius;
+                    self.touched[i] = gap <= s.radius + 0.001;
                 }
                 // A narrow jaw or probe may fit entirely between the particles.
                 // Query intersecting triangles before it can enter the shell.
-                if !close
+                // Film also sags between its points onto a roller or an edge.
+                if (!close || s.film.is_some())
                     && shape
                         .compute_aabb(&end)
                         .intersects(&bounds.loosened(s.radius))
@@ -226,6 +254,15 @@ impl Contacts {
                         let [a, b, c] = face.map(|v| s.points[v as usize]);
                         if a.min(b).min(c).cmpgt(local_bounds.maxs).any()
                             || a.max(b).max(c).cmplt(local_bounds.mins).any()
+                        {
+                            continue;
+                        }
+                        if close
+                            && (face.iter().all(|&v| self.touched[v as usize])
+                                || shape.as_round_cuboid().is_some_and(|cuboid| {
+                                    let corners = [a, b, c].map(|p| inv * (p + rel));
+                                    over_one_side(cuboid.inner_shape.half_extents, corners)
+                                }))
                         {
                             continue;
                         }
@@ -258,7 +295,7 @@ impl Contacts {
             let n = c.normal;
             let mut gap = c.gap + n.dot(moved);
             let mut slip = moved - c.travel;
-            let mut weight = c.site.weights.length_squared();
+            let mut weight = c.site.weights.dot(c.light);
             if let Some(other) = c.dynamic {
                 let rb = &f.world.bodies[other];
                 let travel = rb.velocity_at_point(c.point) * h;
@@ -271,7 +308,7 @@ impl Contacts {
                         + arm.dot(rb.inverse_inertia() * arm));
             }
             let delta = project(&mut c.correction, n, weight, gap, slip, c.grip);
-            c.site.apply(&mut s.points, delta);
+            c.site.apply(&mut s.points, delta, c.light);
             if let Some(other) = c.dynamic
                 && delta != Vector::ZERO
             {

@@ -3,6 +3,7 @@ import { DragPoses, RigidSlot } from './dragPoses'
 import type { BoxFrame } from '../../core/frame'
 import { RollerPhases } from './rollers'
 import { ident, mul } from '../../core/geometry/affine'
+import { BagMesh } from './bagMesh'
 import { CUBE, deformMesh, ParcelMesh, VERTEX_WORDS, type Mesh } from './mesh'
 import { packet, writePose, writeSurface, type BatchRow } from './packet'
 import { finish, GLOW, QUERY_ONLY, TILED, UNLIT, type Surface } from './surface'
@@ -252,7 +253,7 @@ export class SceneTable<T> {
     if (b.slots[slot.index] !== slot || b.slots.length - b.free.length !== 1 || this.byShape.get(b.mesh)?.size !== 1) {
       throw Error('Deformation requires an exclusive mesh')
     }
-    const moved = b.mesh instanceof ParcelMesh ? b.mesh.update(positions) : deformMesh(b.mesh, positions)
+    const moved = b.mesh instanceof ParcelMesh || b.mesh instanceof BagMesh ? b.mesh.update(positions) : deformMesh(b.mesh, positions)
     if (moved && b.capacity) this.changedShapes.add(b)
   }
 

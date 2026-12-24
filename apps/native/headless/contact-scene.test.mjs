@@ -34,14 +34,15 @@ test('native contact compiler assembles rotated stock parts without a scene work
     const { contactFactory } = await load('sim/engine')
     const { startProject } = await load('sim/projectRuntime')
     const mod = await (await load('sim/contactModule')).default()
-    async function compare(parts, edit = false) {
+    async function compare(parts, edit = false, tags, check) {
       const scene = { version: SCENE_VERSION, parts, packages }
       const engine = startProject(contactFactory(mod), { scene, packages })
       assert.ok(engine.world instanceof SimWorld)
       const w = openWorker(exe)
       try {
         const command = { type: 'compile', scene: nativeScene(scene), hz: engine.world.hz,
-          commands: [{ type: 'setPaused', paused: true }], recordInputs: true }
+          commands: [{ type: 'setPaused', paused: true }, ...(tags ? [{ type: 'setTags', tags }] : [])], recordInputs: true }
+        if (tags) engine.input({ type: 'setTags', tags })
         w.send(command)
         const ready = await w.receive('ready')
         assert.ok(ready.compiled && !ready.guided)
@@ -60,6 +61,7 @@ test('native contact compiler assembles rotated stock parts without a scene work
           w.send({ type: 'step', steps: command.hz, seq: i })
           await w.receive('stepped')
         }
+        check?.(engine.world)
         w.send({ type: 'readRun', seq: 2 })
         const { log } = await w.receive('runLog')
         assert.deepEqual(log.checks.map(({ step, world }) => ({ step, world })), checks)
@@ -82,8 +84,9 @@ test('native contact compiler assembles rotated stock parts without a scene work
         }
       } finally { w.close(); engine.dispose() }
     }
+    for (const [kind, params] of [['box', { cargoModel: 'softParcel' }], ['polybag', { height: .1, fill: .4 }]]) {
     const softScene = { version: SCENE_VERSION, packages, parts: [
-      part('box', 'bag', [0, 1.3, 0], 0, { cargoModel: 'softParcel' }),
+      part(kind, 'bag', [0, 1.3, 0], 0, params),
       part('belt-conveyor', 'feed', [-2, .8, 0]),
       part('diffuse-sensor', 'eye', [0, .9, -.5], Math.PI * 1.5, { tag: 'Beam' }),
     ] }
@@ -92,7 +95,7 @@ test('native contact compiler assembles rotated stock parts without a scene work
     try {
       const hz = reference.world.hz
       const plan = await prepareNativeWorld({ type: 'start', scene: softScene, hz }, [])
-      assert.ok(plan.layout.bodies.some(b => b.parcel))
+      assert.ok(plan.layout.bodies.some(b => b.parcel || b.bag))
       soft.send({ type: 'init', plan, commands: [{ type: 'setPaused', paused: true }], recordInputs: true })
       await soft.receive('ready')
       soft.send({ type: 'step', steps: hz * 2, seq: 1 })
@@ -106,7 +109,17 @@ test('native contact compiler assembles rotated stock parts without a scene work
       }
       assert.equal(log.checks.length, 2)
     } finally { reference.dispose(); soft.close() }
+    }
     await compare(mixed, true)
+    // A gantry catches a bag that is falling past its tool, carries it aside and keeps hold of it.
+    await compare([
+      part('polybag', 'bag', [0, .75, 0], 0, { length: .6, height: .02, width: .4, mass: 1 }),
+      part('gantry', 'crane', [0, 0, 0], 0, { commandTag: 'Row', executeTag: 'Go', gripperTag: 'Vacuum' }),
+    ], false, { Row: 1, Go: true, Vacuum: true }, world => {
+      const { positions, deformations } = world.frame()
+      assert.ok(Math.abs(positions[0] + 1.4) < .05 && Math.abs(positions[2] - .6) < .05, 'The gantry carries the bag')
+      assert.equal(deformations?.length, 1, 'A gripped bag stays soft')
+    })
     await compare([
       part('belt-conveyor', 'in', [0, .8, 3], Math.PI / 2),
       part('belt-conveyor', 'out', [0, .8, -1.17], Math.PI / 2),

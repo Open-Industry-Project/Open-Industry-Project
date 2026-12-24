@@ -40,8 +40,8 @@ and has no calibration for a specific packaging material.
 - A free shell collides with rigid bodies and other free shells. The
   [parcel tests](../src/sim/parcelBodies.test.ts) check that two
   parcels stay stacked and both report the contact.
-- A gripper, pin, drag or joined load uses the nominal rigid box. Release
-  restores the original shape with the same cargo ID and velocities.
+- A gripper, pin, drag or joined load uses the nominal rigid box, except that
+  a [polybag](#polybags) stays soft in a gripper. Release restores the original shape with the same cargo ID and velocities.
   A crease does not persist across a hold.
 - The editor and recordings show the moving surface. Photo-eyes test that
   surface. Placement, wrapping and other size-based operations still use
@@ -49,6 +49,73 @@ and has no calibration for a specific packaging material.
 - The [contact solver](../engine/contact/src/parcel/contact.rs) applies
   conveyor motion and friction at each point touching a driven face. On
   curved conveyors the surface speed depends on the contact position.
+
+### Polybags
+
+Place a **Polybag** from **Products**, or choose it as the **Product** of a
+Spawner. It is limp film around loose contents. It sags into gaps and over
+edges where a soft parcel stays flat. **Thickness** is that of the bag lying
+flat, so placement and sensing bounds match what lies on the belt. **Fill**
+sets how much loose film there is around the same contents. A bag that is thick for its width counts as full whatever the
+setting, since a real one has no film to spare.
+
+The [film solver](../engine/contact/src/parcel/film.rs) builds the mesh from
+the size and fill. The [editor's copy](../src/core/parcelMesh.ts) senses the
+same triangles, and a test on each side holds them together. The [drawn
+mesh](../src/render/scene/bagMesh.ts) runs a smooth surface through the same
+points and adds a sealed seam, a flap and a shipping label. Those are only for
+show: the 12 mm seam collides with nothing and a photo-eye does not see it.
+Its textures come from [a script](../scripts/build-polybag-textures.mjs). A
+fold does not collide with the rest of its own bag.
+
+A mailer weighted down at a table edge hangs 80 to 83 degrees below level. A
+filled poly mailer in [published photographs](https://doi.org/10.2195/lj_rev_schadler_en_202201_01)
+hangs at about 85. An air-cushioned mailer in the same study hangs at about
+56, and there is no setting for that stiffer kind. Droop does not depend on
+the bag's mass, since the stiffness scales with it.
+
+A gripper carries a polybag by the film its box covers, on the side the tool
+is on, and the rest hangs. Points within 10 mm of the nearest film count, as
+cups follow an uneven surface, and at least four are held. A plate wider than
+the bag therefore keeps it flat. The grip does not slip or leak, whatever the
+load. A gripper that seats a product at an exact place still holds a rigid
+box of the lying size, as do a pin, a drag and a joined load.
+
+A polybag has its own friction, 0.41 where a carton has 0.5. It slides on a
+belt at 0.91 times a carton's coefficient, the ratio of the means in the same
+study. The study's own belt gave 0.39 for a polybag and 0.43 for cardboard,
+lower than the 0.59 a conveyor starts with. Set the conveyor's **Friction**
+to match a known belt.
+
+The contents slide downhill inside the bag once it slopes more than about 31
+degrees, and they take thickness and weight with them. The low end of a bag on
+a chute or hanging from a gripper grows heavy and thick. Sudden braking moves
+them too. A level bag keeps an even spread, and a bag with a **Fill** of 1 has
+no room for the contents to move. The friction (0.6) and speed of the contents
+are illustrative. A bag that is held rigid gets its even spread back.
+
+The contents also rub, which slows any change of shape by a fixed rate. A
+heap of 30 bags takes 10 to 20 seconds to come to rest, and it is the costliest
+thing bags do until then.
+
+A bag that has kept its place for half a second rests. It costs almost nothing
+and does not creep, and scales still read its weight. It wakes when a surface,
+a bag or a tool near it moves, appears or goes away. A bag on a pallet, in
+a tote, beside a loose carton or on a running belt does not rest. See
+[rest.rs](../engine/contact/src/parcel/rest.rs).
+
+A bag resting over an edge can slide off a little early. With a friction of
+0.4 it lets go with 35 to 40 percent of its length past the edge, where a
+limp strip would hold to about 43. On a slippery surface it can move up to
+a centimetre or so in the first second before it holds.
+
+Other limits to know:
+
+- No setting covers a stiffer bag, such as an air-cushioned mailer.
+- Thirty bags landing together can run slower than real time in the browser
+  until they settle.
+- Points sit about 5 cm apart on a 400 mm bag. Finer wrinkles are painted on.
+- Film does not tear, and a grip never slips.
 
 ### Collision steps
 
@@ -59,9 +126,11 @@ query checks the shell's bounds along its expected path. The bounds include a
 centimetre for deformation and one tick of approach at 10 m/s. An unusually
 fast object can travel farther than that allowance.
 
-When a dynamic rigid body or moving kinematic link is nearby, the entire
-world takes the shorter steps together. This costs more on a large line,
-but a box resting on the shell can exchange forces with it throughout each
+When a dynamic rigid body or moving kinematic link is nearby, the rigid
+world and the shells within reach of it take the shorter steps together.
+A shell out of reach of it, and of every shell that it can reach, keeps to
+its own steps and moves as if it were not there. The rigid part costs more on a large
+line, but a box resting on the shell can exchange forces with it throughout each
 tick. The [stack test](../src/sim/parcelBodies.test.ts) drops a 750 g box
 on a 2 kg parcel and checks that it stays on top at both rates. Removing
 the load restores independent stepping as soon as the area clears. A
@@ -72,7 +141,7 @@ rigid-only world skips the query and advances once per tick.
 Choose a shape based on the contact surfaces the product needs.
 
 - **Standard shapes.** Use `geometry.kind: 'cargo'` with `cargoKind` set to
-  `'box'`, `'pallet'` or `'tote'`. Any package can use these shapes.
+  `'box'`, `'pallet'`, `'tote'` or `'bag'`. Any package can use these shapes.
   [`cargoView`](../src/core/frame.ts) resolves the kind, half extents, colour,
   mass and attributes. The [cargo registry](../src/sim/cargoRegistry.ts) and
   [renderer](../src/render/scene/cargo.ts) use these dimensions to build

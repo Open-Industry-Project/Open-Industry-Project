@@ -16,7 +16,7 @@ import type { Quat, Vec3 } from '../core/rig/rigPose'
 import type { BodyHolds } from './bodyHolds'
 import type { CargoRegistry } from './cargoRegistry'
 import type { CheckpointDecline } from './checkpointIssue'
-import { GripAction } from './gripState'
+import { GripAction, gripTool } from './gripState'
 import { KinematicTargets } from './kinematicTargets'
 import { reportUnknownRigNames } from './rigBuild'
 import { resolveRigPoses, RigKinematics } from './rigKinematics'
@@ -236,7 +236,9 @@ export class RigDriver {
       if (!picked.length) continue
       const anchors = this.gripTargets(picked)
       if (!anchors.length) continue
-      for (const box of anchors) this.holds.claim(box, { kind: 'grip', rig, gripper: name })
+      // A seat sets the exact place of the whole product.
+      const tool = seat ? undefined : gripTool(link, rig, frame)
+      for (const box of anchors) this.holds.claim(box, { kind: 'grip', rig, gripper: name }, tool)
       const faces = state.capture(rig, name, anchors, frame, seat)
       this.checkForkFit(rig, link, anchors, faces)
       captured = true

@@ -36,11 +36,15 @@ pub(crate) struct Shell {
     pub(crate) radius: f32,
     pub(crate) vertices: Vec<f32>,
     pub(crate) triangles: Vec<u32>,
+    /// Set for a polybag. The solver builds its mesh from the half size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fill: Option<f64>,
 }
 
 impl Shell {
     pub(crate) fn words(
         &self,
+        half: [f64; 3],
         pose: [f32; 7],
         velocity: [f32; 6],
         mass: f32,
@@ -50,6 +54,10 @@ impl Shell {
         data.extend(pose);
         data.extend(velocity);
         data.extend([mass, friction, self.layer, self.radius]);
+        if let Some(fill) = self.fill {
+            data.extend(half.map(|n| n as f32));
+            data.push(fill as f32);
+        }
         data.extend(&self.vertices);
         data.extend(self.triangles.iter().map(|&n| n as f32));
         data
@@ -63,11 +71,14 @@ impl Shell {
         spec: &Spec,
         half: [f64; 3],
     ) -> u32 {
-        let mut data = self.words(pose, velocity, spec.mass as f32, spec.friction as f32);
+        let mut data = self.words(half, pose, velocity, spec.mass as f32, spec.friction as f32);
         if spec.sampled_box {
             Self::resize_box(&mut data, half);
         }
         scratch(world, &data);
+        if self.fill.is_some() {
+            return physics::add_bag(world);
+        }
         physics::add_parcel(world, self.vertices.len() / 3, self.triangles.len() / 3)
     }
 }

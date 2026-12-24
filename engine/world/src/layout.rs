@@ -5,6 +5,8 @@ use serde::Deserialize;
 pub(super) struct Body {
     pieces: usize,
     parcel: Option<[usize; 2]>,
+    #[serde(default)]
+    bag: bool,
     words: Vec<u32>,
 }
 
@@ -20,6 +22,9 @@ impl Body {
         {
             return Err("Invalid parcel mesh length".into());
         }
+        if self.bag && self.words.len() != 21 {
+            return Err("Invalid bag length".into());
+        }
         Ok(())
     }
 
@@ -27,6 +32,8 @@ impl Body {
         scratch(world, bytemuck::cast_slice(&self.words));
         if let Some([points, faces]) = self.parcel {
             bridge::add_parcel(world, points, faces)
+        } else if self.bag {
+            bridge::add_bag(world)
         } else {
             bridge::add_body(world, self.pieces)
         }

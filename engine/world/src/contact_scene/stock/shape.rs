@@ -106,7 +106,7 @@ impl Shape {
     pub(super) fn nominal(spec: &mut Value, params: &Value, refs: &mut Value) -> Option<Self> {
         let product = spec["product"].as_str()?;
         let shape = match product {
-            "oip.box" if spec["kind"] == 0 => Self::carton(params, &spec["half"])?,
+            "oip.box" | "oip.polybag" if spec["kind"] == 0 => Self::carton(params, &spec["half"])?,
             "oip.pallet" if spec["kind"] == 1 => Self::pallet(
                 match params.get("size") {
                     Some(v) => v.as_str()?,

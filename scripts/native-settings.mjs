@@ -121,9 +121,12 @@ try {
     }
   }
   const soft = '{"cargoModel":"softParcel"}'
+  const bag = { product: 'oip.polybag', productSettings: '{"fill":0.4,"height":0.1}' }
   for (const [name, params] of Object.entries({
     'soft parcels': { productSettings: soft },
     'soft parcels in random sizes': { productSettings: soft, randomSize: true },
+    'polybags': bag,
+    'an area of tumbled polybags': { ...bag, orientation: 'any', releaseFrom: 'area', areaLength: 2, areaWidth: 2, perRelease: 9 },
     'labelled boxes': { mixAttribute: 'lot,ok', mixValues: '003|true,004|false', boxColors: '#ff0000,#00ff00', randomColors: true },
     'turned pallets': { product: 'oip.pallet', turn: 20, turnSpread: 10, fixedRate: false },
     'tumbled boxes': { orientation: 'any', randomSize: true, fixedRate: false },

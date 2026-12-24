@@ -151,7 +151,7 @@ pub(in crate::contact_scene) fn configure(row: &mut Value, part: &Value) -> Opti
                 0.5,
                 20.,
             ),
-            "box" => {
+            "box" | "bag" => {
                 let defaults = ["length", "height", "width"]
                     .map(|key| src["size"][key].as_f64().map(|n| n / 2.));
                 (Shape::carton(&params, &json!(defaults))?, 0, 0, 0.5, 10.)
@@ -192,11 +192,14 @@ pub(in crate::contact_scene) fn configure(row: &mut Value, part: &Value) -> Opti
         "kind":kind,"half":shape.half,"shape":key,"color":super::super::settings::color(&json!(color))?,
         "mass":mass,"friction":friction});
     shape.write_spec(&mut spec, kind != 0);
-    let body = if kind == 0
-        && row["schema"]["cargoModel"]["type"] == "enum"
-        && params["cargoModel"] == "softParcel"
-    {
-        parcel::body(&mut spec, shape.half)?
+    let soft = if src["cargoKind"] == "bag" {
+        Some(parcel::Model::bag(&params["fill"]))
+    } else {
+        parcel::Model::of(&params)
+            .filter(|_| kind == 0 && row["schema"]["cargoModel"]["type"] == "enum")
+    };
+    let body = if let Some(model) = soft {
+        parcel::body(&mut spec, shape.half, model)?
     } else {
         crate::cargo::placed_body(&spec, row["cargo"]["restitution"].as_f64()? as f32)?
     };

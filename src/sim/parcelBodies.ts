@@ -5,10 +5,11 @@ import type { Quat, Vec3 } from '../core/rig/rigPose'
 import { destroyBody } from './bodyFactory'
 import { LAYER_MOVING } from './layers'
 import { createSoftParcel } from './softParcel'
-import type { LiveBox } from './worldTypes'
+import type { GripTool, LiveBox } from './worldTypes'
 
 /** A hold or joined load needs a rigid transform. Keep the cargo id and
- * restore a fresh shell at the release pose on the next free step. */
+ * restore a fresh shell at the release pose on the next free step.
+ * A bag in a gripper is the exception. It stays soft and hangs from the tool. */
 export class ParcelBodies {
   private readonly loose = new Set<LiveBox>()
   private readonly constrained = new Set<LiveBox>()
@@ -35,6 +36,13 @@ export class ParcelBodies {
     this.constrained.delete(box)
   }
 
+  /** Let a tool carry a free bag by the film it touches. */
+  hang(box: LiveBox, tool: GripTool): boolean {
+    if (box.bagFill === undefined || !this.loose.has(box) || !this.bodies.holdBag(box.body.id, tool)) return false
+    this.invalidate()
+    return true
+  }
+
   take(box: LiveBox): void {
     if (!box.soft) return
     this.replace(box, false)
@@ -58,7 +66,7 @@ export class ParcelBodies {
     const { position, rotation, linear, angular } = old
     destroyBody(this.bodies, old)
     const body = soft
-      ? createSoftParcel(this.bodies, [box.hx, box.hy, box.hz], box.mass, position, rotation, box.friction, LAYER_MOVING, linear, angular)
+      ? createSoftParcel(this.bodies, [box.hx, box.hy, box.hz], box.mass, position, rotation, box.friction, LAYER_MOVING, linear, angular, box.bagFill)
       : this.rigid(box, position, rotation, linear, angular)
     if (!body) throw Error('Unable to replace the body for parcel ' + box.id)
     box.soft = soft

@@ -2,7 +2,7 @@
 // completions measurements() counts), the product state behaviors put on it (ctx.mark / dress / join), and authored
 // unit loads seeded at the first step. It works on the cargo through the registry and finds each part's zones in the
 // sensor registry. SimWorld owns one; tickBehaviors hands it each behavior's requests in call order.
-import { CARGO_CAP_LOAD_BASE, CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_PART, CARGO_KIND_TOTE, DEFAULT_DRESS_OPACITY, cargoRefKey, kindSpawnRef, cargoFriction, cargoView, partChildren, partQuat, unitMembers, unitPieces, unitStart } from '../core/frame'
+import { CARGO_CAP_LOAD_BASE, CARGO_KIND_BOX, CARGO_KIND_PALLET, CARGO_KIND_PART, CARGO_KIND_TOTE, DEFAULT_DRESS_OPACITY, cargoRefKey, kindSpawnRef, cargoFriction, viewFriction, cargoView, partChildren, partQuat, unitMembers, unitPieces, unitStart } from '../core/frame'
 import type { CargoPiece } from '../core/cargoBody'
 import type { CargoView, FrameDressing, UnitStart } from '../core/frame'
 import { composePose } from '../core/cargoAssembly'
@@ -627,7 +627,7 @@ export class CargoFlow {
     if (tumble && request!.base) d[1] = at[1] - tumble.floor
     const rotation: number | [number, number, number, number] = tumble?.q ?? (typeof turn === 'number' ? turn : [turn[0], turn[1], turn[2], turn[3]])
     if (request?.placed && !this.clear([at[0], d[1]!, at[2]], rotation, boundsOf([d[4]!, d[5]!, d[6]!], view.kind, view.body?.pieces))) return undefined
-    const id = this.cargo.createDynamicBox(at[0], d[1]!, at[2], d[4]!, d[5]!, d[6]!, rotation, d[7]!, view.body?.friction ?? cargoFriction(view.kind), view.kind, null, vecAt(d, 8), own, view.caps, view.softParcel)
+    const id = this.cargo.createDynamicBox(at[0], d[1]!, at[2], d[4]!, d[5]!, d[6]!, rotation, d[7]!, viewFriction(view), view.kind, null, vecAt(d, 8), own, view.caps, view.softParcel, view.bagFill)
     if (id < 0) return undefined
     const born = this.boxes[this.boxes.length - 1]!
     born.product = packageId

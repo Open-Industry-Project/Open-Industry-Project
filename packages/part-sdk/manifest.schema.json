@@ -1978,7 +1978,7 @@
       ]
     },
     "CargoGeometry": {
-      "description": "Dynamic cargo: the part is a piece of cargo, not a machine. The host builds one dynamic body for\nit and the part goes through the same pipeline as the built-in box and pallet. `cargoKind` picks the physics and\nvisual family: 'box' (size from the instance's length/height/width params, falling back to `size`, drawn with the\nshared Box model), 'pallet' (a block pallet at the footprint its `size` param picks) or 'tote' (an open-top\nplastic container at the standard size its `size` param picks). Centre origin, like the built-ins. The behavior\nis passive by convention (an empty step), because cargo is payload.",
+      "description": "Dynamic cargo: the part is a piece of cargo, not a machine. The host builds one dynamic body for\nit and the part goes through the same pipeline as the built-in box and pallet. `cargoKind` picks the physics and\nvisual family: 'box' (size from the instance's length/height/width params, falling back to `size`, drawn with the\nshared Box model), 'pallet' (a block pallet at the footprint its `size` param picks), 'tote' (an open-top\nplastic container at the standard size its `size` param picks) or 'bag' (a limp polybag: the box params give its\nsize lying flat, and a number param named `fill` from 0.3 to 1 says how full it is). Centre origin, like the built-ins. The behavior\nis passive by convention (an empty step), because cargo is payload.",
       "type": "object",
       "properties": {
         "kind": {
@@ -1988,7 +1988,8 @@
           "enum": [
             "box",
             "pallet",
-            "tote"
+            "tote",
+            "bag"
           ]
         },
         "size": {

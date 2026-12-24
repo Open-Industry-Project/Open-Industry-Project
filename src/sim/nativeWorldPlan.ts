@@ -22,7 +22,7 @@ import { SimWorld } from './world'
 // Bind the same body words as RigidWorld. Integer fields and f32 sentinels
 // must survive the build artifact without decimal conversion.
 export function captureLayout(mod: ContactModule) {
-  const bodies: { pieces: number; words: number[]; parcel?: [number, number] }[] = [], floors: number[] = []
+  const bodies: { pieces: number; words: number[]; parcel?: [number, number]; bag?: true }[] = [], floors: number[] = []
   const decks: number[][] = [], seams: number[][] = [], stock: number[][] = []
   let ptr = 0, length = 0, count = 0
   const unsupported = () => { throw Error('This layout requires the script-capable simulation host') }
@@ -66,6 +66,13 @@ export function captureLayout(mod: ContactModule) {
       const id = mod.add_parcel(world, points, faces)
       if (id !== bodies.length + 1) unsupported()
       bodies.push({ pieces: 0, words, parcel: [points, faces] })
+      return id
+    },
+    add_bag(world) {
+      const words = Array.from(new Uint32Array(mod.memory.buffer, ptr, length))
+      const id = mod.add_bag(world)
+      if (id !== bodies.length + 1) unsupported()
+      bodies.push({ pieces: 0, words, bag: true })
       return id
     },
     add_joint: unsupported, change: unsupported,

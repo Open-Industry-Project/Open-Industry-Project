@@ -5,6 +5,9 @@ use std::sync::LazyLock;
 
 const GRID: [usize; 3] = [6, 4, 4];
 const MOVING: f32 = 1.;
+const FILL: f64 = 0.5;
+/// Matches BAG_FRICTION in core/types/base.ts.
+const BAG_FRICTION: f64 = 0.41;
 static MESH: LazyLock<Mesh> = LazyLock::new(Mesh::new);
 
 struct Mesh {
@@ -70,6 +73,30 @@ fn vertices([hx, hy, hz]: [f64; 3]) -> impl Iterator<Item = f32> {
         .flat_map(move |&[x, y, z]| [(x * hx) as f32, (y * hy) as f32, (z * hz) as f32])
 }
 
+/// The deformable body of a product.
+#[derive(Clone, Copy)]
+pub(in crate::contact_scene) enum Model {
+    Carton,
+    Bag { fill: f64 },
+}
+
+impl Model {
+    /// The body type a box's settings choose, unless it is rigid.
+    pub(super) fn of(params: &Value) -> Option<Self> {
+        (params["cargoModel"] == "softParcel").then_some(Self::Carton)
+    }
+
+    /// Matches `bagFill` in core/frame.ts.
+    pub(super) fn bag(fill: &Value) -> Self {
+        Self::Bag {
+            fill: fill
+                .as_f64()
+                .filter(|n| *n > 0.)
+                .map_or(FILL, |n| n.clamp(0.3, 1.)),
+        }
+    }
+}
+
 impl Shell {
     pub(crate) fn has_box_topology(&self) -> bool {
         self.vertices.len() == MESH.points.len() * 3 && self.triangles == MESH.triangles
@@ -85,34 +112,46 @@ impl Shell {
     }
 }
 
-pub(super) fn bind(spec: &mut Value, half: [f64; 3]) -> Option<Shell> {
+pub(super) fn bind(spec: &mut Value, half: [f64; 3], model: Model) -> Option<Shell> {
     let radius = radius(half);
     if !radius.is_finite() || radius <= 0. {
         return None;
     }
+    let (vertices, triangles, fill) = match model {
+        Model::Carton => (vertices(half).collect(), MESH.triangles.clone(), None),
+        Model::Bag { fill } => (Vec::new(), Vec::new(), Some(fill)),
+    };
     let shell = Shell {
         layer: MOVING,
         radius,
-        vertices: vertices(half).collect(),
-        triangles: MESH.triangles.clone(),
+        vertices,
+        triangles,
+        fill,
     };
+    if fill.is_some() {
+        spec["friction"] = BAG_FRICTION.into();
+    }
     spec["soft"] = true.into();
     spec["shell"] = json!(shell);
     Some(shell)
 }
 
-pub(super) fn body(spec: &mut Value, half: [f64; 3]) -> Option<Value> {
-    let shell = bind(spec, half)?;
+pub(super) fn body(spec: &mut Value, half: [f64; 3], model: Model) -> Option<Value> {
+    let shell = bind(spec, half, model)?;
     // Placement writes the world pose after the catalog recipe is configured.
     let words = shell.words(
+        half,
         [0., 0., 0., 0., 0., 0., 1.],
         [0.; 6],
         spec["mass"].as_f64()? as f32,
         spec["friction"].as_f64()? as f32,
     );
-    Some(json!({
-        "pieces": 0,
-        "parcel": [shell.vertices.len() / 3, shell.triangles.len() / 3],
-        "words": bytemuck::cast_slice::<f32, u32>(&words)
-    }))
+    let mut body = json!({"pieces": 0, "words": bytemuck::cast_slice::<f32, u32>(&words)});
+    match model {
+        Model::Carton => {
+            body["parcel"] = json!([shell.vertices.len() / 3, shell.triangles.len() / 3])
+        }
+        Model::Bag { .. } => body["bag"] = true.into(),
+    }
+    Some(body)
 }

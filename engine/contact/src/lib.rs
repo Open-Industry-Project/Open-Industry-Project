@@ -24,7 +24,7 @@ use storage::{Solid, Storage, Surface};
 pub use driven::{DrivenContacts, Intrusion};
 pub use geometry::Geometry;
 pub use joint::{Joint, JointKind, Motor};
-pub use parcel::{Parcel, ParcelFrame};
+pub use parcel::{Bag, Parcel, ParcelFrame};
 pub use parry3d::bounding_volume::Aabb;
 pub use parry3d::math::{Pose, Rotation, Vector};
 pub use query::Hit;
@@ -336,7 +336,7 @@ impl Factory {
             return false;
         };
         if self.world.bodies[h].parcel.is_some() {
-            return false;
+            return self.set_parcel_motion(id, motion == Motion::Dynamic);
         }
         self.unseat(id);
         self.world.bodies.set_motion(h, motion);
@@ -382,7 +382,7 @@ impl Factory {
     }
 
     pub fn set_pose(&mut self, id: u32, pose: Pose) {
-        if !valid_pose(pose) {
+        if !valid_pose(pose) || self.aim_bag(id, pose) {
             return;
         }
         self.disturb_contacts(id);
@@ -432,7 +432,7 @@ impl Factory {
         }
 
         self.industrial.stats = Default::default();
-        self.parcels.begin();
+        self.parcels.begin(dt);
         let n = if !self.has_parcels() {
             1
         } else {
@@ -440,12 +440,12 @@ impl Factory {
         };
         self.parcels.passes = n;
         if n == 1 {
-            self.step_contacts(dt);
+            self.step_contacts(dt, true);
             return;
         }
         for i in 1..=n {
             self.move_tools(i, n);
-            self.step_contacts(dt / n as f32);
+            self.step_contacts(dt / n as f32, i == n);
         }
     }
     fn active_bodies(&self) -> impl Iterator<Item = (BodyKey, &Solid)> {
@@ -457,7 +457,7 @@ impl Factory {
         })
     }
 
-    fn step_contacts(&mut self, dt: f32) {
+    fn step_contacts(&mut self, dt: f32, last: bool) {
         self.settle_new_bodies();
         // Broad and narrow phases read the current velocity before the solver
         // derives a kinematic velocity from its target. Include the first sweep.
@@ -474,7 +474,7 @@ impl Factory {
         let integrated = self.plan_transport(dt);
         self.drives.writes.fill(0);
         if self.has_parcels() {
-            self.solve_parcels(dt);
+            self.solve_parcels(dt, last);
         }
         self.placed.clear();
         if !integrated {

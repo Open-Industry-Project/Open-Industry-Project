@@ -1,5 +1,6 @@
 import { qApply, qMul, type Vec3, type Quat } from '../core/rig/rigPose'
 import type { ContactModule } from './contactModule'
+import type { GripTool } from './worldTypes'
 import { FACET_STRIDE, type DriveTable } from './conveyorContacts'
 
 export type Primitive = 'box' | 'cylinder' | 'capsule' | 'hull' | 'ball'
@@ -95,6 +96,11 @@ export class InvalidBody extends Error {}
 
 interface MotionRow { key: number; local: { p: Vec3; q: Quat } | null }
 
+interface ShellSpec {
+  position: readonly number[]; rotation: readonly number[]; velocity: readonly number[]; spin: readonly number[]
+  mass: number; friction: number; layer: number; radius: number
+}
+
 export class RigidWorld {
   readonly world: number
   private readonly registry = new Map<number, Body>()
@@ -158,24 +164,38 @@ export class RigidWorld {
     return body
   }
 
-  addParcel(spec: {
-    vertices: Float32Array; triangles: Uint32Array; position: readonly number[]; rotation: readonly number[]
-    velocity: readonly number[]; spin: readonly number[]; mass: number; friction: number; layer: number; radius: number
-  }): Body {
+  private shellData(spec: ShellSpec, length: number) {
     if (this.full) throw new InvalidBody('Physics body table full')
-    const data = this.buffer(17 + spec.vertices.length + spec.triangles.length)
+    const data = this.buffer(17 + length)
     data.set(spec.position)
     data.set(spec.rotation, 3)
     data.set(spec.velocity, 7)
     data.set(spec.spin, 10)
     data.set([spec.mass, spec.friction, spec.layer, spec.radius], 13)
-    data.set(spec.vertices, 17)
-    data.set(spec.triangles, 17 + spec.vertices.length)
-    const id = this.module.add_parcel(this.world, spec.vertices.length / 3, spec.triangles.length / 3) >>> 0
+    return data
+  }
+  private shellBody(id: number, spec: ShellSpec): Body {
+    this.module.capturePlacement?.(spec.position, spec.rotation)
     if (!id) throw new InvalidBody('Invalid deformable surface or mass')
     const body = new Body(this, id, spec.layer, spec.friction, [])
     this.registry.set(id, body)
     return body
+  }
+  addParcel(spec: ShellSpec & { vertices: Float32Array; triangles: Uint32Array }): Body {
+    const data = this.shellData(spec, spec.vertices.length + spec.triangles.length)
+    data.set(spec.vertices, 17)
+    data.set(spec.triangles, 17 + spec.vertices.length)
+    return this.shellBody(this.module.add_parcel(this.world, spec.vertices.length / 3, spec.triangles.length / 3) >>> 0, spec)
+  }
+  /** The solver builds the bag's mesh from its half size and fill. */
+  addBag(spec: ShellSpec & { half: readonly number[]; fill: number }): Body {
+    this.shellData(spec, 4).set([...spec.half, spec.fill], 17)
+    return this.shellBody(this.module.add_bag(this.world) >>> 0, spec)
+  }
+  /** Hold a bag by the film that a tool covers. Later poses of the body move the grip. */
+  holdBag(id: number, tool: GripTool): boolean {
+    this.buffer(13).set([...tool.pos, ...tool.quat, ...tool.half, ...tool.offset])
+    return !!this.module.hold_bag(this.world, id)
   }
   /** Borrow until a physics change or heap growth. */
   borrowMeshes(boxes: ReadonlySet<{ body: Body }>, stride: number): Float32Array {

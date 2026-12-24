@@ -30,7 +30,7 @@ import { ParcelBodies } from './parcelBodies'
 import { createSoftParcel } from './softParcel'
 import type { BeamBounds } from './cargoSensing'
 import { LAYER_MOVING } from './layers'
-import type { LiveBox, PartGroup, StepClock, UnitLoad } from './worldTypes'
+import type { GripTool, LiveBox, PartGroup, StepClock, UnitLoad } from './worldTypes'
 
 /** Small regions use a direct scan below this row count. */
 export const GRID_MIN_ROWS = 64
@@ -197,9 +197,9 @@ export class CargoRegistry {
     }
   }
 
-  takeMotion(box: LiveBox): void {
+  takeMotion(box: LiveBox, tool?: GripTool): void {
     this.motion.release(box)
-    if (box.soft) this.parcels.take(box)
+    if (box.soft && !(tool && this.parcels.hang(box, tool))) this.parcels.take(box)
   }
 
   /** how many cargo bodies this world has created (measurements' spawnedTotal) */
@@ -238,6 +238,7 @@ export class CargoRegistry {
     // CARGO_CAP_* bits; a body that declares none has its kind's (a box, pallet or tote as it always was)
     caps: number = capsOfKind(kind),
     softParcel = false,
+    bagFill?: number,
   ): number {
     if (own && !this.shapeRefs.has(own.key)) {
       if (own.pieces) this.partShapes.set(own.key, buildPartCargoShape(own.pieces))
@@ -245,7 +246,7 @@ export class CargoRegistry {
     }
     const body = softParcel
       ? createSoftParcel(this.system, [hx, hy, hz], mass, [x, y, z],
-          typeof rotation === 'number' ? [0, motionTrig.sin(rotation / 2), 0, motionTrig.cos(rotation / 2)] : rotation, friction, LAYER_MOVING)
+          typeof rotation === 'number' ? [0, motionTrig.sin(rotation / 2), 0, motionTrig.cos(rotation / 2)] : rotation, friction, LAYER_MOVING, undefined, undefined, bagFill)
       : makeCargoBody(this.system, this.cargoShape(kind, hx, hy, hz, own?.key), x, y, z, rotation, mass, friction)
     if (!body) return -1
     this.boxesRev++
@@ -260,6 +261,7 @@ export class CargoRegistry {
     const id = this.slots.add({ id: 0, body, key: body.id, hx, hy, hz, kind, partId, color: [color[0], color[1], color[2]], spawnTime: this.clock.step / this.hz, mass, friction, unit: null, local: null, marks: null, attrTypes: null, ownerId: null, load: null, product: own?.product ?? cargoKindProduct(kind), ...(own ? { shapeKey: own.key } : {}), caps, pieces })
     const born = this.boxes[this.boxes.length - 1]!
     this.lifecycle.wasm.life_arrive(id, born.spawnTime)
+    if (bagFill !== undefined) born.bagFill = bagFill
     if (softParcel) this.parcels.add(born)
     this.relayer(born)
     return id

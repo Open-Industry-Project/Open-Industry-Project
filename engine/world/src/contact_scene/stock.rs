@@ -14,8 +14,14 @@ pub(super) fn is_unit(row: &Value) -> bool {
         .is_some_and(|product| row["id"] == product)
 }
 
-pub(super) fn soft_box(row: &Value, part: &Value) -> bool {
-    row["id"] == "oip.box" && part["params"]["cargoModel"] == "softParcel"
+pub(super) fn soft_box(row: &Value, part: &Value) -> Option<parcel::Model> {
+    match row["id"].as_str()? {
+        "oip.box" => parcel::Model::of(&part["params"]),
+        "oip.polybag" => Some(parcel::Model::bag(
+            part["params"].get("fill").unwrap_or(&row["defaults"]["fill"]),
+        )),
+        _ => None,
+    }
 }
 
 pub(super) fn configure(row: &mut Value, part: &Value) -> Option<()> {
@@ -33,9 +39,9 @@ pub(super) fn configure(row: &mut Value, part: &Value) -> Option<()> {
     let mut refs = json!({});
     let soft = soft_box(row, part);
     let spec = &mut row["cargo"]["stock"][0]["spec"];
-    let shape = if soft {
+    let shape = if let Some(model) = soft {
         let shape = Shape::nominal(spec, params, &mut refs)?;
-        row["layout"]["bodies"][1] = parcel::body(spec, shape.half)?;
+        row["layout"]["bodies"][1] = parcel::body(spec, shape.half, model)?;
         shape
     } else {
         let shape = Shape::bind(spec, params, &mut refs)?;
@@ -62,7 +68,7 @@ pub(super) fn parcel_feed(row: &mut Value) -> Option<()> {
         return None;
     }
     let shape = Shape::nominal(spec, &params, &mut refs)?;
-    parcel::bind(spec, shape.half)?;
+    parcel::bind(spec, shape.half, parcel::Model::Carton)?;
     feed["floor"] = (-shape.half[1]).into();
     row["cargo"]["shapeRefs"] = refs;
     Some(())

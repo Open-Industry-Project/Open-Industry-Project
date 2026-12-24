@@ -29,9 +29,19 @@ export interface StepClock {
 /** A null component preserves the current position or rotation. */
 export type PlaceBody = (id: number, pos: Vec3 | null, rot: Quat | null) => void
 
+/** The box a tool grips with: its frame in the world, half size and centre. */
+export interface GripTool {
+  pos: Vec3
+  quat: Quat
+  half: Vec3
+  offset: Vec3
+}
+
 export interface LiveBox {
   /** Set only while the physics body is a deformable shell. */
   soft?: boolean
+  /** Set for a polybag, loose or held. */
+  bagFill?: number
   id: number
   body: PhysicalBody
   /** OIP body identifier used by the batched pose reader. */

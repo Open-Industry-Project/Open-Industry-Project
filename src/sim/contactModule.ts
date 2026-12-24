@@ -17,6 +17,8 @@ export interface ContactModule {
   capturePlacement?(position: readonly number[], rotation: readonly number[]): void
   add_body(world: number, count: number): number
   add_parcel(world: number, points: number, faces: number): number
+  add_bag(world: number): number
+  hold_bag(world: number, id: number): number
   parcel_positions(world: number, count: number, stride: number): number
   parcel_mesh(world: number, id: number, n: number, op: number): number
   collision_passes(world: number): number

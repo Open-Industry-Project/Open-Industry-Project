@@ -286,7 +286,11 @@ impl Grip {
                 continue;
             }
             let id = if b.anchor == 0 { b.id } else { b.anchor };
-            parcels.take(world, &mut boxes[row], restitution)?;
+            // A seat sets the exact place of the whole product.
+            let tool = [self.half, self.offset].map(|v| v.map(|n| n * self.scale));
+            if self.seat.is_some() || !parcels.hang(world, &boxes[row], pose, tool) {
+                parcels.take(world, &mut boxes[row], restitution)?;
+            }
             hold(world, boxes, id, Holder::Grip, false)?;
             anchors.push(physics::cargo_row(world, id) as usize);
         }

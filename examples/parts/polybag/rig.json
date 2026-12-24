@@ -1,0 +1,15 @@
+{
+  "id": "oip.polybag",
+  "name": "Polybag",
+  "category": "Products",
+  "geometry": {
+    "kind": "cargo",
+    "cargoKind": "bag",
+    "size": {
+      "length": 0.4,
+      "width": 0.3,
+      "height": 0.08
+    }
+  },
+  "materials": []
+}
