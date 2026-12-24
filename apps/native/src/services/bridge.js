@@ -137,6 +137,14 @@
     door = state
     if (state.enabled) enable()
   })
+  // An agent's open_project or new_project reloads this page. Nothing else opens a session at boot, so the note
+  // tells the reloaded page to connect. The host then says whether agent access is still on.
+  const AGENT_RELOAD = 'oip-agent-reload'
+  let shellCall
+  on('shell')(({ id }) => {
+    shellCall = id
+    sessionStorage.setItem(AGENT_RELOAD, '1')
+  })
   window.oipAgent = {
     whenEnabled: () => enabled,
     doorState: async () => door,
@@ -152,7 +160,10 @@
     },
     onCall: on('call'),
     onShell: on('shell'),
-    reply: (id, value) => ready && void request('reply', { id, value }).catch(log),
+    reply: (id, value) => {
+      if (id === shellCall && !(value.ok && value.text === 'reloading')) sessionStorage.removeItem(AGENT_RELOAD)
+      if (ready) void request('reply', { id, value }).catch(log)
+    },
     capture: rect => request('capture', { ...rect, scale: window.devicePixelRatio || 1 }),
     readModel: async path => decodeModel(await request('readModel', path)),
   }
@@ -273,5 +284,11 @@
     onConnection: on('connection'), onData: on('data'),
     write: (id, bytes) => send(id, 'write', { id, bytes: encode(bytes) }),
     drop: id => send(id, 'drop', { id }),
+  }
+
+  if (sessionStorage.getItem(AGENT_RELOAD)) {
+    sessionStorage.removeItem(AGENT_RELOAD)
+    ensureSession()
+    ready.catch(log)
   }
 })()

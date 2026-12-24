@@ -17,6 +17,7 @@ projects. The benchmark page has no service API.
   including `import_model`, `import_robot`, `list_projects`, `open_project`,
   `new_project`, `capture_view` and `capture_at_time`. The MCP listener stays
   active across an editor reload requested by `open_project` or `new_project`.
+  The page leaves itself a note before that reload and reconnects when it finds it.
   Set `OIP_MCP=0` to prevent enabling MCP.
 * **Live link** serves the [v1 protocol](live-link.md) on
   `http://127.0.0.1:5190`. Use the token from Settings or request a session

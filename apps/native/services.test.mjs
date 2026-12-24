@@ -18,7 +18,13 @@ import { desktopTargets, stageDesktop, stageVersion } from '../../scripts/native
 
 const source = readFileSync(new URL('src/services/bridge.js', import.meta.url), 'utf8')
 
-function bridge(native = { token: 'test' }) {
+/** A tab's session storage, which outlives a reload of its page. */
+function tabStorage() {
+  const kept = new Map()
+  return { getItem: k => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v), removeItem: k => void kept.delete(k) }
+}
+
+function bridge(native = { token: 'test' }, sessionStorage = tabStorage()) {
   const calls = []
   const win = { __oipNative: native, addEventListener: (name, fn) => { win[name] = fn } }
   win.top = win
@@ -36,7 +42,7 @@ function bridge(native = { token: 'test' }) {
     if (call.op === 'connect' || call.op === 'poll') return Response.json({ error: '', id: 5 })
     return Response.json({ enabled: call.data })
   }
-  runInNewContext(source, { window: win, crypto, fetch, console, btoa, atob, TextDecoderStream })
+  runInNewContext(source, { window: win, crypto, fetch, console, btoa, atob, TextDecoderStream, sessionStorage })
   return { win, calls, push, end: () => channel.close(), block(op) {
     const { promise, resolve } = Promise.withResolvers()
     stall = { op, wait: promise }
@@ -80,6 +86,42 @@ test('the editor shares one ordered channel for calls, values and TCP bytes', as
   off()
   win.pagehide()
   assert.equal(calls.at(-1).op, 'close')
+})
+
+test('only a reload an agent asked for reconnects the page, once', async () => {
+  const tab = tabStorage()
+  const open = () => bridge(undefined, tab)
+  const eventsOf = page => page.calls.filter(c => c.op === 'events').length
+  const ask = async (page, reply) => {
+    await page.win.oipAgent.setDoor(true)
+    page.win.oipAgent.onShell(({ id }) => page.win.oipAgent.reply(id, reply))
+    page.push('["shell",{"id":3,"op":"openFolder","args":{}}]\n')
+    await setImmediate()
+    page.win.pagehide()
+  }
+
+  await ask(open(), { ok: true, text: 'reloading' })
+  const back = open()
+  await setImmediate()
+  assert.equal(eventsOf(back), 1)
+  assert.equal((await back.win.oipAgent.doorState()).enabled, false)
+  back.push('["door",{"enabled":true,"url":"http://127.0.0.1:5189/mcp"}]\n')
+  await back.win.oipAgent.whenEnabled()
+  back.win.oipAgent.serve([{ name: 'get_context' }])
+  await setImmediate()
+  assert.deepEqual(back.calls.find(c => c.op === 'tools')?.data, [{ name: 'get_context' }])
+
+  back.win.pagehide()
+  const byHand = open()
+  await setImmediate()
+  assert.equal(byHand.calls.length, 0)
+
+  for (const reply of [{ ok: true, text: 'already' }, { ok: false, error: 'no such folder' }]) {
+    await ask(open(), reply)
+    const next = open()
+    await setImmediate()
+    assert.equal(next.calls.length, 0)
+  }
 })
 
 test('the Live link sample client reads large name lists without contacting a server', t => {
