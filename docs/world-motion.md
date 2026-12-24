@@ -115,6 +115,9 @@ renderer validates these ranges before accepting pose changes.
    derive normals and bounds in Rust. Adjacent draws share writes. Queries
    refit detailed triangle clusters only when a ray reaches that mesh.
    The editor retains positions for bounds, selection and scene repacking.
+   Between editor frames the desktop app moves the film by its body's
+   displayed travel ([follow.rs](../apps/native/src/viewport/follow.rs)).
+   Its shape changes only with an editor frame.
 
 ## Presentation
 

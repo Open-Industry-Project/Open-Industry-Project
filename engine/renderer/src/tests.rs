@@ -763,6 +763,15 @@ fn editor_pixels() {
                 .unwrap();
             assert!(cast(&mut r, 0.).is_empty());
             assert_eq!(cast(&mut r, 3.).len(), 2);
+            // Moving the rows carries the deformed mesh, for picking and drawing alike.
+            assert!(r.translate_rows(&[999], &[[0.; 3]]).is_err());
+            assert!(r.translate_rows(&[0], &[]).is_err());
+            let rows: Vec<u32> = (0..r.scene.instances.len() as u32).collect();
+            r.translate_rows(&rows, &vec![[-3., 0., 0.]; rows.len()]).unwrap();
+            assert_eq!(cast(&mut r, 0.).len(), 2);
+            assert!(cast(&mut r, 3.).is_empty());
+            r.translate_rows(&rows, &vec![[0.; 3]; rows.len()]).unwrap();
+            assert_eq!(cast(&mut r, 3.).len(), 2);
             let shell = [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0., 0.5, 0.5]];
             assert!(r.shells(&[0, 999], &shell).is_err());
             assert!(r.shells(&[0], &shell[..2]).is_err());

@@ -19,7 +19,7 @@ import type { Target } from './piece'
 import { product, type Product, type ProductPiece } from './product'
 import { rustCargoCarryMatrix } from './sceneMeshKernel'
 import { CAST, FRONT, RECEIVE, TINT, finish, physical, linear, tiled, type Surface } from './surface'
-import type { SceneTable, Instance } from './table'
+import { rowOf, type SceneTable, type Instance } from './table'
 import type { Template, Templates } from './templates'
 
 interface LivePoses {
@@ -139,6 +139,16 @@ export class Cargo {
   }
 
   get current() { return this.previous }
+
+  /** The draw row and frame row of each soft body. The desktop host moves the film with its body between frames. */
+  filmRows(): Uint32Array {
+    const rows: number[] = []
+    for (const { id } of this.previous?.deformations ?? []) {
+      const b = this.bodies.get(id)
+      if (b?.soft && b.row >= 0) for (const { item } of b.slots) rows.push(rowOf(item), b.row)
+    }
+    return Uint32Array.from(rows)
+  }
 
   /** Spread each physical displacement over its simulation interval. Spend that
    * time at the camera rate and stop at the last confirmed position on contact. */

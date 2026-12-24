@@ -1068,6 +1068,22 @@ impl Renderer {
         Ok(())
     }
 
+    /// Place whole rows without changing their rotation, scale or mesh.
+    pub fn translate_rows(&mut self, rows: &[u32], positions: &[[f32; 3]]) -> Result<(), String> {
+        let count = self.scene.instances.len();
+        if rows.len() != positions.len()
+            || rows.iter().any(|&row| row as usize >= count)
+            || !positions.iter().flatten().all(|x| x.is_finite())
+        {
+            return Err("Invalid row translation".into());
+        }
+        for (&row, p) in rows.iter().zip(positions) {
+            self.scene.instances[row as usize].model[12..15].copy_from_slice(p);
+        }
+        self.upload_changes(rows, scatter::Change::Translation);
+        Ok(())
+    }
+
     /// Borrow one solver sample. Each renderer handles skipped samples independently.
     pub fn body_snapshot(&mut self, sample: oip_motion::Sample<'_>) -> Result<(), String> {
         self.bodies.snapshot(&mut self.scene.instances, sample)?;

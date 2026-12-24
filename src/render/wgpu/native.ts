@@ -164,7 +164,7 @@ class Batch {
   add(...args: Argument[]) {
     // Only camera, lighting, grid and tool commands leave every pick row unchanged.
     const op = args[0]
-    this.displayOnly &&= typeof op === 'number' && ((op >= 9 && op <= 14) || op === 22 || op === 23 || op === 48 || op === 49)
+    this.displayOnly &&= typeof op === 'number' && ((op >= 9 && op <= 14) || op === 22 || op === 23 || op === 48 || op === 49 || op === 51)
     for (const arg of args) {
       this.parts.push(arg)
       this.bytes += 4 + (typeof arg === 'number' ? 0 : Math.ceil(arg.byteLength / 4) * 4)
@@ -346,6 +346,7 @@ export class NativeViewer implements ScenePort {
   private anchorRows = new Uint32Array(0)
   private anchorCount = 0
   private anchorSent = true // the host starts with nothing to follow
+  private filmRows = new Uint32Array(0)
   private gizmoStart = 0
   private gizmoEnd = 0
   private readonly gizmoCenter = new Float32Array(3)
@@ -610,6 +611,12 @@ export class NativeViewer implements ScenePort {
     return !!this.liveId && stream !== undefined && this.stream !== undefined && this.stream !== stream
       && !this.busy && !this.lost && !this.error && this.canRetain(camera)
   }
+  /** Draw row and frame row of each soft body, whose film the host moves with the body between editor frames. */
+  films(rows: Uint32Array) {
+    if (rows.length === this.filmRows.length && rows.every((row, i) => row === this.filmRows[i])) return
+    this.filmRows = rows.slice()
+    this.dirty = true
+  }
   /**
    * The live bodies the follow camera tracks, as rows of the frame, and how many followed items its anchor averages.
    * The host moves the camera with them while it shows solver samples newer than the editor's frame, so a followed
@@ -667,6 +674,8 @@ export class NativeViewer implements ScenePort {
     // Sent with every draw while following: a scene upload starts the host's playback afresh.
     if (this.anchorRows.length || !this.anchorSent) this.batch.add(48, this.anchorCount, this.anchorRows)
     this.anchorSent = true
+    // The host forgets the rows whenever it returns to the editor's frame.
+    if (this.liveBodies && this.filmRows.length) this.batch.add(51, this.filmRows)
     if (this.gizmoRows.length || !this.gizmoSent) {
       this.batch.add(49, this.gizmoStart, this.gizmoEnd,
         f32(this.gizmoCenter[0]!), f32(this.gizmoCenter[1]!), f32(this.gizmoCenter[2]!),

@@ -249,6 +249,51 @@ impl Sample {
     }
 }
 
+/// Soft bodies, each a draw row and its body row. A film's vertices are world
+/// positions of the editor's frame, so its row holds only the travel since then.
+#[derive(Default)]
+pub(super) struct Films {
+    rows: Vec<u32>,
+    bodies: Vec<u32>,
+    shifts: Vec<[f32; 3]>,
+}
+
+impl Films {
+    pub fn bind(&mut self, map: &[[u32; 2]]) {
+        self.rows.clear();
+        self.bodies.clear();
+        self.rows.extend(map.iter().map(|m| m[0]));
+        self.bodies.extend(map.iter().map(|m| m[1]));
+    }
+
+    fn shifts(&mut self, editor: &Sample, display: &Sample) -> &[[f32; 3]] {
+        self.shifts.clear();
+        self.shifts.extend(self.bodies.iter().map(|&row| {
+            match (
+                editor.positions.get(row as usize),
+                display.positions.get(row as usize),
+            ) {
+                (Some(a), Some(b)) => from_fn(|i| b[i] - a[i]),
+                _ => [0.; 3],
+            }
+        }));
+        &self.shifts
+    }
+
+    fn apply(
+        &mut self,
+        renderer: &mut Renderer,
+        editor: &Sample,
+        display: &Sample,
+    ) -> Result<(), String> {
+        if self.rows.is_empty() {
+            return Ok(());
+        }
+        self.shifts(editor, display);
+        renderer.translate_rows(&self.rows, &self.shifts)
+    }
+}
+
 /// The bodies the editor's follow camera tracks. The camera is placed at the
 /// mean of `count` positions, and `rows` are the ones that can move here. A
 /// followed machine counts but has no row, because its root stays still.
@@ -325,6 +370,7 @@ pub(super) struct Follow {
     // editor placed it while its displayed pose advances between editor frames.
     offset: [f32; 3],
     gizmo: GizmoAnchor,
+    pub films: Films,
     // World displacement of the transform gizmo's tracked rows from the editor baseline.
     gizmo_offset: [f32; 3],
     editor: Sample,
@@ -521,8 +567,11 @@ impl Follow {
                 .apply(renderer, &self.bindings, self.fabric_time)?;
             self.rollers.apply(renderer, self.editor.time)?;
             self.beams.apply(renderer, &self.editor.readings)?;
+            self.films.apply(renderer, &self.editor, &self.editor)?;
             self.advanced = false;
         }
+        // The edits that follow can renumber draw rows. The editor sends them again with its draw.
+        self.films.bind(&[]);
         self.beams.invalidate();
         Ok(())
     }
@@ -857,6 +906,7 @@ impl Follow {
         display.apply(renderer, &self.bindings, time)?;
         self.rollers.apply(renderer, display.time)?;
         self.beams.apply(renderer, &display.readings)?;
+        self.films.apply(renderer, &self.editor, display)?;
         let offset = self.anchor.shift(&self.editor, display);
         self.offset = offset;
         self.gizmo_offset = self.gizmo.anchor.shift(&self.editor, display);
@@ -1115,6 +1165,28 @@ mod tests {
         f.anchor(0, &[]).unwrap();
         assert_eq!(f.camera(vp), vp);
         assert!(f.anchor(0, &[0]).is_err());
+    }
+
+    #[test]
+    fn film_moves_with_its_displayed_body_and_stays_still_under_the_follow_camera() {
+        let mut ring = ring("film");
+        let first = publish(&mut ring, 0, 1.);
+        let mut f = Follow::default();
+        f.arm(first, 1, true);
+        f.anchor(1, &[0]).unwrap();
+        f.films.bind(&[[7, 0], [9, 3]]);
+        publish(&mut ring, first, 1.5);
+        assert!(f.sample(&mut ring).is_some());
+        for t in [0., 0.25, 0.5, 1.] {
+            let mut visual = Sample::default();
+            visual.interpolate(f.previous(), &f.current, t);
+            // The body publishes x = time, so it travels half a metre. A row past the bodies stays put.
+            let travel = [0.5 * t as f32, 0., 0.];
+            assert_eq!(f.films.shifts(&f.editor, &visual), [travel, [0.; 3]]);
+            assert_eq!(f.anchor.shift(&f.editor, &visual), travel);
+        }
+        assert_eq!(f.films.shifts(&f.editor, &f.editor), [[0.; 3]; 2]);
+        assert_eq!(f.films.rows, [7, 9]);
     }
 
     #[test]

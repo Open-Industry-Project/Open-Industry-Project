@@ -38,6 +38,9 @@ impl<'a> Batch<'a> {
                     batch.word().ok()?;
                     batch.bytes().ok()?;
                 }
+                51 => {
+                    batch.bytes().ok()?;
+                }
                 49 => {
                     for _ in 0..6 {
                         batch.word().ok()?;

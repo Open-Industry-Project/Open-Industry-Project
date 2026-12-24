@@ -1020,7 +1020,7 @@ impl Viewport {
         }
         while !batch.0.is_empty() {
             let op = batch.word()?;
-            motion_only &= matches!(op, 4 | 5 | 12 | 13 | 16..=21 | 23 | 27 | 30..=36 | 48 | 49);
+            motion_only &= matches!(op, 4 | 5 | 12 | 13 | 16..=21 | 23 | 27 | 30..=36 | 48 | 49 | 51);
             if op == 32 {
                 let guard = publication.as_ref().ok_or("Missing native rig motion")?;
                 let count = batch.word()? as usize;
@@ -1183,6 +1183,7 @@ impl Viewport {
                     let count = batch.word()?;
                     self.follow.anchor(count, &batch.column()?)?;
                 }
+                51 => self.follow.films.bind(&batch.column()?),
                 49 => {
                     let start = batch.word()?;
                     let end = batch.word()?;

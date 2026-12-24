@@ -438,6 +438,7 @@ export class Session {
     const followed = frame && this.navigation.followed
     const anchor = followed ? this.queries.followRows(followed) : noAnchor
     viewer.anchor(anchor.rows, anchor.count)
+    viewer.films(frame ? this.factory.cargo.filmRows() : noAnchor.rows)
     // The host shifts the transform gizmo with its tracked cargo rows between editor frames.
     const gizmo = frame ? this.tools.transform.state : null
     const [start, end] = this.tools.transformRange

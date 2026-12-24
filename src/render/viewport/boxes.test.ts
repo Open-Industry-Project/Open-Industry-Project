@@ -210,6 +210,23 @@ describe('cargo instance matrices', () => {
     expect(cargo.pick(1)).toBeNull()
   })
 
+  it('names the draw row and the frame row of each soft body, and no rigid one', () => {
+    const { cargo, item, flush, dispose } = setup()
+    const f = frame(3)
+    const positions = parcelRestPositions([.3, .2, .15])
+    cargo.apply({ ...f, deformations: [{ id: 3, positions }] })
+    flush()
+    expect([...cargo.filmRows()]).toEqual([rowOf(item(3)), 2])
+    expect(rowOf(item(3))).not.toBe(rowOf(item(1)))
+    // The first product leaves, so the bag takes another frame row.
+    cargo.apply({ ...f, count: 2, ids: Uint32Array.of(2, 3), deformations: [{ id: 3, positions }] })
+    flush()
+    expect([...cargo.filmRows()]).toEqual([rowOf(item(3)), 1])
+    cargo.apply(frame(3))
+    expect(cargo.filmRows()).toHaveLength(0)
+    dispose()
+  })
+
   it('keeps the parcel slot through capacity growth and repacks it on a change of owner', () => {
     const { cargo, item, table, flush, dispose } = setup()
     const stream = new PoseStream()

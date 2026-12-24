@@ -153,6 +153,28 @@ it('sends the follow anchor with every draw while following, and once to stop', 
   camera[12] = 0
 })
 
+it('sends the film rows with every live draw, since the host forgets them with each scene edit', async () => {
+  const { viewer, requests } = await start()
+  const frame = cargoFrame(2)
+  new PoseStream().publish(frame, undefined, {}, undefined, 1, {}, undefined, 1)
+  const film = async (bodies: boolean, rows: Uint32Array) => {
+    const count = requests.length
+    viewer.follow(frame, bodies)
+    viewer.films(rows)
+    camera[12]!++
+    viewer.draw(camera, true, true)
+    await new Promise<void>(show => viewer.afterPresent(show))
+    const words = [...requests[count]!.words]
+    return words.slice(0, -19).join().includes('51,8,6,1')
+  }
+  expect(await film(true, Uint32Array.of(6, 1))).toBe(true)
+  expect(await film(true, Uint32Array.of(6, 1))).toBe(true)
+  // Without live bodies the film stays where the editor drew it.
+  expect(await film(false, Uint32Array.of(6, 1))).toBe(false)
+  expect(await film(true, new Uint32Array(0))).toBe(false)
+  camera[12] = 0
+})
+
 const f32Bits = (v: number) => new Uint32Array(Float32Array.of(v).buffer)[0]!
 
 it('sends the gizmo anchor while tracking live rows, retains when still, and clears once', async () => {
