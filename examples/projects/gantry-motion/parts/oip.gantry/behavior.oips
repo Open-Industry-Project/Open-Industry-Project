@@ -55,7 +55,7 @@ oip Gantry {
     onlyWhenDriven: true,
     label: "Enable tag",
     group: "Comms",
-    desc: "Powers the drives. Drop it and the gantry stops where it is and abandons its move; raise it and it waits for the next Execute. Wire it to the cell being safe to work in. Until a program drives it, or with it empty, the drives are always on, so a merely-typed tag does not hold them."
+    desc: "Powers the drives. Drop it and the gantry stops where it is and abandons its move; raise it and it waits for the next Execute. Wire it to the signal that the cell is safe for the machine to run. Until a program drives it, or with it empty, the drives are always on, so a merely-typed tag does not hold them."
   };
   input commandTag: int = "" {
     label: "Command tag (0 = home, 1+ = waypoint)",

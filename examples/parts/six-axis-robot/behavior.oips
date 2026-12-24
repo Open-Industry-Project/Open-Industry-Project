@@ -152,7 +152,7 @@ oip SixAxisRobot {
     onlyWhenDriven: true,
     label: "Enable tag",
     group: "Comms",
-    desc: "The robot moves only while this is true. Drop it and the arm brakes to a stop where it is and the job holds, timers and all; raise it and the job carries on. Wire it to the cell being safe to work in. Until a program drives it, or with it empty, the robot is always enabled, so a merely-typed tag does not hold it."
+    desc: "The robot moves only while this is true. Drop it and the arm brakes to a stop where it is and the job holds, timers and all; raise it and the job carries on. Wire it to the signal that the cell is safe for the machine to run. Until a program drives it, or with it empty, the robot is always enabled, so a merely-typed tag does not hold it."
   };
   input stopTag: bool = "" {
     onlyWhenDriven: true,

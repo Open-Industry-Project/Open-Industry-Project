@@ -28,7 +28,7 @@ oip PalletDispenser {
     step: 0.01,
     label: "Lift speed (m/s)",
     group: "Machine",
-    desc: "Carriage speed up and down. A cycle travels about two pallet heights plus the hold gap twice, so this sets most of the cycle time."
+    desc: "Carriage speed up and down. A cycle travels about two pallet heights plus two hold gaps, so this sets most of the cycle time."
   };
   param forkTime: number = 0.6 {
     min: 0.2,

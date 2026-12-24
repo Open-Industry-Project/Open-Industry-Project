@@ -4,7 +4,7 @@
 // - `defineMessage('id', 'text' | { one, other })`
 // - `src/core/keymap.ts` (`KEY_BINDINGS` labels/hints and `KEY_GROUPS`)
 // - `src/editor/commands.ts` (`COMMAND_DEFS` labels and menu sections)
-// - `src/editor/locales/part-text.json` (the built-in parts' names and settings, written by build-parts)
+// - `src/editor/locales/part-text.json` (the built-in parts' names, settings and hover texts, written by build-parts)
 //
 // Used by scripts/i18n-extract.mjs to extract the English message catalog.
 import { readdirSync, readFileSync } from 'node:fs'

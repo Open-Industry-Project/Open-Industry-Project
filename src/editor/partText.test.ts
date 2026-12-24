@@ -221,7 +221,8 @@ it("keeps a label's trailing (...) in every locale pack, which the Inspector mov
   const wrong: string[] = []
   for (const file of readdirSync(dir).filter((f) => f.startsWith('locale-'))) {
     const pack = JSON.parse(readFileSync(new URL(file, dir), 'utf8')) as Record<string, string>
-    for (const text of texts) {
+    // a hover text is a sentence, and Thai ends one without a full stop
+    for (const text of texts.filter((x) => !x.endsWith('.'))) {
       const shown = pack[`partText.${text}`]
       if (shown !== undefined && / \(.*\)$/.test(text) !== / \(.*\)$/.test(shown)) wrong.push(`${file}: ${text} -> ${shown}`)
     }

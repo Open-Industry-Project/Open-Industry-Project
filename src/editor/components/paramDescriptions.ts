@@ -1,3 +1,4 @@
+import { defineMessages, t, type MessageId } from '../../core/i18n'
 import type { PartType } from '../../core/types'
 
 /**
@@ -15,7 +16,7 @@ import type { PartType } from '../../core/types'
  *
  * Add a part's descriptions to its own `params` block.
  */
-export const PARAM_DESC: Record<string, string> = {
+const PARAM_DESC = defineMessages('paramDesc', {
   // built-in rows (apply to every part type; looked up unqualified)
   '_name': 'Display name in the scene tree',
   '_visible': 'Hide the visuals (the part still collides and simulates)',
@@ -35,7 +36,7 @@ export const PARAM_DESC: Record<string, string> = {
   'building.brightness': 'Directional + ambient light multiplier',
   'building.backgroundColor': 'Scene clear / sky color',
   // shadow-map resolution is a per-client preference (render/quality.ts), not a scene param
-}
+})
 
 /**
  * Description for a part property, or undefined when none is registered. A bare key (the `_`-prefixed
@@ -45,5 +46,7 @@ export const PARAM_DESC: Record<string, string> = {
  * Note this is the fallback: ParamField prefers the package's own `spec.desc`.
  */
 export function paramDesc(type: PartType, key: string): string | undefined {
-  return PARAM_DESC[`${type}.${key}`] ?? PARAM_DESC[key]
+  const messages: Readonly<Record<string, MessageId>> = PARAM_DESC
+  const id = messages[`${type}.${key}`] ?? messages[key]
+  return id && t(id)
 }

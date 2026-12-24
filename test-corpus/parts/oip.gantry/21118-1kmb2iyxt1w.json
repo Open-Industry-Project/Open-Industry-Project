@@ -1,0 +1,1201 @@
+{
+  "format": 7,
+  "id": "oip.gantry",
+  "name": "Gantry",
+  "params": {
+    "frameLength": {
+      "default": 4,
+      "desc": "Span of the frame along its X axis, which is also the travel available to the carriage. The legs, rails and bridge all stretch with it.",
+      "label": "Frame length (m)",
+      "max": 20,
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "frameWidth": {
+      "default": 2,
+      "desc": "Span across the frame in Y, the second axis of travel.",
+      "label": "Frame width (m)",
+      "max": 10,
+      "min": 0.3,
+      "step": 0.1,
+      "type": "number"
+    },
+    "frameHeight": {
+      "default": 1,
+      "desc": "Height of the frame, which sets how far the tool can be lowered on the lift axis.",
+      "label": "Frame height (m)",
+      "max": 10,
+      "min": 0.5,
+      "step": 0.1,
+      "type": "number"
+    },
+    "speed": {
+      "default": 1,
+      "desc": "Top speed of a move, reached by the axis with the farthest to go. The other two are slowed in proportion so all three arrive together and the tool runs a straight line.",
+      "group": "Motion",
+      "label": "Motion speed (m/s)",
+      "max": 10,
+      "min": 0.1,
+      "step": 0.1,
+      "type": "number"
+    },
+    "accel": {
+      "default": 5,
+      "desc": "How hard the axes ramp up to speed and brake to a stop, for the axis with the farthest to go. Lower it for a heavier or more delicate load; a short move may never reach top speed at all.",
+      "group": "Motion",
+      "label": "Acceleration (m/s²)",
+      "max": 50,
+      "min": 0.1,
+      "step": 0.1,
+      "type": "number"
+    },
+    "vacuumOn": {
+      "default": false,
+      "desc": "Authored resting state of the vacuum: it seeds the grip and lights the status LED while the gantry sits idle. Once a vacuum tag is named, that tag takes over.",
+      "group": "Start state",
+      "label": "Vacuum on (idle grip + LED)",
+      "type": "boolean"
+    },
+    "mode": {
+      "default": "waypoints",
+      "desc": "How the program drives the gantry. Waypoints: set the command tag to a row of the taught table and pulse Execute, like drives with stored positions. Position: write the X, Y and Z targets and pulse Execute; the gantry plans one coordinated straight-line move, like a gantry with its own controller. Follow setpoints: hold Execute and stream each axis set position every scan, for a program that runs its own motion control (an MC_MoveAbsolute per axis); the program does the coordinating.",
+      "group": "Comms",
+      "label": "Mode",
+      "options": [
+        {
+          "label": "Taught waypoints (gantry plans the move)",
+          "value": "waypoints"
+        },
+        {
+          "label": "Move to X/Y/Z (gantry plans the move)",
+          "value": "position"
+        },
+        {
+          "label": "Follow PLC setpoints (PLC plans the motion)",
+          "value": "follow"
+        }
+      ],
+      "type": "enum"
+    },
+    "enableTag": {
+      "default": "",
+      "desc": "Powers the drives. Drop it and the gantry stops where it is and abandons its move; raise it and it waits for the next Execute. Wire it to the signal that the cell is safe for the machine to run. Until a program drives it, or with it empty, the drives are always on, so a merely-typed tag does not hold them.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Enable tag",
+      "onlyWhenDriven": true,
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "commandTag": {
+      "default": "",
+      "desc": "Which row of the waypoint table to move to, as an index: 0 is home, 1 the second row and so on. Set it BEFORE pulsing execute. An index past the end of the table is ignored, and the arm stays put rather than guessing.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Command tag (0 = home, 1+ = waypoint)",
+      "stType": "INT",
+      "type": "tag",
+      "visibleWhen": {
+        "is": "waypoints",
+        "param": "mode"
+      }
+    },
+    "targetXTag": {
+      "default": "",
+      "desc": "Where to move along the length, in metres from the frame centre. Position mode: set all three targets BEFORE pulsing execute; outside the frame, the gantry drives toward the end of the frame, stops short of it and raises Fault. Follow mode: read every scan; outside the frame, that axis parks at the end of the frame.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Target X tag",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "m",
+      "visibleWhen": {
+        "is": [
+          "position",
+          "follow"
+        ],
+        "param": "mode"
+      }
+    },
+    "targetYTag": {
+      "default": "",
+      "desc": "Where to move across the width, in metres from the frame centre.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Target Y tag",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "m",
+      "visibleWhen": {
+        "is": [
+          "position",
+          "follow"
+        ],
+        "param": "mode"
+      }
+    },
+    "targetZTag": {
+      "default": "",
+      "desc": "How far to lower the tool, in metres below its raised position: 0 is fully up.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Target Z tag (down)",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "m",
+      "visibleWhen": {
+        "is": [
+          "position",
+          "follow"
+        ],
+        "param": "mode"
+      }
+    },
+    "executeTag": {
+      "default": "",
+      "desc": "Pulse this false-to-true to start a move. It is edge-triggered, so holding it true does NOT repeat - drop it and raise it again for each move. In follow mode, hold it true for as long as the gantry should track the targets.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Execute tag",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "doneTag": {
+      "default": "",
+      "desc": "Handshake back to the program: true whenever the gantry is parked and ready for the next command. Wait for it before pulsing execute again, or the edge lands mid-move and is dropped. In follow mode: true while all three axes sit on their setpoints.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Done tag",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "faultTag": {
+      "default": "",
+      "desc": "True when the last move was refused (the drives not enabled) or ended in a fault (a target past the frame: the gantry stops short of the frame end). The next Execute clears it, once the axes are still.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Fault tag",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "actualXTag": {
+      "default": "",
+      "desc": "Where the X axis is now, every scan, in the same metres as the target.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Actual X tag",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "m"
+    },
+    "actualYTag": {
+      "default": "",
+      "desc": "Where the Y axis is now.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Actual Y tag",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "m"
+    },
+    "actualZTag": {
+      "default": "",
+      "desc": "How far the tool is lowered now.",
+      "dir": "out",
+      "group": "Comms",
+      "label": "Actual Z tag (down)",
+      "stType": "REAL",
+      "type": "tag",
+      "unit": "m"
+    },
+    "gripperTag": {
+      "default": "",
+      "desc": "Grip or release the load. Read continuously rather than on an edge, so hold it true for the whole carry and drop it only once the load is where it belongs.",
+      "dir": "in",
+      "group": "Comms",
+      "label": "Vacuum tag",
+      "stType": "BOOL",
+      "type": "tag"
+    },
+    "waypoints": {
+      "arity": 3,
+      "columns": [
+        "x m",
+        "y m",
+        "z m"
+      ],
+      "default": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          -1.4,
+          0.6,
+          0.7
+        ],
+        [
+          1.4,
+          -0.6,
+          0.7
+        ]
+      ],
+      "desc": "Positions in frame-local metres, one row each: x along the length, y across, and z the lift measured DOWNWARD (larger is lower). Row 0 is home and the command tag picks a row. A value outside the frame parks at its limit.",
+      "group": "Motion",
+      "label": "Waypoints (row 0 = home)",
+      "type": "numberList",
+      "visibleWhen": {
+        "is": "waypoints",
+        "param": "mode"
+      }
+    }
+  },
+  "behavior": "oip Gantry {\n  param frameLength: number = 4 {\n    min: 0.5,\n    max: 20,\n    step: 0.1,\n    label: \"Frame length (m)\",\n    desc: \"Span of the frame along its X axis, which is also the travel available to the carriage. The legs, rails and bridge all stretch with it.\"\n  };\n  param frameWidth: number = 2 {\n    min: 0.3,\n    max: 10,\n    step: 0.1,\n    label: \"Frame width (m)\",\n    desc: \"Span across the frame in Y, the second axis of travel.\"\n  };\n  param frameHeight: number = 1 {\n    min: 0.5,\n    max: 10,\n    step: 0.1,\n    label: \"Frame height (m)\",\n    desc: \"Height of the frame, which sets how far the tool can be lowered on the lift axis.\"\n  };\n  param speed: number = 1 {\n    min: 0.1,\n    max: 10,\n    step: 0.1,\n    label: \"Motion speed (m/s)\",\n    group: \"Motion\",\n    desc: \"Top speed of a move, reached by the axis with the farthest to go. The other two are slowed in proportion so all three arrive together and the tool runs a straight line.\"\n  };\n  param accel: number = 5 {\n    min: 0.1,\n    max: 50,\n    step: 0.1,\n    label: \"Acceleration (m/s²)\",\n    group: \"Motion\",\n    desc: \"How hard the axes ramp up to speed and brake to a stop, for the axis with the farthest to go. Lower it for a heavier or more delicate load; a short move may never reach top speed at all.\"\n  };\n  param vacuumOn: bool = false {\n    label: \"Vacuum on (idle grip + LED)\",\n    group: \"Start state\",\n    desc: \"Authored resting state of the vacuum: it seeds the grip and lights the status LED while the gantry sits idle. Once a vacuum tag is named, that tag takes over.\"\n  };\n  param mode: enum = \"waypoints\" {\n    label: \"Mode\",\n    group: \"Comms\",\n    desc: \"How the program drives the gantry. Waypoints: set the command tag to a row of the taught table and pulse Execute, like drives with stored positions. Position: write the X, Y and Z targets and pulse Execute; the gantry plans one coordinated straight-line move, like a gantry with its own controller. Follow setpoints: hold Execute and stream each axis set position every scan, for a program that runs its own motion control (an MC_MoveAbsolute per axis); the program does the coordinating.\",\n    options: [\n      { value: \"waypoints\", label: \"Taught waypoints (gantry plans the move)\" },\n      { value: \"position\", label: \"Move to X/Y/Z (gantry plans the move)\" },\n      { value: \"follow\", label: \"Follow PLC setpoints (PLC plans the motion)\" }\n    ]\n  };\n  input enableTag: bool = \"\" {\n    onlyWhenDriven: true,\n    label: \"Enable tag\",\n    group: \"Comms\",\n    desc: \"Powers the drives. Drop it and the gantry stops where it is and abandons its move; raise it and it waits for the next Execute. Wire it to the signal that the cell is safe for the machine to run. Until a program drives it, or with it empty, the drives are always on, so a merely-typed tag does not hold them.\"\n  };\n  input commandTag: int = \"\" {\n    label: \"Command tag (0 = home, 1+ = waypoint)\",\n    group: \"Comms\",\n    visibleWhen: { param: \"mode\", is: \"waypoints\" },\n    desc: \"Which row of the waypoint table to move to, as an index: 0 is home, 1 the second row and so on. Set it BEFORE pulsing execute. An index past the end of the table is ignored, and the arm stays put rather than guessing.\"\n  };\n  input targetXTag: real = \"\" {\n    label: \"Target X tag\",\n    unit: \"m\",\n    group: \"Comms\",\n    visibleWhen: { param: \"mode\", is: [\"position\", \"follow\"] },\n    desc: \"Where to move along the length, in metres from the frame centre. Position mode: set all three targets BEFORE pulsing execute; outside the frame, the gantry drives toward the end of the frame, stops short of it and raises Fault. Follow mode: read every scan; outside the frame, that axis parks at the end of the frame.\"\n  };\n  input targetYTag: real = \"\" {\n    label: \"Target Y tag\",\n    unit: \"m\",\n    group: \"Comms\",\n    visibleWhen: { param: \"mode\", is: [\"position\", \"follow\"] },\n    desc: \"Where to move across the width, in metres from the frame centre.\"\n  };\n  input targetZTag: real = \"\" {\n    label: \"Target Z tag (down)\",\n    unit: \"m\",\n    group: \"Comms\",\n    visibleWhen: { param: \"mode\", is: [\"position\", \"follow\"] },\n    desc: \"How far to lower the tool, in metres below its raised position: 0 is fully up.\"\n  };\n  input executeTag: bool = \"\" {\n    label: \"Execute tag\",\n    group: \"Comms\",\n    desc: \"Pulse this false-to-true to start a move. It is edge-triggered, so holding it true does NOT repeat - drop it and raise it again for each move. In follow mode, hold it true for as long as the gantry should track the targets.\"\n  };\n  output doneTag: bool = \"\" {\n    label: \"Done tag\",\n    group: \"Comms\",\n    desc: \"Handshake back to the program: true whenever the gantry is parked and ready for the next command. Wait for it before pulsing execute again, or the edge lands mid-move and is dropped. In follow mode: true while all three axes sit on their setpoints.\"\n  };\n  output faultTag: bool = \"\" {\n    label: \"Fault tag\",\n    group: \"Comms\",\n    desc: \"True when the last move was refused (the drives not enabled) or ended in a fault (a target past the frame: the gantry stops short of the frame end). The next Execute clears it, once the axes are still.\"\n  };\n  output actualXTag: real = \"\" {\n    label: \"Actual X tag\",\n    unit: \"m\",\n    group: \"Comms\",\n    desc: \"Where the X axis is now, every scan, in the same metres as the target.\"\n  };\n  output actualYTag: real = \"\" { label: \"Actual Y tag\", unit: \"m\", group: \"Comms\", desc: \"Where the Y axis is now.\" };\n  output actualZTag: real = \"\" {\n    label: \"Actual Z tag (down)\",\n    unit: \"m\",\n    group: \"Comms\",\n    desc: \"How far the tool is lowered now.\"\n  };\n  input gripperTag: bool = \"\" {\n    label: \"Vacuum tag\",\n    group: \"Comms\",\n    desc: \"Grip or release the load. Read continuously rather than on an edge, so hold it true for the whole carry and drop it only once the load is where it belongs.\"\n  };\n  param waypoints: numberList = [[0, 0, 0], [-1.4, 0.6, 0.7], [1.4, -0.6, 0.7]] {\n    columns: [\"x m\", \"y m\", \"z m\"],\n    arity: 3,\n    visibleWhen: { param: \"mode\", is: \"waypoints\" },\n    label: \"Waypoints (row 0 = home)\",\n    group: \"Motion\",\n    desc: \"Positions in frame-local metres, one row each: x along the length, y across, and z the lift measured DOWNWARD (larger is lower). Row 0 is home and the command tag picks a row. A value outside the frame parks at its limit.\"\n  };\n\n  controller gantry;\n}\n",
+  "geometry": {
+    "kind": "rig",
+    "links": [
+      {
+        "name": "legLF",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          -2,
+          0,
+          -1
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "frameLength",
+            "scale": -0.5
+          },
+          {
+            "axis": 2,
+            "param": "frameWidth",
+            "scale": -0.5
+          }
+        ]
+      },
+      {
+        "name": "legLFMain",
+        "parent": "legLF",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Main",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          },
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "frameHeight",
+              "scale": 0.25
+            }
+          ],
+          "tileUv": [
+            {
+              "axis": 1,
+              "uv": "u",
+              "materials": [
+                "Trim"
+              ]
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legLFTop",
+        "parent": "legLF",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Top",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          1,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": 1
+          }
+        ]
+      },
+      {
+        "name": "legLFBase",
+        "parent": "legLF",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Base",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legRF",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          2,
+          0,
+          -1
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "frameLength",
+            "scale": 0.5
+          },
+          {
+            "axis": 2,
+            "param": "frameWidth",
+            "scale": -0.5
+          }
+        ],
+        "rotation": [
+          0,
+          3.14159265,
+          0
+        ]
+      },
+      {
+        "name": "legRFMain",
+        "parent": "legRF",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Main",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          },
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "frameHeight",
+              "scale": 0.25
+            }
+          ],
+          "tileUv": [
+            {
+              "axis": 1,
+              "uv": "u",
+              "materials": [
+                "Trim"
+              ]
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legRFTop",
+        "parent": "legRF",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Top",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          1,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": 1
+          }
+        ]
+      },
+      {
+        "name": "legRFBase",
+        "parent": "legRF",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Base",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legLB",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          -2,
+          0,
+          1
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "frameLength",
+            "scale": -0.5
+          },
+          {
+            "axis": 2,
+            "param": "frameWidth",
+            "scale": 0.5
+          }
+        ]
+      },
+      {
+        "name": "legLBMain",
+        "parent": "legLB",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Main",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          },
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "frameHeight",
+              "scale": 0.25
+            }
+          ],
+          "tileUv": [
+            {
+              "axis": 1,
+              "uv": "u",
+              "materials": [
+                "Trim"
+              ]
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legLBTop",
+        "parent": "legLB",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Top",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          1,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": 1
+          }
+        ]
+      },
+      {
+        "name": "legLBBase",
+        "parent": "legLB",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Base",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legRB",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          2,
+          0,
+          1
+        ],
+        "offsetParams": [
+          {
+            "axis": 0,
+            "param": "frameLength",
+            "scale": 0.5
+          },
+          {
+            "axis": 2,
+            "param": "frameWidth",
+            "scale": 0.5
+          }
+        ],
+        "rotation": [
+          0,
+          -1.57079633,
+          0
+        ]
+      },
+      {
+        "name": "legRBMain",
+        "parent": "legRB",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Main",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          },
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "frameHeight",
+              "scale": 0.25
+            }
+          ],
+          "tileUv": [
+            {
+              "axis": 1,
+              "uv": "u",
+              "materials": [
+                "Trim"
+              ]
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "legRBTop",
+        "parent": "legRB",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Top",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          1,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": 1
+          }
+        ],
+        "rotation": [
+          0,
+          -1.57079633,
+          0
+        ]
+      },
+      {
+        "name": "legRBBase",
+        "parent": "legRB",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Leg_Base",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "beamF",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Beam_Main",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          },
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "frameLength",
+              "scale": 0.25
+            }
+          ],
+          "tileUv": [
+            {
+              "axis": 0,
+              "uv": "u",
+              "materials": [
+                "Trim"
+              ]
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1,
+          -1
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": 1
+          },
+          {
+            "axis": 2,
+            "param": "frameWidth",
+            "scale": -0.5
+          }
+        ],
+        "rotation": [
+          0,
+          3.14159265,
+          0
+        ]
+      },
+      {
+        "name": "beamB",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Beam_Main",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          },
+          "sizeParams": [
+            {
+              "axis": 0,
+              "param": "frameLength",
+              "scale": 0.25
+            }
+          ],
+          "tileUv": [
+            {
+              "axis": 0,
+              "uv": "u",
+              "materials": [
+                "Trim"
+              ]
+            }
+          ]
+        },
+        "offset": [
+          0,
+          1,
+          1
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": 1
+          },
+          {
+            "axis": 2,
+            "param": "frameWidth",
+            "scale": 0.5
+          }
+        ]
+      },
+      {
+        "name": "xCarriage",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          1.15,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": 1,
+            "add": 0.15
+          }
+        ]
+      },
+      {
+        "name": "beamSecondary",
+        "parent": "xCarriage",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Beam_Secondary",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          },
+          "sizeParams": [
+            {
+              "axis": 2,
+              "param": "frameWidth",
+              "scale": 0.25
+            }
+          ],
+          "tileUv": [
+            {
+              "axis": 2,
+              "uv": "u",
+              "materials": [
+                "Trim"
+              ]
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "mainCarriage01",
+        "parent": "xCarriage",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Beam_MainCarriage_01",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          0,
+          1
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "frameWidth",
+            "scale": 0.5
+          }
+        ]
+      },
+      {
+        "name": "mainCarriage02",
+        "parent": "xCarriage",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Beam_MainCarriage_02",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          0,
+          -1
+        ],
+        "offsetParams": [
+          {
+            "axis": 2,
+            "param": "frameWidth",
+            "scale": -0.5
+          }
+        ]
+      },
+      {
+        "name": "yCarriage",
+        "parent": "xCarriage",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.095,
+          0
+        ]
+      },
+      {
+        "name": "carriage",
+        "parent": "yCarriage",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Carriage",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "lift",
+        "parent": "yCarriage",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          0.725,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": 1,
+            "add": -0.275
+          }
+        ]
+      },
+      {
+        "name": "beamLift",
+        "parent": "lift",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Beam_Lift",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          },
+          "sizeParams": [
+            {
+              "axis": 1,
+              "param": "frameHeight",
+              "scale": 0.25
+            }
+          ],
+          "tileUv": [
+            {
+              "axis": 1,
+              "uv": "u",
+              "materials": [
+                "Trim"
+              ]
+            }
+          ]
+        },
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          3.14159265
+        ]
+      },
+      {
+        "name": "tool",
+        "parent": "lift",
+        "shape": {
+          "kind": "mesh",
+          "asset": "glb",
+          "node": "Tool_01",
+          "materials": {
+            "Standard": "std",
+            "Trim": "trim"
+          }
+        },
+        "offset": [
+          0,
+          -1,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": -1
+          }
+        ]
+      },
+      {
+        "name": "vacuumLamp",
+        "parent": "tool",
+        "shape": {
+          "kind": "box",
+          "size": [
+            0.02,
+            0.035,
+            0.035
+          ]
+        },
+        "collision": "none",
+        "offset": [
+          0.107,
+          0.005,
+          0
+        ],
+        "lamps": [
+          {
+            "emissive": [
+              0.15,
+              0.85,
+              0.2
+            ],
+            "offColor": [
+              0.03,
+              0.06,
+              0.03
+            ],
+            "param": "vacuumOn"
+          }
+        ]
+      },
+      {
+        "name": "gripper",
+        "parent": "lift",
+        "shape": {
+          "kind": "frame"
+        },
+        "offset": [
+          0,
+          -1.2,
+          0
+        ],
+        "offsetParams": [
+          {
+            "axis": 1,
+            "param": "frameHeight",
+            "scale": -1,
+            "add": -0.2
+          }
+        ],
+        "grip": {
+          "zone": {
+            "size": [
+              0.31,
+              0.7,
+              0.31
+            ]
+          }
+        }
+      }
+    ],
+    "joints": [
+      {
+        "name": "x",
+        "link": "xCarriage",
+        "type": "prismatic",
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "min": -10,
+        "max": 10,
+        "minParam": {
+          "param": "frameLength",
+          "scale": -0.5,
+          "add": 0.06,
+          "max": 0
+        },
+        "maxParam": {
+          "param": "frameLength",
+          "scale": 0.5,
+          "add": -0.06,
+          "min": 0
+        },
+        "servo": {
+          "maxVelocity": 10,
+          "maxAccel": 50
+        }
+      },
+      {
+        "name": "y",
+        "link": "yCarriage",
+        "type": "prismatic",
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "min": -5,
+        "max": 5,
+        "minParam": {
+          "param": "frameWidth",
+          "scale": -0.5,
+          "add": 0.06,
+          "max": 0
+        },
+        "maxParam": {
+          "param": "frameWidth",
+          "scale": 0.5,
+          "add": -0.06,
+          "min": 0
+        },
+        "servo": {
+          "maxVelocity": 10,
+          "maxAccel": 50
+        }
+      },
+      {
+        "name": "z",
+        "link": "lift",
+        "type": "prismatic",
+        "axis": [
+          0,
+          -1,
+          0
+        ],
+        "min": 0,
+        "max": 10,
+        "maxParam": {
+          "param": "frameHeight",
+          "add": -0.225,
+          "min": 0
+        },
+        "servo": {
+          "maxVelocity": 10,
+          "maxAccel": 50
+        }
+      }
+    ],
+    "bounds": {
+      "length": 4.6,
+      "width": 2.6,
+      "top": 1.4,
+      "params": [
+        {
+          "field": "length",
+          "param": "frameLength",
+          "add": 0.6
+        },
+        {
+          "field": "width",
+          "param": "frameWidth",
+          "add": 0.6
+        },
+        {
+          "field": "top",
+          "param": "frameHeight",
+          "add": 0.4
+        }
+      ]
+    },
+    "posable": true
+  },
+  "category": "Equipment",
+  "assets": [
+    {
+      "id": "glb",
+      "mime": "model/gltf-binary",
+      "url": "/part-assets/ebcc74ab8fd52311bcf4f499f081c9d7b9d9479599a0ab424aac0e38e0664c29.glb",
+      "sha256": "ebcc74ab8fd52311bcf4f499f081c9d7b9d9479599a0ab424aac0e38e0664c29"
+    },
+    {
+      "id": "stdBase",
+      "mime": "image/webp",
+      "url": "/part-assets/d5e1503a2008c0a0424d7c3e3fb240cdd9b8459f9ce036c2b10060dd9c8a78c0.webp",
+      "sha256": "d5e1503a2008c0a0424d7c3e3fb240cdd9b8459f9ce036c2b10060dd9c8a78c0"
+    },
+    {
+      "id": "stdOrm",
+      "mime": "image/webp",
+      "url": "/part-assets/c0618f61b37f961edba637bb5aa782c140b79d4bfa6c4ffce364ddfad01b4f93.webp",
+      "sha256": "c0618f61b37f961edba637bb5aa782c140b79d4bfa6c4ffce364ddfad01b4f93"
+    },
+    {
+      "id": "trimBase",
+      "mime": "image/webp",
+      "url": "/part-assets/7251b2728c0393b9aa2eb22d235270cfc47837b9ad9a157a0c1ae6816758964f.webp",
+      "sha256": "7251b2728c0393b9aa2eb22d235270cfc47837b9ad9a157a0c1ae6816758964f"
+    },
+    {
+      "id": "trimOrm",
+      "mime": "image/webp",
+      "url": "/part-assets/a9cfd11d25d1713e26a46b4fb979565f15f10f7b3e7da44cee0aaa2921d4e700.webp",
+      "sha256": "a9cfd11d25d1713e26a46b4fb979565f15f10f7b3e7da44cee0aaa2921d4e700"
+    }
+  ],
+  "materials": [
+    {
+      "id": "std",
+      "albedo": "stdBase",
+      "orm": "stdOrm"
+    },
+    {
+      "id": "trim",
+      "albedo": "trimBase",
+      "orm": "trimOrm"
+    }
+  ],
+  "sdk": {
+    "level": 66,
+    "of": "v2:14698:1ikgswfm8u5"
+  }
+}

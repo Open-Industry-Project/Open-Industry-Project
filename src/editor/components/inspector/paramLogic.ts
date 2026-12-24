@@ -7,7 +7,21 @@ import { commsOn } from '../../../core/conveyor/conveyorDirection'
 import { MAX_PORT_LENGTH, portContains } from '../../../core/parts/tagPort'
 import { locatedVariables } from '../../../plc/locatedIndex'
 import { METRIC_DISPLAY, unitView, type DisplayUnits } from '../../../core/units'
+import { defineMessages, t } from '../../../core/i18n'
 import type { BuildingWallRule, NumberParamSpec, ParamSpec, ParamValue, PartInstance, SdkPart } from '../../../core/types'
+
+const M = defineMessages('inspector.paramTip', {
+  range: 'Range: {lo} – {hi}{unit}',
+  min: 'Min: {value}',
+  max: 'Max: {value}',
+  codes: 'Codes: {codes}',
+  default: 'Default: {value}',
+  on: 'On',
+  off: 'Off',
+  none: '(none)',
+  empty: '(empty)',
+  unbound: '(unbound)',
+})
 
 export function isArrayKind(k: ParamSpec['kind']): boolean {
   return k === 'wallRules' || k === 'numberList'
@@ -60,18 +74,18 @@ function formatParamDefault(spec: ParamSpec, system: DisplayUnits): string {
     case 'number':
       return formatQuantity(spec, spec.default, system)
     case 'boolean':
-      return spec.default ? 'On' : 'Off'
+      return t(spec.default ? M.on : M.off)
     case 'enum':
       return spec.options.find((o) => o.value === spec.default)?.label ?? String(spec.default)
     case 'color':
-      if (spec.list) return spec.default ? spec.default.toUpperCase().split(',').join(', ') : '(none)'
+      if (spec.list) return spec.default ? spec.default.toUpperCase().split(',').join(', ') : t(M.none)
       return spec.default.toUpperCase()
     case 'text':
-      return spec.default ? spec.default : '(empty)'
+      return spec.default ? spec.default : t(M.empty)
     case 'partRef':
-      return spec.default ? spec.default : '(none)'
+      return spec.default ? spec.default : t(M.none)
     case 'tagRef':
-      return spec.default ? spec.default : '(unbound)'
+      return spec.default ? spec.default : t(M.unbound)
     default:
       return '' // tables have no single-line default
   }
@@ -102,14 +116,14 @@ export function buildParamTooltip(
     // a bound the schema left out arrives as ±1e6 (packageParams): not a range to advertise
     const lo = isRealBound(spec.min)
     const hi = isRealBound(spec.max)
-    if (lo && hi) meta.push(`Range: ${n(spec.min)} – ${n(spec.max)}${u}`)
-    else if (lo) meta.push(`Min: ${n(spec.min)}${u}`)
-    else if (hi) meta.push(`Max: ${n(spec.max)}${u}`)
+    if (lo && hi) meta.push(t(M.range, { lo: n(spec.min), hi: n(spec.max), unit: u }))
+    else if (lo) meta.push(t(M.min, { value: `${n(spec.min)}${u}` }))
+    else if (hi) meta.push(t(M.max, { value: `${n(spec.max)}${u}` }))
   }
   // a CODE tag's declared meanings (ParamSpec.values)
-  if (spec.kind === 'tagRef' && spec.values?.length) meta.push(`Codes: ${spec.values.map((v) => `${v.value} = ${v.label}`).join(', ')}`)
+  if (spec.kind === 'tagRef' && spec.values?.length) meta.push(t(M.codes, { codes: spec.values.map((v) => `${v.value} = ${v.label}`).join(', ') }))
   const def = noDefault ? '' : formatParamDefault(spec, system)
-  if (def) meta.push(`Default: ${def}`)
+  if (def) meta.push(t(M.default, { value: def }))
   if (meta.length) lines.push('', ...meta)
   return lines.join('\n')
 }

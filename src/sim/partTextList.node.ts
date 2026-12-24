@@ -1,7 +1,6 @@
 /// <reference types="node" />
-// The built-in parts' names and settings that a locale pack translates (editor/partText.ts), each text once and
-// sorted. build-parts writes it to src/editor/locales/part-text.json. Hover texts are not in it: they are ten times
-// the rest, and stay in English.
+// The built-in parts' names, settings and hover texts that a locale pack translates (editor/partText.ts), each text once and
+// sorted. build-parts writes it to src/editor/locales/part-text.json.
 
 import { packageParamSpecs } from '../core/packageParams'
 import { PART_DEFS, type ParamSpec } from '../core/types'
@@ -19,6 +18,7 @@ export function builtInPartText(): string[] {
     for (const s of specs) {
       if (s.hidden) continue
       add(s.label)
+      add(s.desc)
       s.group?.split('/').forEach(add)
       if (s.kind === 'enum') for (const o of s.options) add(o.label)
       if (s.kind === 'tagRef') for (const v of s.values ?? []) add(v.label)
@@ -26,6 +26,7 @@ export function builtInPartText(): string[] {
       s.cellLabels?.forEach(add)
       for (const op of s.program?.ops ?? []) {
         add(op.label)
+        add(op.desc)
         for (const a of op.args ?? []) {
           add(a.label)
           if (a.kind === 'choice') for (const o of a.options) add(o.label)
