@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import { defineMessages, t } from '../../../core/i18n'
-import { getPackage } from '../../../core/parts/partRegistry'
 import type { MachineParameter, MachineParameterTarget, MachineParameterValue } from '../../../core/scene/machineParameters'
 import {
   machineParameterOptions, removeMachineParameter, sameParameterTarget, saveMachineParameter, type MachineParameterOption,
@@ -12,6 +11,7 @@ import type { EditorStore } from '../../store/store'
 import { MachineParameterField } from '../MachineParameterField'
 import { CloseIcon } from '../toolbarIcons'
 import { MachineArrayIndex } from './MachineSignals'
+import { packageNameOf } from '../../partText'
 import '../../styles/machine-parameters.css'
 
 const M = defineMessages('machineParameterEditor', {
@@ -198,7 +198,7 @@ function ParameterEditor({ program, surface, initial, store, busy, save, close }
               <input type="checkbox" data-testid="machine-parameter-product" value={id} checked={draft.choices?.includes(id) ?? false}
                 disabled={id === draft.default || (overridden && id === initial.value)}
                 onChange={e => patch({ choices: e.target.checked ? [...draft.choices ?? [], id] : draft.choices?.filter(v => v !== id) })} />
-              {getPackage(id)?.name ?? id}
+              {packageNameOf(id) ?? id}
             </label>)}
           </div>
         </div>}

@@ -10,7 +10,6 @@ import { ControllerScope } from './inspector/controllerRow'
 import { PART_DEFS } from '../../core/types'
 import type { ParamSpec, PartInstance, PartType, SdkPart } from '../../core/types'
 import { partParamSpecs, switchValue, visibleWhenHolds } from '../../core/packageParams'
-import { partDisplayName } from '../../core/parts/partDisplayName'
 import { packageThumbFile } from '../../core/parts/partPackage'
 import type { PartPackage } from '../../core/parts/partPackage'
 import { getPackage } from '../../core/parts/partRegistry'
@@ -45,6 +44,7 @@ import { adsEndpoint, eipEndpoint, eipTarget } from '../links/externalPlcStatus'
 import { defineMessages, t } from '../../core/i18n'
 import { tNodes } from '../i18nNodes'
 import { selectionSet } from '../store/selectionSet'
+import { packageDescription, packageName, packageOfPart, shownFieldText, shownPartName, typeLabel } from '../partText'
 
 const M = defineMessages('inspector', {
   breakpoint: 'Breakpoint enabled',
@@ -445,14 +445,14 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
   const def = PART_DEFS[type]
   // the header names what the part is: every SDK part shares the generic 'part' type, so its package says it
   const pkg = !mixedKinds && type === 'part' ? packageOf(state, (part as SdkPart).packageId) : undefined
-  const kindLabel = pkg?.name ?? def.label
+  const kindLabel = pkg ? packageName(pkg) : typeLabel(def.label)
   // the Part Editor session's throwaway: its Name field names the part itself (PartInfoFields)
   const definitionCopy = !multi && type === 'part' && state.packageEdit?.partId === part.id
   const thumb = headerThumb(state, part, pkg, packageThumbnails)
   const f = filter.trim().toLowerCase()
-  // the filter matches the property name or its enclosing group path
+  // the filter matches the property name or its enclosing group path, in the viewer's language or as the part has it
   const visibleSpecs = f
-    ? editableSpecs.filter((s) => s.key.toLowerCase().includes(f) || titleCase(s.label).toLowerCase().includes(f) || (s.group ?? '').toLowerCase().includes(f))
+    ? editableSpecs.filter((s) => [s.key, titleCase(s.label), s.group ?? '', ...shownFieldText(s, packageOfPart(part))].some((x) => x.toLowerCase().includes(f)))
     : editableSpecs
   const page = fieldPage(visibleSpecs, fieldCursor)
   const { ungrouped, groups } = buildGroupTree(page.fields)
@@ -492,7 +492,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
       ) : (
         <InspectorHeader
           key={part.id}
-          description={multi ? undefined : pkg?.description}
+          description={multi || !pkg ? undefined : packageDescription(pkg)}
           title={multi ? `${kindLabel} (${targets.length})` : kindLabel}
           tooltip={multi ? (pkg ? pkg.id : type) : `${part.id} · ${pkg ? pkg.id : type}`}
           icon={def.glyph ? { glyph: def.glyph } : { src: thumb }}
@@ -577,7 +577,7 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
           label={t(M.name)}
           value={part.name ?? ''}
           // the id is shown separately above; the placeholder previews the auto label used while unnamed
-          placeholder={partDisplayName(part, state.scene.parts)}
+          placeholder={shownPartName(part, state.scene.parts)}
           tooltip={paramDesc(type, '_name')}
           disabled={false}
           extra={<RevertSlot />}

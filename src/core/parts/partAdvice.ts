@@ -17,6 +17,7 @@ import { rigSolids } from '../rig/rigSolids'
 import { createSdkPart } from '../scene/scene'
 import { hostFactWarnings } from './hostFacts'
 import { partFootprint } from './partGeometry'
+import { unusedLocaleKeys } from './partLocales'
 import type { PartAsset, PartPackage, RigLink } from './partPackage'
 import { partLocalPorts } from './partPorts'
 import { withProbePackage } from './partRegistry'
@@ -67,6 +68,8 @@ function adviceFor(pkg: PartPackage, glb: (asset: PartAsset) => Uint8Array | nul
   const failed = (what: string, e: unknown): void => warn(`could not ${what}: ${e instanceof Error ? e.message : String(e)}`)
   const geo = pkg.geometry
   const rig = geo.kind === 'rig' ? geo : null
+  const unused = unusedLocaleKeys(pkg)
+  if (unused.length > 0) warn(`translations of settings or options this part does not have, which are never shown: ${unused.slice(0, 8).join(', ')}${unused.length > 8 ? ` and ${unused.length - 8} more` : ''}`)
   const defaults = resolvePartParams(pkg.params, {}) as unknown as RigParams
   const probe = createSdkPart(pkg, 'advice-probe', [0, 0, 0])
 

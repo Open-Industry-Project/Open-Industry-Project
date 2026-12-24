@@ -9,6 +9,7 @@ import { getPackage } from '../../../core/parts/partRegistry'
 import type { SceneJSON, SdkPart } from '../../../core/types'
 import type { EditorStore } from '../../store/store'
 import { defineMessages, t } from '../../../core/i18n'
+import { packageNameOf, shownParamLabel } from '../../partText'
 
 const M = defineMessages('inspector.holds', {
   stores: 'Stores: {cargo}',
@@ -44,7 +45,7 @@ export function HoldsSection({ store, part, scene, running }: { store: EditorSto
   if (!h || !count) return null
   const product = heldProduct(part, h.pkg, h.holds)
   const loaded = getPackage(product.id) !== undefined
-  const cargo = getPackage(product.id)?.name ?? product.id
+  const cargo = packageNameOf(product.id) ?? product.id
   const size = heldItemSize(part)
   const filled = holdFilled(scene, part)
   // stock placed before the stored product was changed: it takes up positions until Empty removes it
@@ -57,7 +58,7 @@ export function HoldsSection({ store, part, scene, running }: { store: EditorSto
         .map(([k, v]) => {
           const spec = h.pkg.params[k]
           const now = part.params[k] ?? spec?.default
-          return t(M.change, { param: spec?.label ?? k, from: typeof now === 'number' ? String(now) : '-', to: String(v) })
+          return t(M.change, { param: shownParamLabel(h.pkg, k), from: typeof now === 'number' ? String(now) : '-', to: String(v) })
         })
         .join(', ')
     : ''

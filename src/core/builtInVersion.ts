@@ -8,6 +8,7 @@
 // tell - and say - when the built-in has changed since. The app is one source among others (core/parts/partOrigin.ts).
 
 import { matchesRecord, originOf, partFingerprint, sourceStatus, withOrigin } from './parts/partOrigin'
+import { withoutLocalizedNames } from './parts/partLocales'
 import type { PartPackage } from './parts/partPackage'
 
 /** A fingerprint of a built-in package's content: equal for the same part, different once the app ships a change. */
@@ -54,7 +55,7 @@ export function editedSinceCopied(copy: PartPackage): boolean {
  * shelf does not carry over: the new part is not the shelf's.
  */
 export function asNewPartFrom(src: PartPackage, id: string, name: string, base: PartPackage | undefined): PartPackage {
-  const { origin: _from, ...part } = src
+  const { origin: _from, ...part } = name === src.name ? src : withoutLocalizedNames(src)
   if (!base) return { ...part, id, name }
   return { ...part, id, name, origin: { app: originOf(src, 'app') ?? partFingerprint(base), appPart: base.id } }
 }

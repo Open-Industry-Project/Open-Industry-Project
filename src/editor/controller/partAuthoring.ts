@@ -33,6 +33,7 @@ import { defineMessages, t } from '../../core/i18n'
 import { EMPTY_OIP_PART, isOipScript } from '../../core/parts/oipSource'
 import { prepareScriptCompiler, scriptCompilerReady } from '../../core/parts/oipBackend'
 import { madeStock, productSize } from '../../core/heldStock'
+import { withoutLocalizedNames } from '../../core/parts/partLocales'
 
 const M = defineMessages('partAuthoring', {
   notRenamed: 'Node not renamed',
@@ -791,7 +792,7 @@ export function setPartInfo(ec: AuthoringDeps, packageId: string, patch: { name?
     category = known ? packageCategory(known) : named
   }
   if (name === pkg.name && category === pkg.category) return ''
-  const next: PartPackage = { ...pkg, name }
+  const next: PartPackage = { ...(name === pkg.name ? pkg : withoutLocalizedNames(pkg)), name }
   if (category !== undefined) next.category = category
   ec.store.commitPackage(name !== pkg.name ? 'Rename part' : 'Change part category', next)
   return ''

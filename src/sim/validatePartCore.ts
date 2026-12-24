@@ -184,6 +184,8 @@ export function finishPartValidation(
   if (manifest.category !== undefined) pkg.category = manifest.category
   if (manifest.description !== undefined) pkg.description = manifest.description
   if (manifest.attribution !== undefined) pkg.attribution = manifest.attribution
+  // a file name still here was never joined (partAssets.ts), which validatePartPackage reports
+  if (manifest.locales !== undefined) pkg.locales = manifest.locales as PartPackage['locales']
   if (decl.interactive) pkg.interactive = true
   if (decl.useParam !== undefined) {
     if (!decl.interactive) diagnostics.push({ kind: 'package', message: 'useParam: requires interactive: true' })

@@ -16,6 +16,7 @@ import { partDrivenInputs } from '../../plc/wiring'
 import { machineVariableLabel, machineVariables, type MachineArray } from './machineVariables'
 import type { EditorState, EditorStore } from '../store/store'
 import { attachedProgram, deviceProgramSource, editable, projectPorts, selectedMachine, unchanged } from './machines'
+import { packageName, shownSpec } from '../partText'
 
 const M = defineMessages('machineSettings', {
   missing: 'Select a machine with a PLC program.',
@@ -76,10 +77,13 @@ export function machineParameterOptions(state: EditorState, root: string, plc?: 
     if (p.type !== 'part' || !pkg) continue
     const specs = partParamSpecs(p)
     const bound = new Set(specs.flatMap(s => s.kind === 'tagRef' && s.setpointFor && (p.params[s.key] ?? s.default) ? [s.setpointFor] : []))
+    // the list is read by a person, and `name` is what a new parameter is saved as
+    const shownName = p.name || packageName(pkg)
     for (const spec of specs) {
       if (spec.hidden || bound.has(spec.key)) continue
       const target = { kind: 'part', part: p.id, key: spec.key } as const
-      const item = { label: name + ' · ' + spec.label, name: spec.label, target }
+      const shown = shownSpec(spec, pkg)
+      const item = { label: shownName + ' · ' + shown.label, name: spec.label, target }
       const raw = p.params[spec.key]
       if (spec.kind === 'number') {
         options.push({ ...item, kind: 'number', min: spec.min, max: spec.max, unit: spec.unit,
@@ -99,7 +103,7 @@ export function machineParameterOptions(state: EditorState, root: string, plc?: 
       } else if (spec.kind === 'numberList' && !spec.program && !spec.rowsOf) {
         const rows = Array.isArray(raw) ? raw : spec.default
         rows.forEach((values, row) => values.forEach((value, column) => {
-          const title = spec.cellLabels?.[column] ?? String(column + 1)
+          const title = (shown as typeof spec).cellLabels?.[column] ?? String(column + 1)
           const label = t(M.cell, { label: item.label, row: row + 1, column: title })
           options.push({ label, name: spec.cellLabels?.[column] ?? spec.label, target: { ...target, row, column },
             kind: 'number', value, min: spec.min, max: spec.max })

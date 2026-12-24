@@ -3,6 +3,7 @@
 
 import { isFiniteNum, isVec3, validateRig, validateSizeParams } from './partValidateRig'
 import { isOipScript } from './oipSource'
+import { validateLocales } from './partLocales'
 import { MAX_PORT_LENGTH, validPortLength } from './tagPort'
 import { RETIRED_SNAP_ADVICE, RETIRED_SNAP_KINDS, RETIRED_SWEEP_ADVICE, RETIRED_SWEEP_KIND } from './partUpgrade'
 import { MAGAZINE_OUTS, PACKAGE_FORMAT, parseCopyGripName, type ConveyorDecl, type PackageProblem, type PartCredit, type PartPackage } from './partPackage'
@@ -31,6 +32,7 @@ export function validatePartPackage(pkg: unknown): PackageProblem[] {
     const v = (p as Record<string, unknown> | undefined)?.[field]
     need(v === undefined || (typeof v === 'string' && v.trim() !== '' && v.length <= max), field, `${field} must be a non-empty string of at most ${max} characters`)
   }
+  validateLocales(p?.locales, problems)
   need(typeof p?.behavior === 'string' && p.behavior.length > 0, 'behavior', 'behavior source is required')
   if (p?.scriptLinks !== undefined) {
     const names = p.scriptLinks

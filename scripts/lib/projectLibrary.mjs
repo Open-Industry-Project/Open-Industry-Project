@@ -30,7 +30,7 @@ const pick = (dir, names) => names.map((n) => join(dir, n)).find((p) => existsSy
 /** The built-in catalog, baked the way catalog.mjs and the app's bundledPackageData bake it: id -> package. */
 export async function bakeBundled(vite) {
   const { validatePart } = await vite.ssrLoadModule('/src/sim/validatePart.ts')
-  const { joinAssetFiles, isPartAssetPath } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
+  const { joinAssetFiles, isPartFilePath } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
   const bundled = new Map()
   const partsRoot = join(repo, 'examples', 'parts')
   for (const dir of readdirSync(partsRoot, { withFileTypes: true }).filter((e) => e.isDirectory())) {
@@ -40,7 +40,7 @@ export async function bakeBundled(vite) {
     const behavior = readPartBehavior(at)
     if (behavior.error) continue
     // a folder keeps its models and textures as assets/<sha256>.<ext> files the manifest names (core/parts/partAssets.ts)
-    const joined = joinAssetFiles(readFileSync(m, 'utf8'), (p) => (isPartAssetPath(p) && existsSync(join(at, p)) ? new Uint8Array(readFileSync(join(at, p))) : undefined))
+    const joined = joinAssetFiles(readFileSync(m, 'utf8'), (p) => (isPartFilePath(p) && existsSync(join(at, p)) ? new Uint8Array(readFileSync(join(at, p))) : undefined))
     if (joined.error !== undefined) continue // like a part that does not bake: left out of the catalog
     const r = validatePart(JSON.parse(joined.manifestJson), behavior.source.replace(/\r\n/g, '\n'))
     if (r.ok && r.package) bundled.set(r.package.id, r.package)
@@ -71,8 +71,8 @@ export async function bakeFolder(vite, arg) {
     }
   }
   // a folder keeps its models and textures as assets/<sha256>.<ext> files the manifest names (core/parts/partAssets.ts)
-  const { joinAssetFiles, isPartAssetPath } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
-  const joined = joinAssetFiles(readFileSync(m, 'utf8'), (p) => (isPartAssetPath(p) && existsSync(join(arg, p)) ? new Uint8Array(readFileSync(join(arg, p))) : undefined))
+  const { joinAssetFiles, isPartFilePath } = await vite.ssrLoadModule('/src/core/parts/partAssets.ts')
+  const joined = joinAssetFiles(readFileSync(m, 'utf8'), (p) => (isPartFilePath(p) && existsSync(join(arg, p)) ? new Uint8Array(readFileSync(join(arg, p))) : undefined))
   if (joined.error !== undefined) return { error: `${arg}: ${joined.error}`, exit: 1 }
   const r = validatePart(JSON.parse(joined.manifestJson), behavior.source)
   if (!r.ok || !r.package) return { error: `${arg} does not bake - fix it first (npm run check-part -- ${arg}):\n${formatPartDiagnostics(r.diagnostics)}`, exit: 1 }
@@ -264,6 +264,8 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
         copyFileSync(from.baked.behaviorPath, join(dest, name))
         // the models and textures its manifest names as assets/<sha256>.<ext>
         if (existsSync(join(from.dir, 'assets'))) cpSync(join(from.dir, 'assets'), join(dest, 'assets'), { recursive: true })
+        // and its translations
+        if (existsSync(join(from.dir, 'locales'))) cpSync(join(from.dir, 'locales'), join(dest, 'locales'), { recursive: true })
       }
     }
     const listedBefore = project.packages.includes(ref)

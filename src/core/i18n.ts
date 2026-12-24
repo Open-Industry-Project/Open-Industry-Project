@@ -190,6 +190,11 @@ export function activeLocale(): string {
   return activeTag
 }
 
+/** The active locale's text for an id, or undefined: for text whose English is kept elsewhere, such as a part's. */
+export function translationOf(id: MessageId): string | undefined {
+  return active?.get(id)
+}
+
 /** A message's English source, whatever the locale (a search that still finds translated text by its English). */
 export function messageSource(id: MessageId): string | undefined {
   return SOURCES.get(id)

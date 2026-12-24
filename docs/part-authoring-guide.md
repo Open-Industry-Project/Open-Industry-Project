@@ -47,6 +47,7 @@ A part is one portable, deterministic package:
   purpose. The Catalog, Inspector and agent tools display it. Use `attribution`
   for required credits and licence details, for example
   `"Model: Acme Conveyors, CC BY 4.0"`. These credits survive edits and copies.
+  `locales` gives the same text in other languages ([Translations](#translations)).
 - **Connections** in the manifest include the following fields.
   - `conveyor`: what kind of conveyor it is, what cargo rides on, which params are its speed and reverse flag.
   - `commsParam` (optional, and usually left out): a boolean that switches its PLC link. Without one, each tag
@@ -2625,6 +2626,39 @@ a guide: it counts when the lane it leaves, less any wall from the other side be
 (narrower than half the lane, with no `--load`). A deck a joint moves (a turntable's) is judged at rest with the
 solids the same joint carries. The trial says the same of each solid its load stopped against. Which edges are sides and which are ends comes from the way cargo runs: along each
 port whose line crosses the deck, and along X through a straight bed. A deck with neither runs along its longer side.
+
+## Translations
+
+A part can show its name and settings in the language of whoever opens it. Write one file per language in the part
+folder and name each in the manifest:
+
+```json
+"locales": { "zh-CN": "locales/zh-CN.json" }
+```
+
+```json
+{
+  "name": "堆垛机",
+  "description": "将托盘存入货架。",
+  "params": {
+    "speed": { "label": "速度 (m/s)", "desc": "..." },
+    "mode": { "label": "模式", "options": { "auto": "自动" } }
+  },
+  "text": { "Drive": "驱动" }
+}
+```
+
+- `params` is keyed by param name, and `options` by option value. `text` translates anything else the Inspector shows,
+  keyed by the text the part uses: section names, a table's column headings, a program's steps.
+- Every entry is optional. A missing one shows the part's own text.
+- A language also serves others written the same way: `pt` for `pt-BR`, but `zh-CN` never for `zh-TW`.
+- Translations are display text. Tags, ids, the I/O list, logs, agent tools and the simulation use the part's own text.
+- Renaming the part, or saving it as a new part, drops its translated names and keeps the rest.
+- `check-part` warns about a translation of a setting or option the part does not have, and about a language file the
+  manifest does not name.
+
+A `.oippart` holds the same files. An app older than SDK level 66 opens the part and ignores its translations, and
+saves the part without them.
 
 ## Params
 

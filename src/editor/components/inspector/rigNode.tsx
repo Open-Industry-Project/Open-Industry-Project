@@ -6,7 +6,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent as ReactChangeEvent } from 'react'
 import type { SdkPart } from '../../../core/types'
 import { getPackage } from '../../../core/parts/partRegistry'
-import { partDisplayName } from '../../../core/parts/partDisplayName'
 import { inspectGlb } from '../../parts/glbInspect'
 import type { RigJoint, RigLink, RigServo, RigShape } from '../../../core/parts/partPackage'
 import { behaviorMentions } from '../../../core/parts/partPackage'
@@ -43,6 +42,7 @@ import { PartActions, PartStatus } from './rig'
 import { GripAreaSection } from './rigGrip'
 import { MagazineSection } from './rigMagazine'
 import { defineMessages, t } from '../../../core/i18n'
+import { packageNameOf, shownParamLabel, shownPartName } from '../../partText'
 
 const M = defineMessages('inspector.rigNode', {
   aimsAt: 'aims at {target}',
@@ -349,8 +349,7 @@ export function RigNodePanel({
   const ownerName = (o: LinkFieldOwner | null | undefined): string | undefined => {
     if (!o) return undefined
     if (o.by === 'aim') return t(M.aimsAt, { target: o.target })
-    const spec = (ownPkg?.params as Record<string, { label?: string } | undefined> | undefined)?.[o.param]
-    return spec?.label ?? o.param
+    return ownPkg ? shownParamLabel(ownPkg, o.param) : o.param
   }
   // "Y and Z are set by Width" - one line under a row, naming each owner once
   const ownedLine = (owners: readonly (LinkFieldOwner | null)[]): string | null => {
@@ -477,7 +476,7 @@ export function RigNodePanel({
   /** an import's message, and the line saying the part was fitted to the model when it was */
   const withFit = (summary: string, fitted: boolean): string => (fitted ? `${summary} ${fittedLine()}` : summary)
   // a part that is just its model is ready to place: say where it went and how to put it in the scene
-  const fittedLine = (): string => `${t(M.fittedToModel)} ${t(M.placeFitted, { name: getPackage(part.packageId)?.name ?? '' })}`
+  const fittedLine = (): string => `${t(M.fittedToModel)} ${t(M.placeFitted, { name: packageNameOf(part.packageId) ?? '' })}`
   // the node is captured at the start: a conversion outlives a selection change and still lands where it began
   const convertStepFile = async (): Promise<void> => {
     const file = stepFile
@@ -762,15 +761,15 @@ export function RigNodePanel({
     <div className="inspector" data-testid="rig-node-panel">
       <InspectorHeader
         title={link.name}
-        tooltip={t(M.nodeOf, { part: partDisplayName(part, [part]) })}
+        tooltip={t(M.nodeOf, { part: shownPartName(part, [part]) })}
         actions={<PartActions part={part} focused={focused} readOnly={store.getState().readOnly} />}
       />
       {/* the part's own state, as on the part's Inspector: the node is an edit of the same definition */}
       <PartStatus part={part} store={store} controller={controller} buildError={buildError} />
       <p className="inspector-hint">
         {placedCopies === 0
-          ? t(M.rigNodeNoCopies, { part: partDisplayName(part, [part]) })
-          : t(M.rigNodeCopies, { count: placedCopies, part: partDisplayName(part, [part]) })}
+          ? t(M.rigNodeNoCopies, { part: shownPartName(part, [part]) })
+          : t(M.rigNodeCopies, { count: placedCopies, part: shownPartName(part, [part]) })}
       </p>
       <Fold title={t(M.link)} path="Link" collapsed={folds} toggle={toggle}>
         {own?.scripted && <p className="inspector-hint rig-owned">{t(M.noteScripted)}</p>}
@@ -824,7 +823,7 @@ export function RigNodePanel({
           (definitionSession ? (
             // the copy on screen is a throwaway: its params go with it, so there is nothing real to change here
             <p className="inspector-hint rig-owned" data-testid="node-owner-placement">
-              {t(M.setOnEachPlaced, { count: ownerParams.length, params: ownerParams.map(paramLabel).join(', '), part: partDisplayName(part, [part]) })}
+              {t(M.setOnEachPlaced, { count: ownerParams.length, params: ownerParams.map(paramLabel).join(', '), part: shownPartName(part, [part]) })}
             </p>
           ) : (
             <div className="rig-script-actions" data-testid="node-owner-buttons">

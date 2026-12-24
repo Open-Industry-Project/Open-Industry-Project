@@ -36,6 +36,7 @@ import { ImportRunning } from './ImportRunning'
 import { isModelFile, isRobotArchive, isUrdfFile, MODEL_ACCEPT, newPartFromModel, partNameFromFile } from '../parts/modelPartImport'
 import type { SimReadyImport } from '../parts/simReadyImport'
 import { RobotOptionsDialog } from './RobotOptionsDialog'
+import { packageMatches, packageName, typeLabel } from '../partText'
 
 // Load the assembly reader and dialog alongside the chosen file. A failed import
 // follows the same error path as a file that could not be read.
@@ -175,7 +176,7 @@ function shelfBadge(status: CardShelfStatus, name: string): { label: string; tit
 
 function legacyBadge(pkg: PartPackage) {
   if (isOipScript(pkg.behavior)) return null
-  const title = t(M.legacyJsTitle, { name: pkg.name, date: jsPartsEnd() })
+  const title = t(M.legacyJsTitle, { name: packageName(pkg), date: jsPartsEnd() })
   return (
     <button type="button" className="catalog-card-badge" data-testid="part-legacy-js" title={title} aria-label={title} onClick={openMigrationGuide}>
       {t(M.legacyJs)}
@@ -221,7 +222,7 @@ interface CatalogProps {
 function numberHint(def: PartDef): string {
   return def.params
     .filter((p) => p.kind === 'number')
-    .map((p) => `${p.label.toLowerCase()} ${p.default}${p.unit ? ` ${p.unit}` : ''}`)
+    .map((p) => `${typeLabel(p.label).toLowerCase()} ${p.default}${p.unit ? ` ${p.unit}` : ''}`)
     .join(' · ')
 }
 
@@ -456,9 +457,9 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
   const activeCategory = tabs.find((c) => sameCategory(c, category)) ?? tabs[0] ?? 'Equipment'
   // search spans every category; otherwise the active tab decides what shows.
   const matchesPackage = (pkg: PartPackage): boolean =>
-    searching ? pkg.name.toLowerCase().includes(q) || pkg.id.toLowerCase().includes(q) : sameCategory(packageCategory(pkg), activeCategory)
+    searching ? packageMatches(pkg, q) : sameCategory(packageCategory(pkg), activeCategory)
   const defs = listedDefs.filter((def) =>
-    searching ? def.label.toLowerCase().includes(q) || def.type.toLowerCase().includes(q) : def.category === activeCategory,
+    searching ? typeLabel(def.label).toLowerCase().includes(q) || def.label.toLowerCase().includes(q) || def.type.toLowerCase().includes(q) : def.category === activeCategory,
   )
   const customCards = listedCustom.filter(matchesPackage)
   const shelfCards = fromShelf.filter(matchesPackage)
@@ -468,7 +469,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
     label: t(M.putOnShelf),
     testid: 'shelf-put',
     disabled: !editable || status === 'upToDate' || status === 'sameIdDifferentPart',
-    title: status === 'upToDate' ? t(M.putUpToDate, { name: pkg.name }) : status === 'sameIdDifferentPart' ? t(M.putSameId) : t(M.putOwnTitle, { name: pkg.name }),
+    title: status === 'upToDate' ? t(M.putUpToDate, { name: packageName(pkg) }) : status === 'sameIdDifferentPart' ? t(M.putSameId) : t(M.putOwnTitle, { name: packageName(pkg) }),
     onClick: () => runCommandOn('part.putOnShelf', { packageId: pkg.id }),
   })
   const onShelfBadge = (pkg: PartPackage, status: CardShelfStatus): void => {
@@ -481,7 +482,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
     else if (shelfPart) void shelfActions().then((a) => a.updateFromShelf(store, shelfPart, status)).catch(shelfFailed)
   }
   const badgeElement = (pkg: PartPackage, status: CardShelfStatus) => {
-    const badge = shelfBadge(status, pkg.name)
+    const badge = shelfBadge(status, packageName(pkg))
     if (!badge) return null
     return badge.tone === 'quiet' ? (
       <span className={`catalog-card-badge is-${badge.tone}`} data-testid="shelf-badge" title={badge.title}>
@@ -668,7 +669,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                   : blocked
                     ? t(M.oneBuilding)
                     : // i18n-ok: the part's own label and param readout, joined
-                      `${def.label} · ${numberHint(def)}`
+                      `${typeLabel(def.label)} · ${numberHint(def)}`
               }
               // pointer-based placement (not native HTML5 DnD): capture the pointer
               // so the card alone steers the gesture and forwards it to the controller.
@@ -710,7 +711,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                   />
                 )}
               </span>
-              <span className="catalog-card-label">{def.label}</span>
+              <span className="catalog-card-label">{typeLabel(def.label)}</span>
             </button>
           )
         })}
@@ -766,7 +767,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                       // nothing else on the card shows. A first-party package gets its bare name: the tooltip is
                       // still useful because the label ellipsizes, but its category is just the tab you are on.
                       // A credited copy says who made it (editor/parts/partCredit.ts).
-                      bundledSet.has(pkg) ? pkg.name : pkg.credit ? t(M.credited, { name: pkg.name, credit: partCreditText(pkg) }) : t(M.customPart, { name: pkg.name })
+                      bundledSet.has(pkg) ? packageName(pkg) : pkg.credit ? t(M.credited, { name: packageName(pkg), credit: partCreditText(pkg) }) : t(M.customPart, { name: packageName(pkg) })
               }
               onClick={(e) => keyboardPlace(e, 'part', pkg.id)}
               // hover-preload the custom part's package assets (see built-in card above)
@@ -811,7 +812,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                 })()}
                 {buildError && <span className="catalog-card-error-badge" aria-label={t(M.buildError)}>⚠</span>}
               </span>
-              <span className="catalog-card-label">{pkg.name}</span>
+              <span className="catalog-card-label">{packageName(pkg)}</span>
             </button>
             {/* always-visible badges, stacked in the corner: what to decide about this part, not hover tools */}
             {(update || shelfStatus || legacy) && (
@@ -837,14 +838,14 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
             <button
               className="catalog-card-edit"
               disabled={state.readOnly}
-              title={state.readOnly ? t(M.viewOnly) : t(M.editInPartEditor, { name: pkg.name })}
+              title={state.readOnly ? t(M.viewOnly) : t(M.editInPartEditor, { name: packageName(pkg) })}
               onClick={() => controller?.editPartPackage(pkg.id)}
             >
               <PencilIcon size="1em" />
             </button>
             <button
               className="catalog-card-download"
-              title={t(M.download, { name: pkg.name })}
+              title={t(M.download, { name: packageName(pkg) })}
               onClick={() => {
                 const part = getPackage(pkg.id) ?? pkg
                 // a built-in copy's model travels in the file as its bytes, not as a path into this app
@@ -859,7 +860,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
             <button
               className="catalog-card-code"
               disabled={!commandEnabledOn('part.editBehavior', { packageId: pkg.id })}
-              title={t(M.editBehavior, { name: pkg.name })}
+              title={t(M.editBehavior, { name: packageName(pkg) })}
               // preload the behavior editor chunk on hover so the editor opens without its download spinner
               onPointerEnter={() => preloadBehaviorEditor()}
               onClick={() => runCommandOn('part.editBehavior', { packageId: pkg.id })}
@@ -876,8 +877,8 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                     : editingThis
                         ? t(M.openForEditing)
                         : shadowsBundled
-                          ? t(M.revertTitle, { name: pkg.name })
-                          : t(M.deleteTitle, { name: pkg.name })
+                          ? t(M.revertTitle, { name: packageName(pkg) })
+                          : t(M.deleteTitle, { name: packageName(pkg) })
                 }
                 onClick={() => {
                   if (!controller) return
@@ -886,13 +887,13 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
                   if (!shadowsBundled) {
                     const used = controller.packageUsage(pkg.id)
                     if (used.length > 0) {
-                      alert(t(M.stillUsed, { name: pkg.name, users: used.join(', ') }))
+                      alert(t(M.stillUsed, { name: packageName(pkg), users: used.join(', ') }))
                       return
                     }
                   }
                   const message = shadowsBundled
-                    ? t(lost ? M.revertConfirmLost : M.revertConfirm, { name: pkg.name })
-                    : t(M.deleteConfirm, { name: pkg.name })
+                    ? t(lost ? M.revertConfirmLost : M.revertConfirm, { name: packageName(pkg) })
+                    : t(M.deleteConfirm, { name: packageName(pkg) })
                   if (window.confirm(message)) controller.removeUserPackage(pkg.id)
                 }}
               >
@@ -908,7 +909,7 @@ export function Catalog({ state, controller, thumbnails, packageThumbnails, pend
             <CatalogPlaceButton
               pkg={pkg}
               blocked={!editable}
-              title={state.readOnly ? t(M.viewOnly) : t(M.fromShelf, { name: pkg.name })}
+              title={state.readOnly ? t(M.viewOnly) : t(M.fromShelf, { name: packageName(pkg) })}
               state={state}
               controller={controller}
               image={pkg.thumbnail ?? shelf?.listing?.thumbnails.get(pkg.id)}

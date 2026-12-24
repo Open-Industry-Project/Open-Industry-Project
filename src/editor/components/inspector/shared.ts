@@ -11,6 +11,12 @@ export function titleCase(s: string): string {
   return head.replace(/\b\w/g, (c) => c.toUpperCase()) + (m ? m[2]! : '')
 }
 
+/** A label's heading: title case for the part's own English, and a translation as written, since other languages do not
+ *  capitalise every word (and \b\w would capitalise after an accented letter). `source` is the untranslated label. */
+export function heading(shown: string, source: string): string {
+  return shown === source ? titleCase(shown) : shown
+}
+
 /** how many decimals `n` needs to print exactly, up to `cap` */
 function decimalsNeeded(n: number, cap: number): number {
   for (let d = 0; d < cap; d++) {

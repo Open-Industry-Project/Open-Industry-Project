@@ -63,7 +63,7 @@ export function shippedFolderPart(manifestJson: string, behavior: string): PartP
     return null
   }
   if (typeof manifest !== 'object' || manifest === null || !Object.hasOwn(SHIPPED_JS_PARTS, manifest.id)) return null
-  const pkg: PartPackage = { ...manifest, format: PACKAGE_FORMAT, behavior, params: {} }
+  const pkg: PartPackage = { ...manifest, locales: manifest.locales as PartPackage['locales'], format: PACKAGE_FORMAT, behavior, params: {} }
   return shippedPartSwap(pkg) && pkg
 }
 

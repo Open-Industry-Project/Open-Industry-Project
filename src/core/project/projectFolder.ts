@@ -55,6 +55,7 @@ import { partFootprint } from '../parts/partGeometry'
 import { builtInPackage } from '../parts/partRegistry'
 import type { PartPackage } from '../parts/partPackage'
 import { isAssetFileInTree, joinAssetFiles, PART_ASSETS_DIR, splitAssetFiles } from '../parts/partAssets'
+import { isPartLocalePath, PART_LOCALES_DIR, splitLocaleFiles } from '../parts/partLocales'
 import type { SplitOptions } from '../parts/partAssets'
 import { base64ToBytes, bytesToBase64 } from '../parts/partAssets'
 import { isTutorialImagePath, tutorialFilePath, tutorialIdOfPath, tutorialImageNames, TUTORIAL_IMAGES_DIR, TUTORIALS_DIR } from './projectTutorial'
@@ -127,10 +128,7 @@ export function folderRunsJavaScript(files: readonly ProjectFolderFile[]): boole
     if (!dir || typeof contents !== 'string') return false
     const manifest = byPath.get(`${dir}/manifest.json`)
     if (typeof manifest !== 'string') return true
-    const joined = joinAssetFiles(manifest, (name) => {
-      const bytes = byPath.get(`${dir}/${name}`)
-      return bytes instanceof Uint8Array ? bytes : undefined
-    })
+    const joined = joinAssetFiles(manifest, (name) => byPath.get(`${dir}/${name}`))
     return runsJavaScript(joined.error === undefined ? joined.manifestJson : manifest, contents)
   })
 }
@@ -357,10 +355,12 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
   const partDirs = partFolderPaths(doc.packages ?? [])
   const packagePaths = (doc.packages ?? []).map((pkg) => {
     const dir = partDirs.get(pkg.id)!
-    const split = splitAssetFiles(manifestOfPackage(pkg), opts)
+    const locales = splitLocaleFiles(manifestOfPackage(pkg))
+    const split = splitAssetFiles(locales.manifest, opts)
     files.push({ path: `${dir}/manifest.json`, contents: JSON.stringify(split.manifest, null, 2) + '\n' })
     files.push({ path: `${dir}/${behaviorFileName(pkg.behavior)}`, contents: pkg.behavior })
     for (const a of split.files) files.push({ path: `${dir}/${a.path}`, contents: a.bytes })
+    for (const l of locales.files) files.push({ path: `${dir}/${l.path}`, contents: l.text })
     return dir
   })
 
@@ -445,7 +445,7 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
 
 /**
  * Is `path` (folder-relative) a part's build source rather than a file the app keeps? Under `parts/`, the app writes
- * and reads only a part folder's `manifest.json`, its `behavior.js` or `behavior.oips` and its asset files. Anything else
+ * and reads only a part folder's `manifest.json`, its `behavior.js` or `behavior.oips`, its asset files and its translations. Anything else
  * there is the author's: a `part.js` that `npm run build-parts` turns into those two files, a shared module in
  * `parts/_shared/`, notes. The folder sync never writes, takes or removes one (core/project/folderSync.ts), and the app never
  * runs a `part.js` (docs/part-authoring-guide.md "Writing a part as one `part.js`").
@@ -455,7 +455,8 @@ export function isPartSourceFile(path: string): boolean {
   if (!p.startsWith('parts/')) return false
   const segments = p.split('/')
   if (segments.length === 3 && (segments[2] === 'manifest.json' || segments[2] === 'behavior.js' || segments[2] === 'behavior.oips')) return false
-  return !(segments.length === 4 && segments[2] === PART_ASSETS_DIR && isAssetFileInTree(p))
+  if (segments.length !== 4) return true
+  return !(segments[2] === PART_ASSETS_DIR && isAssetFileInTree(p)) && !isPartLocalePath(`${segments[2]}/${segments[3]}`)
 }
 
 /**
@@ -506,12 +507,12 @@ export function unreferencedProjectFiles(files: readonly ProjectFolderFile[]): s
   }
   for (const dir of Array.isArray(m.packages) ? m.packages : []) {
     if (typeof dir !== 'string' || dir === '') continue
-    // a part is a folder reference; both of its files count as referenced, and its asset files (which its manifest
-    // names, and joinAssetFiles checks)
+    // a part is a folder reference; both of its files count as referenced, and its asset files and translations (which
+    // its manifest names, and joinAssetFiles checks)
     referenced.add(`${normalizePath(dir)}/manifest.json`)
     referenced.add(`${normalizePath(dir)}/behavior.js`)
     referenced.add(`${normalizePath(dir)}/behavior.oips`)
-    assetDirs.push(`${normalizePath(dir)}/${PART_ASSETS_DIR}/`)
+    assetDirs.push(`${normalizePath(dir)}/${PART_ASSETS_DIR}/`, `${normalizePath(dir)}/${PART_LOCALES_DIR}/`)
   }
   for (const t of Array.isArray(m.tests) ? m.tests : []) ref(t)
   for (const t of Array.isArray(m.tutorials) ? m.tutorials : []) ref(t)
@@ -705,11 +706,8 @@ export function folderFilesToProject(
       errors.push(`${at} ("${dir}"): this host cannot build part folders (no part baker provided)`)
       return undefined
     }
-    // asset files (parts/<slug>/assets/<sha256>.*) go back into the manifest as embedded data before baking
-    const joined = joinAssetFiles(manifestJson, (path) => {
-      const c = byPath.get(`${dir}/${path}`)
-      return c instanceof Uint8Array ? c : undefined
-    })
+    // asset files (parts/<slug>/assets/<sha256>.*) and translations go back into the manifest before baking
+    const joined = joinAssetFiles(manifestJson, (path) => byPath.get(`${dir}/${path}`))
     if (joined.error !== undefined) {
       errors.push(`${at} ("${dir}"): ${joined.error}`)
       return undefined

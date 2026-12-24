@@ -9,6 +9,7 @@ import type { EditorState, EditorStore } from '../store/store'
 import { categoryIcon } from './SceneTree'
 import { TreeGlyph } from './toolbarIcons'
 import { defineMessages, t } from '../../core/i18n'
+import { packageNameOf, typeLabel as shownLabel } from '../partText'
 
 const M = defineMessages('viewportSelect', {
   part: 'Part',
@@ -93,7 +94,7 @@ export function ViewportSelectMenu({ store, state }: ViewportSelectMenuProps) {
           const def = PART_DEFS[item.type]
           // Every part is an SDK part now, so the type label is the part's real package identity
           // (e.g. "Belt Conveyor") - never the generic "Custom Part". Mirrors the scene tree.
-          const typeLabel = item.type === 'part' ? (getPackage(item.packageId ?? '')?.name ?? t(M.part)) : def.label
+          const typeLabel = item.type === 'part' ? (packageNameOf(item.packageId ?? '') ?? t(M.part)) : shownLabel(def.label)
           return (
             <button
               key={item.id}

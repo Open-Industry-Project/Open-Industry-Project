@@ -4,6 +4,7 @@
 // - `defineMessage('id', 'text' | { one, other })`
 // - `src/core/keymap.ts` (`KEY_BINDINGS` labels/hints and `KEY_GROUPS`)
 // - `src/editor/commands.ts` (`COMMAND_DEFS` labels and menu sections)
+// - `src/editor/locales/part-text.json` (the built-in parts' names and settings, written by build-parts)
 //
 // Used by scripts/i18n-extract.mjs to extract the English message catalog.
 import { readdirSync, readFileSync } from 'node:fs'
@@ -310,6 +311,9 @@ export function extractCatalog(root) {
       ts.forEachChild(node, visit)
     }
     visit(sf)
+  }
+  for (const text of JSON.parse(readFileSync(join(root, 'src/editor/locales/part-text.json'), 'utf8'))) {
+    addEntry(entries, `partText.${text}`, text, 'src/editor/locales/part-text.json')
   }
   return new Map([...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
 }

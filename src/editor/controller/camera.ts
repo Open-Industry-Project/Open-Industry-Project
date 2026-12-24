@@ -2,7 +2,6 @@
 // scene slot, the opening view, the Focus / Follow press run and the follow badge. The bookkeeping is this
 // area's own state (CameraState, held by the controller); the store and view come in as dependencies.
 
-import { partDisplayName } from '../../core/parts/partDisplayName'
 import { DEMO_OPENING_VIEW } from '../demo/demoInfo'
 import { clearViewportState, persistViewportState, readViewportState } from '../store/storePrefs'
 import { takeLinkCamera } from './linkCamera'
@@ -11,6 +10,7 @@ import { DEFAULT_CAMERA_POSE } from '../../render/api'
 import type { IRenderView, ProjectionMode } from '../../render/api'
 import type { EditorState, EditorStore } from '../store/store'
 import type { EditorController } from '../controller'
+import { shownPartName } from '../partText'
 
 /** The camera's own bookkeeping: the slot it is filed under, the Focus / Follow press run, the part-focus return. */
 export class CameraState {
@@ -177,7 +177,7 @@ export function followLabel(store: EditorStore, ids: readonly string[]): string 
   if (ids.length === 1) {
     const parts = store.getState().scene.parts
     const part = parts.find((p) => p.id === ids[0])
-    return part ? partDisplayName(part, parts) : '1 part'
+    return part ? shownPartName(part, parts) : '1 part'
   }
   return `${ids.length} parts`
 }

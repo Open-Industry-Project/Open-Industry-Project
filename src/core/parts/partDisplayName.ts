@@ -54,14 +54,15 @@ export function uniqueSiblingName(
 
 /** The label to show for a part. A non-empty user-given `name` is used; otherwise the type name, numbered when
  *  it collides with other unnamed siblings of the same type (in scene order; 1 = no suffix).
- *  `parts` is the set the number is scoped over - pass the whole scene so every call site agrees. */
-export function partDisplayName(part: PartInstance, parts: readonly PartInstance[]): string {
+ *  `parts` is the set the number is scoped over - pass the whole scene so every call site agrees. `typeName` is for the
+ *  editor's translated labels (editor/partText.ts); everything else uses the parts' own names. */
+export function partDisplayName(part: PartInstance, parts: readonly PartInstance[], typeName: (part: PartInstance) => string = partTypeName): string {
   const explicit = part.name?.trim()
   if (explicit) return explicit
-  const base = partTypeName(part)
+  const base = typeName(part)
   // number only among the unnamed same-type parts: a renamed sibling stops occupying the base label,
   // so the last remaining unnamed one reads cleanly as "Belt Conveyor" rather than "Belt Conveyor 2".
-  const unnamed = parts.filter((p) => !p.name?.trim() && partTypeName(p) === base)
+  const unnamed = parts.filter((p) => !p.name?.trim() && typeName(p) === base)
   if (unnamed.length <= 1) return base
   const idx = unnamed.findIndex((p) => p.id === part.id)
   return idx <= 0 ? base : `${base} ${idx + 1}`
@@ -69,7 +70,7 @@ export function partDisplayName(part: PartInstance, parts: readonly PartInstance
 
 /** {@link partDisplayName} for every part at once, id → label, in one pass. The single-part form scans
  *  the whole scene per call, so a caller labelling (or filtering) every part would take O(n²). */
-export function partDisplayNames(parts: readonly PartInstance[]): Map<string, string> {
+export function partDisplayNames(parts: readonly PartInstance[], typeName: (part: PartInstance) => string = partTypeName): Map<string, string> {
   const out = new Map<string, string>()
   const seen = new Map<string, number>() // type base → unnamed parts of that base so far
   for (const p of parts) {
@@ -77,7 +78,7 @@ export function partDisplayNames(parts: readonly PartInstance[]): Map<string, st
     let label: string
     if (explicit) label = explicit
     else {
-      const base = partTypeName(p)
+      const base = typeName(p)
       const n = (seen.get(base) ?? 0) + 1
       seen.set(base, n)
       label = n === 1 ? base : `${base} ${n}`

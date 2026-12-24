@@ -14,6 +14,7 @@ import { DEFAULT_MAGAZINE_CAPACITY, isHandEditedPanelScript, MAX_MAGAZINE_CAPACI
 import type { EditorController } from '../../controller'
 import { BoolRow, Fold, NumberField } from './fields'
 import { defineMessages, t } from '../../../core/i18n'
+import { packageNameOf } from '../../partText'
 
 /** The lines that ask the magazine `link` for an item, in the language the part's script is written in. */
 const codeFor = (link: string, behavior: string): string =>
@@ -176,7 +177,7 @@ export function MagazineSection({
         </span>
         <span className="field-control">
           <select className="rig-select" data-testid="magazine-product" value={mag.part} disabled={!editable} onChange={(e) => set({ ...mag, part: e.target.value })}>
-            {!cargoParts.some((p) => p.id === mag.part) && <option value={mag.part}>{getPackage(mag.part)?.name ?? mag.part}</option>}
+            {!cargoParts.some((p) => p.id === mag.part) && <option value={mag.part}>{packageNameOf(mag.part) ?? mag.part}</option>}
             {cargoParts.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}

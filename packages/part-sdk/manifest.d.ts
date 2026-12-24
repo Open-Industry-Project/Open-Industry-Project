@@ -1230,6 +1230,26 @@ export interface PartPort {
     frame?: number;
 }
 
+/** One setting's translations. */
+export interface PartParamLocale {
+    label?: string;
+    /** the hover text */
+    desc?: string;
+    /** an enum's option labels, by option value */
+    options?: Record<string, string>;
+}
+
+/** A part's text in one language. Everything is optional, and what is missing shows the part's own text. */
+export interface PartLocale {
+    name?: string;
+    description?: string;
+    /** by param name */
+    params?: Record<string, PartParamLocale>;
+    /** any other text the Inspector shows, by the text as the part writes it: section names, a table's column headings,
+     *  a program's steps */
+    text?: Record<string, string>;
+}
+
 export interface PartPackage {
     /** package format version, the literal of PACKAGE_FORMAT (spelled out, not `typeof`: the generated SDK carries
      *  this file's types but not its constants). A stored package of an older one is carried forward by
@@ -1247,6 +1267,9 @@ export interface PartPackage {
     /** The credit and licence owed for work in the part that is someone else's (a model, a signal list), as one
      *  line: "Model: Acme Conveyors, CC BY 4.0". Shown wherever the part is, and kept through edits and copies. */
     attribution?: string;
+    /** The part's text in other languages, by language tag ({@link PartLocale}). Display only: exports, logs and the
+     *  simulation use the text above. */
+    locales?: Record<string, PartLocale>;
     /** Parameters extracted at build time so importers can show the Inspector without running code. */
     params: ParamSchema;
     /** OIP Script source or an import-free JavaScript program that calls definePart(...). */
@@ -1524,6 +1547,9 @@ export interface PackageManifest {
     /** The credit and licence owed for work in the part that is someone else's (a model, a signal list), as one
      *  line: "Model: Acme Conveyors, CC BY 4.0". Shown wherever the part is, and kept through edits and copies. */
     attribution?: string;
+    /** The part's text in other languages, by language tag: the translations, or in a part folder the file that holds
+     *  them ("locales/zh-CN.json"). */
+    locales?: Record<string, PartLocale | string>;
     geometry: PartPackageGeometry;
     /** embedded GLB meshes referenced by mesh shapes (by id) - carried into the package so it stays self-contained */
     assets?: PartAsset[];

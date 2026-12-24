@@ -199,6 +199,7 @@ layout. The manifest names each file by the hash of its contents
 parts/<slug>/manifest.json
 parts/<slug>/behavior.oips           (or behavior.js for JavaScript)
 parts/<slug>/assets/<sha256>.glb     (or .webp, ...)
+parts/<slug>/locales/<tag>.json      (one per language)
 ```
 
 The [installer](native-services.md#installers) registers `.oip`

@@ -4,8 +4,9 @@ import type { ReactNode } from 'react'
 import type { ParamSpec, PartInstance } from '../../../core/types'
 import type { PartPackage } from '../../../core/parts/partPackage'
 import { labelHead, packageParamSpecs, partParamSpecs, switchValue, visibleWhenHolds } from '../../../core/packageParams'
-import { titleCase } from './shared'
+import { heading } from './shared'
 import type { Update } from './shared'
+import { shownSpec } from '../../partText'
 
 /**
  * A product param's settings ({@link TextParamSpec.settings}): the chosen product's own params, edited as fields under
@@ -48,7 +49,8 @@ export function ProductSettings({
     <>
       {specs
         .filter((s) => visibleWhenHolds(s.visibleWhen, s.visibleWhen ? switchValue(all, { ...values }, s.visibleWhen.param) : undefined))
-        .map((s) => {
+        .map((raw) => {
+          const s = shownSpec(raw, pkg)
           const v = values[s.key] ?? s.default
           let control: ReactNode
           if (s.kind === 'enum') {
@@ -87,7 +89,7 @@ export function ProductSettings({
             <div key={s.key} className="prop-row prop-row-product-setting" data-param={`${settingsKey}.${s.key}`}>
               <label className="field">
                 <span className="field-label" title={s.desc}>
-                  {titleCase(labelHead(s.label))}
+                  {heading(labelHead(s.label), labelHead(raw.label))}
                 </span>
                 <span className="field-control">{control}</span>
               </label>

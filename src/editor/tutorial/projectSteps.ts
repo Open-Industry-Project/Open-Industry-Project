@@ -22,7 +22,6 @@ import {
   type TutorialValue,
 } from '../../core/project/projectTutorial'
 import { base64ToBytes } from '../../core/parts/partAssets'
-import { partDisplayName } from '../../core/parts/partDisplayName'
 import { packageParamSpecs } from '../../core/packageParams'
 import { packageCategory } from '../../core/parts/partCategory'
 import { getPackage } from '../../core/parts/partRegistry'
@@ -40,6 +39,7 @@ import type { TutorialContext, TutorialStep } from './steps'
 import type { WalkthroughRun } from './walkthrough'
 import { navigateReplay, replayGate, replayLabel } from './replay'
 import { ISO_CORNERS } from '../../render/api'
+import { shownPartName } from '../partText'
 
 const M = defineMessages('projectTutorialSteps', {
   continue: 'Continue',
@@ -747,7 +747,7 @@ const partCaption = (name: string, label: string | undefined) => (ctx: TutorialC
   let shown = captions.get(parts)
   if (!shown) captions.set(parts, (shown = new Map()))
   let caption = shown.get(name)
-  if (caption === undefined) shown.set(name, (caption = partDisplayName(part, parts)))
+  if (caption === undefined) shown.set(name, (caption = shownPartName(part, parts)))
   return caption
 }
 

@@ -6,7 +6,6 @@ import { PART_DEFS } from '../../core/types'
 import type { SdkPart, PartDef, PartInstance } from '../../core/types'
 import { getPackage } from '../../core/parts/partRegistry'
 import { isStandardCategory, packageCategory } from '../../core/parts/partCategory'
-import { partDisplayNames } from '../../core/parts/partDisplayName'
 import { resolveKeyAction } from '../../core/keymap'
 import { keyBelongsToTarget } from '../dialogHost'
 import { commandEnabledOn, runCommand, runCommandOn } from '../commands'
@@ -29,6 +28,7 @@ import { rowWindow } from './sceneTreeWindow'
 import { ChevronIcon, PencilIcon, SceneIcon, ScriptIcon, TreeGlyph } from './toolbarIcons'
 import type { TreeGlyphKind } from './toolbarIcons'
 import { defineMessages, t } from '../../core/i18n'
+import { packageNameOf, shownPartNames, shownTypeName } from '../partText'
 
 const CATEGORY_ICONS: Record<PartDef['category'], TreeGlyphKind> = {
   Equipment: 'equipment',
@@ -509,7 +509,7 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
   // every part's row label, in one pass (partDisplayName per row would rescan the scene per row). A
   // custom part's label comes from its package name, which can change with `parts` untouched; hence
   // packageRev, as in renderRows below.
-  const displayNames = useMemo(() => partDisplayNames(parts), [parts, state.packageRev])
+  const displayNames = useMemo(() => shownPartNames(parts), [parts, state.packageRev])
   // which rows name the PLC their tags are on: few, since a group on one controller is named once
   const badgeOf = useMemo(() => controllerBadges(parts, filtering), [parts, filtering, state.packageRev])
   const machines = useMemo(() => {
@@ -532,7 +532,7 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
   // "Editing definition - N instances" banner + a panel tint, consolidating the scattered instance/definition
   // cues onto one concept. null in the base scene or a plain part-focus (inspecting one placement).
   const defScope = sessionDefinitionScope(state)
-  const defName = defScope ? (getPackage(defScope.ref)?.name ?? focusedPart?.name ?? 'part') : ''
+  const defName = defScope ? (packageNameOf(defScope.ref) ?? focusedPart?.name ?? 'part') : ''
   const instCount = defScope?.instancesAffected ?? 0
   // leaving a definition session swaps the live scene: the Close Part Editor command (commands.ts), which stops a run first
   const back = (): void => runCommand('part.closeScene')
@@ -1158,7 +1158,7 @@ export function SceneTree({ store, state, controller }: SceneTreeProps) {
           // real package identity (never the generic "Custom Part") and is dropped below when it would merely
           // repeat the label (an unnamed, un-numbered part).
           const displayName = displayNames.get(part.id) ?? part.id
-          const typeLabel = isCustom ? getPackage((part as SdkPart).packageId)?.name ?? 'Part' : def.label
+          const typeLabel = shownTypeName(part)
           // the opened scene root is already named by the head banner/breadcrumb - its type label would
           // only repeat the part's name while it truncates, so yield the width back. Likewise drop it for
           // an unnamed part whose label already is the type name (no number).

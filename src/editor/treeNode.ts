@@ -13,7 +13,7 @@
 
 import type { SdkPart, PartInstance } from '../core/types'
 import { PART_DEFS } from '../core/types'
-import { partDisplayName, partTypeName } from '../core/parts/partDisplayName'
+import { partTypeName } from '../core/parts/partDisplayName'
 import { controllersUsed } from '../core/io/controllerTag'
 import type { RigLink } from '../core/parts/partPackage'
 import { getPackage } from '../core/parts/partRegistry'
@@ -22,6 +22,7 @@ import { canDeleteRigNode, canRenameRigNode } from './rigTree'
 import type { EditorState } from './store/store'
 import { documentSceneOf, editTarget, rigNodeKey } from './store/store'
 import { selectionSet } from './store/selectionSet'
+import { shownPartName, shownTypeName } from './partText'
 
 export type TreeNodeKind = 'part' | 'rigLink'
 
@@ -143,6 +144,7 @@ export function matchesTreeFilter(part: PartInstance, label: string, q: string):
     part.id.toLowerCase().includes(q) ||
     // the type name (a custom part's package name - def.label is only the generic "Custom Part")
     partTypeName(part).toLowerCase().includes(q) ||
+    shownTypeName(part).toLowerCase().includes(q) ||
     def.label.toLowerCase().includes(q) ||
     def.category.toLowerCase().includes(q) ||
     // the controller its tags are on, so filtering by Cell2 lists Cell2's parts
@@ -178,7 +180,7 @@ function buildPartNode(part: PartInstance, depth: number, state: EditorState, de
     key: part.id,
     kind: 'part',
     // an unnamed part reads as its type name (numbered across siblings), not its raw id - see partDisplayName
-    label: partDisplayName(part, state.scene.parts),
+    label: shownPartName(part, state.scene.parts),
     depth,
     scope,
     instancesAffected,

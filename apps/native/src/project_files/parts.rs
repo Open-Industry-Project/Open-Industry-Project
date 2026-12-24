@@ -10,6 +10,7 @@ use std::{
 };
 
 const MAX_SCRIPT: u64 = 16 * 1024 * 1024;
+const MAX_LOCALE: u64 = 1024 * 1024;
 const MAX_THUMBNAIL: u64 = 5 * 1024 * 1024;
 const PNG_DATA_PREFIX: &str = "data:image/png;base64,";
 
@@ -24,12 +25,43 @@ fn read_text_bounded(path: &Path, limit: u64) -> Result<String> {
     fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
+fn is_locale_file(name: &str) -> bool {
+    name.strip_suffix(".json").is_some_and(|tag| {
+        !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+/// Read the translation files a manifest names (`"locales": { "de": "locales/de.json" }`) into it, so the editor
+/// receives the part whole. Matches src/core/parts/partLocales.ts.
+fn join_locales(dir: &Path, manifest: &mut Value) -> std::result::Result<bool, String> {
+    let mut joined = false;
+    let Some(locales) = manifest.get_mut("locales").and_then(Value::as_object_mut) else {
+        return Ok(false);
+    };
+    for (tag, value) in locales {
+        let Some(path) = value.as_str() else { continue };
+        let name = path
+            .strip_prefix("locales/")
+            .filter(|name| is_locale_file(name))
+            .ok_or_else(|| format!("locales \"{tag}\": \"{path}\" is not a translation file path"))?;
+        let text = read_text_bounded(&dir.join("locales").join(name), MAX_LOCALE)
+            .map_err(|e| format!("{path}: {e}"))?;
+        *value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+            .map_err(|e| format!("{path}: {e}"))?;
+        joined = true;
+    }
+    Ok(joined)
+}
+
 fn read_part_folder(dir: &Path, include_thumbnail: bool) -> std::result::Result<Value, String> {
     let manifest_path = dir.join("manifest.json");
-    let manifest_json =
+    let mut manifest_json =
         read_text_bounded(&manifest_path, MAX_SCRIPT).map_err(|e| format!("manifest.json: {e}"))?;
-    let parsed: Value =
+    let mut parsed: Value =
         serde_json::from_str(&manifest_json).map_err(|e| format!("manifest.json: {e}"))?;
+    if join_locales(dir, &mut parsed)? {
+        manifest_json = parsed.to_string();
+    }
     let id = parsed["id"]
         .as_str()
         .map(str::trim)
@@ -143,13 +175,25 @@ pub(super) fn signature(root: &Path) -> String {
         if !dir.is_dir() {
             continue;
         }
-        for file in [
+        let mut files: Vec<String> = [
             "manifest.json",
             "behavior.oips",
             "behavior.js",
             "thumbnail.png",
-        ] {
-            let p = dir.join(file);
+        ]
+        .map(String::from)
+        .into();
+        if let Ok(locales) = fs::read_dir(dir.join("locales")) {
+            files.extend(
+                locales
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| is_locale_file(name))
+                    .map(|name| format!("locales/{name}")),
+            );
+        }
+        for file in files {
+            let p = dir.join(&file);
             if let Ok(meta) = fs::metadata(&p)
                 && meta.is_file()
             {
@@ -245,6 +289,36 @@ pub(super) fn reveal_part(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_translation_files_a_manifest_names() {
+        let root = std::env::temp_dir().join(format!("oip-part-locales-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("acme.lift");
+        fs::create_dir_all(dir.join("locales")).unwrap();
+        fs::write(dir.join("behavior.js"), "definePart({})").unwrap();
+        let manifest = |path: &str| {
+            let text = json!({ "id": "acme.lift", "name": "Lift", "locales": { "de": path } });
+            fs::write(dir.join("manifest.json"), text.to_string()).unwrap();
+        };
+        manifest("locales/de.json");
+        fs::write(dir.join("locales/de.json"), r#"{"name":"Heber"}"#).unwrap();
+        let scan = scan_dir(&root, false);
+        let read: Value =
+            serde_json::from_str(scan["parts"][0]["manifestJson"].as_str().unwrap()).unwrap();
+        assert_eq!(read["locales"]["de"]["name"], "Heber");
+        // a changed translation is a changed shelf
+        let before = signature(&root);
+        fs::write(dir.join("locales/de.json"), r#"{"name":"Hubtisch"}"#).unwrap();
+        assert_ne!(signature(&root), before);
+        for path in ["../secret.json", "locales/../../secret.json", "locales/fr.json"] {
+            manifest(path);
+            let scan = scan_dir(&root, false);
+            assert_eq!(scan["parts"].as_array().unwrap().len(), 0, "{path}");
+            assert_eq!(scan["problems"].as_array().unwrap().len(), 1, "{path}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn scans_and_writes_shelf_parts_with_thumbnails_and_rejects_bad_ids() {

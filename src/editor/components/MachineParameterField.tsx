@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { MachineParameter, MachineParameterValue } from '../../core/scene/machineParameters'
-import { getPackage } from '../../core/parts/partRegistry'
+import { packageNameOf } from '../partText'
 
 interface Props {
   parameter: Pick<MachineParameter, 'kind' | 'min' | 'max' | 'choices' | 'unit'>
@@ -17,7 +17,7 @@ export function MachineParameterField({ parameter: p, value, onChange, disabled,
     disabled={disabled} onChange={e => onChange(e.target.checked)} />
   if (p.kind === 'enum' || p.kind === 'product') return <select value={String(value)} disabled={disabled} data-testid={testId}
     onChange={e => onChange(e.target.value)}>
-    {p.choices?.map(id => <option value={id} key={id}>{p.kind === 'product' ? getPackage(id)?.name ?? id : id}</option>)}
+    {p.choices?.map(id => <option value={id} key={id}>{p.kind === 'product' ? packageNameOf(id) ?? id : id}</option>)}
   </select>
   if (p.kind === 'text') return <input type="text" data-testid={testId} value={String(value)} disabled={disabled}
     onChange={e => onChange(e.target.value)} />

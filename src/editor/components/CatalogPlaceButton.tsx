@@ -6,9 +6,10 @@ import type { PartPackage } from '../../core/parts/partPackage'
 import type { EditorController } from '../controller'
 import type { EditorState } from '../store/store'
 import { PartGlyph } from './toolbarIcons'
+import { packageName } from '../partText'
 
 interface Props {
-  pkg: Pick<PartPackage, 'id' | 'name'>
+  pkg: Pick<PartPackage, 'id' | 'name' | 'locales' | 'origin'>
   blocked: boolean
   title: string
   state: EditorState
@@ -59,7 +60,7 @@ export function CatalogPlaceButton({ pkg, blocked, title, state, controller, ima
           <span className="catalog-card-glyph"><PartGlyph /></span>
         )}
       </span>
-      <span className="catalog-card-label">{pkg.name}</span>
+      <span className="catalog-card-label">{packageName(pkg)}</span>
     </button>
   )
 }

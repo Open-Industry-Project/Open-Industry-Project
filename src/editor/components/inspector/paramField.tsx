@@ -10,7 +10,6 @@ import { isCargoPackage } from '../../../core/parts/partPackage'
 import { canonicalAddress, looksLikeAddress, parseDirectAddress } from '../../../core/io/iecAddress'
 import { controllerOf, controllerTag, splitControllerTag } from '../../../core/io/controllerTag'
 import { normalizeHexColorList } from '../../../core/math'
-import { partDisplayNames } from '../../../core/parts/partDisplayName'
 import { commsOn } from '../../../core/conveyor/conveyorDirection'
 import type { LiveSetpoints } from '../../controller/setpoints'
 import { paramDesc } from '../paramDescriptions'
@@ -37,7 +36,7 @@ import {
   shownNumber,
 } from './paramLogic'
 import type { GroupNode, SceneTagIndex } from './paramLogic'
-import { decimalsForStep, titleCase } from './shared'
+import { decimalsForStep, heading } from './shared'
 import type { Update } from './shared'
 import { runCommand } from '../../commands'
 import type { EditorStore } from '../../store/store'
@@ -48,6 +47,7 @@ import { isTextType } from './tagSuggest'
 import { TagForce } from './tagForce'
 import type { TagForcing } from './tagForce'
 import { defineMessages, t } from '../../../core/i18n'
+import { packageName, packageOfPart, partText, shownPartNames, shownSpec } from '../../partText'
 
 const M = defineMessages('inspector.paramField', {
   revert: 'Revert to default',
@@ -131,13 +131,15 @@ export function ParamField({
   const part = parts[0]!
   // the row shows the label's head (core labelHead: no explaining bracket, which truncated it), the tooltip the
   // whole label as its first line
-  const label = titleCase(labelHead(spec.label))
+  const pkg = packageOfPart(part)
+  const shown = shownSpec(spec, pkg)
+  const label = heading(labelHead(shown.label), labelHead(spec.label))
   // The doc line comes from the PACKAGE first (the SDK's `desc`, authored next to the param) and falls back
   // to the host's table, which now only carries the rows/types the packages don't own.
   const system = useContext(DisplayUnitsContext)
   const guardMode = useContext(GuardOpeningsModeContext)
   const controllerRow = useContext(ControllerRowContext)
-  const tooltip = buildParamTooltip(spec, titleCase(spec.label), spec.desc ?? paramDesc(part.type, spec.key), system, defaultsDiffer(parts, spec))
+  const tooltip = buildParamTooltip(shown, heading(shown.label, spec.label), shown.desc ?? paramDesc(part.type, spec.key), system, defaultsDiffer(parts, spec))
   const { value: shared, mixed } = sharedParam(parts, spec.key)
   const writeParam = (p: PartInstance, value: ParamValue) => ({ ...p, params: { ...p.params, [spec.key]: value } }) as PartInstance
   const setParam = (value: ParamValue) => update(`Edit ${spec.label}`, spec.key, (p) => writeParam(p, value))
@@ -333,7 +335,7 @@ export function ParamField({
                    - 
                 </option>
               )}
-              {spec.options.map((o) => (
+              {(shown as typeof spec).options.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
@@ -353,7 +355,7 @@ export function ParamField({
         const items = owner ? storesItems(owner, spec.key) : true
         const products = listPackages()
           .filter((p) => isCargoPackage(p) || (p.unit !== undefined && !items))
-          .sort((a, b) => a.name.localeCompare(b.name))
+          .sort((a, b) => packageName(a).localeCompare(packageName(b)))
         const dangling = current !== '' && !products.some((p) => p.id === current)
         // choosing another product clears the settings kept for the last one (they name its params, not this one's)
         const writeProduct = (p: PartInstance, v: string) =>
@@ -393,7 +395,7 @@ export function ParamField({
                     {dangling && <option value={current}>{t(M.missing, { name: current })}</option>}
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}
+                        {packageName(p)}
                       </option>
                     ))}
                   </select>
@@ -439,7 +441,7 @@ export function ParamField({
       const candidates = allParts.filter((p) => p.id !== part.id && (!spec.partTypes || spec.partTypes.includes(p.type)))
       const dangling = current !== '' && !candidates.some((p) => p.id === current)
       // one pass for every label: partDisplayName per option rescans the scene for each (O(n²) per render)
-      const names = partDisplayNames(allParts)
+      const names = shownPartNames(allParts)
       return row(
         <label className="field">
           <span className="field-label" title={tooltip}>
@@ -488,7 +490,7 @@ export function ParamField({
       const locatedName = address && !('error' in address) && onController === null ? located.get(address.text) : undefined
       // the param a setpoint tag stands in for (a speed tag's Speed), named when the tag is undriven
       const replacedSpec = spec.setpointFor ? partParamSpecs(part).find((s) => s.key === spec.setpointFor) : undefined
-      const replaces = replacedSpec ? labelHead(replacedSpec.label) : undefined
+      const replaces = replacedSpec ? labelHead(shownSpec(replacedSpec, pkg).label) : undefined
       // Committed on Enter / blur / a suggestion pick, not per keystroke: every commit persists the whole
       // project, and each half-typed name ("M", "Mo", "Mot") would be bound, wired and checked in turn.
       return row(
@@ -612,7 +614,7 @@ export function ParamField({
           min={spec.min}
           max={spec.max}
           step={spec.step}
-          cellLabels={spec.cellLabels}
+          cellLabels={(shown as typeof spec).cellLabels}
           title={label}
           disabled={disabled}
           fixedRows={spec.rows}
@@ -715,7 +717,7 @@ export function GroupSection({
   forcing?: TagForcing | null
 }) {
   return (
-    <Fold title={titleCase(node.name)} path={node.path} depth={depth} collapsed={collapsed} toggle={toggle}>
+    <Fold title={heading(partText(packageOfPart(parts[0]!), node.name), node.name)} path={node.path} depth={depth} collapsed={collapsed} toggle={toggle}>
       {node.specs.map((spec) => (
         <ParamField key={spec.key} store={store} spec={spec} parts={parts} allParts={allParts} tagIndex={tagIndex} liveSetpoints={liveSetpoints} disabled={disabled} update={update} onContext={onContext} capturePose={capturePose} previewPose={previewPose} forcing={forcing} />
       ))}

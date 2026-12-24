@@ -185,6 +185,14 @@ try {
       if (check) broken.push('Stale OIP Script cache. Run npm run build-parts')
       else writeFileSync(file, text)
     }
+    // the built-ins' text that locale packs translate (src/editor/partText.ts)
+    const { builtInPartText } = await vite.ssrLoadModule('/src/sim/partTextList.node.ts')
+    const listFile = join(repo, 'src/editor/locales/part-text.json')
+    const list = JSON.stringify(builtInPartText(), null, 2) + '\n'
+    if (!broken.length && read(listFile) !== list) {
+      if (check) broken.push('Stale list of built-in part text. Run npm run build-parts')
+      else writeFileSync(listFile, list)
+    }
   }
   for (const b of builds) {
     if (b.example) continue

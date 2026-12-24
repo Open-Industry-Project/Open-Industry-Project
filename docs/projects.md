@@ -217,6 +217,7 @@ plc/devices/<PLC>/<Name>.st | .ld | .sfc | .fbd  source files for this PLC
 parts/<id>/manifest.json     each part's manifest without fields derived from the script
 parts/<id>/behavior.js       JavaScript source, or behavior.oips for OIP Script
 parts/<id>/assets/<sha256>.* its embedded assets as files named by their hash (format 6; see above)
+parts/<id>/locales/<tag>.json its translations, one file per language, named by the manifest's locales
 tests/<name>.test.json       each project test
 tutorials/<id>.tutorial.json each project tutorial (project-tutorials.md)
 tutorials/images/<name>.png  the pictures and short clips (.mp4, .webm) their steps show

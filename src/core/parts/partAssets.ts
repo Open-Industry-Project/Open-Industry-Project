@@ -19,6 +19,7 @@
 // in a CLI is the same name.
 
 import { sha256HexOfBytes } from '../sha256'
+import { isPartLocalePath, joinLocales } from './partLocales'
 
 /** The directory, inside a part folder, that holds its asset files. */
 export const PART_ASSETS_DIR = 'assets'
@@ -46,6 +47,11 @@ export function assetFileName(bytes: Uint8Array, mime: string): string {
  *  decide which files to read as bytes. */
 export function isPartAssetPath(path: string): boolean {
   return /^assets\/[0-9a-f]{64}\.[a-z0-9]+$/.test(path)
+}
+
+/** Is `path` (relative to a part folder) a file its manifest can name: an asset, or a translation (partLocales.ts)? */
+export function isPartFilePath(path: string): boolean {
+  return isPartAssetPath(path) || isPartLocalePath(path)
 }
 
 /** Is `path` an asset file inside any part folder of a larger tree (`parts/<slug>/assets/<sha256>.glb` in a project,
@@ -105,24 +111,30 @@ export function base64ToBytes(text: string): Uint8Array<ArrayBuffer> | null {
 }
 
 /**
- * A part manifest with its `file` assets joined back into base64 `data`, the form every baker and validator reads.
- * `read` returns an asset file's bytes by its path relative to the part folder, or undefined when the folder has no
- * such file.
+ * A part manifest with its `file` assets joined back into base64 `data` and its translation files read in
+ * (partLocales.ts), the form every baker and validator reads. `read` returns a file's contents by its path relative to
+ * the part folder, or undefined when the folder has no such file.
  *
- * Returns the manifest text unchanged when no asset names a file (every folder written so far), so a reader does
- * no extra work until the layout is in use. A file that is missing, or whose bytes do not hash to its name, is an error
+ * Returns the manifest text unchanged when it names no file. A file that is missing, or whose bytes do not hash to its name, is an error
  * naming the path: a renamed or truncated model must fail the open, not load a part with a hole in it.
  */
 export function joinAssetFiles(
   manifestJson: string,
-  read: (path: string) => Uint8Array | undefined,
+  read: (path: string) => Uint8Array | string | undefined,
 ): { manifestJson: string; error?: undefined } | { error: string } {
-  if (!manifestJson.includes('"file"')) return { manifestJson }
+  if (!manifestJson.includes('"file"') && !manifestJson.includes('"locales"')) return { manifestJson }
   let manifest: unknown
   try {
     manifest = JSON.parse(manifestJson)
   } catch {
     return { manifestJson } // the baker reports an unparseable manifest, with its own message
+  }
+  const before = (manifest as { locales?: unknown } | null)?.locales
+  const translated = joinLocales(before, read)
+  if (translated.error !== undefined) return { error: translated.error }
+  if (translated.locales !== before) {
+    manifest = { ...(manifest as object), locales: translated.locales }
+    manifestJson = JSON.stringify(manifest)
   }
   const assets = (manifest as { assets?: unknown } | null)?.assets
   if (!Array.isArray(assets) || !assets.some((a) => typeof (a as { file?: unknown } | null)?.file === 'string')) {
@@ -138,7 +150,7 @@ export function joinAssetFiles(
     const path = a.file
     if (!isPartAssetPath(path)) return { error: `asset "${String(a.id)}": "${path}" is not an asset file path (assets/<sha256>.<ext>)` }
     const bytes = read(path)
-    if (bytes === undefined) return { error: `asset "${String(a.id)}": file "${path}" not found in the part folder` }
+    if (!(bytes instanceof Uint8Array)) return { error: `asset "${String(a.id)}": file "${path}" not found in the part folder` }
     const name = path.slice(PART_ASSETS_DIR.length + 1)
     const sha = sha256HexOfBytes(bytes)
     if (!name.startsWith(sha)) return { error: `asset "${String(a.id)}": "${path}" does not match its contents (its name is the SHA-256 of its bytes)` }

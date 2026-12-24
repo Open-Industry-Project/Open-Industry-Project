@@ -18,6 +18,7 @@ import { afterLabel } from '../interventionLabel'
 import { ReplayIcon } from './RecordingTimeline'
 import { ExportIcon, OverflowIcon, PauseIcon } from './toolbarIcons'
 import { BreakpointBuilder, conditionLabel, type BreakpointTarget } from './BreakpointBuilder'
+import { packageNameOf } from '../partText'
 import './events.css'
 
 const M = defineMessages('events', {
@@ -238,7 +239,7 @@ function BreakpointSettings({ controller, close, initial }: { initial?: Breakpoi
     const location = rule.part ? names.get(rule.part) || rule.part : t(rule.anyLink ? M.anywhere : M.anyPart)
     const label = eventLabel(rule.kind)
     const details = [
-      (rule.kind === 'dropped' || rule.kind === 'tipped') && (rule.productId ? getPackage(rule.productId)?.name || rule.productId : t(M.anyProduct)),
+      (rule.kind === 'dropped' || rule.kind === 'tipped') && (rule.productId ? packageNameOf(rule.productId) || rule.productId : t(M.anyProduct)),
       rule.link ? location + ' / ' + rule.link : location,
       rule.once && t(M.once),
       ignoredEvent(rules, rule) && t(M.muted),

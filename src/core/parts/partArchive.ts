@@ -4,6 +4,7 @@
 //   manifest.json            the package manifest (baked fields dropped: the behavior re-derives them)
 //   behavior.js or behavior.oips, verbatim
 //   assets/<sha256>.<ext>    its embedded assets as files (core/parts/partAssets.ts)
+//   locales/<language>.json  its translations (core/parts/partLocales.ts)
 //
 // Its own extension, not .oip, so the file says what it is before it is opened: an Import dialog, a file manager and a
 // file association can tell a part from a project, the way .dotx and .docx share a container but not an extension.
@@ -17,8 +18,9 @@ import type { Zippable } from 'fflate'
 import { isZipData } from '../project/projectArchive'
 import { behaviorFileName, readBehaviorSource } from './oipSource'
 import { currentBehavior } from '../robot/savedRobot'
-import { isPartAssetPath, joinAssetFiles, splitAssetFiles } from './partAssets'
+import { isPartFilePath, joinAssetFiles, splitAssetFiles } from './partAssets'
 import type { SplitOptions } from './partAssets'
+import { splitLocaleFiles } from './partLocales'
 import { manifestOfPackage } from './partPackage'
 import type { PartPackage } from './partPackage'
 
@@ -35,12 +37,14 @@ export { isZipData }
 /** A part's manifest, behavior and assets, with paths relative to the folder. What
  *  a .oippart zips. */
 export function partFolderFiles(pkg: PartPackage, opts?: SplitOptions): { path: string; bytes: Uint8Array }[] {
-  const split = splitAssetFiles(manifestOfPackage(pkg), opts)
+  const locales = splitLocaleFiles(manifestOfPackage(pkg))
+  const split = splitAssetFiles(locales.manifest, opts)
   const enc = new TextEncoder()
   return [
     { path: 'manifest.json', bytes: enc.encode(JSON.stringify(split.manifest, null, 2) + '\n') },
     { path: behaviorFileName(pkg.behavior), bytes: enc.encode(pkg.behavior) },
     ...split.files,
+    ...locales.files.map((f) => ({ path: f.path, bytes: enc.encode(f.text) })),
   ]
 }
 
@@ -79,7 +83,7 @@ export async function oippartBytesToFolder(bytes: Uint8Array): Promise<{ manifes
   const js = at('behavior.js'), oips = at('behavior.oips')
   const behavior = readBehaviorSource(js && strFromU8(js), oips && strFromU8(oips))
   if ('error' in behavior) return behavior
-  const joined = joinAssetFiles(strFromU8(manifest), (p) => (isPartAssetPath(p) ? at(p) : undefined))
+  const joined = joinAssetFiles(strFromU8(manifest), (p) => (isPartFilePath(p) ? at(p) : undefined))
   if (joined.error !== undefined) return { error: joined.error }
   return { manifestJson: joined.manifestJson, behaviorJs: currentBehavior(behavior.source) }
 }

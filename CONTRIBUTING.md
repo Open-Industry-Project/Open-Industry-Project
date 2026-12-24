@@ -211,6 +211,8 @@ from [the shipped packs](src/editor/locales/) and run `node scripts/i18n-extract
 with its tag. The command prints the untranslated messages in English. Translate the entries you
 want to contribute in `src/editor/locales/locale-fr.json`, keeping the keys and placeholders intact.
 Include all forms of each plural you translate. Other messages can stay in English.
+Keys that start with `partText.` are the built-in parts' names and settings. Keep the units, `X`/`Y`/`Z` and a
+trailing `(...)` in those as they are.
 
 Run `node scripts/i18n-extract.mjs --missing <tag>` to inspect untranslated entries. If you use AI, review the wording in
 the app and mention the tool in your pull request.

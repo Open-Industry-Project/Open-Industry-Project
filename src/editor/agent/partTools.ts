@@ -41,6 +41,7 @@ import {
   type AgentTool,
   type AgentToolContext,
 } from './toolKit'
+import { withoutLocalizedNames } from '../../core/parts/partLocales'
 
 /** Manifest fields the app writes itself, which an agent never sets: the id is the part's identity, assets come in
  *  through import_asset, and origin / sdk are the app's records of where a copy came from. */
@@ -615,7 +616,9 @@ export const savePartDefinition: AgentTool = {
     if (behavior === undefined && Object.keys(mergedPatch).length === 0 && !geometry) {
       throw new AgentToolError("give a change: 'behavior' or 'behaviorEdits', 'manifest', 'links' or 'joints'")
     }
-    const next = refuseUnlessClean(await checkDraft({ ...manifestOfPackage(pkg), ...mergedPatch, ...(geometry ? { geometry } : {}) }, behavior ?? pkg.behavior), `the change to '${pkg.name}'`)
+    // a new name leaves the old name's translations behind, unless the edit brings its own
+    const renamed = mergedPatch.name !== undefined && mergedPatch.name !== pkg.name
+    const next = refuseUnlessClean(await checkDraft({ ...manifestOfPackage(renamed ? withoutLocalizedNames(pkg) : pkg), ...mergedPatch, ...(geometry ? { geometry } : {}) }, behavior ?? pkg.behavior), `the change to '${pkg.name}'`)
     const wasLibrary = ctx.store.getState().userPackages.some((p) => p.id === pkg.id)
     ctx.store.commitPackage(`${AGENT_LABEL}: edit part ${next.name}`, next)
     const error = ctx.store.getState().packageBuildErrors[pkg.id]

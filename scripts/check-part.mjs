@@ -47,7 +47,7 @@
 //
 // Exit 0 = every part checks, 1 = a part has problems, 2 = usage/IO error.
 
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from './lib/cliVite.mjs'
@@ -226,6 +226,10 @@ async function checkFolders() {
       continue
     }
     for (const e of checkManifestSchema(manifest)) problem('schema', e.message, e.path)
+    // a translation file the manifest does not name is never read
+    const translations = existsSync(join(target, 'locales')) ? readdirSync(join(target, 'locales')).filter((f) => f.endsWith('.json')) : []
+    const named = Object.values(JSON.parse(manifestText).locales ?? {})
+    const unlisted = translations.map((f) => `locales/${f}`).filter((f) => !named.includes(f))
 
     const result = validatePart(manifest, behaviorSource)
     for (const d of result.diagnostics) {
@@ -284,6 +288,7 @@ async function checkFolders() {
     for (const k of ['footprint', 'measured', 'posableRows', 'scriptedArm']) if (advice[k] !== undefined) report.summary[k] = advice[k]
     if (advice.notes.some((n) => n.kind === 'noBed')) report.summary.noBed = true
     report.warnings = advice.warnings
+    if (unlisted.length) report.warnings.push(`the manifest does not name ${unlisted.join(', ')}, so the app does not read ${unlisted.length > 1 ? 'them' : 'it'}: add each to "locales", as "de": "locales/de.json"`)
     report.notes = advice.notes
     // A part that bakes and has a fixed deck is tried alone: a case and a pallet set on it, and what they did
     if (sequence !== undefined && !report.problems.length) {

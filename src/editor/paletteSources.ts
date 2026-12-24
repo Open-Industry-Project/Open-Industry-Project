@@ -4,7 +4,7 @@
  * only renders and dispatches.
  */
 
-import { partDisplayNames, partTypeName } from '../core/parts/partDisplayName'
+import { partTypeName } from '../core/parts/partDisplayName'
 import { tagUses } from '../core/parts/partDuplicate'
 import { PART_DEFS } from '../core/types'
 import { commandChord, commandDisabledReason, commandEnabled, isNativeDesktop, runCommand, visibleCommands } from './commands'
@@ -12,6 +12,7 @@ import { englishAlias, type PaletteItem, type PaletteKind, type PaletteTarget } 
 import type { EditorController } from './controller'
 import type { EditorState, EditorStore } from './store/store'
 import { defineMessages, messageSource, t } from '../core/i18n'
+import { packageName, shownPartNames, shownTypeName, typeLabel } from './partText'
 
 const M = defineMessages('palette', {
   place: 'place',
@@ -67,18 +68,18 @@ const partSource: PaletteSource = {
     // Code's Quick Open disambiguates same-named files by folder.
     const byId = new Map(state.scene.parts.map((p) => [p.id, p]))
     // the tree's own labels, in one pass: the single-part form scans the scene per call
-    const names = partDisplayNames(state.scene.parts)
+    const names = shownPartNames(state.scene.parts)
     return state.scene.parts.map((part) => {
       const parent = part.parent ? byId.get(part.parent) : undefined
-      const typeName = partTypeName(part)
+      const typeName = shownTypeName(part)
       return {
         key: `part:${part.id}`,
         kind: 'part',
         group: 'Scene', // identity: the palette renders the heading
         label: names.get(part.id) ?? typeName,
-        detail: parent ? (names.get(parent.id) ?? partTypeName(parent)) : typeName,
+        detail: parent ? (names.get(parent.id) ?? shownTypeName(parent)) : typeName,
         // a renamed diverter is still found by "diverter", and a device by the tag a controls engineer knows it by
-        findBy: [typeName],
+        findBy: [typeName, partTypeName(part)],
         tags: tagUses(part).map((u) => u.tag),
         target: { kind: 'part', id: part.id },
       }
@@ -103,14 +104,15 @@ const catalogSource: PaletteSource = {
     const out: PaletteItem[] = []
     for (const [type, def] of Object.entries(PART_DEFS)) {
       if (def.noCatalog) continue
-      out.push({ key: `cat:${type}`, kind: 'catalog', group: 'Parts', label: def.label, detail: t(M.place), target: { kind: 'catalog', type } })
+      out.push({ key: `cat:${type}`, kind: 'catalog', group: 'Parts', label: typeLabel(def.label), alias: englishAlias(typeLabel(def.label), def.label), detail: t(M.place), target: { kind: 'catalog', type } })
     }
     for (const pkg of [...state.bundledPackages, ...state.userPackages]) {
       out.push({
         key: `cat:pkg:${pkg.id}`,
         kind: 'catalog',
         group: 'Parts',
-        label: pkg.name,
+        label: packageName(pkg),
+        alias: englishAlias(packageName(pkg), pkg.name),
         detail: t(M.place),
         target: { kind: 'catalog', type: 'part', packageId: pkg.id },
       })

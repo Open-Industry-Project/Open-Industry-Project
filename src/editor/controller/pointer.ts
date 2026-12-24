@@ -5,7 +5,6 @@
 import { normalizeAngle } from '../../core/math'
 import { groupRoot } from '../../core/scene/hierarchy'
 import { getPackage } from '../../core/parts/partRegistry'
-import { partDisplayName } from '../../core/parts/partDisplayName'
 import { ROTATION_SNAP } from '../../core/types'
 import type { SdkPart } from '../../core/types'
 import type { ListSelectItem } from '../store/store'
@@ -13,6 +12,7 @@ import * as dragOps from './drag'
 import type { Drag } from './drag'
 import * as placementOps from './placement'
 import type { EditorController } from '../controller'
+import { shownPartName } from '../partText'
 
 // a touch that travels farther than this (px) between press and release is read as a
 // camera gesture (orbit/pinch) rather than a tap - see the touch handling in onPointer*
@@ -524,7 +524,7 @@ export function listSelect(ec: EditorController, clientX: number, clientY: numbe
     if (part)
       items.push({
         id,
-        name: partDisplayName(part, s.scene.parts),
+        name: shownPartName(part, s.scene.parts),
         type: part.type,
         packageId: part.type === 'part' ? (part as SdkPart).packageId : undefined,
       })

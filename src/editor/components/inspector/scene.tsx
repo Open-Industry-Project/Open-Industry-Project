@@ -8,12 +8,12 @@ import type { EditorState, EditorStore } from '../../store/store'
 import type { EditorController } from '../../controller'
 import { LIMIT_LOAD, loadAtRate, sustainableHz, useStepMeter } from '../../simLoad'
 import { NumberField } from './fields'
-import { partDisplayName } from '../../../core/parts/partDisplayName'
 import { InfoToggle, InspectorHeader } from './header'
 import { FoldIcon } from '../toolbarIcons'
 import { getCommand, runCommand } from '../../commands'
 import { defineMessages, t } from '../../../core/i18n'
 import { ownSharedProject } from '../../project/sharedProject'
+import { shownPartName } from '../../partText'
 
 const M = defineMessages('inspector.scene', {
   scene: 'Scene properties',
@@ -138,7 +138,7 @@ function RateCost({ controller, running, runHz }: { controller: EditorController
  */
 export function PartSceneProperties({ store, state, partId }: { store: EditorStore; state: EditorState; partId: string }): ReactElement {
   const part = state.scene.parts.find((p) => p.id === partId)
-  const name = part ? partDisplayName(part, state.scene.parts) : t(M.partFallback)
+  const name = part ? shownPartName(part, state.scene.parts) : t(M.partFallback)
   const definition = state.packageEdit !== null
   return (
     <div className="inspector" data-testid="part-scene-properties">

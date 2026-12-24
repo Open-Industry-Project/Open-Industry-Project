@@ -93,6 +93,7 @@ fn kind(rel: &str, write: bool) -> Option<Kind> {
                 _,
                 "behavior.js" | "behavior.oips" | "manifest.json",
             ] => true,
+            ["parts", _, "locales", _] => ext == "json",
             ["plc", "module.json"] | ["plc", "devices", _, "controller.json"] => true,
             ["plc", _] | ["plc", "devices", _, _] => program,
             ["tests" | "tutorials" | "assemblies", _] => ext == "json",
@@ -489,9 +490,12 @@ fn reject_invalid_paths_and_protect_source() {
         "plc/a.st:x.st",
         "parts/a/part.js",
         "parts/p/notes.json",
+        "parts/p/locales/de.js",
+        "parts/p/locales/x/de.json",
         "anything.js",
     ] {
         assert_eq!(kind(rel, true), None, "{rel}");
     }
     assert_eq!(kind("parts/a/part.js", false), Some(Kind::Text));
+    assert_eq!(kind("parts/a/locales/zh-CN.json", true), Some(Kind::Text));
 }

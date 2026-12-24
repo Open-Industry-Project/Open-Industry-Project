@@ -333,7 +333,8 @@ impl Files {
         let fields = pkg
             .as_object_mut()
             .ok_or("part manifest must be an object")?;
-        for key in ["format", "params", "interactive", "useParam", "unit"] {
+        // Translations are display text for the editor.
+        for key in ["format", "params", "interactive", "useParam", "unit", "locales"] {
             fields.remove(key);
         }
         pkg["behavior"] = self.behavior(dir)?.into();
