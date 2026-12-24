@@ -61,6 +61,9 @@ enum Notice {
     Opened(Browser, Arc<View>),
     Closed(i32),
     Flushed { serial: i32, saved: bool },
+    /// Another program asked the event window to close, not the editor's.
+    #[cfg(windows)]
+    CloseAsked,
     Relaunched(Vec<PathBuf>, Option<Link>),
     /// A program began to follow the run, or stopped.
     Followed,
@@ -226,6 +229,11 @@ impl Shell {
         let (window, frame, host) = self.options.open(events)?;
         let proxy = self.events.clone();
         crate::services::on_follow(move || { let _ = proxy.send_event(Notice::Followed); });
+        #[cfg(windows)]
+        {
+            let proxy = self.events.clone();
+            frame::guard_event_window(move || { let _ = proxy.send_event(Notice::CloseAsked); });
+        }
         let bench = self.options.bench.is_some();
         let bounds = Bounds::of(&window, bench)?;
         host.set_refresh_ms(bounds.refresh_ms);
@@ -490,6 +498,15 @@ impl ApplicationHandler<Notice> for Shell {
                 } else if saved || self.failure.is_some() || self.confirm_exit() { self.quit(); }
             }
             Notice::Flushed { .. } => {}
+            // taskkill asks every window. The editor's own request is then already under way, and a second one would
+            // ask the person whether to lose unsaved work.
+            #[cfg(windows)]
+            Notice::CloseAsked => if !self.flushing {
+                match self.windows.iter().find(|(_, state)| state.view.panel.is_none()).map(|(&id, _)| id) {
+                    Some(id) => self.close(id),
+                    None => self.quit(),
+                }
+            },
             Notice::Relaunched(paths, link) => if !self.quitting {
                 if let Some(window) = &self.main {
                     window.set_minimized(false);

@@ -54,9 +54,13 @@ try {
       store.commitProgram('Edit', { source: store.getState().stProgram + '\n(* before close *)\n' })
     })
     assert.ok(spawnedPids.has(child.pid))
+    // Windows takes the program's event window for the main one while the editor is minimized.
     const closed = once(child, 'exit', { signal: AbortSignal.timeout(30000) })
     execFileSync('powershell.exe', ['-NoProfile', '-Command',
-      'if (!(Get-Process -Id $env:OIP_GATE_PID).CloseMainWindow()) { throw "No window to close" }'],
+      `$p = Get-Process -Id $env:OIP_GATE_PID
+Add-Type -Name User -Namespace Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int n);'
+[void][Win.User]::ShowWindow($p.MainWindowHandle, 6); Start-Sleep 1; $p.Refresh()
+if (!$p.CloseMainWindow()) { throw "No window to close" }`],
     { windowsHide: true, env: { ...process.env, OIP_GATE_PID: String(child.pid) } })
     const [code] = await closed
     assert.equal(code, 0)

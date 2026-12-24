@@ -23,7 +23,7 @@ use windows::Win32::{
         Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
+            EnumThreadWindows, GWL_STYLE, GetClassNameW, GetClientRect, GetWindowLongW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
             HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
             IsZoomed, NCCALCSIZE_PARAMS, PostMessageW, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SM_CXPADDEDBORDER,
             SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
@@ -34,6 +34,10 @@ use windows::Win32::{
         },
     },
 };
+#[cfg(windows)]
+use windows::core::BOOL;
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use winit::{dpi::PhysicalSize, window::Window};
 #[cfg(windows)]
 use winit::window::Theme;
@@ -250,6 +254,35 @@ impl Frame {
 
     pub(crate) fn close(&self) {
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// winit receives its events through a window of its own, which is untitled and visible. While the editor is minimized,
+/// other programs take that one for the main window. A close request would destroy it, and no notice would reach the
+/// shell again, not even that the page has saved. Tell `asked` instead.
+#[cfg(windows)]
+pub(crate) fn guard_event_window(asked: impl Fn() + 'static) {
+    unsafe extern "system" fn message(hwnd: HWND, kind: u32, w: WPARAM, l: LPARAM, _id: usize, asked: usize) -> LRESULT {
+        if kind == WM_CLOSE {
+            // SAFETY: guard_event_window leaked this for the life of the process.
+            unsafe { (*(asked as *const Box<dyn Fn()>))() };
+            return LRESULT(0);
+        }
+        unsafe { DefSubclassProc(hwnd, kind, w, l) }
+    }
+    unsafe extern "system" fn find(hwnd: HWND, found: LPARAM) -> BOOL {
+        let mut name = [0; 32];
+        let length = unsafe { GetClassNameW(hwnd, &mut name) } as usize;
+        if String::from_utf16_lossy(&name[..length]) != "Winit Thread Event Target" { return true.into(); }
+        unsafe { *(found.0 as *mut HWND) = hwnd };
+        false.into()
+    }
+    let mut target = HWND::default();
+    unsafe {
+        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(find), LPARAM(&raw mut target as isize));
+        if target.is_invalid() { return eprintln!("Cannot find the window that receives events"); }
+        let asked: Box<dyn Fn()> = Box::new(asked);
+        let _ = SetWindowSubclass(target, Some(message), SUBCLASS_ID, Box::into_raw(Box::new(asked)) as usize);
     }
 }
 
