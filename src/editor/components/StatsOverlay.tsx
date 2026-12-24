@@ -5,12 +5,11 @@ import { renderQuality } from '../../render/quality'
 import { readBenchParams } from '../bench'
 import type { EditorController } from '../controller'
 import { openAffectedParts } from '../partMigration'
-import { budgetShare, limitOf, rowMs, splitRows, useRenderMeter, useStepMeter } from '../simLoad'
+import { budgetShare, limitOf, rowMs, splitRows, useDrawRate, useRenderMeter, useStepMeter } from '../simLoad'
 import { defineMessages, t } from '../../core/i18n'
 
 const M = defineMessages('stats', {
   editorRate: 'editor {rate} Hz',
-  idle: 'idle',
   render: 'render',
   gpu: 'gpu',
   sim: 'sim',
@@ -84,7 +83,7 @@ export function shouldShowConfigLine(search: string, tier: string): boolean {
 }
 
 /**
- * Whether to add the engineering lines (the step rate and the draw count) under the summary:
+ * Whether to add the engineering lines (the editor and step rates and the draw count) under the summary:
  * `?stats=dev`, or a `?bench` run, whose pasted output is read by whoever is tuning the renderer. A user
  * turning the read-out on in Settings gets the summary only: those numbers need a budget in your head to mean
  * anything, and the summary does that sum for them.
@@ -140,7 +139,7 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
   const frame = useRenderMeter(view)
   const dt = frameStats.current.dtEma
   const tickHz = frame.tickHz ?? (dt > 0 ? 1 / dt : 0)
-  const fps = frame.idle ? t(M.idle) : frame.fps?.toFixed(0) ?? '-'
+  const fps = useDrawRate(view)?.toFixed(0) ?? '-'
   // the frame budget: the display's refresh interval (frameMeter.ts RefreshEstimate), or the frame interval before there is a view
   const refreshMs = renderStats.refreshMs
   const frameBudgetMs = refreshMs ?? (tickHz > 0 ? 1000 / tickHz : null)
@@ -184,7 +183,6 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
       <div>
         {/* i18n-ok: metric abbreviation */}
         fps     {fps.padStart(5)}
-        <span className="stats-overlay-note">  {t(M.editorRate, { rate: tickHz.toFixed(0) })}</span>
       </div>
       {render !== null && (
         <div>
@@ -243,6 +241,8 @@ export function StatsOverlay({ frameStats, controller, view, running, simHz, tim
           {/* how busy each side is per real second, for profiling; the summary's percentages are against budgets */}
           {/* i18n-ok: metric labels */}
           <div>{`busy main ${busy(frame.load)} gpu ${busy(frame.gpuLoad)}${running && step.load !== null ? ` sim ${busy(step.load)}` : ''}`}</div>
+          {/* the view's own loop: on the desktop it differs from fps, since the viewport draws on a thread of its own */}
+          <div>{t(M.editorRate, { rate: tickHz.toFixed(0) })}</div>
           {/* i18n-ok: metric label and unit */}
           <div>rate {String(runHz).padStart(6)} Hz</div>
           {/* `rec` marks a frame that re-recorded the render bundles (or was held unbundled) - its draw

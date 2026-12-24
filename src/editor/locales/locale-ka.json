@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Rust-ზე დაწერილი სიმულაციის ძრავა WebAssembly-ში მუშაობს.",
   "stats.gpu": "GPU",
   "stats.gpuHint": "პარამეტრები > გრაფიკა > ხარისხი: შემცირებული ნაკლებს ხატავს",
-  "stats.idle": "უმოქმედო",
   "stats.limitedBy": "შეზღუდულია: {what}",
   "stats.mainThreadHint": "ნაკლები დეტალი ხედში, ან პარამეტრები > გრაფიკა > ხარისხი: შემცირებული",
   "stats.render": "რენდერი",

@@ -3739,7 +3739,6 @@
   "stats.engineWasmHint": "يعمل محرك المحاكاة المكتوب بلغة Rust في WebAssembly.",
   "stats.gpu": "GPU",
   "stats.gpuHint": "الإعدادات > الرسوميات > الجودة: مخفّضة ترسم أقل",
-  "stats.idle": "خامل",
   "stats.limitedBy": "مقيّد بواسطة {what}",
   "stats.mainThreadHint": "قلّل القطع في المنظور، أو الإعدادات > الرسوميات > الجودة: مخفّضة",
   "stats.render": "تصيير",

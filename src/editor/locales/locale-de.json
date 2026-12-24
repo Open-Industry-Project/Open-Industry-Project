@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Die Rust-Simulationsengine läuft in WebAssembly.",
   "stats.gpu": "GPU",
   "stats.gpuHint": "Einstellungen › Grafik › Qualität: „Reduziert“ zeichnet weniger",
-  "stats.idle": "Leerlauf",
   "stats.limitedBy": "begrenzt durch {what}",
   "stats.mainThreadHint": "weniger Bauteile im Blickfeld oder Einstellungen › Grafik › Qualität: „Reduziert“",
   "stats.render": "Render",

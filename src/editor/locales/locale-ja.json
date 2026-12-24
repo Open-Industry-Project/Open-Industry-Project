@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Rust 製のシミュレーションエンジンが WebAssembly で動作します。",
   "stats.gpu": "GPU",
   "stats.gpuHint": "「設定」>「グラフィックス」>「品質: 軽量」で描画負荷を下げられます",
-  "stats.idle": "待機中",
   "stats.limitedBy": "{what} がボトルネック",
   "stats.mainThreadHint": "視界内のパーツを減らすか、「設定」>「グラフィックス」>「品質: 軽量」にしてください",
   "stats.render": "描画",

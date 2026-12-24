@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Rust 仿真引擎在 WebAssembly 中运行。",
   "stats.gpu": "GPU",
   "stats.gpuHint": "在“设置 > 图形 > 画质”中选择“精简”可减少绘制负载",
-  "stats.idle": "空闲",
   "stats.limitedBy": "受限于{what}",
   "stats.mainThreadHint": "减少视野内的部件数量，或在“设置 > 图形 > 画质”中选择“精简”",
   "stats.render": "渲染",

@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "เอนจินจำลองที่เขียนด้วย Rust ทำงานใน WebAssembly",
   "stats.gpu": "GPU",
   "stats.gpuHint": "การตั้งค่า > กราฟิก > คุณภาพ: แบบลดทอนช่วยลดภาระการวาด",
-  "stats.idle": "ว่าง",
   "stats.limitedBy": "ถูกจำกัดโดย {what}",
   "stats.mainThreadHint": "ลดจำนวนชิ้นส่วนในมุมมอง หรือปรับ การตั้งค่า > กราฟิก > คุณภาพ: ลดทอน",
   "stats.render": "เรนเดอร์",

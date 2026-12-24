@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Mesin simulasi Rust berjalan di WebAssembly.",
   "stats.gpu": "gpu",
   "stats.gpuHint": "Pengaturan > Grafis > Kualitas: Dikurangi menggambar lebih ringan",
-  "stats.idle": "siaga",
   "stats.limitedBy": "dibatasi oleh {what}",
   "stats.mainThreadHint": "kurangi komponen dalam tampilan, atau Pengaturan > Grafis > Kualitas: Dikurangi",
   "stats.render": "render",

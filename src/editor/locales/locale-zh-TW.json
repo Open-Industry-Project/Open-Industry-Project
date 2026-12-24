@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Rust 模擬引擎在 WebAssembly 中執行。",
   "stats.gpu": "GPU",
   "stats.gpuHint": "在「設定 > 圖形 > 畫質」選擇「精簡」可減輕繪製負擔",
-  "stats.idle": "閒置",
   "stats.limitedBy": "受限於{what}",
   "stats.mainThreadHint": "減少畫面中的零件數量，或在「設定 > 圖形 > 畫質」選擇「精簡」",
   "stats.render": "算繪",

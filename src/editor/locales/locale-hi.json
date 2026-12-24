@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Rust सिमुलेशन इंजन WebAssembly में चलता है।",
   "stats.gpu": "gpu",
   "stats.gpuHint": "सेटिंग्स > ग्राफ़िक्स > गुणवत्ता: कम से ड्रॉ भार घटता है",
-  "stats.idle": "निष्क्रिय",
   "stats.limitedBy": "{what} द्वारा सीमित",
   "stats.mainThreadHint": "दृश्य में कम पुर्ज़े, या सेटिंग्स > ग्राफ़िक्स > गुणवत्ता: कम",
   "stats.render": "रेंडर",

@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Rust simülasyon motoru WebAssembly içinde çalışıyor.",
   "stats.gpu": "gpu",
   "stats.gpuHint": "Ayarlar > Grafikler > Kalite: Azaltılmış daha az çizer",
-  "stats.idle": "boşta",
   "stats.limitedBy": "sınırlayan: {what}",
   "stats.mainThreadHint": "görünümde daha az parça veya Ayarlar > Grafikler > Kalite: Azaltılmış",
   "stats.render": "işleme",

@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Rust-ով գրված մոդելավորման շարժիչն աշխատում է WebAssembly-ում։",
   "stats.gpu": "gpu",
   "stats.gpuHint": "Կարգավորումներ > Գրաֆիկա > Որակ․ «Նվազեցված»-ն ավելի քիչ է նկարում",
-  "stats.idle": "պարապ",
   "stats.limitedBy": "սահմանափակված է՝ {what}",
   "stats.mainThreadHint": "ավելի քիչ դետալ տեսադաշտում, կամ Կարգավորումներ > Գրաֆիկա > Որակ․ «Նվազեցված»",
   "stats.render": "ռենդեր",

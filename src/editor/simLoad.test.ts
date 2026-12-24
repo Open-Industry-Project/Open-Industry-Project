@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_SIM_HZ } from '../core/types'
 import type { StepStats } from '../sim/protocol'
-import { budgetShare, limitOf, loadAtRate, renderWindow, rowMs, splitRows, stepWindow, sustainableHz, type RenderSample } from './simLoad'
+import { DrawRate, budgetShare, limitOf, loadAtRate, renderWindow, rowMs, splitRows, stepWindow, sustainableHz, type RenderSample } from './simLoad'
 
 const phases = { cull: 0, behaviors: 0, beams: 0, zones: 0, script: 0, scriptTags: 0, scriptSetup: 0, scriptBody: 0, drives: 0, facets: 0, solver: 0, flow: 0 }
 
@@ -223,5 +223,53 @@ describe('limitOf', () => {
 
   it('does not guess when the GPU is measured and has headroom', () => {
     expect(limitOf({ render: 0.24, gpu: 0.4, sim: 0.2 }, 30, HZ60)).toBeNull()
+  })
+})
+
+describe('DrawRate', () => {
+  /** polls every 250 ms at 60 ticks a second, each poll drawing the given number of its 15 ticks */
+  const run = (rate: DrawRate, draws: number[]) => {
+    let submittedFrames = 0
+    const read = [rate.fps]
+    rate.push(S(0, 0, 0))
+    draws.forEach((n, i) => {
+      submittedFrames += n
+      rate.push({ ...S(0, (i + 1) * 15, (i + 1) * 250), submittedFrames })
+      read.push(rate.fps)
+    })
+    return read
+  }
+
+  it('does not dip when the camera starts or stops', () => {
+    const read = run(new DrawRate(), [0, 0, 4, 15, 15, 15, 15, 6, 0, 0, 0, 3, 15, 15, 15, 7, 0])
+    expect(new Set(read)).toEqual(new Set([null, 60]))
+    expect(read.at(-1)).toBe(60)
+  })
+
+  it('goes from a slow moving rate back to the rate the view runs at', () => {
+    const read = run(new DrawRate(), [10, 10, 10, 10, 10, 4, 0, 0])
+    expect(read[5]).toBeCloseTo(40)
+    expect(read[6]).toBeCloseTo(40)
+    expect(read.at(-1)).toBe(60)
+  })
+
+  it('caps the still rate at the display on the desktop, where callbacks can come faster', () => {
+    const rate = new DrawRate()
+    for (let i = 0; i < 4; i++) rate.push({ ...S(0, i * 20, i * 250), submittedFrames: 0, presentedFrames: 5, refreshMs: 1000 / 60 })
+    expect(rate.fps).toBeCloseTo(60)
+  })
+
+  it('keeps a rate slower than the polls when the picture stops', () => {
+    // one tick a second: four polls each, drawing for eight seconds and then still
+    const rate = new DrawRate()
+    for (let poll = 0; poll <= 64; poll++) {
+      const frames = Math.floor(poll / 4)
+      rate.push({ ...S(0, frames, poll * 250), submittedFrames: Math.min(frames, 8) })
+    }
+    expect(rate.fps).toBeCloseTo(1)
+  })
+
+  it('still follows a rate that is really low', () => {
+    expect(run(new DrawRate(), [15, 15, 15, 15, 5, 5, 5, 5, 5, 5, 5]).at(-1)).toBeCloseTo(20)
   })
 })

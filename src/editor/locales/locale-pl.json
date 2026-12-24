@@ -3561,7 +3561,6 @@
   "stats.engineWasmHint": "Silnik symulacji napisany w języku Rust działa w WebAssembly.",
   "stats.gpu": "gpu",
   "stats.gpuHint": "Ustawienia > Grafika > Jakość: Obniżona rysuje mniej",
-  "stats.idle": "bezczynny",
   "stats.limitedBy": "ograniczone przez {what}",
   "stats.mainThreadHint": "mniej elementów w widoku albo Ustawienia > Grafika > Jakość: Obniżona",
   "stats.render": "render",

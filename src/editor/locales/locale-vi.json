@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Bộ máy mô phỏng Rust chạy trong WebAssembly.",
   "stats.gpu": "gpu",
   "stats.gpuHint": "Cài đặt > Đồ họa > Chất lượng: Giảm nhẹ sẽ vẽ ít hơn",
-  "stats.idle": "nhàn rỗi",
   "stats.limitedBy": "giới hạn bởi {what}",
   "stats.mainThreadHint": "giảm số bộ phận trong tầm nhìn, hoặc Cài đặt > Đồ họa > Chất lượng: Giảm nhẹ",
   "stats.render": "kết xuất",

@@ -3561,7 +3561,6 @@
   "stats.engineWasmHint": "Simulační jádro napsané v Rustu běží ve WebAssembly.",
   "stats.gpu": "gpu",
   "stats.gpuHint": "Nastavení > Grafika > Kvalita: Snížená vykresluje méně",
-  "stats.idle": "v klidu",
   "stats.limitedBy": "omezeno: {what}",
   "stats.mainThreadHint": "méně dílů v záběru, nebo Nastavení > Grafika > Kvalita: Snížená",
   "stats.render": "vykreslování",

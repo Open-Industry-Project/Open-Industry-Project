@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "O motor de simulação em Rust é executado no WebAssembly.",
   "stats.gpu": "gpu",
   "stats.gpuHint": "Configurações > Gráficos > Qualidade: Reduzida desenha menos",
-  "stats.idle": "ocioso",
   "stats.limitedBy": "limitado {what}",
   "stats.mainThreadHint": "menos peças visíveis ou Configurações > Gráficos > Qualidade: Reduzida",
   "stats.render": "render",

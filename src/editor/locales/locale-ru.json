@@ -3561,7 +3561,6 @@
   "stats.engineWasmHint": "Движок симуляции на Rust работает в WebAssembly.",
   "stats.gpu": "GPU",
   "stats.gpuHint": "Настройки → Графика → Качество: «Сниженное» рисует меньше",
-  "stats.idle": "простой",
   "stats.limitedBy": "ограничено: {what}",
   "stats.mainThreadHint": "меньше деталей в кадре или Настройки → Графика → Качество: «Сниженное»",
   "stats.render": "рендер",

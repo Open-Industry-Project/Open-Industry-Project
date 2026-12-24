@@ -128,6 +128,7 @@ export interface RenderSample {
   /** null when the GPU isn't measured (WebGL, no timestamp queries, nothing resolved yet) */
   gpuTotalMs: number | null
   gpuFrames: number
+  refreshMs?: number | null
   at: number
 }
 
@@ -236,7 +237,6 @@ export function limitOf(shares: Shares, fps: number | null, refreshMs: number | 
 
 /** the render side as the stats window reads it */
 export interface RenderReading {
-  fps: number | null
   tickHz: number | null
   idle: boolean
   /** the main thread's busy share */
@@ -253,7 +253,7 @@ export interface RenderMeter extends RenderReading {
 
 /** poll the view's frame counters; empty until the first window completes */
 export function useRenderMeter(view: IRenderView | null, intervalMs = 500): RenderMeter {
-  const [meter, setMeter] = useState<RenderMeter>({ fps: null, tickHz: null, idle: false, msPerFrame: null, load: null, gpuMsPerFrame: null, gpuLoad: null })
+  const [meter, setMeter] = useState<RenderMeter>({ tickHz: null, idle: false, msPerFrame: null, load: null, gpuMsPerFrame: null, gpuLoad: null })
   useEffect(() => {
     if (!view) return
     const samples: RenderSample[] = []
@@ -262,7 +262,6 @@ export function useRenderMeter(view: IRenderView | null, intervalMs = 500): Rend
       const w = slide(samples, { ...s, at: performance.now() }, renderWindow)
       if (!w) return
       setMeter((m) => ({
-        fps: w.fps,
         tickHz: w.tickHz,
         idle: w.idle,
         msPerFrame: w.msPerFrame ?? m.msPerFrame,
@@ -275,6 +274,79 @@ export function useRenderMeter(view: IRenderView | null, intervalMs = 500): Rend
     return () => clearInterval(id)
   }, [view, intervalMs])
   return meter
+}
+
+/** polls one frame-rate reading spans: a second at DRAW_POLL_MS */
+const DRAW_POLLS = 4
+/** short, so that a brief pause in an orbit counts as still time */
+const DRAW_POLL_MS = 250
+
+/**
+ * The frame rate for the stats window. While the picture moves it is the images drawn per second. While it is still
+ * the view keeps the last image and draws nothing, so it is the rate the view runs at, ready to draw. Mixing the two
+ * would make the rate dip each time the camera stops, so a window holds moving polls only or still polls only. The
+ * polls in which motion starts and stops are partly drawn and are left out: a moving window starts after its first
+ * poll, and a moving poll is counted once the next one is moving too.
+ */
+export class DrawRate {
+  /** frames per second; null until measured */
+  fps: number | null = null
+  private prev: RenderSample | null = null
+  private samples: RenderSample[] = []
+  private still = false
+
+  push(cur: RenderSample): void {
+    const before = this.prev
+    const poll = before && renderWindow(before, cur)
+    // no view frame yet, at under 4 Hz: the next poll tells whether the picture is moving
+    if (poll && poll.tickHz === 0 && poll.fps === 0) return
+    this.prev = cur
+    if (!before || !poll) {
+      this.samples = []
+      return
+    }
+    if (poll.idle !== this.still) {
+      this.still = poll.idle
+      this.samples = poll.idle ? [before] : []
+    }
+    if (!poll.idle) this.measure()
+    this.samples.push(cur)
+    if (this.samples.length > DRAW_POLLS + 1) this.samples.shift()
+    if (poll.idle) this.measure()
+  }
+
+  /** forget the open window and keep the rate */
+  restart(): void {
+    this.prev = null
+    this.samples = []
+  }
+
+  private measure(): void {
+    const last = this.samples.at(-1)
+    const w = last && this.samples.length > 1 ? renderWindow(this.samples[0]!, last) : null
+    if (!w) return
+    // desktop callbacks can arrive faster than the display refreshes
+    const most = last?.presentedFrames !== undefined && last.refreshMs ? 1000 / last.refreshMs : Infinity
+    this.fps = this.still ? Math.min(w.tickHz, most) : w.fps
+  }
+}
+
+/** the view's DrawRate; null until measured */
+export function useDrawRate(view: IRenderView | null): number | null {
+  const [fps, setFps] = useState<number | null>(null)
+  useEffect(() => {
+    setFps(null)
+    if (!view) return
+    const rate = new DrawRate()
+    const id = setInterval(() => {
+      // a hidden page gets no frames, which would read as 0 fps and stand after it is shown again
+      if (document.hidden) return rate.restart()
+      rate.push({ ...view.getStats(), at: performance.now() })
+      setFps(rate.fps)
+    }, DRAW_POLL_MS)
+    return () => clearInterval(id)
+  }, [view])
+  return fps
 }
 
 /** how many polls one reading spans: the step loop is bursty (backlog banked in one tick, repaid in the next), so

@@ -3561,7 +3561,6 @@
   "stats.engineWasmHint": "Рушій симуляції на Rust працює у WebAssembly.",
   "stats.gpu": "gpu",
   "stats.gpuHint": "Налаштування > Графіка > Якість: «Знижена» зменшує навантаження",
-  "stats.idle": "простій",
   "stats.limitedBy": "обмежено: {what}",
   "stats.mainThreadHint": "менше деталей у кадрі або Налаштування > Графіка > Якість: «Знижена»",
   "stats.render": "рендер",

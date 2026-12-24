@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "De Rust-simulatie-engine draait in WebAssembly.",
   "stats.gpu": "gpu",
   "stats.gpuHint": "Instellingen > Grafisch > Kwaliteit: Gereduceerd tekent minder",
-  "stats.idle": "in rust",
   "stats.limitedBy": "beperkt door {what}",
   "stats.mainThreadHint": "minder onderdelen in beeld, of Instellingen > Grafisch > Kwaliteit: Gereduceerd",
   "stats.render": "render",

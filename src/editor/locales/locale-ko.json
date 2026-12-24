@@ -3383,7 +3383,6 @@
   "stats.engineWasmHint": "Rust 시뮬레이션 엔진이 WebAssembly에서 실행됩니다.",
   "stats.gpu": "gpu",
   "stats.gpuHint": "설정 > 그래픽 > 품질: 절약으로 설정하면 렌더링 부하가 줄어듭니다",
-  "stats.idle": "대기 중",
   "stats.limitedBy": "{what}에 의해 제한됨",
   "stats.mainThreadHint": "화면에 보이는 부품 수를 줄이거나 설정 > 그래픽 > 품질: 절약으로 설정하세요",
   "stats.render": "렌더",
