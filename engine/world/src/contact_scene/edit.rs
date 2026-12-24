@@ -553,7 +553,11 @@ impl SceneEdits {
         }
         if self.catalog.is_empty() {
             let mut source: Value = serde_json::from_slice(catalog).map_err(|e| e.to_string())?;
-            crate::project::bind_sources(&mut source, &self.sources)?;
+            // The page's binder prepared this run when Rust could not compile a part.
+            // Decline the edit, so that the run moves to the host that can take it.
+            if crate::project::bind_sources(&mut source, &self.sources).is_err() {
+                return Ok(None);
+            }
             self.sources = Value::Null;
             self.slab = <[u32; 25]>::deserialize(
                 &source["binding"]["catalog"]["contact"][0]["layout"]["bodies"][0]["words"],
@@ -1159,6 +1163,32 @@ mod tests {
         assert!(!world.parts[0].frame.tags.contains_key("Clear"));
         world.step().unwrap();
         assert_eq!(world.parts[0].frame.tags["Clear"], true);
+    }
+
+    #[test]
+    fn an_edit_beside_a_part_rust_cannot_compile_is_declined_and_not_an_error() {
+        let mut eye = json!({"type":"part","id":"eye","packageId":"oip.diffuse-sensor",
+            "position":[0,1,0],"rotationY":0,"params":{"tag":"Clear","mark":"special"}});
+        let (mut scene, mut plan) = authored(json!([eye]));
+        // A conveyor drawn by its script is bound by the page.
+        let deck = json!({"format":6,"id":"test.deck","name":"Deck","params":{},
+            "conveyor":{"bed":"sweep","surface":"belt"},"geometry":{"kind":"drawn","conveys":true},
+            "behavior":"oip Deck { passive; draw { mesh belt; box belt(vec3(1, 1, 1), vec3(0, 0, 0)); } }"});
+        let signature = crate::project::signature(&deck, false).unwrap();
+        scene["packages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"test.deck","signature":signature}));
+        scene["sources"] = json!([deck]);
+        let mut edits = SceneEdits::new(&mut plan, &scene).unwrap();
+        let mut world = World::from_plan(plan).unwrap();
+        world.step().unwrap();
+        eye["position"][0] = 1.into();
+        let change = json!({"changes":[[0,eye]]});
+        for _ in 0..2 {
+            assert!(!edits.apply(&mut world, &change, CATALOG).unwrap());
+        }
+        world.step().unwrap();
     }
 
     #[test]

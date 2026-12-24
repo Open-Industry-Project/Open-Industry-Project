@@ -108,6 +108,16 @@ impl Command {
         }
         if self.velocity[0].is_nan() || own_speed.is_some() {
             (Surface::Keep, own_speed)
+        } else if matches!(track, 2..=4) {
+            // A straight push would carry cargo off a turn. Run the row along
+            // its own path at the commanded forward speed.
+            let speed = along(self.forward, self.velocity);
+            let surface = if track == 4 {
+                Surface::Linear([a * speed, b * speed, c * speed])
+            } else {
+                Surface::Arc([a, b, c * speed], rise)
+            };
+            (surface, None)
         } else if !tx.is_nan() {
             (
                 Surface::Linear(slope(
@@ -367,6 +377,37 @@ mod tests {
             input(&[1., 0., 0., 0., 0., 4., 5., 0., 0., was]);
             assert_eq!(deck_drive(3, speed, 0., 0., radius), starts);
             run(|d| assert_eq!(d[0], omega));
+        }
+    }
+
+    #[test]
+    fn a_belt_drive_follows_the_rows_of_a_swept_deck() {
+        let row = |track, geometry: [f64; 4]| {
+            let mut r = [f64::NAN; 14];
+            r[1..7].fill(0.);
+            r[7] = track;
+            r[8..12].copy_from_slice(&geometry);
+            r
+        };
+        for (kind, cos, sin) in [(1, 1., 0.), (2, 0.8, 0.6)] {
+            let mut data = vec![0.; 10];
+            data[0] = 0.6;
+            data[1] = 0.8;
+            data.extend(row(3., [4., 5., 1.25, 0.2]));
+            data.extend(row(4., [0., 0.6, -0.8, f64::NAN]));
+            input(&data);
+            assert!(deck_drive(kind, 1.2, cos, sin, 0.));
+            run(|d| {
+                assert!((d[0] - 1.2).abs() < 1e-12);
+                assert_eq!(d[10], 2.);
+                assert_eq!(&d[11..13], &[4., 5.]);
+                assert!((d[13] - 1.5).abs() < 1e-12);
+                assert_eq!(d[14], 0.2);
+                assert_eq!(d[24], 1.);
+                assert_eq!(d[25], 0.);
+                assert!((d[26] - 0.72).abs() < 1e-12);
+                assert!((d[27] + 0.96).abs() < 1e-12);
+            });
         }
     }
 
