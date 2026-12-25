@@ -4651,8 +4651,6 @@
   "toolbar.viewOnly": "Только просмотр",
   "toolbar.vrMode": "Режим VR",
   "toolbar.vrTitle": "Режим VR: прогулка по цеху в шлеме. Левый стик — ходьба, правый — поворот, курок — взаимодействие; выход через меню шлема или повторным кликом",
-  "toolbar.waitingFor": "Ожидание запуска {name}",
-  "toolbar.waitingForTitle": "Следующий запуск этого участника сразу появится здесь.",
   "toolbar.watchShort": "Смотреть",
   "toolbar.watchers#few": "Смотрят {count}",
   "toolbar.watchers#many": "Смотрят {count}",

@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "ดูอย่างเดียว",
   "toolbar.vrMode": "โหมด VR",
   "toolbar.vrTitle": "โหมด VR: เดินชมโรงงานผ่านแว่น VR ก้านซ้ายเดิน ก้านขวาหมุน ไกปืนใช้งาน ออกจากโหมดผ่านเมนูแว่นหรือคลิกอีกครั้ง",
-  "toolbar.waitingFor": "กำลังรอให้ {name} เริ่มรัน",
-  "toolbar.waitingForTitle": "การรันครั้งถัดไปของเขาจะแสดงที่นี่ทันทีที่เริ่ม",
   "toolbar.watchShort": "รับชม",
   "toolbar.watchers#one": "กำลังรับชม {count} คน",
   "toolbar.watchers#other": "กำลังรับชม {count} คน",

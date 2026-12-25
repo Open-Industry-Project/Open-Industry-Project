@@ -1,4 +1,4 @@
-// Whose run this client draws (docs/live-share.md "Watching"). Anyone running can be watched; this decides who, from
+// Whose run and view this client follows (docs/live-share.md "Watching"). Anyone can be watched; this decides who, from
 // what the person chose and what the room says:
 //   - running one's own copy draws nothing else
 //   - someone picked (an avatar's or the people list's Watch, or the chip) is followed until they are unpicked

@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Sola lettura",
   "toolbar.vrMode": "Modalità VR",
   "toolbar.vrTitle": "Modalità VR: cammina in fabbrica con un visore. Stick sinistro cammina, stick destro ruota, grilletto usa; esci dal menu del visore o fai di nuovo clic",
-  "toolbar.waitingFor": "In attesa che {name} avvii",
-  "toolbar.waitingForTitle": "La sua prossima esecuzione comparirà qui in diretta.",
   "toolbar.watchShort": "Guarda",
   "toolbar.watchers#one": "{count} sta guardando",
   "toolbar.watchers#other": "{count} stanno guardando",

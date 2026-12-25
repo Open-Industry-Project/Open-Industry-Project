@@ -4651,8 +4651,6 @@
   "toolbar.viewOnly": "Лише перегляд",
   "toolbar.vrMode": "Режим VR",
   "toolbar.vrTitle": "Режим VR: прогулянка цехом у шоломі. Лівий стік — рух, правий — поворот, курок — взаємодія; вихід через меню шолома або повторне натискання",
-  "toolbar.waitingFor": "Очікування запуску від {name}",
-  "toolbar.waitingForTitle": "Їхній наступний запуск з’явиться тут наживо.",
   "toolbar.watchShort": "Дивитися",
   "toolbar.watchers#few": "дивляться {count}",
   "toolbar.watchers#many": "дивляться {count}",

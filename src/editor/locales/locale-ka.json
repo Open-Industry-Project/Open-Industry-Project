@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "მხოლოდ ნახვა",
   "toolbar.vrMode": "VR რეჟიმი",
   "toolbar.vrTitle": "VR რეჟიმი: იარეთ ქარხანაში სათვალით. მარცხენა ჯოისტიკი დადის, მარჯვენა ბრუნავს, ტრიგერი იყენებს; გასვლა სათვალის მენიუდან ან ხელახალი წკაპით",
-  "toolbar.waitingFor": "ელოდება {name}-ის გაშვებას",
-  "toolbar.waitingForTitle": "მისი შემდეგი გაშვება აქ გამოჩნდება რეალურ დროში.",
   "toolbar.watchShort": "ყურება",
   "toolbar.watchers#one": "{count} უყურებს",
   "toolbar.watchers#other": "{count} უყურებს",

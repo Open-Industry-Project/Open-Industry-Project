@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "보기 전용",
   "toolbar.vrMode": "VR 모드",
   "toolbar.vrTitle": "VR 모드: 헤드셋으로 공장을 둘러봅니다. 왼쪽 스틱 이동, 오른쪽 스틱 회전, 트리거 사용; 종료하려면 헤드셋 메뉴 또는 다시 클릭",
-  "toolbar.waitingFor": "{name}님의 실행 대기 중",
-  "toolbar.waitingForTitle": "다음 실행이 시작되면 실시간으로 여기에 표시됩니다.",
   "toolbar.watchShort": "보기",
   "toolbar.watchers#one": "{count}명 보는 중",
   "toolbar.watchers#other": "{count}명 보는 중",

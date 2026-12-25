@@ -16,6 +16,7 @@ values through `plcWatch`.
 
 The avatars beside **Share** show who is in the project. A ring marks each person running a simulation.
 Click the avatars to see who is running or watching, change your display name or choose **Watch**.
+Anyone can be watched, running or not, and is not asked first. Between runs a watcher follows their view.
 The owner sees the local project name. Visitors see the shared name (`PROJECT_NAME_META` in
 collab/schema.ts), or “Shared project” if none is set.
 
@@ -24,8 +25,8 @@ collab/schema.ts), or “Shared project” if none is set.
 The [follow rules](../src/editor/live/followTarget.ts) apply in order.
 
 1. During your own run, you see only that run.
-2. If you selected **Watch**, you follow that person until you cancel. When they stop, the editor
-   waits for their next run.
+2. If you selected **Watch**, you follow that person until you cancel. While they are not running, you
+   follow their view, and their next run shows as it starts.
 3. An active owner spotlight applies unless you dismissed it.
 4. A view link follows the owner, even between runs. If the owner leaves, it follows a run only
    when exactly one is active.
@@ -34,14 +35,16 @@ The [follow rules](../src/editor/live/followTarget.ts) apply in order.
 The indicator names the person you follow. Use **×** to stop following a manual selection or spotlight.
 **Run my own copy** starts a simulation on your device. **Stop** returns to following.
 Editors can continue editing the shared project as they watch. Changes can affect the running simulation.
-The person running it sees the audience count, derived from `watching` in collab/session.ts.
+The person watched sees the audience count beside **Play**, running or not, derived from `watching` in
+collab/session.ts.
 
 ### Spotlight
 
-While running a simulation, the owner can select **Spotlight** beside Play, **Spotlight me** in the
+While someone else is in the project, running or not, the owner can select **Spotlight** beside Play, **Spotlight me** in the
 people list or **Spotlight Me** in the command palette. Eligible viewers see the owner's name and a
 spotlight indicator. A viewer dragging a part switches after releasing it. **×** dismisses the current
-spotlight. **Stop spotlight** ends it for everyone, as does the owner leaving.
+spotlight. **Stop** beside Play, or **Stop spotlight** in the people list, ends it for everyone, as does
+the owner leaving. Starting a spotlight stops the owner watching anyone else.
 
 The [server](../server/roomOwners.mjs) checks the owner token because all editors share the edit secret.
 
@@ -50,7 +53,11 @@ The [server](../server/roomOwners.mjs) checks the owner token because all editor
 The [live camera](../src/editor/controller/liveCamera.ts) interpolates between the presenter's camera
 poses, published ten times a second while someone is watching. Orbit, pan or zoom to control your
 own camera while continuing to watch the run. Choose **Follow view** to rejoin. Following a different
-person or a new spotlight also restores the shared view.
+person or a new spotlight also restores the shared view. When the following ends, the camera returns to where it
+was before, unless you moved it yourself.
+
+Two people cannot follow each other's view: **Watch** is disabled for someone already watching you. If a circle
+forms anyway, such as when a run stops, everyone in it keeps their own camera.
 
 Pilot mode and VR keep control of the viewer's camera. A presenter walking in pilot mode shares
 the direction they are looking (`lookPose` in render/api.ts), since the orbit target stays behind.

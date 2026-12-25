@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Lecture seule",
   "toolbar.vrMode": "Mode VR",
   "toolbar.vrTitle": "Mode VR : parcourez l'usine avec un casque. Joystick gauche pour marcher, droit pour tourner, gâchette pour utiliser ; quittez depuis le menu du casque ou cliquez à nouveau",
-  "toolbar.waitingFor": "En attente de l'exécution de {name}",
-  "toolbar.waitingForTitle": "Sa prochaine exécution s'affichera ici en direct.",
   "toolbar.watchShort": "Regarder",
   "toolbar.watchers#one": "{count} spectateur",
   "toolbar.watchers#other": "{count} spectateurs",

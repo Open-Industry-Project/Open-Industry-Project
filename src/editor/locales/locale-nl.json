@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Alleen-lezen",
   "toolbar.vrMode": "VR-modus",
   "toolbar.vrTitle": "VR-modus: loop door de fabriek met een headset. Linkerstick loopt, rechterstick draait, trigger gebruikt; sluit af via het headsetmenu of klik opnieuw",
-  "toolbar.waitingFor": "Wachten tot {name} start",
-  "toolbar.waitingForTitle": "Hun volgende run verschijnt hier zodra deze start.",
   "toolbar.watchShort": "Meekijken",
   "toolbar.watchers#one": "{count} kijkt mee",
   "toolbar.watchers#other": "{count} kijken mee",

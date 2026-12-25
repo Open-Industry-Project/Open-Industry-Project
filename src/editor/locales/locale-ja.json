@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "閲覧のみ",
   "toolbar.vrMode": "VR モード",
   "toolbar.vrTitle": "VR モード: ヘッドセットで工場内を歩けます。左スティックで移動、右スティックで旋回、トリガーで操作。終了はヘッドセットメニューまたは再クリック",
-  "toolbar.waitingFor": "{name} の実行開始を待機中",
-  "toolbar.waitingForTitle": "相手の次の実行が始まるとここにリアルタイム表示されます。",
   "toolbar.watchShort": "視聴",
   "toolbar.watchers#one": "{count} 人が視聴中",
   "toolbar.watchers#other": "{count} 人が視聴中",

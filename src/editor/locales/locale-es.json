@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Solo lectura",
   "toolbar.vrMode": "Modo RV",
   "toolbar.vrTitle": "Modo RV: recorre la fábrica con un visor. El stick izquierdo camina, el derecho gira, el gatillo usa; sal desde el menú del visor o haz clic de nuevo",
-  "toolbar.waitingFor": "Esperando a que {name} ejecute",
-  "toolbar.waitingForTitle": "Su próxima ejecución se mostrará aquí en tiempo real.",
   "toolbar.watchShort": "Ver",
   "toolbar.watchers#one": "{count} viendo",
   "toolbar.watchers#other": "{count} viendo",

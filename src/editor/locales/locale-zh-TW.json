@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "僅供檢視",
   "toolbar.vrMode": "VR 模式",
   "toolbar.vrTitle": "VR 模式：戴上頭戴式裝置漫步廠區。左搖桿移動、右搖桿轉向、板機鍵操作；可從頭戴式裝置選單或再次點選退出",
-  "toolbar.waitingFor": "正在等待 {name} 啟動模擬",
-  "toolbar.waitingForTitle": "對方下次執行模擬時將即時顯示於此。",
   "toolbar.watchShort": "觀看",
   "toolbar.watchers#one": "{count} 人觀看中",
   "toolbar.watchers#other": "{count} 人觀看中",

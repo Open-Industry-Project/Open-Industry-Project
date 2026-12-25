@@ -24,9 +24,12 @@ const M = defineMessages('presence', {
   watchingWho: 'watching {name}',
   watch: 'Watch',
   watchTitle: "Watch {name}'s run as it happens",
+  watchViewTitle: 'See what {name} sees as they work',
+  watchesYou: '{name} is following your view, so you cannot follow theirs',
+  stopToWatch: 'Stop your simulation to watch {name}',
   watchingNow: 'Watching',
   spotlightMe: 'Spotlight me',
-  spotlightMeTitle: 'Ask everyone here to watch your run. They can stop watching at any time.',
+  spotlightMeTitle: 'Ask everyone here to follow your view and watch your runs. They can stop watching at any time.',
   stopSpotlight: 'Stop spotlight',
   yourName: 'Your name',
   namePlaceholder: 'shown to the others',
@@ -131,6 +134,8 @@ export function PresenceStack({ store, state, open, setOpen }: { store: EditorSt
           <ul className="people-list" data-testid="people-list">
             {people.map((p) => {
               const watchingThem = state.liveTarget?.who === p.id
+              // two people following each other's view would each be moved by the other
+              const watchesMe = !p.me && p.watching !== null && p.watching === collab.selfId
               return (
                 <li key={p.key} className="people-row" data-testid={p.me ? 'people-me' : 'people-row'}>
                   <span className={`people-avatar${p.running ? ' live' : ''}`} style={{ background: p.color }} aria-hidden="true">
@@ -138,12 +143,12 @@ export function PresenceStack({ store, state, open, setOpen }: { store: EditorSt
                   </span>
                   <span className="people-name">{p.me ? t(M.you, { name: p.name }) : p.name}</span>
                   {doing(p) && <span className={`people-doing${p.running ? ' live' : ' watching'}`}>{doing(p)}</span>}
-                  {!p.me && p.running && p.id !== null && (
+                  {!p.me && p.id !== null && (
                     <button
                       className={`people-action${watchingThem ? ' on' : ''}`}
                       data-testid="people-watch"
-                      title={t(M.watchTitle, { name: p.name })}
-                      disabled={watchingThem || state.running}
+                      title={t(state.running ? M.stopToWatch : watchesMe ? M.watchesYou : p.running ? M.watchTitle : M.watchViewTitle, { name: p.name })}
+                      disabled={watchingThem || watchesMe || state.running}
                       onClick={() => {
                         store.setState({ liveWatch: p.id })
                         setOpen(false)

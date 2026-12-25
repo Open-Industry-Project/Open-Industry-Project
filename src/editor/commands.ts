@@ -195,7 +195,7 @@ const MSG_COPY_ROOM_CONFIRM = defineMessage(
 const MSG_COPY_ROOM_FAILED = defineMessage('command.file.copyRoom.failed', "Couldn't make the copy:\n{error}")
 const MSG_COPY_ROOM_SOLO = defineMessage('command.file.copyRoom.solo', "For a shared project someone gave you a link to: it copies it into a project of your own.")
 const MSG_STOP_SHARING_NONE = defineMessage('command.file.stopSharing.none', 'For a project of yours that is shared: it makes the project yours alone again.')
-const MSG_SPOTLIGHT_OWNER = defineMessage('command.sim.spotlight.owner', 'For the person who shared the project: it asks everyone in it to watch their run.')
+const MSG_SPOTLIGHT_OWNER = defineMessage('command.sim.spotlight.owner', 'For the person who shared the project: it asks everyone in it to follow their view and watch their runs.')
 /** this tab is the owner of the shared project it is in, as the server vouches for it */
 const isRoomOwner = (c = getCollabSnapshot()): boolean => c.owner !== null && c.owner === c.selfId
 const MSG_STOP_SHARING_FAILED = defineMessage('command.file.stopSharing.failed', "Couldn't stop sharing:\n{error}")
@@ -1091,7 +1091,7 @@ const COMMAND_DEFS: readonly Command[] = [
     run: ({ store, state }) => (state.mode === 'pilot' ? store.exitPilot() : store.enterPilot()),
   },
   {
-    // The owner asks everyone in the shared project to watch its run (docs/live-share.md); also on the chip and the people list
+    // The owner asks everyone in the shared project to follow its view and runs (docs/live-share.md); also on the chip and the people list
     id: 'sim.spotlight',
     label: 'Spotlight Me',
     group: 'Simulation',

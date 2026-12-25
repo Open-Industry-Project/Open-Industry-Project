@@ -4651,8 +4651,6 @@
   "toolbar.viewOnly": "Pouze pro čtení",
   "toolbar.vrMode": "Režim VR",
   "toolbar.vrTitle": "Režim VR: projděte se továrnou v náhlavní soupravě. Levá páčka chodí, pravá otáčí, spoušť používá; ukončíte z nabídky headsetu nebo dalším kliknutím",
-  "toolbar.waitingFor": "Čekání, až {name} spustí simulaci",
-  "toolbar.waitingForTitle": "Jeho příští běh se zde zobrazí v přímém přenosu.",
   "toolbar.watchShort": "Sledovat",
   "toolbar.watchers#few": "{count} sledují",
   "toolbar.watchers#many": "{count} sleduje",

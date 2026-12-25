@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "只读",
   "toolbar.vrMode": "VR 模式",
   "toolbar.vrTitle": "VR 模式：佩戴头显漫游工厂。左摇杆移动，右摇杆转向，扳机键操作；从头显菜单退出或再次点击退出",
-  "toolbar.waitingFor": "等待 {name} 开始运行",
-  "toolbar.waitingForTitle": "对方的下一次运行将实时显示在此处。",
   "toolbar.watchShort": "观看",
   "toolbar.watchers#one": "{count} 人观看中",
   "toolbar.watchers#other": "{count} 人观看中",

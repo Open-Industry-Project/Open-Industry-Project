@@ -72,18 +72,18 @@ const M = defineMessages('toolbar', {
   viewOnly: 'View only',
   watchers: { one: '{count} watching', other: '{count} watching' },
   watchersTitle: 'People watching your run as it happens.',
+  watchersViewTitle: 'People following your view.',
   spotlight: 'Spotlight',
-  spotlightTitle: 'Ask everyone here to watch your run. They can stop watching at any time.',
+  spotlightTitle: 'Ask everyone here to follow your view and watch your runs. They can stop watching at any time.',
   spotlightOn: { one: 'Spotlight · {count} watching', other: 'Spotlight · {count} watching' },
-  spotlightOnTitle: 'Everyone here is asked to watch your run.',
+  spotlightOnTitle: 'Everyone here is asked to follow your view and watch your runs.',
   stopSpotlight: 'Stop',
   stopSpotlightTitle: 'Stop the spotlight: everyone goes back to what they were doing',
-  waitingFor: 'Waiting for {name} to run',
-  waitingForTitle: 'Their next run shows here as it happens.',
   watchShort: 'Watch',
   watching: 'Watching {name}',
   watchingSpotlight: 'Watching {name} (spotlight)',
   watchingTitle: "You are watching {name}'s run as it happens. Start Simulation runs your own copy instead.",
+  watchingViewTitle: "You are following {name}'s view. Their next run shows here as it happens.",
   stopWatching: 'Stop watching',
   followView: 'Follow view',
   followViewTitle: "You moved your own view. Go back to following {name}'s.",
@@ -816,8 +816,8 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
 
 /**
  * Live share beside the transport (docs/live-share.md). Anyone running can be watched, so this says what is going on:
- * how many watch this client's run, with the owner's Spotlight; whose run it draws, with a way out and, once the view
- * was moved by hand, Follow view; whom it waits for; or, to an editor, who is running and a Watch. On a phone each chip shrinks to a word, or an eye while watching, so the project name keeps its room (styles/mobile.css).
+ * how many watch this client, running or not, with the owner's Spotlight; whose run it draws, with a way out and, once the view
+ * was moved by hand, Follow view; or, to an editor, who is running and a Watch. On a phone each chip shrinks to a word, or an eye while watching, so the project name keeps its room (styles/mobile.css).
  */
 function LiveControl({ collab, store, state, openPeople }: { collab: ReturnType<typeof getCollabSnapshot>; store: EditorStore; state: EditorState; openPeople: () => void }): ReactElement | null {
   const label = (full: string, short: ReactNode): ReactElement => (
@@ -848,21 +848,21 @@ function LiveControl({ collab, store, state, openPeople }: { collab: ReturnType<
     )
   if (!collab.room) return null
   const owner = collab.owner !== null && collab.owner === collab.selfId
-  if (state.running) {
-    if (owner && collab.spotlight) {
-      return (
-        <span className="live-chip on" data-testid="live-chip" title={t(M.spotlightOnTitle)}>
-          {label(t(M.spotlightOn, { count: collab.watchers }), t(M.spotlight))}
-          <button className="live-chip-action" data-testid="spotlight-stop" title={t(M.stopSpotlightTitle)} onClick={() => setSpotlight(false)}>
-            {t(M.stopSpotlight)}
-          </button>
-        </span>
-      )
-    }
-    const others = collab.peers > 1
-    if (collab.watchers === 0 && !(owner && others)) return null
-    return (
-      <span className={`live-chip${collab.watchers > 0 ? ' on' : ' idle'}`} data-testid="live-chip" title={t(M.watchersTitle)}>
+  const others = collab.peers > 1
+  // how many watch this client, and the owner's Spotlight. Between runs they see its view, so it is told then too,
+  // without opening the people list; the dot is hollow until something streams.
+  const idle = state.running ? '' : ' idle'
+  const testId = state.running ? 'live-chip' : 'live-watched'
+  const watched =
+    owner && collab.spotlight ? (
+      <span className={`live-chip on${idle}`} data-testid={testId} title={t(M.spotlightOnTitle)}>
+        {label(t(M.spotlightOn, { count: collab.watchers }), t(M.spotlight))}
+        <button className="live-chip-action" data-testid="spotlight-stop" title={t(M.stopSpotlightTitle)} onClick={() => setSpotlight(false)}>
+          {t(M.stopSpotlight)}
+        </button>
+      </span>
+    ) : collab.watchers > 0 || (owner && others) ? (
+      <span className={`live-chip${collab.watchers > 0 ? ` on${idle}` : ' idle'}`} data-testid={testId} title={collab.watchers > 0 ? t(state.running ? M.watchersTitle : M.watchersViewTitle) : undefined}>
         {collab.watchers > 0 && label(t(M.watchers, { count: collab.watchers }), String(collab.watchers))}
         {owner && others && (
           <button className="live-chip-action" data-testid="spotlight-start" title={t(M.spotlightTitle)} onClick={() => setSpotlight(true)}>
@@ -870,40 +870,52 @@ function LiveControl({ collab, store, state, openPeople }: { collab: ReturnType<
           </button>
         )}
       </span>
-    )
-  }
+    ) : null
+  if (state.running) return watched
   if (target) {
     const name = nameOf(target.who)
     if (state.liveFollowing) {
       return (
-        <span className="live-chip watching" data-testid="live-chip" title={t(M.watchingTitle, { name })}>
+        <>
+          {watched}
+          <span className="live-chip watching" data-testid="live-chip" title={t(M.watchingTitle, { name })}>
+            {label(t(target.why === 'spotlight' ? M.watchingSpotlight : M.watching, { name }), <EyeIcon size={12} />)}
+            {followView(name)}
+            {stopWatching}
+          </span>
+        </>
+      )
+    }
+    return (
+      <>
+        {watched}
+        <span className="live-chip waiting" data-testid="live-chip" title={t(M.watchingViewTitle, { name })}>
           {label(t(target.why === 'spotlight' ? M.watchingSpotlight : M.watching, { name }), <EyeIcon size={12} />)}
           {followView(name)}
           {stopWatching}
         </span>
-      )
-    }
-    return (
-      <span className="live-chip waiting" data-testid="live-chip" title={t(M.waitingForTitle)}>
-        {label(t(M.waitingFor, { name }), <EyeIcon size={12} />)}
-        {followView(name)}
-        {stopWatching}
-      </span>
+      </>
     )
   }
   const runners = collab.runners
-  if (state.readOnly || runners.length === 0) return null
+  if (state.readOnly || runners.length === 0) return watched
   if (runners.length === 1) {
     const only = runners[0]!
     return (
-      <button className="live-chip offer" data-testid="live-chip" title={t(M.offerWatchTitle, { name: only.name })} onClick={() => store.setState({ liveWatch: only.id })}>
-        {label(t(M.offerWatch, { name: only.name }), t(M.watchShort))}
-      </button>
+      <>
+        {watched}
+        <button className="live-chip offer" data-testid="live-chip" title={t(M.offerWatchTitle, { name: only.name })} onClick={() => store.setState({ liveWatch: only.id })}>
+          {label(t(M.offerWatch, { name: only.name }), t(M.watchShort))}
+        </button>
+      </>
     )
   }
   return (
-    <button className="live-chip offer" data-testid="live-chip" title={t(M.offerManyTitle)} onClick={openPeople}>
-      {label(t(M.offerMany, { count: runners.length }), t(M.watchShort))}
-    </button>
+    <>
+      {watched}
+      <button className="live-chip offer" data-testid="live-chip" title={t(M.offerManyTitle)} onClick={openPeople}>
+        {label(t(M.offerMany, { count: runners.length }), t(M.watchShort))}
+      </button>
+    </>
   )
 }

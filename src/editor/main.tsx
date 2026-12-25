@@ -343,6 +343,8 @@ function joinLiveShare(
     const c = getCollabSnapshot()
     if (c.spotlight !== spotlight) {
       spotlight = c.spotlight
+      // the owner who asks everyone to follow them stops following someone else, whose view theirs would trail
+      if (spotlight && c.owner === c.selfId && s.liveWatch !== null) return store.setState({ liveWatch: null })
       // a new spotlight asks again, though the last was dismissed, and brings a moved view back to the owner's
       if (spotlight && (s.spotlightDismissed || s.liveViewDetached)) return store.setState({ spotlightDismissed: false, liveViewDetached: false })
     }

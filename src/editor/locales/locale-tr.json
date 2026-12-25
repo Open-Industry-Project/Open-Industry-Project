@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Salt okunur",
   "toolbar.vrMode": "VR Modu",
   "toolbar.vrTitle": "VR Modu: fabrikada başlıkla dolaşın. Sol çubuk yürür, sağ çubuk döner, tetik kullanır; çıkmak için başlık menüsünü kullanın veya tekrar tıklayın",
-  "toolbar.waitingFor": "{name} çalıştırması bekleniyor",
-  "toolbar.waitingForTitle": "Bir sonraki çalıştırması burada canlı olarak görünür.",
   "toolbar.watchShort": "İzle",
   "toolbar.watchers#one": "{count} izliyor",
   "toolbar.watchers#other": "{count} izliyor",

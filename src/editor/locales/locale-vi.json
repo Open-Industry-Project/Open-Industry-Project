@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Chỉ xem",
   "toolbar.vrMode": "Chế độ VR",
   "toolbar.vrTitle": "Chế độ VR: đi dạo nhà máy bằng kính VR. Cần trái di chuyển, cần phải xoay, cò bấm tương tác; thoát từ menu kính hoặc nhấp lại",
-  "toolbar.waitingFor": "Đang chờ {name} chạy",
-  "toolbar.waitingForTitle": "Lần chạy kế tiếp của họ sẽ hiện tại đây ngay khi diễn ra.",
   "toolbar.watchShort": "Xem",
   "toolbar.watchers#one": "{count} người đang xem",
   "toolbar.watchers#other": "{count} người đang xem",

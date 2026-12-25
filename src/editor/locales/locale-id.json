@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Hanya lihat",
   "toolbar.vrMode": "Mode VR",
   "toolbar.vrTitle": "Mode VR: berjalan di pabrik dengan headset. Stik kiri berjalan, stik kanan berputar, pelatuk menggunakan; keluar dari menu headset atau klik lagi",
-  "toolbar.waitingFor": "Menunggu {name} menjalankan simulasi",
-  "toolbar.waitingForTitle": "Simulasi mereka berikutnya akan tampil di sini saat berlangsung.",
   "toolbar.watchShort": "Tonton",
   "toolbar.watchers#one": "{count} menonton",
   "toolbar.watchers#other": "{count} menonton",

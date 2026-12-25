@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "केवल देखने के लिए",
   "toolbar.vrMode": "VR मोड",
   "toolbar.vrTitle": "VR मोड: हेडसेट में फ़ैक्ट्री में घूमें। बाईं स्टिक चलती है, दाईं स्टिक घुमाती है, ट्रिगर उपयोग करता है; हेडसेट मेन्यू से बाहर निकलें या फिर क्लिक करें",
-  "toolbar.waitingFor": "{name} के चलने की प्रतीक्षा है",
-  "toolbar.waitingForTitle": "उनका अगला रन लाइव होने पर यहाँ दिखेगा।",
   "toolbar.watchShort": "देखें",
   "toolbar.watchers#one": "{count} देख रहा है",
   "toolbar.watchers#other": "{count} देख रहे हैं",

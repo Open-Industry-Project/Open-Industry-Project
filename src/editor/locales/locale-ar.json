@@ -4837,8 +4837,6 @@
   "toolbar.viewOnly": "للعرض فقط",
   "toolbar.vrMode": "وضع VR",
   "toolbar.vrTitle": "وضع VR: تجوّل في المصنع بنظارة الواقع الافتراضي. العصا اليسرى للمشي، اليمنى للدوران، الزناد للاستخدام؛ للخروج استخدم قائمة النظارة أو انقر مجدداً",
-  "toolbar.waitingFor": "بانتظار تشغيل {name}",
-  "toolbar.waitingForTitle": "سيظهر تشغيلهم التالي هنا لحظة بلحظة.",
   "toolbar.watchShort": "مشاهدة",
   "toolbar.watchers#few": "{count} يشاهدون",
   "toolbar.watchers#many": "{count} يشاهدون",

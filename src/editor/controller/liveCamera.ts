@@ -1,7 +1,8 @@
 // Following someone's view (docs/live-share.md "Watching"). While this client follows someone (live/followTarget.ts),
 // its camera follows theirs, eased between the poses they publish. Moving one's own camera detaches it
 // (`liveViewDetached`), which keeps the run but not the view; the chip's Follow view, a new person followed or a new
-// spotlight attach it again. In pilot or VR this client drives its own camera, so nothing is applied then.
+// spotlight attach it again. When the following ends, a camera the user did not move goes back to where it was before.
+// In pilot or VR this client drives its own camera, so nothing is applied then.
 //
 // A client publishes its camera ten times a second while anyone follows it (presence `view`, collab/session.ts), and
 // nothing otherwise.
@@ -22,7 +23,7 @@ const KEYS = ['px', 'py', 'pz', 'tx', 'ty', 'tz'] as const
 const apart = (a: Pose, b: Pose): number => Math.max(...KEYS.map((k) => Math.abs(a[k] - b[k])))
 
 export interface LiveCameraHost {
-  readonly view: Pick<IRenderView, 'cameraPose' | 'lookPose' | 'setCameraPose' | 'isNavigating' | 'isVRPresenting' | 'projectionMode' | 'setProjection'>
+  readonly view: Pick<IRenderView, 'cameraPose' | 'restingPose' | 'lookPose' | 'setCameraPose' | 'isNavigating' | 'isVRPresenting' | 'projectionMode' | 'setProjection'>
   readonly store: Pick<EditorStore, 'getState' | 'setState' | 'subscribe'>
 }
 
@@ -33,6 +34,8 @@ export class LiveCamera {
   private lastFrame = 0
   /** where this client last put the camera; a camera found elsewhere was moved by the user */
   private applied: Pose | null = null
+  /** the user's own camera from before the following, and where the following last put it: kept through a run of their own */
+  private before: { own: PeerView; left: Pose } | null = null
   private unsubscribe: (() => void) | null = null
 
   // The host is the controller, whose store and view are set after this is built, so nothing here reads them until
@@ -76,9 +79,14 @@ export class LiveCamera {
   follow(): void {
     if (this.wanted() === null) {
       this.stop()
+      const s = this.host.store.getState()
+      if (s.liveTarget === null && !s.running) this.goBack()
       return
     }
     if (this.raf !== null) return
+    // someone else followed next, or following again after a run, keeps the first camera unless the user moved since
+    const at = this.host.view.cameraPose()
+    if (!this.before || apart(at, this.before.left) > SAME_M) this.before = { own: { ...this.host.view.restingPose(), ortho: this.host.view.projectionMode() === 'orthographic' }, left: at }
     this.applied = null
     this.lastFrame = performance.now()
     const step = (): void => {
@@ -91,8 +99,9 @@ export class LiveCamera {
       const now = view.cameraPose()
       // the user moved the camera: an orbit, pan or zoom since this client last put it somewhere
       if (view.isNavigating() || (this.applied && apart(now, this.applied) > SAME_M)) {
-        this.host.store.setState({ liveViewDetached: true })
+        this.before = null
         this.stop()
+        this.host.store.setState({ liveViewDetached: true })
         return
       }
       if (view.projectionMode() !== (goal.ortho ? 'orthographic' : 'perspective')) view.setProjection(goal.ortho ? 'orthographic' : 'perspective')
@@ -102,6 +111,7 @@ export class LiveCamera {
       const next = apart(now, goal) < SAME_M ? goal : (Object.fromEntries(KEYS.map((key) => [key, now[key] + (goal[key] - now[key]) * k])) as Pose)
       if (apart(now, next) >= SAME_M / 10) view.setCameraPose(next, { instant: true })
       this.applied = view.cameraPose()
+      if (this.before) this.before.left = this.applied
       this.raf = requestAnimationFrame(step)
     }
     this.raf = requestAnimationFrame(step)
@@ -112,7 +122,29 @@ export class LiveCamera {
     const s = this.host.store.getState()
     const target = s.liveTarget
     if (!target || s.liveViewDetached || s.mode === 'pilot' || this.host.view.isVRPresenting?.()) return null
-    return getPeers().find((p) => p.clientId === target.who)?.view ?? null
+    // people following each other in a circle would each be moved by the next, so there each keeps their own camera
+    const peers = getPeers()
+    const self = getCollabSnapshot().selfId
+    const seen = new Set<number>()
+    for (let who: number | null = target.who; who !== null && !seen.has(who); ) {
+      if (who === self) return null
+      seen.add(who)
+      who = peers.find((p) => p.clientId === who)?.watching ?? null
+    }
+    return peers.find((p) => p.clientId === target.who)?.view ?? null
+  }
+
+  /** put the camera back where it was before the following, unless the user moved it since or left the room */
+  private goBack(): void {
+    const before = this.before
+    if (!before) return
+    this.before = null
+    const view = this.host.view
+    if (getCollabSnapshot().room === null || this.host.store.getState().mode === 'pilot' || view.isVRPresenting?.()) return
+    if (view.isNavigating() || apart(view.cameraPose(), before.left) > SAME_M) return
+    const { ortho, ...pose } = before.own
+    view.setProjection(ortho ? 'orthographic' : 'perspective')
+    view.setCameraPose(pose)
   }
 
   private stop(): void {

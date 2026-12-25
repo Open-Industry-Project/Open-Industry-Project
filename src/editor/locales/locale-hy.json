@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Միայն դիտում",
   "toolbar.vrMode": "VR ռեժիմ",
   "toolbar.vrTitle": "VR ռեժիմ․ շրջեք գործարանով սաղավարտով։ Ձախ լծակը քայլում է, աջը պտտվում, ձգանն օգտագործում․ դուրս եկեք սաղավարտի ընտրացանկից կամ կրկին սեղմեք",
-  "toolbar.waitingFor": "Սպասվում է, որ {name}-ը գործարկի",
-  "toolbar.waitingForTitle": "Նրա հաջորդ գործարկումն այստեղ կցուցադրվի ուղիղ եթերում։",
   "toolbar.watchShort": "Դիտել",
   "toolbar.watchers#one": "{count} դիտող",
   "toolbar.watchers#other": "{count} դիտող",

@@ -4651,8 +4651,6 @@
   "toolbar.viewOnly": "Tylko do odczytu",
   "toolbar.vrMode": "Tryb VR",
   "toolbar.vrTitle": "Tryb VR: spaceruj po hali w goglach. Lewy drążek chodzi, prawy obraca, spust używa; wyjście z menu gogli lub ponowne kliknięcie",
-  "toolbar.waitingFor": "Oczekiwanie na uruchomienie przez {name}",
-  "toolbar.waitingForTitle": "Kolejny przebieg tej osoby pojawi się tu na żywo.",
   "toolbar.watchShort": "Oglądaj",
   "toolbar.watchers#few": "{count} oglądają",
   "toolbar.watchers#many": "{count} ogląda",

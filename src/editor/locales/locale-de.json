@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Nur Ansicht",
   "toolbar.vrMode": "VR-Modus",
   "toolbar.vrTitle": "VR-Modus: Fabrik mit Headset begehen. Linker Stick geht, rechter Stick dreht, Trigger bedient; im Headset-Menü oder per erneutem Klick beenden",
-  "toolbar.waitingFor": "Wartet auf Lauf von {name}",
-  "toolbar.waitingForTitle": "Der nächste Lauf erscheint hier live.",
   "toolbar.watchShort": "Zuschauen",
   "toolbar.watchers#one": "{count} schaut zu",
   "toolbar.watchers#other": "{count} schauen zu",

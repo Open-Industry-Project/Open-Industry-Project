@@ -4465,8 +4465,6 @@
   "toolbar.viewOnly": "Somente leitura",
   "toolbar.vrMode": "Modo VR",
   "toolbar.vrTitle": "Modo VR: caminhe pela fábrica com um headset. Analógico esquerdo anda, analógico direito gira, gatilho interage; saia pelo menu do headset ou clique novamente",
-  "toolbar.waitingFor": "Aguardando {name} executar",
-  "toolbar.waitingForTitle": "A próxima execução aparecerá aqui ao vivo.",
   "toolbar.watchShort": "Assistir",
   "toolbar.watchers#one": "{count} assistindo",
   "toolbar.watchers#other": "{count} assistindo",
