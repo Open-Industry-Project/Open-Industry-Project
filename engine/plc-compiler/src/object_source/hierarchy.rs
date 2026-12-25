@@ -76,9 +76,63 @@ pub(super) fn order(d: &mut Tokens) -> Option<()> {
         .flat_map(|id| groups[id].0.clone())
         .collect::<Vec<_>>();
     indices.extend(i..d.keys.len());
+    arrange(d, &indices);
+    Some(())
+}
+
+fn arrange(d: &mut Tokens, indices: &[usize]) {
     d.text = indices.iter().map(|&i| d.text[i].clone()).collect();
     d.keys = indices.iter().map(|&i| d.keys[i].clone()).collect();
     d.kinds = indices.iter().map(|&i| d.kinds[i]).collect();
     d.offsets = indices.iter().map(|&i| d.offsets[i]).collect();
-    Some(())
+}
+
+/// Move TYPE sections that follow a POU before it. Answers whether any moved.
+/// The passes here read a type before the declarations that use it.
+pub(super) fn types_first(d: &mut Tokens) -> Option<bool> {
+    let mut types = Vec::new();
+    let mut rest = Vec::new();
+    let mut late = false;
+    let mut i = 0;
+    while i < d.keys.len() {
+        let start = i;
+        let named = d.kinds.get(i + 1) == Some(&lexer::IDENT);
+        let end = match d.key(i) {
+            "TYPE" if d.key(i + 2) == ":" => "END_TYPE",
+            "PROGRAM" if named => "END_PROGRAM",
+            "FUNCTION" if named => "END_FUNCTION",
+            "FUNCTION_BLOCK" if named => "END_FUNCTION_BLOCK",
+            "CLASS" if named => "END_CLASS",
+            "INTERFACE" if named => "END_INTERFACE",
+            "CONFIGURATION" if named => "END_CONFIGURATION",
+            _ => {
+                rest.push(i);
+                i += 1;
+                continue;
+            }
+        };
+        i += 1;
+        d.until(&mut i, end)?;
+        if end == "END_TYPE" {
+            // Statements before a section leave it where it is refused.
+            if rest
+                .last()
+                .is_some_and(|&j: &usize| d.key(j) != ";" && !d.key(j).starts_with("END_"))
+            {
+                return Some(false);
+            }
+            late |= rest
+                .iter()
+                .any(|&j| d.key(j).starts_with("END_") && d.key(j) != "END_VAR");
+            d.take(&mut i, ";");
+            types.extend(start..i);
+        } else {
+            rest.extend(start..i);
+        }
+    }
+    if late {
+        types.extend(rest);
+        arrange(d, &types);
+    }
+    Some(late)
 }

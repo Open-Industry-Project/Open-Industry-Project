@@ -3,7 +3,14 @@ use super::*;
 
 // Give inline declarations a unique type for resolution. Keep the authored
 // member list as the name in the layout, matching editor declarations.
-pub(super) fn normalize(words: &[String], kinds: &[u32]) -> Option<Option<(String, Vec<String>)>> {
+pub(super) struct Normal {
+    pub text: String,
+    pub inline: Vec<String>,
+    /// Where a run of the text starts, in UTF-16 units, and the word it came from.
+    pub origins: Vec<(u32, usize)>,
+}
+
+pub(super) fn normalize(words: &[String], kinds: &[u32]) -> Option<Option<Normal>> {
     let mut named = HashSet::new();
     let mut inline = Vec::new();
     let mut declarations = String::new();
@@ -98,8 +105,12 @@ pub(super) fn normalize(words: &[String], kinds: &[u32]) -> Option<Option<(Strin
     if edits.is_empty() {
         return Some(None);
     }
+    let mut origins = Vec::with_capacity(words.len());
+    let mut units = declarations.encode_utf16().count() as u32;
     let mut i = 0;
     while i + 1 < words.len() {
+        origins.push((units, i));
+        let start = declarations.len();
         if let Some((to, text)) = edits.remove(&i) {
             declarations.push_str(&text);
             i = to;
@@ -108,11 +119,17 @@ pub(super) fn normalize(words: &[String], kinds: &[u32]) -> Option<Option<(Strin
             i += 1;
         }
         declarations.push(' ');
+        units += declarations[start..].encode_utf16().count() as u32;
         if declarations.len() > MAX_DOCUMENT {
             return None;
         }
     }
-    edits.is_empty().then_some(Some((declarations, inline)))
+    origins.push((units, words.len() - 1));
+    edits.is_empty().then_some(Some(Normal {
+        text: declarations,
+        inline,
+        origins,
+    }))
 }
 
 #[derive(Default)]

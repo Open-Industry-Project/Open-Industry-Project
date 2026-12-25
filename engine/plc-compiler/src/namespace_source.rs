@@ -100,7 +100,8 @@ fn dotted(w: &[String], k: &[u32], i: &mut usize) -> Option<String> {
     Some(name)
 }
 
-pub(crate) fn expand(source: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
+/// The text without its namespaces, and a position in it and in `source` after each change.
+pub(crate) fn expand(source: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32, u32)>)> {
     let rows = tokens.as_chunks::<STRIDE>().0;
     let k = rows.iter().map(|r| r[0]).collect::<Vec<_>>();
     let w = (0..rows.len())
@@ -212,10 +213,9 @@ pub(crate) fn expand(source: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
                 } else {
                     format!("OIP_NS_{}", defs.len())
                 };
-                let raw_name = String::from_utf16(
-                    source.get(rows[id][1] as usize..rows[id][2] as usize)?,
-                )
-                .ok()?;
+                let raw_name =
+                    String::from_utf16(source.get(rows[id][1] as usize..rows[id][2] as usize)?)
+                        .ok()?;
                 let raw_path = if path.is_empty() {
                     raw_name
                 } else {
@@ -320,6 +320,7 @@ pub(crate) fn expand(source: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
         }
     }
     let mut out = Vec::new();
+    let mut origins = Vec::new();
     let mut cursor = 0;
     i = 0;
     while i + 1 < w.len() {
@@ -354,8 +355,10 @@ pub(crate) fn expand(source: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
                             (j, name.to_owned())
                         } else if type_ref
                             && (refname.contains('.')
-                                || (!matches!(w.get(j).map(String::as_str), Some(":=" | "(" | "."))
-                                    && crate::source::scalar(&refname).is_none()
+                                || (!matches!(
+                                    w.get(j).map(String::as_str),
+                                    Some(":=" | "(" | ".")
+                                ) && crate::source::scalar(&refname).is_none()
                                     && crate::standard_records::kind(&refname).is_none()
                                     && crate::source_body::calendar::type_name(&refname).is_none()
                                     && !matches!(
@@ -416,13 +419,14 @@ pub(crate) fn expand(source: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
         out.extend_from_slice(source.get(cursor..rows[start][1] as usize)?);
         out.extend(text.encode_utf16());
         cursor = rows[next - 1][2] as usize;
+        origins.push((out.len() as u32, cursor as u32));
         if out.len() > crate::incremental::MAX_DOCUMENT {
             return None;
         }
         i = next;
     }
     out.extend_from_slice(source.get(cursor..)?);
-    Some(out)
+    Some((out, origins))
 }
 #[cfg(test)]
 mod tests {

@@ -409,6 +409,7 @@ impl Context<'_> {
             if priority < min {
                 break;
             }
+            let at = d.offsets[*i];
             *i += 1;
             // Preserve the left operand across a method that can change it.
             if let Value::Place(p) = &left
@@ -444,7 +445,13 @@ impl Context<'_> {
                 } else {
                     (self.scalar(left)?, self.scalar(right)?)
                 };
-            left = Value::Scalar(format!("({a} {op} {b})"));
+            // Only these can fault. An inlined body no longer shows where its operator stood.
+            let site = if matches!(op, "/" | "MOD") {
+                format!("(*OIP_FN_AT_{at}*) ")
+            } else {
+                String::new()
+            };
+            left = Value::Scalar(format!("({a} {op} {site}{b})"));
             self.limit()?;
         }
         Some(left)

@@ -49,6 +49,16 @@ impl Expansion {
         }
     }
 
+    fn move_sites(&mut self, origin: impl Fn(u32) -> u32) {
+        for change in &mut self.changes {
+            change.original = origin(change.original);
+        }
+        if self.changes.is_empty() {
+            let text = String::from_utf16_lossy(&self.text);
+            self.text = move_sites(&text, origin).encode_utf16().collect();
+        }
+    }
+
     pub(crate) fn plain(text: Vec<u16>) -> Self {
         Self {
             text,
@@ -79,18 +89,34 @@ impl Expansion {
     // each body unless an expansion duplicates or removes an expression.
     // Map the sites separately from generated spans. A zero-length change
     // updates the offset without hiding any field declarations.
-    fn arithmetic_sites(&mut self, source: &[u16], tokens: &[u32]) {
+    // Returns whether the text already named each site's position.
+    fn arithmetic_sites(&mut self, source: &[u16], tokens: &[u32]) -> bool {
         if !self.changes.is_empty() {
-            return;
+            return false;
         }
         let pins = self.names.iter().any(|entry| entry.starts_with('#'));
         let original: HashMap<_, _> = fault_sites(source, tokens, pins).into_iter().collect();
         if original.is_empty() {
-            return;
+            return true;
         }
         let mut lowered = Vec::new();
         lexer::lex(&self.text, &mut lowered);
-        for (owner, sites) in fault_sites(&self.text, &lowered, pins) {
+        let generated = fault_sites(&self.text, &lowered, pins);
+        // The pass that inlines a function writes the position after each operator.
+        let marked: Vec<(u32, u32)> = generated
+            .iter()
+            .flat_map(|(_, sites)| sites)
+            .filter_map(|&(_, at)| Some((at, self.marked_site(at)?)))
+            .collect();
+        for &(at, offset) in &marked {
+            self.site(at, offset);
+        }
+        let owners = if marked.is_empty() {
+            generated
+        } else {
+            Vec::new()
+        };
+        for (owner, sites) in owners {
             let Some(orig) = original.get(&owner) else {
                 continue;
             };
@@ -101,21 +127,33 @@ impl Expansion {
                     continue;
                 }
                 for (&(_, at), &offset) in generated.zip(positions.iter().cycle()) {
-                    self.changes.push(Change {
-                        start: at,
-                        end: at,
-                        original: offset,
-                    });
-                    self.changes.push(Change {
-                        start: at + 1,
-                        end: at + 1,
-                        original: at + 1,
-                    });
+                    self.site(at, offset);
                 }
             }
         }
         self.changes.sort_unstable_by_key(|c| c.start);
+        !marked.is_empty()
     }
+    fn site(&mut self, at: u32, offset: u32) {
+        self.changes.push(Change {
+            start: at,
+            end: at,
+            original: offset,
+        });
+        self.changes.push(Change {
+            start: at + 1,
+            end: at + 1,
+            original: at + 1,
+        });
+    }
+
+    fn marked_site(&self, at: u32) -> Option<u32> {
+        let rest = self.text.get(at as usize..)?;
+        let rest = String::from_utf16_lossy(&rest[..rest.len().min(32)]);
+        let mark = rest.find("(*OIP_FN_AT_").filter(|&n| n <= 4)?;
+        rest[mark + 12..].split_once("*)")?.0.parse().ok()
+    }
+
     pub fn encode(&self, bytes: &mut Vec<u8>) {
         let mut push = |n: u32| bytes.extend(n.to_le_bytes());
         push(u32::from(self.functions) | (u32::from(self.constants) << 1));
@@ -140,6 +178,35 @@ impl Expansion {
             bytes.extend(n.to_le_bytes());
         }
     }
+}
+
+/// A generated check names the position it was written for. Move each one from the text of an
+/// earlier pass to the text that pass read.
+pub(crate) fn move_sites(text: &str, origin: impl Fn(u32) -> u32) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("OIP_FN_") {
+        let name = rest[at..]
+            .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+            .map_or(rest.len(), |n| at + n);
+        let digits = rest[at..name].find("_AT_").map(|n| at + n + 4);
+        let site = digits.and_then(|start| {
+            let end = rest[start..name]
+                .find(|c: char| !c.is_ascii_digit())
+                .map_or(name, |n| start + n);
+            Some((start, end, rest[start..end].parse::<u32>().ok()?))
+        });
+        if let Some((start, end, site)) = site {
+            out.push_str(&rest[..start]);
+            out.push_str(&origin(site).to_string());
+            rest = &rest[end..];
+        } else {
+            out.push_str(&rest[..name]);
+            rest = &rest[name..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 type Names = HashMap<String, String>;
@@ -605,15 +672,20 @@ fn expand(source: &[u16], tokens: &[u32]) -> Option<Option<Expansion>> {
                 || eq_ascii(&source[t[1] as usize..t[2] as usize], b"USING")
                     && rows.get(i + 1).is_some_and(|r| r[0] == IDENT))
     }) {
-        let text = namespaces::expand(source, tokens)?;
+        let (text, origins) = namespaces::expand(source, tokens)?;
         if text.len() > crate::incremental::MAX_DOCUMENT {
             return None;
         }
         let mut fresh = Vec::new();
         lexer::lex(&text, &mut fresh);
-        return Some(Some(
-            lower_once(&text, &fresh, true)?.unwrap_or(Expansion::plain(text)),
-        ));
+        let mut result =
+            lower_once(&text, &fresh, true)?.unwrap_or_else(|| Expansion::plain(text.clone()));
+        result.move_sites(|at| origin(&origins, at));
+        // Bodies have the names this pass gave them, so match their operators to its text.
+        if result.changes.is_empty() && !result.arithmetic_sites(&text, &fresh) {
+            result.move_sites(|at| origin(&origins, at));
+        }
+        return Some(Some(result));
     }
     if let Some(text) = imported_types(source, tokens)? {
         let mut fresh = Vec::new();
@@ -739,6 +811,20 @@ fn lower_once(source: &[u16], tokens: &[u32], allow_constants: bool) -> Option<O
     lower_shifted(source, tokens, allow_constants, &[])
 }
 
+/// The source position of `at`, from the pairs a rewrite left behind it.
+fn origin(origins: &[(u32, u32)], at: u32) -> u32 {
+    let n = origins.partition_point(|o| o.0 <= at);
+    n.checked_sub(1)
+        .map_or(at, |n| at - origins[n].0 + origins[n].1)
+}
+
+/// Undo the shifts a bit selector's longer spelling makes.
+fn unshift(at: u32, shifts: &[(u32, u32)]) -> u32 {
+    let n = shifts.partition_point(|pair| pair.0 <= at);
+    n.checked_sub(1)
+        .map_or(at, |n| at.saturating_sub(shifts[n].1))
+}
+
 fn lower_shifted(
     source: &[u16],
     tokens: &[u32],
@@ -811,10 +897,11 @@ fn lower_shifted(
             if !allow_constants {
                 return None;
             }
-            let text = crate::constant_source::expand(source, tokens)?;
+            let (text, origins) = crate::constant_source::expand(source, tokens)?;
             let mut fresh = Vec::new();
             lexer::lex(&text, &mut fresh);
             let mut result = lower_once(&text, &fresh, false)?.unwrap_or(Expansion::plain(text));
+            result.move_sites(|at| unshift(origin(&origins, at), shifts));
             result.constants = true;
             return Some(Some(result));
         } else if kind == IDENT
@@ -869,12 +956,10 @@ fn lower_shifted(
             return None;
         }
         let (text, names) = crate::object_source::lower(&String::from_utf16(input).ok()?)?;
-        return Some(Some(Expansion::rewritten(
-            sheets,
-            text.encode_utf16().collect(),
-            names,
-            true,
-        )));
+        let mut moved = Expansion::rewritten(None, text.encode_utf16().collect(), Vec::new(), true);
+        moved
+            .move_sites(|at| unshift(sheets.as_ref().map_or(at, |s| s.operand_offset(at)), shifts));
+        return Some(Some(Expansion::rewritten(sheets, moved.text, names, true)));
     }
     if located && let Some(stripped) = crate::located_source::unbound(source, tokens) {
         let mut fresh = Vec::new();

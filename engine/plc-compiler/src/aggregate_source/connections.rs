@@ -54,17 +54,14 @@ pub(super) fn ordered_globals(d: Document) -> Option<Document> {
     if !reorder {
         return Some(d);
     }
-    let mut text = String::new();
-    for range in types
+    let order: Vec<_> = types
         .into_iter()
         .chain(globals)
         .chain([cursor..config + 2, rest..d.words.len()])
-    {
-        text.push_str(&d.words.get(range)?.join(" "));
-        text.push(' ');
-    }
-    (text.len() <= MAX_DOCUMENT).then_some(())?;
-    Document::read(&text, Some(d.inline))
+        .flatten()
+        .map(aliases::Word::From)
+        .collect();
+    aliases::arranged(d, &order)
 }
 
 fn transferable(ty: &Shape) -> bool {

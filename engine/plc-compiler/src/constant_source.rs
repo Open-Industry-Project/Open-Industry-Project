@@ -211,7 +211,9 @@ fn external_reads(src: &[u16], rows: &[[u32; STRIDE]], words: &[String]) -> Opti
     Some(out)
 }
 
-pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
+/// The text with its constants resolved, and where each part of it stood: a position in the text
+/// and the same position in `src`, one pair after each replaced name or expression.
+pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32, u32)>)> {
     let rows = tokens.as_chunks::<STRIDE>().0;
     let words = (0..rows.len())
         .map(|i| word(src, tokens, i))
@@ -221,7 +223,7 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
             .windows(2)
             .all(|w| w[1] != "CONSTANT" || w[0] == "VAR_EXTERNAL")
     {
-        return external_reads(src, rows, &words);
+        return Some((external_reads(src, rows, &words)?, Vec::new()));
     }
     let mut symbols = HashMap::<String, Constant>::new();
     let mut edited = Vec::new();
@@ -430,6 +432,7 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
     // subscript stays available to the ordinary aggregate pass.
     let mut cursor = 0;
     let mut out = Vec::new();
+    let mut origins = Vec::new();
     let mut edits = edited.into_iter().peekable();
     let mut i = 0;
     while i + 1 < rows.len() {
@@ -555,10 +558,11 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<Vec<u16>> {
             return None;
         }
         cursor = rows[end - 1][2] as usize;
+        origins.push((out.len() as u32, cursor as u32));
         i = end;
     }
     out.extend_from_slice(src.get(cursor..)?);
-    (!function && edits.next().is_none() && out.len() <= MAX_DOCUMENT).then_some(out)
+    (!function && edits.next().is_none() && out.len() <= MAX_DOCUMENT).then_some((out, origins))
 }
 
 #[cfg(test)]

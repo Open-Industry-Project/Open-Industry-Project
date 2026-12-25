@@ -294,6 +294,8 @@ impl<'a> Scope<'a> {
 
     fn bind(&mut self, d: &Tokens, i: &mut usize, text: &mut String) -> Option<()> {
         let name = d.key(*i);
+        // The later passes move this position back to the source with the others.
+        let at = text.encode_utf16().count();
         let pointer = self.pointers.get(name)?;
         *i += 2;
         if d.take(i, "NULL") {
@@ -307,7 +309,7 @@ impl<'a> Scope<'a> {
         if let Some((ix, lo, hi)) = address.index {
             let x = &d.text[ix];
             text.push_str(&format!(
-                "IF ({x} < {lo}) OR ({x} > {hi}) THEN OIP_FN_ARRAY_BOUND({x}, {lo}, {hi}); END_IF;\n"
+                "IF ({x} < {lo}) OR ({x} > {hi}) THEN OIP_FN_ARRAY_BOUND_AT_{at}({x}, {lo}, {hi}); END_IF;\n"
             ));
         }
         for (n, target) in address.targets.into_iter().enumerate() {
@@ -396,10 +398,13 @@ pub(super) fn expand(d: &Tokens) -> Option<(String, Vec<String>)> {
     let mut i = 0;
     let mut text = String::new();
     scope.declarations(d, &mut i, &mut text)?;
+    // Where each statement or token started in the new text and in the source.
+    let mut origins = Vec::new();
     while i + 1 < d.keys.len() {
         if text.len() > MAX_DOCUMENT {
             return None;
         }
+        origins.push((text.encode_utf16().count() as u32, d.offsets[i]));
         let head = i > 0 && matches!(d.key(i - 1), "END_VAR" | ";" | "THEN" | "ELSE" | "DO");
         let key = d.key(i);
         if head && d.key(i + 1) == ":=" && scope.pointers.contains_key(key) {
@@ -439,6 +444,10 @@ pub(super) fn expand(d: &Tokens) -> Option<(String, Vec<String>)> {
         }
     }
     let (text, names) = crate::aggregate_source::expand(&text)?;
+    let text = crate::lower_source::move_sites(&text, |at| {
+        let n = origins.partition_point(|o| o.0 <= at);
+        n.checked_sub(1).map_or(at, |n| origins[n].1)
+    });
     if d.keys.iter().any(|k| k == "FUNCTION") {
         return Some((crate::function_source::expand(&text)?, names));
     }

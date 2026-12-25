@@ -1213,6 +1213,12 @@ impl Program<'_> {
 
 pub(crate) fn lower(src: &str) -> Option<(String, Vec<String>)> {
     let mut d = Tokens::read(src)?;
+    let moved = if hierarchy::types_first(&mut d)? {
+        d.text.join(" ")
+    } else {
+        String::new()
+    };
+    let src = if moved.is_empty() { src } else { &moved };
     if d.keys
         .iter()
         .any(|k| matches!(k.as_str(), "EXTENDS" | "IMPLEMENTS"))

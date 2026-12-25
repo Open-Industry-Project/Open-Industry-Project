@@ -127,9 +127,22 @@ impl Document {
         }
         let kinds = rows.iter().map(|r| r[0]).collect::<Vec<_>>();
         if inline.is_none()
-            && let Some((text, names)) = enumeration::normalize(&words, &kinds)?
+            && let Some(normal) = enumeration::normalize(&words, &kinds)?
         {
-            return Self::read(&text, Some(names));
+            let mut doc = Self::read(&normal.text, Some(normal.inline))?;
+            // Each word keeps its position in the source.
+            let from = |at: u32| {
+                let n = normal.origins.partition_point(|o| o.0 <= at);
+                rows[n.checked_sub(1).map_or(0, |n| normal.origins[n].1)]
+            };
+            for (at, position) in doc.offsets.iter_mut().enumerate() {
+                let row = from(*position);
+                *position = row[1];
+                if let Some(place) = doc.positions.get_mut(at) {
+                    *place = (row[3], row[4]);
+                }
+            }
+            return Some(doc);
         }
         let mut tree = Vec::new();
         parser::parse(&source, &tokens, &mut tree, None);
@@ -1625,6 +1638,7 @@ fn expand_data(
     sheet: Option<&crate::lower_source::Expansion>,
 ) -> Option<(String, Vec<String>)> {
     let source = aliases::ordered(connections::ordered_globals(Document::new(src)?)?)?;
+    let source = aliases::globals_after_types(source)?;
     if source.words.iter().any(|s| {
         s.get(..11)
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("OIP_RESULT_"))
@@ -2262,6 +2276,25 @@ mod tests {
             fields.map(|f| f.init).collect::<Vec<_>>(),
             [Some(7.), Some(2.)]
         );
+    }
+
+    #[test]
+    fn a_global_may_precede_the_type_or_block_it_names() {
+        let ty = "TYPE Cell: STRUCT n:DINT; END_STRUCT; END_TYPE ";
+        let block =
+            "FUNCTION_BLOCK Raise VAR_IN_OUT c:Cell; END_VAR c.n:=c.n+1; END_FUNCTION_BLOCK ";
+        let global = "VAR_GLOBAL g:Raise; spare:Cell; END_VAR ";
+        let user =
+            "PROGRAM Main VAR_EXTERNAL g:Raise; END_VAR VAR a:Cell; END_VAR g(c:=a); END_PROGRAM";
+        for src in [
+            format!("{global}{ty}{block}{user}"),
+            format!("{ty}{global}{block}{user}"),
+            format!("{ty}{block}{global}{user}"),
+            format!("{global}{block}{user} {ty}"),
+        ] {
+            let (image, _) = compile(&src);
+            assert_eq!(image.globals.fields.len(), 2, "{src}");
+        }
     }
 
     #[test]

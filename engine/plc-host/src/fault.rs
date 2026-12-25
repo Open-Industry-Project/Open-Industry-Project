@@ -197,6 +197,56 @@ mod tests {
         Ok(())
     }
 
+    // The compiler moves types ahead of their uses and globals ahead of the programs. A fault
+    // still names the statement as the author wrote it.
+    #[test]
+    fn a_fault_names_its_statement_when_the_compiler_reorders_the_document() -> Result<()> {
+        let types =
+            "TYPE\n Outer: STRUCT i: Inner; END_STRUCT;\n Inner: STRUCT v: DINT; END_STRUCT;\n
+            L: ARRAY[0..2] OF Outer;\nEND_TYPE\n";
+        let body =
+            "PROGRAM Main VAR n:L; k:DINT:=7; END_VAR\nn[0].i.v:=3;\nn[k].i.v:=4;\nEND_PROGRAM\n";
+        let cases = [
+            format!("{types}{body}"),
+            format!("{body}{types}"),
+            format!(
+                "{}{body}",
+                types.replace("END_STRUCT;\nEND_TYPE", "END_STRUCT\nEND_TYPE")
+            ),
+            format!(
+                "{types}FUNCTION_BLOCK F VAR n:L; k:DINT:=7; END_VAR\n\nn[0].i.v:=3;\nn[k].i.v:=4;\nEND_FUNCTION_BLOCK\nPROGRAM Main VAR f1:F; END_VAR f1(); END_PROGRAM"
+            ),
+            format!("{types}{}", body.replace("k:DINT", "m:(Idle,Run); k:DINT")),
+            format!(
+                "{types}TYPE Mode:(Idle,Run); END_TYPE {}",
+                body.replace("k:DINT", "m:Mode; k:DINT")
+                    .replace("n[0]", "m:=Mode.Run; n[0]")
+            ),
+            format!(
+                "{types}{}CONFIGURATION C VAR_GLOBAL n:L; END_VAR RESOURCE R ON PLC TASK t(INTERVAL:=T#10ms,PRIORITY:=1); PROGRAM P1 WITH t:Main; END_RESOURCE END_CONFIGURATION",
+                body.replace("VAR n:L;", "VAR_EXTERNAL n:L; END_VAR VAR")
+            ),
+        ];
+        for source in cases {
+            let text = source.encode_utf16().collect::<Vec<_>>();
+            let image = Compiler::default()
+                .compile(&text)
+                .unwrap_or_else(|| panic!("{:?}\n{source}", oip_plc_compiler::diagnose(&text)));
+            let mut program = Program::load(&image)?;
+            let result = if image.schedule.is_some() {
+                program.scan_task(1., 0)
+            } else {
+                program.scan(1.)
+            };
+            assert!(result.is_err(), "{source}");
+            let fault = ScanFault::read(program.arena()).unwrap();
+            let (at, _) = image.fault_site(fault.body, fault.offset).unwrap();
+            let line = source[..at as usize].matches('\n').count();
+            assert_eq!(source.lines().nth(line), Some("n[k].i.v:=4;"), "{source}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn unmarked_traps_clear_the_temporary_copy_count() {
         let mut arena = [0, 0, 0, 0, 11, 22, 33, 44, 55];

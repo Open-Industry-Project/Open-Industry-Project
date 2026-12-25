@@ -1113,7 +1113,7 @@ fn established(source: &[u16]) -> Vec<Diagnostic> {
     }) {
         let mut expanded = None;
         if let Some(d) = capture(|| {
-            expanded = crate::lower_source::namespaces::expand(source, &tokens);
+            expanded = crate::lower_source::namespaces::expand(source, &tokens).map(|e| e.0);
         }) {
             return vec![d];
         }
