@@ -242,7 +242,7 @@ impl Work {
         // Query both endpoints of motion. A crossing between two moving
         // objects need not overlap either object's initial bounds.
         for (h, b) in f.world.bodies.moving() {
-            if !b.enabled || b.parcel.is_some() {
+            if !b.enabled || b.held || b.parcel.is_some() {
                 continue;
             }
             if b.is_dynamic() && !b.sleeping
@@ -331,6 +331,7 @@ impl Work {
                     }
                     let target = &w.bodies[k];
                     if !target.enabled
+                        || target.held
                         || target.parcel.is_some()
                         || !b.is_dynamic() && !target.is_dynamic()
                     {
@@ -849,6 +850,17 @@ impl Factory {
         self.ready();
         self.wake_overlaps();
         let mut solver = std::mem::take(&mut self.industrial);
+        // The group that waits keeps the contacts of its own last step.
+        let mut waiting = Vec::new();
+        if self.divide.active {
+            solver.previous.retain(|s| {
+                let held = s.ids.iter().any(|&id| self.is_held(id));
+                if held {
+                    waiting.push(*s);
+                }
+                !held
+            });
+        }
         solver.work.start();
         solver.work.gather(self, dt);
         // Recover warm reactions when one member of a sleeping island was
@@ -890,6 +902,10 @@ impl Factory {
             }
         });
         std::mem::swap(&mut solver.work.supports, &mut solver.previous);
+        if !waiting.is_empty() {
+            solver.previous.append(&mut waiting);
+            solver.previous.sort_unstable_by_key(|s| s.key);
+        }
         self.industrial = solver;
     }
 }

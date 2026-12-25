@@ -33,6 +33,10 @@ pub(super) struct Link {
 }
 
 impl Link {
+    pub fn ends(&self) -> [BodyKey; 2] {
+        self.ends
+    }
+
     fn world(&self, bodies: &Bodies) -> Connection {
         let pose = |i: usize| {
             let p = bodies[self.ends[i]].pose * self.spec.frames[i];
@@ -168,7 +172,7 @@ impl Factory {
         self.joints
             .links
             .values()
-            .filter(|j| j.ends.iter().all(|&h| bodies[h].enabled))
+            .filter(|j| j.ends.iter().all(|&h| bodies[h].enabled && !bodies[h].held))
             .map(|j| (j.ends, j.world(bodies)))
     }
 }

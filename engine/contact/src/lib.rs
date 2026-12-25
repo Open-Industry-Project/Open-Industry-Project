@@ -1,6 +1,7 @@
 //! Industrial contact world shared by the browser worker and native callers.
 pub mod bridge;
 mod cargo;
+mod divide;
 mod drive;
 mod driven;
 mod geometry;
@@ -86,6 +87,7 @@ pub struct Factory {
     drives: Drives,
     transport: transport::Transport,
     parcels: parcel::Parcels,
+    divide: divide::Divide,
     raw: bool,
     edits: Vec<SurfaceKey>,
     tree: Bvh,
@@ -112,6 +114,7 @@ impl Factory {
             drives: Drives::default(),
             transport: transport::Transport::default(),
             parcels: parcel::Parcels::default(),
+            divide: Default::default(),
             raw,
             edits: Vec::new(),
             tree: Bvh::new(),
@@ -443,14 +446,17 @@ impl Factory {
             self.step_contacts(dt, true);
             return;
         }
+        self.step_distant(dt);
         for i in 1..=n {
             self.move_tools(i, n);
             self.step_contacts(dt / n as f32, i == n);
         }
+        self.end_divide();
     }
     fn active_bodies(&self) -> impl Iterator<Item = (BodyKey, &Solid)> {
         self.world.bodies.moving().filter(|(_, b)| {
             b.enabled
+                && !b.held
                 && (b.is_dynamic()
                     || b.is_kinematic() && (b.is_moving() || b.next_position() != b.position()))
                 && !b.sleeping
@@ -473,7 +479,7 @@ impl Factory {
         }
         let integrated = self.plan_transport(dt);
         self.drives.writes.fill(0);
-        if self.has_parcels() {
+        if self.has_parcels() && !self.divide.distant {
             self.solve_parcels(dt, last);
         }
         self.placed.clear();

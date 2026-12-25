@@ -2175,8 +2175,142 @@ fn a_low_ledge_stops_a_load_and_a_lip_lets_it_pass() {
                     f.step(DT);
                 }
                 let rise = f.state(id).unwrap().position[1] - 0.15;
-                assert_eq!(rise < 0.0005, stops, "{yaw} deg, {ledge} m, start {k}: {rise}");
+                assert_eq!(
+                    rise < 0.0005,
+                    stops,
+                    "{yaw} deg, {ledge} m, start {k}: {rise}"
+                );
             }
         }
     }
+}
+
+// A polybag on a far floor under a press. Moving the press keeps the bag, and
+// so the tick, on short steps.
+fn pressed_bag(f: &mut Factory) -> u32 {
+    let at = Vector::new(40., 0., 0.);
+    block(
+        f,
+        Motion::Fixed,
+        at - Vector::Y * 0.05,
+        Vector::new(1., 0.05, 1.),
+    );
+    let mut body = Parcel {
+        radius: 0.003,
+        ..tetrahedron()
+    };
+    body.pose = Pose::from_parts(at + Vector::Y * 0.06, Rotation::IDENTITY);
+    f.insert_bag(parcel::Bag {
+        body,
+        half: [0.15, 0.04, 0.1],
+        fill: 0.4,
+    })
+    .unwrap();
+    block(
+        f,
+        Motion::Kinematic,
+        at + Vector::Y * 0.2,
+        Vector::new(0.2, 0.05, 0.2),
+    )
+}
+
+fn press(f: &mut Factory, id: u32, tick: usize) {
+    let y = 0.2 + 0.01 * (tick % 2) as f32;
+    f.move_link(id, Pose::translation(40., y, 0.));
+}
+
+#[test]
+fn a_load_in_transport_takes_whole_steps_while_a_distant_bag_is_pressed() {
+    let mut f = Factory::new(false);
+    powered_test_belt(&mut f);
+    let tool = pressed_bag(&mut f);
+    let at = Vector::new(-3., 0.2, 0.);
+    let id = block(&mut f, Motion::Dynamic, at, Vector::splat(0.2));
+    for _ in 0..120 {
+        f.step(1. / 60.);
+    }
+    assert!(f.riding(id));
+    let mut calm = f.fork();
+    let start = f.state(id).unwrap().position[0];
+    for tick in 1..=240 {
+        press(&mut f, tool, tick);
+        f.step(1. / 60.);
+        calm.step(1. / 60.);
+        assert_eq!([f.parcels.passes, calm.parcels.passes], [6, 1]);
+        assert_eq!(f.state(id), calm.state(id), "tick {tick}");
+    }
+    let travel = f.state(id).unwrap().position[0] - start;
+    assert!((travel - 2.).abs() < 0.001, "{travel}");
+}
+
+// Two turns of a spiral slide in 15 degree plates between smooth walls.
+fn spiral(f: &mut Factory) {
+    let edge = |r: f32, i: i32, y: f32| {
+        let a = (i as f32 * 15.).to_radians();
+        [r * a.sin(), y - 1.2 * i as f32 / 24., r * a.cos()]
+    };
+    for i in 0..48 {
+        for (inner, outer, low, high, mu) in [
+            (0.51, 1.19, -0.06, 0., 0.02),
+            (0.4, 0.5, -0.1, 0.4, 0.),
+            (1.2, 1.3, -0.1, 0.4, 0.),
+        ] {
+            let mut hull = Vec::new();
+            for (r, k, y) in [inner, outer]
+                .into_iter()
+                .flat_map(|r| [i, i + 1].map(|k| (r, k)))
+                .flat_map(|(r, k)| [low, high].map(|y| (r, k, y)))
+            {
+                hull.push(edge(r, k, y));
+            }
+            f.insert(Body {
+                kind: Motion::Fixed,
+                pose: Pose::IDENTITY,
+                layer: 0,
+                friction: mu,
+                restitution: 0.,
+                mass: 1.,
+                pieces: vec![Piece {
+                    local: Pose::IDENTITY,
+                    shape: Geometry::Hull(hull),
+                    facet: 0,
+                }],
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_carton_leaves_a_spiral_on_time_while_a_distant_bag_is_pressed() {
+    // Finer steps than these change the arrival by less than the tolerance.
+    let arrival = |pressed: bool, parts: usize| {
+        let mut f = Factory::new(false);
+        spiral(&mut f);
+        let tool = pressed.then(|| pressed_bag(&mut f));
+        let pose = Pose::from_parts(
+            Vector::new(0.22, 0.16, 0.82),
+            Rotation::from_rotation_y(15_f32.to_radians()),
+        );
+        let size = Geometry::Box([0.15, 0.1, 0.12]);
+        let id = load(&mut f, size, pose, 3., 0.5, 0.);
+        for tick in 1..=900 {
+            if let Some(tool) = tool {
+                press(&mut f, tool, tick);
+            }
+            for _ in 0..parts {
+                f.step(1. / 60. / parts as f32);
+            }
+            if f.state(id).unwrap().position[1] < -2. {
+                return tick as f32 / 60.;
+            }
+        }
+        panic!("the carton stopped on the slide");
+    };
+    let expected = arrival(false, 24);
+    let time = arrival(true, 1);
+    assert!(
+        (time - expected).abs() < 0.05 * expected,
+        "{time} s, {expected} s"
+    );
 }

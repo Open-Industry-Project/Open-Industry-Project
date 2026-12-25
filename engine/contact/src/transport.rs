@@ -644,6 +644,16 @@ impl Factory {
         let mut transport = std::mem::take(&mut self.transport.candidates);
         transport.sort_unstable_by_key(|(id, _)| *id);
         transport.dedup_by_key(|(id, _)| *id);
+        let mut waiting = Vec::new();
+        if self.divide.active {
+            transport.retain(|&(id, support)| {
+                let held = self.is_held(id);
+                if held {
+                    waiting.push((id, support));
+                }
+                !held
+            });
+        }
         let mut queue = std::mem::take(&mut self.transport.queue);
         let mut strips = std::mem::take(&mut self.transport.strips);
         strips.begin();
@@ -750,6 +760,7 @@ impl Factory {
             self.transport.settled_dt = Some(dt);
         }
         self.transport.plans.clear();
+        transport.append(&mut waiting);
         self.transport.candidates = transport;
         integrated
     }

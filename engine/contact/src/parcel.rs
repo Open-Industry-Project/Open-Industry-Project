@@ -30,7 +30,7 @@ pub struct Parcel {
 
 #[derive(Clone, Default)]
 pub(crate) struct Parcels {
-    moves: Vec<(BodyKey, Pose, Pose)>,
+    pub moves: Vec<(BodyKey, Pose, Pose)>,
     /// The surfaces of the moving tools, with their bounds at the end of the pass.
     tools: Vec<(SurfaceKey, Aabb)>,
     shells: Vec<Shell>,
@@ -409,6 +409,13 @@ impl Factory {
                     coupled.push(j);
                 }
             }
+        }
+        self.divide.near.clear();
+        if passes > 1 {
+            let near = self.parcels.shells.iter().zip(&sweeps);
+            self.divide
+                .near
+                .extend(near.filter(|(s, _)| !s.apart).map(|(_, b)| *b));
         }
         passes
     }

@@ -214,6 +214,7 @@ impl Strips {
             let pinned = f.world.bodies.pinned(id);
             let ride = f.transport.get(id);
             if !b.enabled
+                || b.held
                 || b.colliders().len() != 1
                 || (!b.is_dynamic() && !pinned && ride.is_none())
                 || b.gravity_scale != 1.

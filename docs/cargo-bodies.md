@@ -126,12 +126,19 @@ query checks the shell's bounds along its expected path. The bounds include a
 centimetre for deformation and one tick of approach at 10 m/s. An unusually
 fast object can travel farther than that allowance.
 
-When a dynamic rigid body or moving kinematic link is nearby, the rigid
-world and the shells within reach of it take the shorter steps together.
+When a dynamic rigid body or moving kinematic link is nearby, the shells within
+reach of it take the shorter steps together with the rigid bodies around them.
+A box resting on the shell can then exchange forces with it throughout each tick.
 A shell out of reach of it, and of every shell that it can reach, keeps to
-its own steps and moves as if it were not there. The rigid part costs more on a large
-line, but a box resting on the shell can exchange forces with it throughout each
-tick. The [stack test](../src/sim/parcelBodies.test.ts) drops a 750 g box
+its own steps and moves as if it were not there.
+
+In such a tick [divide.rs](../engine/contact/src/divide.rs) splits the rigid
+world in two. Loads that ride a conveyor steadily, resting loads and moving links
+take one whole step first, unless a shell or a loose load can reach them. Every
+other load takes the shorter steps. This includes a loose load far from any
+shell, because a carton on a curved chute slides too slowly in whole steps.
+
+The [stack test](../src/sim/parcelBodies.test.ts) drops a 750 g box
 on a 2 kg parcel and checks that it stays on top at both rates. Removing
 the load restores independent stepping as soon as the area clears. A
 rigid-only world skips the query and advances once per tick.

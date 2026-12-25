@@ -55,6 +55,8 @@ pub(super) struct Solid {
     pub sleeping: bool,
     pub quiet: f32,
     pub parcel: Option<usize>,
+    /// Waits while the other group of a divided tick moves.
+    pub held: bool,
     row: Option<usize>,
     pub props: MassProperties,
     pieces: SmallVec<[SurfaceKey; 1]>,
@@ -77,6 +79,7 @@ impl Solid {
             sleeping: false,
             quiet: 0.,
             parcel: None,
+            held: false,
             row: None,
             props: MassProperties::default(),
             pieces: SmallVec::new(),
