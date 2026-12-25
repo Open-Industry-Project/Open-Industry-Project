@@ -246,6 +246,8 @@ struct Shape<'a> {
     align: u32,
     depth: usize,
     named_array: Option<String>,
+    /// The bounds of an atom declared with a subrange type.
+    range: Option<Rc<Interval>>,
 }
 struct Field<'a> {
     name: String,
@@ -277,6 +279,10 @@ impl Shape<'_> {
     }
 
     fn descriptor(&self) -> Option<String> {
+        // A compact region has no bounds to check a write against.
+        if self.range.is_some() {
+            return None;
+        }
         match &self.kind {
             Form::Atom(raw) => {
                 source::scalar(raw.split('[').next().unwrap_or_default())?;
@@ -320,6 +326,9 @@ impl Shape<'_> {
         if let Some(name) = &self.named_array {
             return name.clone();
         }
+        if let Some(range) = &self.range {
+            return range.name.clone();
+        }
         match &self.kind {
             Form::Enum(def) => def.name.clone(),
             Form::Atom(raw) => raw.clone(),
@@ -340,6 +349,10 @@ impl Shape<'_> {
         // resolve to the very same declaration, including across FB pins.
         if self.named_array.is_some() || other.named_array.is_some() {
             return std::ptr::eq(self, other);
+        }
+        let bounds = |ty: &Self| ty.range.as_ref().map(|r| (r.ty, r.lo, r.hi));
+        if bounds(self) != bounds(other) {
+            return false;
         }
         match (&self.kind, &other.kind) {
             (Form::Enum(a), Form::Enum(b)) => Rc::ptr_eq(a, b),
@@ -451,10 +464,14 @@ impl<'a> Types<'a> {
             return Some(Rc::new(Shape {
                 kind: Form::Enum(def),
                 named_array: None,
+                range: None,
                 depth: 0,
                 size: 2,
                 align: 2,
             }));
+        }
+        if let Some(range) = self.intervals.get(&key) {
+            return Some(range.shape());
         }
         let shape = if let Some(id) =
             source::scalar(&key).or_else(|| crate::source_body::calendar::type_name(&key))
@@ -466,6 +483,7 @@ impl<'a> Types<'a> {
         Some(Rc::new(Shape {
             kind: Form::Atom(key),
             named_array: None,
+            range: None,
             depth: 0,
             size: shape[0],
             align: shape[1],
@@ -484,6 +502,7 @@ impl<'a> Types<'a> {
         Some(Rc::new(Shape {
             kind: Form::Atom(format!("{key}[{capacity}]")),
             named_array: None,
+            range: None,
             depth: 0,
             size: *shape.first()?,
             align: shape[1],
@@ -552,6 +571,7 @@ impl<'a> Types<'a> {
             align: plan[1],
             depth: element.depth + 1,
             named_array: None,
+            range: None,
             kind: Form::Array {
                 dims,
                 count,
@@ -574,6 +594,9 @@ impl<'a> Types<'a> {
                 }
             }
             Form::Atom(raw) => {
+                if let Some(range) = &ty.range {
+                    range.initial(self.doc, value)?;
+                }
                 source::scalar(raw.split('[').next()?)?;
                 let literal = self.doc.literal(value)?;
                 self.defaults.push_str(&format!("v : {raw} := {literal}; "));
@@ -665,10 +688,20 @@ impl<'a> Types<'a> {
                 align: plan[1],
                 kind: Form::Row(name.clone(), fields),
                 named_array: None,
+                range: None,
                 depth,
             })
         } else {
             let mut ty = self.declaration(node)?;
+            if let Some(range) = &ty.range {
+                let mut alias = Interval::clone(range);
+                alias.name.clone_from(&self.doc.words[at]);
+                if let Some(value) = node.child(1) {
+                    alias.default = alias.initial(self.doc, value)?;
+                }
+                self.intervals.insert(name, alias);
+                return Some(());
+            }
             if let Form::Enum(def) = &ty.kind {
                 if node.child(1).is_some() {
                     return None;
@@ -837,6 +870,8 @@ struct Emit<'a> {
     doc: &'a Document,
     text: String,
     names: Vec<String>,
+    /// Bounds of members and elements, listed after every slot's name.
+    bounds: Vec<String>,
     leaves_left: usize,
     pads: usize,
     owner: String,
@@ -1400,7 +1435,18 @@ impl<'a> Emit<'a> {
                 }
                 self.names.push(name.to_owned());
                 self.text.push_str(&format!("OIP_DATA_{first} : {raw}"));
-                if let Some(&node) = init.first() {
+                if let Some(range) = &ty.range {
+                    if !scope.by_reference {
+                        let value = match init.first() {
+                            Some(&node) => range.initial(self.doc, node)?,
+                            None => range.default,
+                        };
+                        self.text.push_str(&format!(" := {value}"));
+                        let bounds = range.metadata(&self.owner, name);
+                        self.budget = self.budget.checked_sub(bounds.len())?;
+                        self.bounds.push(bounds);
+                    }
+                } else if let Some(&node) = init.first() {
                     self.text.push_str(" := ");
                     self.text.push_str(&self.initial(raw, node)?);
                 }
@@ -1675,6 +1721,7 @@ fn expand_data(
         doc: d,
         text: String::new(),
         names: Vec::new(),
+        bounds: Vec::new(),
         leaves_left: 0,
         pads: 0,
         owner: String::new(),
@@ -1863,6 +1910,7 @@ fn expand_data(
                         depth: 0,
                         kind: Form::Atom(name.clone()),
                         named_array: None,
+                        range: None,
                     };
                     if types.named.insert(name.clone(), Rc::new(shape)).is_some() {
                         return None;
@@ -1907,7 +1955,9 @@ fn expand_data(
                     if current.as_ref().is_some_and(|(kind, name)| {
                         kind != "PROGRAM"
                             && local.intervals.iter().any(|(key, range)| {
-                                (kind != "FUNCTION" || name != key) && range.input_at.is_none()
+                                (kind != "FUNCTION" || name != key)
+                                    && range.input_at.is_none()
+                                    && (kind == "FUNCTION" || local.inputs.contains(key))
                             })
                     }) {
                         return None;
@@ -1930,6 +1980,7 @@ fn expand_data(
         return None;
     }
     types.check_defaults()?;
+    emit.names.append(&mut emit.bounds);
     Some((emit.text, emit.names))
 }
 

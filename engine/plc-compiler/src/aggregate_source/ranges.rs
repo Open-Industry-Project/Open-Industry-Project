@@ -9,7 +9,7 @@ pub(crate) struct Interval {
     pub(super) ty: Scalar,
     pub(super) lo: i128,
     pub(super) hi: i128,
-    default: i128,
+    pub(super) default: i128,
     scratch: Option<usize>,
     pub(super) input_at: Option<u32>,
 }
@@ -64,14 +64,61 @@ impl Interval {
     }
 
     fn guard(&self, n: usize, offset: u32) -> String {
-        let Self {
-            name, ty, lo, hi, ..
-        } = self;
-        let ty = format!("{ty:?}").to_ascii_uppercase();
+        self.guard_as(self.ty, n, offset)
+    }
+
+    fn guard_as(&self, slot: Scalar, n: usize, offset: u32) -> String {
+        let Self { name, lo, hi, .. } = self;
+        let ty = format!("{slot:?}").to_ascii_uppercase();
         let src = format!("OIP_PAD_RANGE_{n}");
         format!(
             "IF {src} < {ty}#{lo} OR {src} > {ty}#{hi} THEN OIP_FN_RANGE_AT_{offset}__{name}({src}, {lo}, {hi}); END_IF; "
         )
+    }
+
+    pub(super) fn shape(&self) -> Type<'static> {
+        let size = layout::plan(&[1, self.ty as u32, 0])[0];
+        Rc::new(Shape {
+            kind: Form::Atom(self.scalar()),
+            size,
+            align: size,
+            depth: 0,
+            named_array: None,
+            range: Some(Rc::new(self.clone())),
+        })
+    }
+
+    pub(super) fn scalar(&self) -> String {
+        format!("{:?}", self.ty).to_ascii_uppercase()
+    }
+
+    pub(super) fn metadata(&self, owner: &str, path: &str) -> String {
+        format!("#{owner}{path}:{}:{}:{}", self.name, self.lo, self.hi)
+    }
+
+    pub(super) fn initial(&self, d: &Document, node: Node) -> Option<i128> {
+        let mut at = node.token();
+        let word = d.key(at);
+        let value = if let Some((ty, value)) = word.split_once('#')
+            && let Some(ty) = source::scalar(ty)
+        {
+            if !ty.assignable(self.ty) {
+                return None;
+            }
+            value.parse().ok()?
+        } else {
+            read_integer(d, &mut at)?
+        };
+        if !(self.lo..=self.hi).contains(&value) {
+            d.error(node.token(), || {
+                format!(
+                    "{value} is outside {} ({}..{})",
+                    self.name, self.lo, self.hi
+                )
+            });
+            return None;
+        }
+        Some(value)
     }
 
     pub(super) fn read(d: &Document, at: usize) -> Option<(Self, usize)> {
@@ -129,7 +176,12 @@ impl Interval {
         }
         Some((
             Self {
-                name: d.words[at].clone(),
+                // An inline subrange has no name of its own.
+                name: if d.words[at].starts_with("OIP_ANON_") {
+                    d.key(at + 2)
+                } else {
+                    d.words[at].clone()
+                },
                 ty,
                 lo,
                 hi,
@@ -195,7 +247,13 @@ impl Interval {
                 return None;
             }
             pos += 1;
-            let mut val = read_integer(d, &mut pos)?;
+            let mut val =
+                if d.kinds.get(pos) == Some(&lexer::QUALIFIED) || d.words.get(pos)?.contains('#') {
+                    pos += 1;
+                    self.initial(d, decl.child(1)?)?
+                } else {
+                    read_integer(d, &mut pos)?
+                };
             while let Some(op) = d.words.get(pos).map(String::as_str)
                 && matches!(op, "+" | "-")
             {
@@ -270,10 +328,104 @@ impl Interval {
     }
 }
 
+impl<'a> Emit<'a> {
+    /// A slot to hold a value of this type, and the statements that check it.
+    pub(super) fn guarded(&mut self, range: &Interval, offset: u32) -> Option<(String, String)> {
+        let n = self.pads;
+        self.pads += 1;
+        let ty = range.scalar();
+        // A fault reads its value from an INT slot, or from a 64-bit slot
+        // with the source offset beside it.
+        if matches!(range.ty, Scalar::Int | Scalar::Lint | Scalar::Ulint) {
+            self.private_slot(&format!(
+                "VAR OIP_PAD_RANGE_{n}:{ty}; OIP_PAD_DELTA_{n}:DINT; END_VAR\n"
+            ))?;
+            return Some((format!("OIP_PAD_RANGE_{n}"), range.guard(n, offset)));
+        }
+        self.private_slot(&format!(
+            "VAR OIP_PAD_RANGE_{n}:LINT; OIP_PAD_DELTA_{n}:DINT; OIP_PAD_VALUE_{n}:{ty}; END_VAR\n"
+        ))?;
+        let value = format!("OIP_PAD_VALUE_{n}");
+        let check = format!(
+            "OIP_PAD_RANGE_{n}:={value}; {}",
+            range.guard_as(Scalar::Lint, n, offset)
+        );
+        Some((value, check))
+    }
+}
+
+/// Whether tokens `from..to` assign a member or an element that has bounds,
+/// or pass one to a call.
+fn writes_member(env: &Environment, d: &Document, from: usize, to: usize) -> bool {
+    let mut calls = 0usize;
+    for at in from..to {
+        match d.words[at].as_str() {
+            "(" => calls += usize::from(at > from && d.kinds[at - 1] == lexer::IDENT),
+            ")" => calls = calls.saturating_sub(1),
+            _ => (),
+        }
+        if d.kinds[at] != lexer::IDENT || at > from && d.words[at - 1] == "." {
+            continue;
+        }
+        let key = d.key(at);
+        let (mut ty, mut i) = if let Some(block) = env.block(&key) {
+            let Some(place) = d
+                .words
+                .get(at + 2)
+                .and_then(|pin| block.places.get(&pin.to_ascii_uppercase()))
+            else {
+                continue;
+            };
+            (&place.ty, at + 3)
+        } else if let Some(place) = env.scope(&key).places.get(&key) {
+            (&place.ty, at + 1)
+        } else {
+            continue;
+        };
+        while i < to {
+            match (&ty.kind, d.words[i].as_str()) {
+                (Form::Row(_, fields), ".") => {
+                    let name = &d.words[i + 1];
+                    let Some(field) = fields.iter().find(|f| f.name.eq_ignore_ascii_case(name))
+                    else {
+                        break;
+                    };
+                    ty = &field.ty;
+                    i += 2;
+                }
+                (Form::Array { element, .. }, "[") => {
+                    let mut depth = 0;
+                    while i < to {
+                        match d.words[i].as_str() {
+                            "[" => depth += 1,
+                            "]" => depth -= 1,
+                            _ => (),
+                        }
+                        i += 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    ty = element;
+                }
+                _ => break,
+            }
+        }
+        if ty.range.is_some()
+            && (calls > 0
+                || d.words[at - usize::from(at > from)] == "=>"
+                || matches!(d.words.get(i).map(String::as_str), Some(":=" | ".")))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) fn guard_ranges<'a>(
     emit: &mut Emit<'a>,
     env: &Environment<'_, 'a>,
-    stmt: Node,
+    stmt: Node<'a>,
     i: usize,
 ) -> Option<bool> {
     let d = emit.doc;
@@ -352,13 +504,20 @@ pub(super) fn guard_ranges<'a>(
         emit.text.push_str(&check);
         return Some(true);
     }
+    if writes_member(env, d, i, stmt.next()) {
+        emit.structured(env, stmt)?;
+        return Some(true);
+    }
     if env.local.intervals.is_empty() && env.globals.intervals.is_empty() {
         return Some(false);
     }
     if stmt.is(Kind::For) {
         let key = d.key(i + 1);
         if let Some(range) = env.scope(&key).intervals.get(&key) {
-            let n = range.scratch?;
+            let Some(n) = range.scratch else {
+                emit.structured(env, stmt)?;
+                return Some(true);
+            };
             let end = stmt.next();
             let body = (i + 3..end).find(|&p| d.key(p) == "DO")? + 1;
             if !env.rewrites.is_empty() || range.input_at.is_some() || d.words[i + 2] != ":=" {
@@ -439,32 +598,30 @@ pub(super) fn guard_ranges<'a>(
     }
     for at in i..stmt.next() {
         let key = d.key(at);
-        let Some(range) = env.scope(&key).intervals.get(&key) else {
+        if !env.scope(&key).intervals.contains_key(&key) {
             continue;
-        };
-        // A call with an in-out or output parameter needs an independent
-        // check at the write site. Do not erase its range in this pass.
+        }
+        // The structured pass checks each write where it happens.
         if !stmt.is(Kind::Assign)
             || at == i && d.words.get(i + 1)? != ":="
             || d.words[i..stmt.next()]
                 .iter()
                 .any(|s| s == "=>" || s == "(" || s == "^")
         {
-            if stmt.is(Kind::Block) {
-                let ty_name = format!("{:?}", range.ty).to_ascii_uppercase();
-                crate::diagnostics::record_span(0, 1, 1, 1, false, || {
-                    format!("VAR_IN_OUT needs exactly {ty_name}, got {}", range.name)
-                });
-            }
-            return None;
+            emit.structured(env, stmt)?;
+            return Some(true);
         }
     }
     let key = d.key(i);
     let Some(range) = env.scope(&key).intervals.get(&key) else {
         return Some(false);
     };
-    if d.words.get(stmt.next() - 1)? != ";" || !env.rewrites.is_empty() {
+    if d.words.get(stmt.next() - 1)? != ";" {
         return None;
+    }
+    if !env.rewrites.is_empty() || range.scratch.is_none() && range.ty != Scalar::Int {
+        emit.structured(env, stmt)?;
+        return Some(true);
     }
     let n = if let Some(n) = range.scratch {
         n

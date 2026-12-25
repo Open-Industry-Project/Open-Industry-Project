@@ -290,7 +290,7 @@ impl<'a> Types<'a> {
             if target == 0
                 && self
                     .declaration(*decl)
-                    .is_none_or(|t| !matches!(t.kind, Form::Atom(_)))
+                    .is_none_or(|t| t.range.is_some() || !matches!(t.kind, Form::Atom(_)))
             {
                 return Some(start);
             }

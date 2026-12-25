@@ -8,6 +8,16 @@ impl<'a> Node<'a> {
         &self.r[i + 1..i + 1 + self.r[i] as usize]
     }
 
+    /// The variable a member or an element belongs to.
+    fn root(mut self) -> Self {
+        while (self.is(Kind::Member) || self.is(Kind::Index))
+            && let Some(base) = self.child(1)
+        {
+            self = base;
+        }
+        self
+    }
+
     fn literal_index(self, d: &Document, lo: i32, hi: i32) -> Option<i32> {
         (self.is(Kind::Atom)
             || (self.is(Kind::Unary)
@@ -16,6 +26,17 @@ impl<'a> Node<'a> {
             .then(|| d.index(&mut self.token(), crate::Scalar::Dint))
             .flatten()
             .filter(|x| (lo..=hi).contains(x))
+    }
+}
+
+impl Shape<'_> {
+    /// The type of the one slot this value takes.
+    fn slot_type(&self) -> Option<&str> {
+        match &self.kind {
+            Form::Atom(raw) => Some(raw),
+            Form::Enum(_) => Some("INT"),
+            _ => None,
+        }
     }
 }
 
@@ -36,8 +57,19 @@ struct Access<'a> {
     ty: String,
     choices: Vec<String>,
     selector: String,
+    range: Option<Rc<Interval>>,
 }
 impl Access<'_> {
+    fn unbounded(&self, d: &Document, at: usize) -> Option<()> {
+        let Some(range) = &self.range else {
+            return Some(());
+        };
+        d.error(at, || {
+            let ty = range.scalar();
+            format!("VAR_IN_OUT needs exactly {ty}, got {}", range.name)
+        });
+        None
+    }
     fn write(&self, out: &mut String, f: impl Fn(&str) -> String) {
         if self.choices.len() == 1 {
             out.push_str(&f(&self.choices[0]));
@@ -177,6 +209,7 @@ impl<'a> Emit<'a> {
             ty,
             choices: vec![name],
             selector: String::new(),
+            range: None,
         })
     }
 
@@ -322,16 +355,26 @@ impl<'a> Emit<'a> {
         }
         let mut group = None;
         let mut choices = Vec::with_capacity(names.len());
+        let mut range = (names[0] == key)
+            .then(|| scope.intervals.get(&key).cloned().map(Rc::new))
+            .flatten();
+        let slots = &self.names;
         let leaf = |id: usize| {
-            if let Some((count, step, index)) = &indexed {
-                format!("{prefix}OIP_DATA_{id}.OIP_FN_INDEX_{count}_{step}_{index}")
+            let stem = if slots.get(id).is_some_and(|name| name.contains(':')) {
+                "OIP_ENUM_"
             } else {
-                format!("{prefix}OIP_DATA_{id}")
+                "OIP_DATA_"
+            };
+            if let Some((count, step, index)) = &indexed {
+                format!("{prefix}{stem}{id}.OIP_FN_INDEX_{count}_{step}_{index}")
+            } else {
+                format!("{prefix}{stem}{id}")
             }
         };
         for name in names {
             let text = if let Some(place) = scope.places.get(&name) {
-                let Form::Atom(s) = &place.ty.kind else {
+                range.clone_from(&place.ty.range);
+                let Some(s) = place.ty.slot_type() else {
                     if !suffix.is_empty() {
                         return None;
                     }
@@ -339,9 +382,9 @@ impl<'a> Emit<'a> {
                         let mut types = vec![String::new(); place.leaves.len()];
                         for p in scope.places.values() {
                             if place.leaves.contains(&p.leaves.start)
-                                && let Form::Atom(s) = &p.ty.kind
+                                && let Some(s) = p.ty.slot_type()
                             {
-                                types[p.leaves.start - place.leaves.start] = s.clone();
+                                types[p.leaves.start - place.leaves.start] = s.to_owned();
                             }
                         }
                         group = Some((place.ty.clone(), types));
@@ -350,7 +393,7 @@ impl<'a> Emit<'a> {
                     continue;
                 };
                 if suffix.is_empty() {
-                    raw = s.clone();
+                    raw = s.to_owned();
                 }
                 format!("{}{suffix}", leaf(place.leaves.start))
             } else if name == key {
@@ -373,6 +416,7 @@ impl<'a> Emit<'a> {
             choices,
             selector,
             group,
+            range,
         })
     }
 
@@ -417,7 +461,18 @@ impl<'a> Emit<'a> {
                     if arg.group.is_some() {
                         return None;
                     }
+                    if !output {
+                        arg.unbounded(self.doc, node.at(id).token())?;
+                    }
                     out.push_str(&setup);
+                    if let Some(range) = &arg.range {
+                        let offset = self.doc.offsets[node.at(id).root().token()];
+                        let (value, check) = self.guarded(range, offset)?;
+                        after.push_str(&check);
+                        arg.write(&mut after, |name| format!("{name}:={value};"));
+                        args.push(format!("{}=>{value}", d.words[label]));
+                        continue;
+                    }
                     if setup.is_empty() || (!output && arg.choices.len() == 1) {
                         arg.choices.into_iter().next()?
                     } else if !output
@@ -518,6 +573,15 @@ impl<'a> Emit<'a> {
             // then resolves the write address, just like scalar copy-back.
             let base = target.child(1)?;
             let src = self.access(env, base, &mut setup)?;
+            if let Some(range) = &src.range {
+                self.doc.error(target.root().token(), || {
+                    format!(
+                        "a bit of {} cannot be written on its own. Assign the whole value",
+                        range.name
+                    )
+                });
+                return None;
+            }
             if !setup.is_empty() {
                 let bit = self.temporary("BOOL")?;
                 let word = self.temporary(&src.ty)?;
@@ -533,6 +597,13 @@ impl<'a> Emit<'a> {
             }
         }
         let place = self.access(env, target, &mut setup)?;
+        if let Some(range) = &place.range {
+            let offset = self.doc.offsets[target.root().token()];
+            let (value, check) = self.guarded(range, offset)?;
+            out.push_str(&format!("{value}:={rhs};\n{setup}{check}\n"));
+            place.write(out, |name| format!("{name}:={value};\n"));
+            return Some(());
+        }
         let value = if setup.is_empty() {
             rhs
         } else {
@@ -607,10 +678,37 @@ impl<'a> Emit<'a> {
                     .cloned()
                     .unwrap_or_default()
             };
+            // A whole record or array goes to its pin one slot at a time.
+            if let Some(formal) = block.and_then(|b| b.places.get(&pin))
+                && formal.ty.slot_type().is_none()
+            {
+                let mut setup = String::new();
+                let whole = self.access(env, node.at(id), &mut setup)?;
+                let (ty, _) = whole.group.as_ref()?;
+                if !setup.is_empty() || whole.choices.len() != 1 || !ty.same(&formal.ty) {
+                    return None;
+                }
+                let op = if output { "=>" } else { ":=" };
+                let slots = whole.choices[0].split(',').zip(formal.leaves.clone());
+                for (actual, slot) in slots {
+                    args.push(format!("{}{op}{actual}", self.slot(slot)?));
+                }
+                continue;
+            }
             let name = if output || block.is_some_and(|b| b.inouts.contains(&pin)) {
                 let mut setup = String::new();
                 let place = self.access(env, node.at(id), &mut setup)?;
-                if setup.is_empty() {
+                if !output {
+                    place.unbounded(self.doc, node.at(id).token())?;
+                }
+                if let Some(range) = &place.range {
+                    let offset = self.doc.offsets[node.at(id).root().token()];
+                    let (value, check) = self.guarded(range, offset)?;
+                    outputs.push_str(&setup);
+                    outputs.push_str(&check);
+                    place.write(&mut outputs, |name| format!("{name}:={value};"));
+                    value
+                } else if setup.is_empty() {
                     place.choices.into_iter().next()?
                 } else {
                     let temp = self.temporary(&place.ty)?;
@@ -809,6 +907,25 @@ impl<'a> Emit<'a> {
                 String::new()
             };
             let from = self.read_expr(env, node.child(1)?, out)?;
+            let key = counter.to_ascii_uppercase();
+            let scope = env.scope(&key);
+            if let Some(range) = scope.intervals.get(&key) {
+                // The loop counts in a slot. Each value, and the one that ends
+                // the loop, is checked before the variable takes it.
+                let mut body = String::new();
+                self.children(env, node, node.items(4), &mut body)?;
+                let written = body.contains(&format!("{counter}:="));
+                if written || std::ptr::eq(scope, env.globals) && body.contains('(') {
+                    return None;
+                }
+                let offset = d.offsets[node.token()];
+                let (value, check) = self.guarded(range, offset)?;
+                let transfer = format!("{check} {counter}:={value};\n");
+                out.push_str(&format!(
+                    "FOR {value}:={from} TO {to}{by} DO\n{transfer}{body}END_FOR;\n{transfer}"
+                ));
+                return Some(());
+            }
             out.push_str(&format!("FOR {counter}:={from} TO {to}{by} DO\n"));
             self.children(env, node, node.items(4), out)?;
             out.push_str("END_FOR;\n");

@@ -356,7 +356,15 @@ impl Cursor<'_, '_> {
             {
                 return Err(Stop::Defer);
             }
+            let integer =
+                crate::source::scalar(self.key()).is_some_and(|ty| ty.number() && !ty.real());
             self.i += 1;
+            if integer && self.take("(") {
+                self.expression(0)?;
+                self.expect("..")?;
+                self.expression(0)?;
+                self.expect(")")?;
+            }
             if text && matches!(self.key(), "[" | "(") {
                 let end = if self.key() == "[" { "]" } else { ")" };
                 self.i += 1;

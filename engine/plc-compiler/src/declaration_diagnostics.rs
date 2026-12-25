@@ -944,6 +944,7 @@ impl Doc<'_> {
                 self.initial(&format!("'{name}'"), v.ty, at, false);
             }
         }
+        let members = self.inline_members();
         let mut skipped = 0;
         let mut graphical = false;
         let simple = !self.keys.iter().any(|w| {
@@ -967,6 +968,9 @@ impl Doc<'_> {
                 || self.kind(i) != lexer::IDENT
                 || self.key(i.wrapping_sub(1)) == "."
             {
+                continue;
+            }
+            if members.contains(self.key(i)) && self.key(i + 1) != ":=" {
                 continue;
             }
             let key = (self.scopes[i], self.keys[i].clone());
@@ -1029,6 +1033,26 @@ impl Doc<'_> {
             self.check_statements(end, &vars, &locals, &globals);
         }
         self.vars = vars;
+    }
+
+    /// The values of the enumerations written in place of a type name: `mode : (Idle, Run);`.
+    fn inline_members(&self) -> HashSet<String> {
+        let mut members = HashSet::new();
+        for i in 2..self.rows.len() {
+            if self.key(i) != "(" || !matches!(self.key(i - 1), ":" | "OF") {
+                continue;
+            }
+            let mut at = i + 1;
+            while self.kind(at) == lexer::IDENT {
+                members.insert(self.key(at).to_owned());
+                at += 1;
+                while !matches!(self.key(at), "," | ")" | ";" | "") {
+                    at += 1;
+                }
+                at += usize::from(self.key(at) == ",");
+            }
+        }
+        members
     }
 
     fn use_var(&mut self, i: usize, v: &Var, locals: &HashMap<(usize, String), &Var>) {

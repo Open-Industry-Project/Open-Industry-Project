@@ -1487,7 +1487,9 @@ impl Image {
                     || (field.section != source::GLOBAL
                         && expansion.generated(&owner, name, field.span.from))
                     || (expansion.functions
-                        && (name.starts_with("OIP_FN_") || name.starts_with("OIP_RESULT_")))
+                        && ["OIP_FN_", "OIP_PAD_", "OIP_RESULT_"]
+                            .iter()
+                            .any(|prefix| name.starts_with(prefix)))
                     || (!expansion.names.is_empty()
                         && (name.starts_with("OIP_PAD_") || name.starts_with("OIP_RESULT_")));
                 if let Some(address) = located.get(&field.span.from) {

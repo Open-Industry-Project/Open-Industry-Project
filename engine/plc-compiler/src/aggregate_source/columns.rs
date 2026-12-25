@@ -35,7 +35,9 @@ impl Shape<'_> {
                 field.init.is_none()
                     && match &field.ty.kind {
                         Form::Atom(raw) => {
-                            field.ty.size == field.ty.align && source::scalar(raw).is_some()
+                            field.ty.range.is_none()
+                                && field.ty.size == field.ty.align
+                                && source::scalar(raw).is_some()
                         }
                         Form::Row(..) => field.ty.numeric_record(),
                         _ => false,

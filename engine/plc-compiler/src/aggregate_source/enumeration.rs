@@ -26,7 +26,34 @@ pub(super) fn normalize(words: &[String], kinds: &[u32]) -> Option<Option<Normal
             edits.insert(i + 1, (i + 2, "; END_TYPE".to_owned()));
         }
     }
+    // Give an inline subrange a type. A TYPE entry already names its own.
+    let mut entry = false;
+    for i in 0..words.len().saturating_sub(5) {
+        match words[i].to_ascii_uppercase().as_str() {
+            "TYPE" | "END_STRUCT" => entry = true,
+            "END_TYPE" | "STRUCT" => entry = false,
+            _ => (),
+        }
+        let typed = words[i] == ":" && !entry || words[i].eq_ignore_ascii_case("OF");
+        if !typed
+            || words[i + 2] != "("
+            || !source::scalar(&words[i + 1].to_ascii_uppercase())
+                .is_some_and(|ty| ty.number() && !ty.real())
+        {
+            continue;
+        }
+        let end = i + 3 + words[i + 3..].iter().take(6).position(|w| w == ")")?;
+        if !words[i + 3..end].iter().any(|w| w == "..") {
+            continue;
+        }
+        let key = format!("OIP_ANON_{}", inline.len());
+        let ty = words[i + 1..=end].join(" ");
+        declarations.push_str(&format!("TYPE {key} : {ty}; END_TYPE\n"));
+        inline.push(words[i + 1..=end].concat());
+        edits.insert(i + 1, (end + 1, key));
+    }
     let mut i = 0;
+    let mut member = false;
     while i + 2 < words.len() {
         if words[i].eq_ignore_ascii_case("TYPE") {
             in_types = true;
@@ -34,16 +61,23 @@ pub(super) fn normalize(words: &[String], kinds: &[u32]) -> Option<Option<Normal
         if words[i].eq_ignore_ascii_case("END_TYPE") {
             in_types = false;
         }
-        if kinds[i] != lexer::IDENT || words[i + 1] != ":" || words[i + 2] != "(" {
+        if words[i].eq_ignore_ascii_case("STRUCT") {
+            member = true;
+        }
+        if words[i].eq_ignore_ascii_case("END_STRUCT") {
+            member = false;
+        }
+        let element = words[i].eq_ignore_ascii_case("OF") && words[i + 1] == "(";
+        if !element && (kinds[i] != lexer::IDENT || words[i + 1] != ":" || words[i + 2] != "(") {
             i += 1;
             continue;
         }
-        if in_types {
+        if in_types && !member && !element {
             named.insert(words[i].to_ascii_uppercase());
             i += 3;
             continue;
         }
-        let start = i + 2;
+        let start = if element { i + 1 } else { i + 2 };
         let mut j = start + 1;
         let mut parts = Vec::new();
         loop {
@@ -86,18 +120,24 @@ pub(super) fn normalize(words: &[String], kinds: &[u32]) -> Option<Option<Normal
     }
     if !named.is_empty() {
         let mut in_type = false;
+        // A member can have the same name as its type.
+        let mut member = false;
         for (i, w) in words.windows(3).enumerate() {
             if w[0].eq_ignore_ascii_case("TYPE") {
                 in_type = true;
             } else if w[0].eq_ignore_ascii_case("END_TYPE") {
                 in_type = false;
+            } else if w[0].eq_ignore_ascii_case("STRUCT") {
+                member = true;
+            } else if w[0].eq_ignore_ascii_case("END_STRUCT") {
+                member = false;
             }
             if kinds[i] != lexer::IDENT || !named.contains(&w[0].to_ascii_uppercase()) {
                 continue;
             }
             if w[1] == "." && kinds[i + 2] == lexer::IDENT && (i == 0 || words[i - 1] != ".") {
                 edits.insert(i, (i + 3, format!("{}#{}", w[0], w[2])));
-            } else if in_type && w[1] == ":" && w[2] != "(" {
+            } else if in_type && !member && w[1] == ":" && w[2] != "(" {
                 return None;
             }
         }
@@ -658,7 +698,9 @@ impl Pass<'_, '_, '_> {
                                     .get(kind)
                                     .map_or(kind.as_str(), |def| def.name.as_str());
                                 crate::diagnostics::record_span(0, 1, 1, 1, false, || {
-                                    format!("'{member}' belongs to {got}, but this CASE selects on {want}")
+                                    format!(
+                                        "'{member}' belongs to {got}, but this CASE selects on {want}"
+                                    )
                                 });
                                 return None;
                             }
