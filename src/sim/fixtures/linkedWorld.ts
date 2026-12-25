@@ -16,7 +16,10 @@ export async function linked(scene: SceneJSON, commands: MainToWorker[] = []) {
   const legacy: MainToWorker[] = []
   const frames = new FrameWireDecoder()
   let transfers = 0
-  const world = await openWorld(bytes => session.receive(bytes))
+  // Frames are paced by the clock and only the first carries the watch layout. On the
+  // machine's clock a slow run would split one request over several frames.
+  let clock = 0
+  const world = await openWorld(bytes => session.receive(bytes), () => clock)
   world.catalog(await worldCatalog())
   const session = new NativeWorldSession({
     web: true,
@@ -33,6 +36,7 @@ export async function linked(scene: SceneJSON, commands: MainToWorker[] = []) {
     transfer() { transfers++ },
   })
   async function step(steps: number, seq: number) {
+    clock += 1000
     await session.command({ type: 'step', steps, seq })
     for (let i = 0; i <= steps; i++) {
       world.pump()
