@@ -10,6 +10,9 @@ mod conformance;
 mod definitions;
 #[path = "syntax_diagnostics.rs"]
 mod syntax;
+#[path = "unresolved_names.rs"]
+mod unresolved_names;
+pub(super) use unresolved_names::unresolved;
 
 #[derive(Clone)]
 struct Var {
@@ -631,16 +634,24 @@ impl Doc<'_> {
             return;
         }
         if let Some(&def) = self.defs.get(t) {
-            if self.key(def + 2) == "STRUCT" {
+            if self.key(def - 1) == "FUNCTION_BLOCK" && self.key(at) != "(" {
+                self.report(
+                    at,
+                    1,
+                    format!("{label} is a function-block instance, which cannot take an initial value other than (input := value)"),
+                );
+            } else if self.key(def + 2) == "STRUCT" {
                 if self.key(at) != "(" {
                     self.report(
                         at,
                         1,
                         if label.ends_with("element") {
-                format!("{label} is a struct, so its initial value is a (field := ...) list")
-            } else {
-                format!("{label} is a struct, so it cannot take a single initial value")
-            },
+                            format!(
+                                "{label} is a struct, so its initial value is a (field := ...) list"
+                            )
+                        } else {
+                            format!("{label} is a struct, so it cannot take a single initial value")
+                        },
                     );
                 } else if let Some(args) = self.args(at) {
                     let mut given = HashSet::new();
@@ -658,8 +669,13 @@ impl Doc<'_> {
                             }
                             if blocks::kind(self.key(j + 2)).is_some() {
                                 self.report(arg+2,1,format!("{label} field '{}' is a function-block instance, which cannot take an initial value",self.spelling(j)));
-                            } else if self.key(arg + 2) == "[" && source::scalar(self.key(j + 2)).is_some() {
+                            } else if self.key(arg + 2) == "["
+                                && source::scalar(self.key(j + 2)).is_some()
+                            {
                                 self.report(arg+2,1,format!("{label} field '{}' is a single value, so it cannot take a [...] list",self.spelling(j)));
+                            } else if source::scalar(self.key(j + 2)).is_some() {
+                                let field = format!("{label} field '{}'", self.spelling(j));
+                                self.initial(&field, j + 2, arg + 2, false);
                             }
                         } else {
                             self.report(
@@ -723,13 +739,24 @@ impl Doc<'_> {
             }
             _ if self.kind(at) == lexer::STR
                 && self.spelling(at).starts_with('\'')
-                && (t == "WSTRING" || t == "INT") =>
+                && t == "WSTRING" =>
             {
                 "STRING"
             }
+            _ if self.kind(at) == lexer::STR
+                && source::scalar(t).is_some_and(|t| !super::text_type(t)) =>
+            {
+                if self.spelling(at).starts_with('"') {
+                    "WSTRING"
+                } else {
+                    "STRING"
+                }
+            }
             _ => return,
         };
-        let fix = if t == "BOOL" || from == "BOOL" {
+        let number = source::scalar(t).is_some_and(|t| !super::text_type(t));
+        let fix = if t == "BOOL" || from == "BOOL" || self.kind(at) == lexer::STR && number {
+            // An initial value cannot call a conversion function.
             String::new()
         } else {
             format!(" (write {from}_TO_{t}(...))")
@@ -904,7 +931,10 @@ impl Doc<'_> {
             let unknown = !self.known(&ty);
             if unknown {
                 let raw = self.spelling(v.ty);
-                let is_program = self.keys.windows(2).any(|w| w[0] == "PROGRAM" && w[1] == ty);
+                let is_program = self
+                    .keys
+                    .windows(2)
+                    .any(|w| w[0] == "PROGRAM" && w[1] == ty);
                 if is_program {
                     self.report(
                         v.name,

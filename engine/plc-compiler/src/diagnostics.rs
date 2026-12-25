@@ -1145,6 +1145,7 @@ fn established(source: &[u16]) -> Vec<Diagnostic> {
         instances: HashMap::new(),
         errors: Vec::new(),
     };
+    let mut built = false;
     if reader.collect().is_some() && !reader.errors.is_empty() {
         reader.errors.sort_by_key(|e| e.offset);
         reader.errors
@@ -1153,9 +1154,17 @@ fn established(source: &[u16]) -> Vec<Diagnostic> {
     {
         errors
     } else if let Some(mut d) = capture(|| {
-        let _ = crate::source_build::Session::default()
-            .compile(&mut check::Checker::default(), source);
+        built = crate::source_build::Session::default()
+            .compile(&mut check::Checker::default(), source)
+            .is_some();
     }) {
+        // What the compiler refused is often the consequence of a missing name.
+        if !built {
+            let names = declarations::unresolved(source, &tokens);
+            if !names.is_empty() {
+                return names;
+            }
+        }
         if d.offset == 0 && d.message.starts_with("rung ") {
             let rows = tokens.as_chunks::<STRIDE>().0;
             let mut in_ladder = false;
@@ -1200,8 +1209,10 @@ fn established(source: &[u16]) -> Vec<Diagnostic> {
             d.column = 1;
         }
         vec![d]
-    } else {
+    } else if built {
         Vec::new()
+    } else {
+        declarations::unresolved(source, &tokens)
     }
 }
 
@@ -1436,6 +1447,85 @@ mod tests {
         let wrong = messages(&chain(40).replace("x >= 3 ", "Missing >= 3 "));
         assert_eq!(wrong, ["undeclared variable 'Missing'"]);
     }
+    #[test]
+    fn an_undeclared_name_is_reported_in_a_program_with_types() {
+        let program = |body: &str| {
+            format!(
+                "TYPE Mode:(Idle,Run); Cell: STRUCT a:DINT; END_STRUCT; END_TYPE
+                FUNCTION_BLOCK Other VAR_INPUT mine:DINT; END_VAR END_FUNCTION_BLOCK
+                PROGRAM Main VAR n:Cell; m:Mode; o:Other; row:ARRAY[0..2] OF DINT; END_VAR {body} END_PROGRAM"
+            )
+        };
+        for (body, name) in [
+            ("n.a:=Missing+1;", "Missing"),
+            ("Missing:=n.a;", "Missing"),
+            ("IF Missing THEN n.a:=1; END_IF;", "Missing"),
+            ("n.a:=Missing.ID;", "Missing"),
+            ("n.a:=ABS(Missing);", "Missing"),
+            ("n.a:=Missing[2];", "Missing"),
+            ("row[Missing]:=1;", "Missing"),
+            ("m:=Missing;", "Missing"),
+            ("n.a:=LIMIT(MN:=1,IN:=Missing,MX:=5);", "Missing"),
+            ("o(mine:=Missing);", "Missing"),
+            ("n.a:=mine;", "mine"),
+        ] {
+            let src = program(body);
+            let units = src.encode_utf16().collect::<Vec<_>>();
+            let errors = diagnose(&units);
+            assert_eq!(errors.len(), 1, "{body}: {errors:?}");
+            assert_eq!(errors[0].message, format!("undeclared variable '{name}'"));
+            assert_eq!(errors[0].offset as usize, src.rfind(name).unwrap());
+        }
+        for body in ["n.a:=1; m:=Run;", "m:=Mode.Idle; o(mine:=n.a);"] {
+            assert!(messages(&program(body)).is_empty());
+        }
+        // A refusal for another reason does not blame a declared name.
+        assert_eq!(
+            messages(&program("n:=5;")),
+            ["cannot assign INT to 'n' of type Cell"]
+        );
+        // Nor does it take a function's return type for a variable.
+        for src in [
+            "FUNCTION Bad:REF_TO INT VAR n:INT; END_VAR Bad:=REF(n); END_FUNCTION
+             VAR p:REF_TO INT; END_VAR p:=Bad();",
+            "FUNCTION Twice:ANY_NUM VAR_INPUT x:ANY_NUM; END_VAR Twice:=x+x; END_FUNCTION
+             VAR a:INT; END_VAR a:=Twice(TRUE);",
+        ] {
+            let errors = messages(src);
+            assert!(errors.iter().all(|e| !e.contains("undeclared")), "{errors:?}");
+        }
+    }
+
+    #[test]
+    fn an_initial_value_of_the_wrong_kind_is_named() {
+        let block = "FUNCTION_BLOCK F VAR_INPUT a:DINT; END_VAR END_FUNCTION_BLOCK ";
+        for (src, message) in [
+            ("VAR n:DINT:='A'; END_VAR n:=1;", "cannot assign STRING to 'n' of type DINT"),
+            ("VAR n:REAL:=\"1\"; END_VAR n:=1.0;", "cannot assign WSTRING to 'n' of type REAL"),
+            (
+                "TYPE T: STRUCT a:DINT:='A'; END_STRUCT; END_TYPE VAR n:T; END_VAR n.a:=1;",
+                "cannot assign STRING to the default of field 'a' of 'T' of type DINT",
+            ),
+            (
+                "TYPE T: STRUCT a:DINT; END_STRUCT; END_TYPE VAR n:T:=(a:='A'); END_VAR n.a:=1;",
+                "cannot assign STRING to 'n' field 'a' of type DINT",
+            ),
+            (
+                &format!("{block}VAR f1:F:=5; END_VAR f1();"),
+                "'f1' is a function-block instance, which cannot take an initial value other than (input := value)",
+            ),
+        ] {
+            assert_eq!(messages(src), [message], "{src}");
+        }
+        for src in [
+            "VAR s:STRING:='A'; END_VAR s:='B';",
+            "TYPE T: STRUCT s:STRING; a:DINT:=2; END_STRUCT; END_TYPE VAR n:T:=(s:='A',a:=3); END_VAR n.a:=1;",
+            &format!("{block}VAR f1:F:=(a:=5); END_VAR f1();"),
+        ] {
+            assert!(messages(src).is_empty(), "{src}");
+        }
+    }
+
     #[test]
     fn undeclared_qualified_enum_reports_diagnostic() {
         let s = "VAR b: BOOL; END_VAR b := Mode#Idle;";
