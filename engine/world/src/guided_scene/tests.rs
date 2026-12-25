@@ -35,6 +35,48 @@ fn the_project_compiler_selects_contacts_for_a_controller_owned_eye() {
     assert!(!eye.tags.contains_key("Seen"));
 }
 
+#[test]
+fn a_lane_photoeye_reports_the_point_its_beam_reaches() {
+    let mut world = standalone(json!([
+        {"type":"part","id":"lane","packageId":"oip.belt-conveyor",
+         "position":[0.085,0.8,0.],"rotationY":0,"params":{"width":0.8,"segments":[[3.83,0.]]}},
+        {"type":"part","id":"feed","packageId":"oip.box-spawner",
+         "position":[0.4,1.5,0.],"rotationY":0,"params":{}},
+        {"type":"part","id":"eye","packageId":"oip.diffuse-sensor",
+         "position":[1.5,0.9,-1.],"rotationY":0,"params":{"tag":"Seen","maxRange":1.5}}
+    ]))
+    .unwrap();
+    assert!(world.is_guided());
+    let mut clear = None;
+    let mut blocked = None;
+    for _ in 0..1200 {
+        world.step().unwrap();
+        let line = world.guided.as_ref().unwrap();
+        let (_, part, _, hit, cargo, point) = line.flow_beams().next().unwrap();
+        assert_eq!(part, "eye");
+        if hit {
+            let body = line.flow_bodies().find(|b| Some(b.id) == cargo).unwrap();
+            blocked = Some((point, body.pose.map(f64::from), body.half.map(f64::from)));
+            break;
+        }
+        clear = Some(point);
+    }
+    // The beam points along +z from the lens of the sensor at z = -1.
+    let [x, y, z] = clear.unwrap();
+    assert!(
+        (x - 1.5).abs() < 0.02 && (y - 0.9).abs() < 0.2,
+        "{x} {y} {z}"
+    );
+    assert!((0.4..0.7).contains(&z), "{z}");
+    let ([x, y, z], pose, half) = blocked.unwrap();
+    assert!((x - 1.5).abs() < 0.02, "{x}");
+    assert!((x - pose[0]).abs() <= half[0] + 0.02 && (y - pose[1]).abs() <= half[1]);
+    assert!(
+        (z - (pose[2] - half[2])).abs() < 0.01,
+        "{z} {pose:?} {half:?}"
+    );
+}
+
 fn carton(id: &str, position: [f64; 3], params: Value) -> Value {
     json!({"id":id,"type":"part","packageId":"oip.box","params":params,"position":position,"rotationY":0})
 }

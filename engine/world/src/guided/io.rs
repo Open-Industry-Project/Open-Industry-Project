@@ -337,7 +337,7 @@ impl Curtain {
 
 impl Ray {
     pub fn new(eye: &Value, parts: &PartRows<'_>) -> Result<Self, String> {
-        let vec3 = |k: &str| [0, 1, 2].map(|i| eye[k][i].as_f64().unwrap_or(0.));
+        let vec3 = |keys: [&str; 3]| keys.map(|k| number(&eye[k]));
         Ok(Self {
             part: row(parts, eye)?,
             id: key(eye, "id").to_owned(),
@@ -350,8 +350,8 @@ impl Ray {
             lamp: key(eye, "lamp").into(),
             inverted: eye["normallyClosed"] == true,
             measurement: eye["measurement"].clone(),
-            origin: vec3("origin"),
-            dir: vec3("dir"),
+            origin: vec3(["x", "y", "z"]),
+            dir: vec3(["dx", "dy", "dz"]),
             distance: number(&eye["range"]),
             hit: false,
             cargo: None,
