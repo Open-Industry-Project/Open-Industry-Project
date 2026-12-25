@@ -3,7 +3,7 @@ import { pinShippedAsset } from '../core/shippedAssets'
 import type { SceneJSON } from '../core/types'
 import draco from 'draco3dgltf/draco_decoder_gltf.wasm?url'
 import { beginAssetLoad, whenBuildingGateOpen } from '../render/assetActivity'
-import { CARGO_BOX_TEXTURES, PALLET_TEXTURES, POLYBAG_TEXTURES } from '../render/scene/cargoTextures'
+import { CARGO_BOX_TEXTURES, PALLET_TEXTURES, POLYBAG_TEXTURES, PRESENT_PAPERS } from '../render/scene/cargoTextures'
 import { prepareBuilding } from '../render/wgpu/load'
 import { bundledManifests } from './parts/bundledExamples'
 
@@ -41,7 +41,7 @@ export function prefetchSceneAssets(scene: SceneJSON): void {
 
   // Instanced cargo uses shared textures outside the part manifests.
   const CARGO_ASSETS: Record<string, readonly string[]> = {
-    'oip.box': Object.values(CARGO_BOX_TEXTURES),
+    'oip.box': [...Object.values(CARGO_BOX_TEXTURES), ...PRESENT_PAPERS],
     'oip.polybag': Object.values(POLYBAG_TEXTURES),
     'oip.pallet': Object.values(PALLET_TEXTURES),
   }

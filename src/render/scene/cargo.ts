@@ -12,13 +12,13 @@ import { cargoBoxMesh } from '../parts/cargoBoxMesh'
 import { palletMesh } from '../parts/palletMesh'
 import { toteMesh } from '../parts/toteMesh'
 import { BagMesh } from './bagMesh'
-import { CARGO_BOX_TEXTURES, PALLET_TEXTURES, POLYBAG_TEXTURES } from './cargoTextures'
+import { CARGO_BOX_TEXTURES, PALLET_TEXTURES, POLYBAG_TEXTURES, PRESENT_PAPERS } from './cargoTextures'
 import { Film } from './film'
 import { mesh, ParcelMesh, type Mesh } from './mesh'
 import type { Target } from './piece'
 import { product, type Product, type ProductPiece } from './product'
 import { rustCargoCarryMatrix } from './sceneMeshKernel'
-import { CAST, FRONT, RECEIVE, TINT, finish, physical, linear, tiled, type Surface } from './surface'
+import { CAST, FRONT, RECEIVE, TINT, finish, physical, linear, type Surface } from './surface'
 import { rowOf, type SceneTable, type Instance } from './table'
 import type { Template, Templates } from './templates'
 
@@ -33,6 +33,8 @@ class Body {
   ref?: CargoShapeRef
   /** Its mesh holds its colour, so a new one needs a new mesh. */
   painted = false
+  /** The wrapping of a box. A new colour can need another one. */
+  paper?: number
   readonly slots: { item: Instance<Target>; local?: number[]; tinted: boolean; dressing?: boolean }[] = []
   private version = -1
   private base: number[]
@@ -100,6 +102,10 @@ function isBag(ref: CargoShapeRef | undefined) {
 }
 const byte = (c: number) => Math.min(255, Math.max(0, Math.round(c * 255)))
 const hex = ([r, g, b]: Vec3) => '#' + ((byte(r) << 16) | (byte(g) << 8) | byte(b)).toString(16).padStart(6, '0')
+/** The body id picks the paper, so a replay wraps each box the same way. A coloured box
+ * takes the white paper, because its colour multiplies the paper's own. */
+const paperOf = (id: number, r: number, g: number, b: number) =>
+  r === 1 && g === 1 && b === 1 ? Math.imul(id, 0x9e3779b1) >>> 30 : 0
 const sameTint = (b: Body, f: BoxFrame, o: number) =>
   b.tint[0] === f.colors[o] && b.tint[1] === f.colors[o + 1] && b.tint[2] === f.colors[o + 2]
 
@@ -111,7 +117,7 @@ export class Cargo {
   private owners?: Map<string, Body[]>
   private products = new WeakMap<Template, Product>()
   private shapes = new Map<string, Mesh>()
-  private cardboard?: [Surface, Surface]
+  private presents: Surface[] = []
   private wood?: Surface
   private bagFilm?: Surface
   private film: Film
@@ -229,7 +235,7 @@ export class Cargo {
     item.color = [c[0] * linear(tint[0]), c[1] * linear(tint[1]), c[2] * linear(tint[2]), c[3]]
   }
 
-  private material(maps: typeof CARGO_BOX_TEXTURES | typeof PALLET_TEXTURES | typeof POLYBAG_TEXTURES) {
+  private material(maps: { color: string; normal: string; roughness: string }) {
     const textures = this.templates.textures
     // The pallet packs contact shadows and steel nail heads beside roughness.
     const packed = maps === PALLET_TEXTURES
@@ -237,14 +243,8 @@ export class Cargo {
       textures.map(maps.normal), textures.map(maps.roughness, packed ? undefined : 'roughness'))
   }
 
-  private carton(id: number) {
-    if (!this.cardboard) {
-      const board = this.material(CARGO_BOX_TEXTURES)
-      this.cardboard = [tiled(board, 1, 1), tiled(board, 1, 1, .5)]
-    }
-    // Choose the printed faces by body id. The vertex stage applies the offset
-    // so even a mixed stack can share a single WebGL fragment material.
-    return this.cardboard[Math.imul(id, 0x9e3779b1) < 0 ? 1 : 0]
+  private present(paper: number) {
+    return this.presents[paper] ??= this.material({ ...CARGO_BOX_TEXTURES, color: PRESENT_PAPERS[paper]! })
   }
 
   private bagSurface() {
@@ -318,7 +318,7 @@ export class Cargo {
       : box
     const surface = tote ? finish(0xffffff) : pallet
       ? this.wood ??= this.material(PALLET_TEXTURES)
-      : this.carton(id)
+      : this.present(b.paper = paperOf(id, ...b.tint))
     const local = geometry === box ? fromTRS(undefined, undefined, times(size, 0.5)) : undefined
     const item = this.table.add(target, geometry, surface, local, true, b)
     this.tint(item, b.tint)
@@ -453,6 +453,7 @@ export class Cargo {
         (b.ref !== ref && JSON.stringify(b.ref) !== JSON.stringify(ref)))
       if (b && (replaced || b.kind !== kind || b.partId !== partId || b.shape !== shape || !!deformation !== b.soft ||
           (b.painted && !sameTint(b, frame, t)) ||
+          (b.paper !== undefined && b.paper !== paperOf(id, frame.colors[t]!, frame.colors[t + 1]!, frame.colors[t + 2]!)) ||
           (!deformation && (sx !== b.size[0] || sy !== b.size[1] || sz !== b.size[2])))) {
         this.release(b)
         b = undefined

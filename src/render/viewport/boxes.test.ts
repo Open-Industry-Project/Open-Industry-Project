@@ -6,17 +6,16 @@ import { apply, fromTRS } from '../../core/geometry/affine'
 import { parcelRestPositions } from '../../core/parcelMesh'
 import { qApply, type Quat } from '../../core/rig/rigPose'
 import { cargoFrame as frame, partOf, recordPort, testFactory } from '../scene/fixture'
-import { CARGO_BOX_TEXTURES, PALLET_TEXTURES } from '../scene/cargoTextures'
+import { CARGO_BOX_TEXTURES, PALLET_TEXTURES, PRESENT_PAPERS } from '../scene/cargoTextures'
 import { VERTEX_WORDS } from '../scene/mesh'
 import { Projection, poseOf } from '../scene/projection'
 import { Queries } from '../scene/queries'
 import { Selection } from '../scene/selection'
-import { pair, TILED } from '../scene/surface'
 import { rowOf } from '../scene/table'
 import { Warehouse } from '../scene/warehouse'
 
 function setup() {
-  const { factory, table, dispose } = testFactory()
+  const { factory, table, dispose, layers } = testFactory()
   const { cargo, templates } = factory
   const { port, events } = recordPort()
   const item = (id: number) => cargo.bodies.get(id)!.slots[0]!.item
@@ -24,10 +23,10 @@ function setup() {
     table.flush(port)
     return events.splice(0)
   }
-  return { cargo, item, factory, table, templates, flush, dispose }
+  return { cargo, item, factory, table, templates, flush, dispose, layers }
 }
 
-it('binds cardboard and wood maps once and keeps tint per product', () => {
+it('binds wrapping and wood maps once and keeps tint per product', () => {
   const f = testFactory()
   const boxes = frame(3)
   boxes.kinds[1] = CARGO_KIND_PALLET
@@ -48,27 +47,46 @@ it('binds cardboard and wood maps once and keeps tint per product', () => {
   f.dispose()
 })
 
-it('keeps both carton prints in one batch and preserves each print on reordered replay', () => {
-  const { cargo, item, flush, dispose } = setup()
+it('keeps every wrapping paper in one batch and preserves each paper on reordered replay', () => {
+  const { cargo, item, flush, dispose, layers } = setup()
   const first = frame(16)
+  first.colors.fill(1)
   cargo.apply(first)
   flush()
   const base = item(1)
-  expect(base.surface.flags & TILED).toBe(TILED)
-  const offsets = Array.from(first.ids, id => {
+  const papers = Array.from(first.ids, id => {
     const current = item(id)
     expect(current.batch).toBe(base.batch)
-    const { light } = current.surface
-    expect(current.surface).toEqual({ ...base.surface, light })
-    return light
+    const { map } = current.surface
+    expect(current.surface).toEqual({ ...base.surface, map })
+    return map
   })
-  expect(new Set(offsets)).toEqual(new Set([0, pair(.5, 0)]))
+  expect(new Set(papers)).toEqual(new Set(PRESENT_PAPERS.map(url => layers.get(url))))
   cargo.clear()
   const replay = frame(16)
+  replay.colors.fill(1)
   replay.ids.reverse()
   cargo.apply(replay)
   flush()
-  expect(Array.from(first.ids, id => item(id).surface.light)).toEqual(offsets)
+  expect(Array.from(first.ids, id => item(id).surface.map)).toEqual(papers)
+  dispose()
+})
+
+it('wraps a coloured box in white paper so its own colour shows', () => {
+  const { cargo, item, dispose, layers } = setup()
+  const white = frame(16)
+  white.colors.fill(1)
+  cargo.apply(white)
+  const papers = Array.from(white.ids, id => item(id).surface.map)
+  const red = frame(16)
+  for (let i = 0; i < 16; i++) red.colors[3 * i] = 1
+  cargo.apply(red)
+  for (const id of red.ids) {
+    expect(item(id).surface.map).toBe(layers.get(CARGO_BOX_TEXTURES.color))
+    expect(item(id).color).toEqual([1, 0, 0, 1])
+  }
+  cargo.apply(white)
+  expect(Array.from(white.ids, id => item(id).surface.map)).toEqual(papers)
   dispose()
 })
 
