@@ -29,6 +29,7 @@ import type { MqttPublisherSession } from '../links/mqttPublisher'
 import type { ExternalPlcSettings, PlcLinkSettings } from '../store/storePrefs'
 import type { PlcSetup } from '../store/storePlcs'
 import type { EditorStore } from '../store/store'
+import { withProgramCompiler } from '../program/compiledProgram'
 import { NO_PROGRAM, resendDriven, setDriven, setLinkDriven, setProgramStatus } from './program'
 import type { ProgramState } from './program'
 import type { EditorController } from '../controller'
@@ -229,9 +230,13 @@ export function syncOpcUaServer(l: PlcLinkState, p: ProgramState, ec: PlcLinkDep
   void (old ? stopUaServer(old) : Promise.resolve()).then(() => {
     if (next === null || l.uaServer !== next) return notifyExternal(l)
     void next.start()
-    if (p.uaProgram && p.plcAttached) publishToUaServer(l, ec.store, p.uaProgram)
-    else publishDocumentProgram(l, ec.store)
-    next.update(ec.plcWatch, p.plcAttached)
+    // the app can open with the server on, before the compiler that reads the program has loaded
+    return withProgramCompiler(() => {
+      if (l.uaServer !== next) return
+      if (p.uaProgram && p.plcAttached) publishToUaServer(l, ec.store, p.uaProgram)
+      else publishDocumentProgram(l, ec.store)
+      next.update(ec.plcWatch, p.plcAttached)
+    })
   }).catch((e: unknown) => console.warn('[opcua] starting the server failed:', e))
   notifyExternal(l)
 }
@@ -281,8 +286,11 @@ function syncNamedUaServers(l: PlcLinkState, p: ProgramState, ec: PlcLinkDeps): 
     void stopped.then(() => {
       if (l.namedUa.get(name)?.session !== session) return
       void session.start()
-      publishNamedUaServers(l, p, ec)
-      session.update(ec.plcWatch, p.plcAttached)
+      return withProgramCompiler(() => {
+        if (l.namedUa.get(name)?.session !== session) return
+        publishNamedUaServers(l, p, ec)
+        session.update(ec.plcWatch, p.plcAttached)
+      })
     }).catch((e: unknown) => console.warn('[opcua] starting the server failed:', e))
   }
 }
@@ -291,7 +299,7 @@ function syncNamedUaServers(l: PlcLinkState, p: ProgramState, ec: PlcLinkDeps): 
  * What each simulated controller's server publishes: its running program while one is attached, else its share of the
  * document's program as it compiles, so a SCADA can browse it before Play. An input the scene feeds is read-only.
  */
-export function publishNamedUaServers(l: PlcLinkState, p: ProgramState, ec: Pick<PlcLinkDeps, 'store'>): void {
+export function publishNamedUaServers(l: PlcLinkState, p: ProgramState, ec: Pick<PlcLinkDeps, 'store'>, opened = false): void {
   if (l.namedUa.size === 0) return
   const s = ec.store.getState()
   for (const [name, entry] of l.namedUa) {
@@ -304,7 +312,10 @@ export function publishNamedUaServers(l: PlcLinkState, p: ProgramState, ec: Pick
         // a program that does not compile publishes nothing new; Play reports why
       }
     }
-    if (!program) continue
+    if (!program) {
+      if (opened) entry.session.publish([])
+      continue
+    }
     const feeds = new Set(checkWiring(partsForController(s.scene.parts, name)).tags.filter((t) => t.writers.length > 0).map((t) => t.name))
     entry.session.publishProgram(program, feeds)
   }
@@ -364,6 +375,25 @@ export function publishDocumentProgram(l: PlcLinkState, store: EditorStore): voi
   if (program) publishToUaServer(l, store, program)
 }
 
+/**
+ * Another project opened in place: publish its program instead of the last one's, for each server and the MQTT
+ * publisher. One that does not compile publishes no variables, since the ones up belong to the project that closed.
+ */
+export function publishOpenedProject(l: PlcLinkState, p: ProgramState, ec: Pick<PlcLinkDeps, 'store'>): void {
+  if (!l.uaServer && !l.mqtt && l.namedUa.size === 0) return
+  void Promise.resolve(withProgramCompiler(() => {
+    // a program that is attached was published as it attached
+    if (p.plcAttached) return
+    const program = documentProgram(ec.store)
+    if (program) publishToUaServer(l, ec.store, program)
+    else {
+      l.uaServer?.publish([])
+      l.mqtt?.publish([])
+    }
+    publishNamedUaServers(l, p, ec, true)
+  })).catch((e: unknown) => console.warn('[opcua] publishing the opened project failed:', e))
+}
+
 /** Why a browser tab has no publisher for a plain `mqtt://` broker. */
 const MQTT_NEEDS_WEBSOCKET = "a browser tab cannot open a plain mqtt:// connection. Use the broker's WebSocket address (ws:// or wss://), or the desktop app"
 
@@ -401,10 +431,14 @@ export function syncMqtt(l: PlcLinkState, p: ProgramState, ec: PlcLinkDeps): voi
         () => notifyExternal(l),
       )
       l.mqtt = session
-      const program = p.uaProgram && p.plcAttached ? p.uaProgram : documentProgram(ec.store)
-      if (program) session.publish(programNodes(ec.store, program))
-      session.update(ec.plcWatch, p.plcAttached)
+      const published = withProgramCompiler(() => {
+        if (l.mqtt !== session) return
+        const program = p.uaProgram && p.plcAttached ? p.uaProgram : documentProgram(ec.store)
+        if (program) session.publish(programNodes(ec.store, program))
+        session.update(ec.plcWatch, p.plcAttached)
+      })
       session.start()
+      return published
     })
     .catch((e: unknown) => {
       if (l.mqttKey !== key) return

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { forEachWatchValue } from '../../core/watchTable'
 import type { PartPackage } from '../../core/parts/partPackage'
 import { PACKAGE_FORMAT } from '../../core/parts/partPackage'
@@ -6,9 +6,12 @@ import { clearPackages, registerPackage } from '../../core/parts/partRegistry'
 import type { PartInstance } from '../../core/types'
 import * as m from '../links/externalPlc'
 import type { PlcIoHost } from '../links/externalPlc'
+import type { OpcUaServerHost } from '../links/opcUaServer'
+import { installCompiler } from '../../plc/rustCompiler'
+import { programCompilerReady } from '../program/compiledProgram'
 import { DEFAULT_EXTERNAL_PLC, sanitizeExternalPlc } from '../store/storePrefs'
 import type { ExternalPlcSettings } from '../store/storePrefs'
-import { attachExternalPlc, detachExternalPlc, exchangeFrame, exchangeLinks, namedStatus, plcImage, PlcLinkState } from './plcLinks'
+import { attachExternalPlc, detachExternalPlc, exchangeFrame, exchangeLinks, namedStatus, plcImage, PlcLinkState, publishOpenedProject, stopUaServers, syncOpcUaServer } from './plcLinks'
 import type { PlcLinkDeps } from './plcLinks'
 import { ProgramState, setDriven } from './program'
 
@@ -261,4 +264,60 @@ describe('the values watched with a PLC outside the app (plcImage)', () => {
     expect(next === first).toBe(false)
     expect(next?.Run).toBe(false)
   })
+})
+
+describe('what is published as the app opens', () => {
+  it('serves the open program before the first Play, once the compiler that reads it has loaded', async () => {
+    const restore = installCompiler(undefined)
+    const defined = new Map<number, string[]>()
+    const opcUaServerHost: OpcUaServerHost = {
+      start: async ({ port }) => ({ error: '', endpoint: `opc.tcp://localhost:${port}` }),
+      define: async ({ nodes, link }) => {
+        defined.set(link ?? 0, nodes.map((n) => n.name))
+        return { error: '' }
+      },
+      update: () => {},
+      stop: async () => {},
+      onWrite: () => () => {},
+      onClients: () => () => {},
+    }
+    const base = sanitizeExternalPlc({ ...DEFAULT_EXTERNAL_PLC, uaServer: true, controllers: [{ name: 'Cell2', enabled: true }] })
+    const settings = { ...base, controllers: base.controllers.map((c) => ({ ...c, runsOn: 'app' as const, uaServer: true, uaServerPort: 4844 })) }
+    const { ec, l, p } = run(settings, [])
+    const source = `PROGRAM Main VAR Speed : INT := 5; END_VAR Speed := Speed + 1; END_PROGRAM
+PROGRAM Pack VAR Boxes : INT; END_VAR Boxes := Boxes + 1; END_PROGRAM`
+    const controller = {
+      tasks: [{ name: 'T', intervalMs: 10, priority: 1 }, { name: 'T2', intervalMs: 10, priority: 1, plc: 'Cell2' }],
+      programs: [{ name: 'Main', type: 'Main', task: 'T' }, { name: 'Pack', type: 'Pack', task: 'T2' }],
+    }
+    const state = { ...ec.store.getState(), running: false, stProgram: source, controller, stScanMs: 10 }
+    const deps = { ...ec, store: { getState: () => state }, opcUaServerHost } as unknown as PlcLinkDeps
+    try {
+      expect(programCompilerReady()).toBe(false)
+      syncOpcUaServer(l, p, deps)
+      await vi.waitFor(() => {
+        expect(defined.get(0)).toContain('Main.Speed')
+        expect(defined.get(1)).toContain('Pack.Boxes')
+      }, 10_000)
+      // another project opened in place while stopped replaces both programs
+      state.stProgram = `PROGRAM Main VAR Level : INT; END_VAR Level := 1; END_PROGRAM
+PROGRAM Pack VAR Cartons : INT; END_VAR Cartons := 1; END_PROGRAM`
+      publishOpenedProject(l, p, deps)
+      await vi.waitFor(() => {
+        expect(defined.get(0)).toContain('Main.Level')
+        expect(defined.get(0)).not.toContain('Main.Speed')
+        expect(defined.get(1)).toContain('Pack.Cartons')
+      })
+      // one that does not compile leaves nothing of the last project published
+      state.stProgram = 'PROGRAM Main VAR END_PROGRAM'
+      publishOpenedProject(l, p, deps)
+      await vi.waitFor(() => {
+        expect(defined.get(0)).toEqual([])
+        expect(defined.get(1)).toEqual([])
+      })
+    } finally {
+      stopUaServers(l)
+      restore()
+    }
+  }, 30_000)
 })

@@ -1417,6 +1417,8 @@ export class EditorController {
       }
     }
     if (s.externalPlc !== this.links.uaServerSettings) this.syncOpcUaServer()
+    // the program is loaded right after its scene, in the same task
+    if (sceneLoaded) queueMicrotask(() => linkOps.publishOpenedProject(this.links, this.program, this))
     // the view runs while this client runs, and while it draws another connection's shared run (controller/liveView.ts)
     const runningChanged = (s.running || s.liveFollowing) !== this.prevRunning
     if (runningChanged) {
