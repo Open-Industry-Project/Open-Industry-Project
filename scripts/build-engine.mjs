@@ -36,6 +36,9 @@ const standalone = [
   ['plc-exchange', 'src/plc/oipPlcExchange.generated.js'],
 ]
 const independent = name => standalone.some(([crate]) => crate === name)
+// Cargo gives a crate that is also a cdylib the same file name in every build. Two workspaces that build
+// oip-runtime with different features would link each other's copy, so each has a folder of its own.
+export const targetDir = name => independent(name) || name === 'compiler' || name === 'world' ? 'target/' + name : 'target'
 // Core Wasm modules ship as separate .wasm assets instead of inline base64 in eager JS.
 const wasmAssets = new Set([
   'runtime', 'motion', 'axis', 'robot', 'recording', 'signals',
@@ -121,7 +124,7 @@ function emit(name, output) {
     : 'export const ' + camel + 'Bytes = '
   const bytes = cmd === '--verify-source'
     ? (asset ? readFileSync(wasmFile) : Buffer.from(current.split(binding + "'")[1]?.split("'")[0] ?? '', 'base64'))
-    : readFileSync(resolve(dir, independent(name) ? 'target/' + name : 'target', target, 'release/oip_' + (name === 'compiler' ? 'plc_host' : name.replaceAll('-', '_')) + '.wasm'))
+    : readFileSync(resolve(dir, targetDir(name), target, 'release/oip_' + (name === 'compiler' ? 'plc_host' : name.replaceAll('-', '_')) + '.wasm'))
   if (!WebAssembly.validate(bytes)) throw Error('Run npm run build-engine to refresh ' + name)
   const module = new WebAssembly.Module(bytes)
   const imports = WebAssembly.Module.imports(module).map(i => i.module + '.' + i.name).sort()
@@ -188,11 +191,11 @@ function world() {
     // of a dependency that changed while Cargo was running.
     const before = sourceHash('world', '')
     cargo('rustc', '--manifest-path', 'world/Cargo.toml', '--lib', '--crate-type', 'cdylib',
-      '--release', '--target', target, '--target-dir', 'target/world', ...wasmFlags('world'))
+      '--release', '--target', target, '--target-dir', targetDir('world'), ...wasmFlags('world'))
     if (before !== sourceHash('world', '')) throw Error('World sources changed during the build. Run npm run build-engine -- --world again.')
     buildRustLicenses('world', cargoBin, checking)
   }
-  const bytes = readFileSync(cmd === '--verify-source' ? file : resolve(dir, 'target/world', target, 'release/oip_world.wasm'))
+  const bytes = readFileSync(cmd === '--verify-source' ? file : resolve(dir, targetDir('world'), target, 'release/oip_world.wasm'))
   const mod = new WebAssembly.Module(bytes)
   const imports = WebAssembly.Module.imports(mod)
   const outputs = new Set(WebAssembly.Module.exports(mod).map(e => e.name))
@@ -216,7 +219,7 @@ function main() {
   if (cmd === '--contact') return contacts()
   for (const [name, file] of standalone) {
     if (cmd && !['--check', '--test', '--verify-source', '--' + name].includes(cmd)) continue
-    const args = ['--manifest-path', name + '/Cargo.toml', '--target-dir', 'target/' + name]
+    const args = ['--manifest-path', name + '/Cargo.toml', '--target-dir', targetDir(name)]
     if (cmd === '--test') cargo('test', '--release', ...args)
     if (cmd !== '--verify-source') cargo('build', '--lib', '--release', '--target', target, ...wasmFlags(name), ...args)
     emit(name, file)
@@ -230,9 +233,9 @@ function main() {
     emit(...selected)
     return
   }
-  const compiler = ['--manifest-path', 'plc-host/Cargo.toml', '--target-dir', 'target']
+  const compiler = ['--manifest-path', 'plc-host/Cargo.toml', '--target-dir', targetDir('compiler')]
   if (cmd === '--test') {
-    cargo('test', '--release', '--manifest-path', 'plc-compiler/Cargo.toml', '--target-dir', 'target')
+    cargo('test', '--release', '--manifest-path', 'plc-compiler/Cargo.toml', '--target-dir', targetDir('compiler'))
     cargo('test', '--release', ...compiler)
   }
   if (cmd !== '--verify-source') cargo('build', '--lib', '--release', '--target', target, ...wasmFlags('compiler'), ...compiler)
