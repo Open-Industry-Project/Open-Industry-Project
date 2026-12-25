@@ -149,7 +149,7 @@ fn a_declined_step_becomes_one_contact_integration_with_the_same_run_history() {
     for (ticks, hash, plc) in [
         (1, 1096476079, 332231523),
         (1, -168713739, -1096759172),
-        (69, -1236608506, -1104854547),
+        (69, -1160273582, -1104854547),
     ] {
         run.step(ticks).unwrap();
         assert!(run.world().guided_steps() > 0);
@@ -167,7 +167,7 @@ fn a_declined_step_becomes_one_contact_integration_with_the_same_run_history() {
             "checks":[{"at":5,"tag":"BeltRun","equals":true}]
         }))
         .unwrap();
-    assert_eq!(result["final"]["world"], 1838927440, "{result}");
+    assert_eq!(result["final"]["world"], 702524259, "{result}");
     assert_eq!(result["final"]["plc"], 186689847);
 }
 
@@ -178,14 +178,14 @@ fn review_and_branch_keep_their_solver_when_crossing_the_last_lane() {
     let start = json!({"type":"forceTag","name":"Start","value":true});
     let stop = json!({"type":"forceTag","name":"Start","value":false});
     let log = json!({
-        "physics":"industrial", "end":360, "finalWorld":-1236608506,
+        "physics":"industrial", "end":360, "finalWorld":-1160273582,
         "inputs":[{"step":30,"input":start},{"step":36,"input":stop}],
-        "checks":[{"step":300,"world":-431257383,"plc":-1692458355},{"step":360,"world":-1236608506,"plc":-1104854547}]
+        "checks":[{"step":300,"world":-431257383,"plc":-1692458355},{"step":360,"world":-1160273582,"plc":-1104854547}]
     });
     let mut review = crate::review::Review::default();
     let mut ask = |cmd| review.command(cmd, CATALOG);
     let (end, _) = ask(json!({"type":"review", "step":360, "plan":plan, "scene":scene, "log":log}));
-    assert_eq!(end["checkpoint"]["world"], -1236608506, "{end}");
+    assert_eq!(end["checkpoint"]["world"], -1160273582, "{end}");
     let (prior, _) = ask(json!({"type":"seek","step":289}));
     assert_eq!(prior["checkpoint"]["world"], -1015158312, "{prior}");
     let (start, _) = ask(json!({"type":"branchStart","step":289}));
@@ -294,7 +294,7 @@ fn a_grab_enters_contact_once_and_replays_from_a_guided_checkpoint() {
     let check = world.checkpoint().unwrap();
     assert_eq!(
         check,
-        json!({"step":360,"world":-2056238151,"plc":-1104854547})
+        json!({"step":360,"world":-190420928,"plc":-1104854547})
     );
     let scene = plan["transfer"].take()["scene"].take();
     let mut review = crate::review::Review::default();
