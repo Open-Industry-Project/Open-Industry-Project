@@ -244,3 +244,37 @@ fn old_folder_rows_come_over_without_taking_a_folder_from_a_project_here() {
     let root = row(&mut reopened, "other")["path"].clone();
     assert!(reopened.call(&json!({"action":"read","root":root})).is_ok());
 }
+
+#[cfg(windows)]
+#[test]
+fn an_agent_opens_a_network_folder_only_from_the_recent_projects() {
+    let sandbox = Sandbox::new();
+    let mut state = sandbox.state();
+    let root = state.call(&json!({"action":"create","name":"line"})).unwrap()["root"].as_str().unwrap().to_owned();
+    fs::write(Path::new(&root).join("project.json"), r#"{"name":"Line"}"#).unwrap();
+
+    for path in crate::network_path::NETWORK {
+        for query in [(*path).to_owned(), format!("  {path} ")] {
+            let error = state.resolve_project(&query).unwrap_err();
+            assert!(error.contains("is a network or device path"), "{error}");
+        }
+    }
+    // This path opens the folder through the object manager, as a server's path would.
+    let global = format!(r"\\?\GLOBALROOT\??\{root}");
+    assert!(fs::metadata(&global).is_ok());
+    assert!(state.resolve_project(&global).is_err());
+    for local in [root.clone(), format!(r"\\?\{root}"), format!(r"\\.\{root}"), "Line".into()] {
+        assert_eq!(state.resolve_project(&local).unwrap(), (root.clone(), "Line".into(), true));
+    }
+
+    // The recorded folder is opened, by the path the app recorded for it. This one is
+    // absent, so the error comes from the file call.
+    let known = r"\\127.0.0.1\oip-none\line";
+    state.rows.insert("a".into(), json!({"docId":"a","path":known}));
+    for query in [known, "//127.0.0.1/OIP-none/line/", r"\\?\UNC\127.0.0.1\oip-none\line"] {
+        assert!(!state.resolve_project(query).unwrap_err().contains("network or device path"), "{query}");
+    }
+    for query in [r"\\127.0.0.1\oip-none\line2", r"\\127.0.0.1\oip-none\line\..\line2"] {
+        assert!(state.resolve_project(query).unwrap_err().contains("network or device path"), "{query}");
+    }
+}

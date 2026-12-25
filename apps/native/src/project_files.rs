@@ -13,6 +13,7 @@ use unix as os;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use crate::http::Request;
+use crate::network_path::{is_network, same_share};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -422,8 +423,21 @@ impl State {
                 .and_then(|p| canonical(p).ok())
                 .is_some_and(|parent| Self::same_path(&parent, &base))
         };
-        if Path::new(trimmed).is_absolute() {
-            let root = canonical(Path::new(trimmed))?;
+        // A network path is only compared with folders the user opened before. Opening
+        // another one would offer that computer the user's Windows login.
+        let recent = |path: &str| {
+            self.rows.values().filter_map(|row| row["path"].as_str()).find(|known| same_share(known, path))
+        };
+        let refused = || {
+            format!("{trimmed} is a network or device path. An agent can open a network folder only if it is in the user's recent projects, so ask the user to open it first")
+        };
+        let given = if is_network(trimmed) { recent(trimmed).ok_or_else(refused)? } else { trimmed };
+        if Path::new(given).is_absolute() {
+            let root = canonical(Path::new(given))?;
+            // A mapped drive shows its server only here.
+            if is_network(&root) && recent(&root).is_none() {
+                return Err(refused());
+            }
             if !Path::new(&root).join("project.json").is_file() {
                 return Err(format!("{trimmed} is not a project folder (it has no project.json)"));
             }
@@ -442,6 +456,9 @@ impl State {
             [only] => {
                 let root = only["path"].as_str().unwrap_or("").to_owned();
                 let name = only["name"].as_str().unwrap_or("").to_owned();
+                if is_network(&root) && recent(&root).is_none() {
+                    return Err(refused());
+                }
                 Ok((root.clone(), name, opens_unasked(&root)))
             }
             [] => Err(format!("no project named '{trimmed}' (list_projects lists them; a folder elsewhere is given by its absolute path)")),

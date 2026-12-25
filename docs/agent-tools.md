@@ -170,6 +170,7 @@ The server listens only on loopback (`127.0.0.1:5189`), requires JSON POST to `/
 - `capture_view` with `from: 'window'` captures visible dialogs and panels.
 - `import_asset` reads local GLB, STEP, USD, URDF and Xacro files (up to 200 MiB including companion files via [model.rs](../apps/native/src/services/model.rs)).
 - `open_project` opens recent or default-folder projects immediately, asks confirmation for folders elsewhere, and creates new folders under the default projects folder when `create: true`.
+- On Windows these tools refuse a network path (`\\server\share`, `\\?\UNC\...`) or a device path before any file call, since opening one offers that computer the user's Windows login. `open_project` opens a network folder only if it is in the user's recent projects. An import leaves out a mesh that a URDF names on a network path. The check reads the path's text, so it does not cover a mapped drive or a local link that leads to a server ([network_path.rs](../apps/native/src/network_path.rs)).
 
 ## Limits
 

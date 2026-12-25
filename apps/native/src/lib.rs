@@ -5,6 +5,7 @@ mod host;
 mod http;
 mod legacy;
 mod link;
+mod network_path;
 mod placement;
 mod platform;
 mod project_files;

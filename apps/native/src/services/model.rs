@@ -1,5 +1,6 @@
 //! Model and robot file reader for MCP import_model and import_robot.
 //! Mirrors apps/desktop/mcpServer.cjs readModel without walking arbitrary folders for URDF.
+use crate::network_path::is_network;
 use base64::prelude::*;
 use serde_json::{Value, json};
 use std::{
@@ -60,6 +61,9 @@ fn file_name(path: &Path) -> String {
 
 /// Read a supported model or robot file (and its sidecar layers/meshes when required).
 pub(super) fn read_model(raw: &str) -> Value {
+    if is_network(raw) {
+        return json!({"error": format!("{raw} is a network or device path. Copy the file to this computer and give its local path")});
+    }
     let path = Path::new(raw);
     if raw.is_empty() || !path.is_absolute() {
         return json!({"error": format!("not an absolute file path: {raw}")});
@@ -153,15 +157,7 @@ fn read_urdf(path: &Path, bytes: &[u8]) -> Result<Value, String> {
     let mut seen = HashSet::from([path.to_path_buf()]);
     let mut total = bytes.len();
     for name in extract_xml_filenames(&text) {
-        let full = if let Some(rest) = strip_prefix_ci(&name, "package://") {
-            let after_pkg = rest.split_once('/').map_or("", |(_, tail)| tail);
-            dir.join(after_pkg)
-        } else if let Some(rest) = strip_prefix_ci(&name, "file://") {
-            PathBuf::from(rest)
-        } else {
-            let p = Path::new(&name);
-            if p.is_absolute() { p.to_path_buf() } else { own.join(p) }
-        };
+        let Some(full) = mesh_path(&name, own, &dir) else { continue };
         if !is_urdf_side(&ext_lower(&full)) || !seen.insert(full.clone()) {
             continue;
         }
@@ -189,6 +185,20 @@ fn read_urdf(path: &Path, bytes: &[u8]) -> Result<Value, String> {
         "files": files,
         "root": root_rel,
     }))
+}
+
+/// Where a mesh that a URDF names is. A joined path can become a network path, so the
+/// result is what gets checked. None leaves the mesh out, as a missing file does.
+fn mesh_path(name: &str, own: &Path, dir: &Path) -> Option<PathBuf> {
+    let full = if let Some(rest) = strip_prefix_ci(name, "package://") {
+        let after_pkg = rest.split_once('/').map_or("", |(_, tail)| tail);
+        dir.join(after_pkg)
+    } else if let Some(rest) = strip_prefix_ci(name, "file://") {
+        PathBuf::from(rest)
+    } else {
+        own.join(name)
+    };
+    (!is_network(&full.to_string_lossy())).then_some(full)
 }
 
 fn collect_xacro_dir(
@@ -409,6 +419,52 @@ mod tests {
         let upaths: Vec<_> = us["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
         assert!(upaths.contains(&"main.usda") && upaths.contains(&"textures/albedo.png"));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_paths_are_refused_and_local_device_paths_still_open() {
+        let root = std::env::temp_dir().join(format!("oip-model-network-{}", std::process::id()));
+        fs::create_dir_all(root.join("urdf")).unwrap();
+        fs::write(root.join("part.glb"), b"glTF").unwrap();
+        fs::write(root.join("near.stl"), b"NEAR").unwrap();
+        fs::write(root.join("far.stl"), b"FAR").unwrap();
+        let base = root.to_str().unwrap();
+
+        for path in crate::network_path::NETWORK {
+            for ext in [".glb", ".urdf"] {
+                let error = read_model(&format!("{path}{ext}"))["error"].as_str().unwrap().to_owned();
+                assert!(error.contains("is a network or device path"), "{error}");
+            }
+        }
+        // This path opens a local file through the object manager, as a server's path would.
+        let global = format!(r"\\?\GLOBALROOT\??\{base}\part.glb");
+        assert!(fs::metadata(&global).is_ok());
+        assert!(read_model(&global)["error"].is_string());
+        for prefix in [r"\\?\", r"\\.\"] {
+            assert_eq!(read_model(&format!(r"{prefix}{base}\part.glb"))["name"], "part.glb");
+        }
+
+        let (own, dir) = (root.join("urdf"), root.as_path());
+        for path in crate::network_path::NETWORK {
+            for name in [format!("{path}.stl"), format!("file://{path}.stl"), format!("package://bot/{path}.stl")] {
+                // Joined to a folder, `\??\` is a name on the folder's own drive, and one no file can have.
+                let local = path.starts_with(r"\??\").then(|| root.join(path));
+                let found = mesh_path(&name, &own, dir);
+                assert!(found.is_none() || found.is_some_and(|p| local.is_some_and(|l| p.starts_with(l.parent().unwrap()))), "{name}");
+            }
+        }
+        let urdf = root.join("urdf/bot.urdf");
+        let far = format!(r"\\?\GLOBALROOT\??\{base}\far.stl");
+        assert!(fs::metadata(&far).is_ok());
+        fs::write(&urdf, format!(r#"<robot><mesh filename="{far}"/><mesh filename="../near.stl"/></robot>"#)).unwrap();
+        for prefix in ["", r"\\.\"] {
+            let robot = read_model(&format!("{prefix}{}", urdf.display()));
+            let meshes: Vec<_> = robot["files"].as_array().unwrap().iter().skip(1)
+                .map(|f| BASE64_STANDARD.decode(f["bytes"].as_str().unwrap()).unwrap()).collect();
+            assert_eq!(meshes, [b"NEAR"], "{prefix}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }
