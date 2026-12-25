@@ -247,6 +247,37 @@ mod tests {
         Ok(())
     }
 
+    // Each program has an earlier division, so a site matched to the wrong one names the wrong line.
+    #[test]
+    fn a_fault_names_its_statement_through_every_pass_that_rewrites_the_text() -> Result<()> {
+        let programs = [
+            "NAMESPACE Lib\nFUNCTION_BLOCK Half\nVAR_INPUT i : INT; END_VAR\nVAR q : INT; END_VAR\nq := 8 / 2;\nq := 8 / i; // here\nEND_FUNCTION_BLOCK\nEND_NAMESPACE\nPROGRAM Main VAR f1 : Lib.Half; END_VAR\nf1(i := 0);\nEND_PROGRAM",
+            "FUNCTION Half : INT\nVAR_INPUT i : INT; END_VAR\nHalf := 8 / 2;\nHalf := 8 / i; // here\nEND_FUNCTION\nPROGRAM Main\nVAR n : INT; p : REF_TO INT; END_VAR\np := REF(n);\nn := 6 / 3;\np^ := Half(0);\nEND_PROGRAM",
+            "FUNCTION Half : INT\nVAR_INPUT i : INT; END_VAR\nHalf := i / 2;\nEND_FUNCTION\nPROGRAM Main\nVAR n, z : INT; p : REF_TO INT; END_VAR\np := REF(n);\nn := Half(4);\nn := 6 / z; // here\nn := 6 / 3;\nEND_PROGRAM",
+            "CLASS C\nVAR s : INT; END_VAR\nMETHOD PUBLIC M : INT\nVAR_INPUT i : INT; END_VAR\ns := 4 / 2;\nM := s / i; // here\nEND_METHOD\nEND_CLASS\nPROGRAM Main\nVAR c1 : C; n : INT; END_VAR\nn := 8 / 2;\nn := c1.M(i := 0);\nEND_PROGRAM",
+            "TYPE Box : STRUCT id : INT; END_STRUCT; END_TYPE\nPROGRAM Main\nVAR a : ARRAY[1..3] OF Box; p : REF_TO Box; i : INT := 3; END_VAR\ni := i + 1;\np := REF(a[i]); // here\np^.id := 1;\nEND_PROGRAM",
+            "PROGRAM Main\nVAR CONSTANT LongName : INT := 4; END_VAR\nVAR a : BOOL := TRUE; z, n : INT; c : BOOL; END_VAR\nLADDER\n|a| (c);\nEND_LADDER\nn := LongName / 2;\nn := LongName / z; // here\nEND_PROGRAM",
+            "TYPE Level : INT(1..5); Tank : STRUCT fill : Level; END_STRUCT; END_TYPE\nPROGRAM Main\nVAR t : Tank; k : INT := 9; END_VAR\nt.fill := 2;\nt.fill := k; // here\nEND_PROGRAM",
+        ];
+        for source in programs {
+            let text = source.encode_utf16().collect::<Vec<_>>();
+            let image = Compiler::default()
+                .compile(&text)
+                .unwrap_or_else(|| panic!("{:?}\n{source}", oip_plc_compiler::diagnose(&text)));
+            let mut program = Program::load(&image)?;
+            assert!(program.scan(1.).is_err(), "{source}");
+            let fault = ScanFault::read(program.arena()).unwrap();
+            let (at, _) = image.fault_site(fault.body, fault.offset).unwrap();
+            let line = source[..at as usize].matches('\n').count();
+            assert!(
+                source.lines().nth(line).unwrap().ends_with("// here"),
+                "line {}\n{source}",
+                line + 1
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn unmarked_traps_clear_the_temporary_copy_count() {
         let mut arena = [0, 0, 0, 0, 11, 22, 33, 44, 55];

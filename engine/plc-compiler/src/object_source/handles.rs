@@ -143,15 +143,29 @@ impl Context<'_> {
             ));
             return self.child(&p, &lo.to_string());
         }
-        let id = d.name(i)?;
-        let subscript = self.access(s, id)?;
-        if subscript.ty != "INT" {
+        let at = d.offsets[*i];
+        let value = self.expr(s, i, 1, 0)?;
+        d.require(i, "]")?;
+        if let Value::Place(p) = &value
+            && !crate::source::scalar(&p.ty).is_some_and(|ty| ty.number() && !ty.real())
+        {
             return None;
         }
-        d.require(i, "]")?;
-        let index = self.scratch("INT")?;
-        let source = self.read(&subscript)?;
-        self.body.push_str(&format!("{index}:={source}; IF ({index}<{lo}) OR ({index}>{hi}) THEN OIP_FN_ARRAY_BOUND({index}, {lo}, {hi}); END_IF;\n"));
+        let int = matches!(&value, Value::Place(p) if p.ty == "INT");
+        let source = self.scalar(value)?;
+        let index = if int {
+            self.scratch("INT")?
+        } else {
+            // The fault reports a value wider than INT from this pair of slots.
+            self.counter += 1;
+            let n = self.counter;
+            self.declarations.push_str(&format!(
+                "VAR OIP_PAD_RANGE_{n}:LINT; OIP_PAD_DELTA_{n}:DINT; END_VAR\n"
+            ));
+            self.limit()?;
+            format!("OIP_PAD_RANGE_{n}")
+        };
+        self.body.push_str(&format!("{index}:={source}; IF ({index}<{lo}) OR ({index}>{hi}) THEN OIP_FN_ARRAY_BOUND_AT_{at}({index}, {lo}, {hi}); END_IF;\n"));
         let mut targets = Vec::new();
         for n in lo..=hi {
             let child = self.child(&p, &n.to_string())?;
