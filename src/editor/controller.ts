@@ -1,3 +1,4 @@
+import { demoPresents } from './demo/demoPresents'
 import { hitParts } from './program/breakpointParts'
 import type { BoxFrame } from '../core/frame'
 import { subscribePartDiagnostics } from '../core/parts/partDiagnostics'
@@ -338,6 +339,7 @@ export class EditorController {
     this.prevDisplayUnits = sceneDisplayUnits(s.scene)
     this.camera.projection = s.projection
     this.prevSceneLoads = store.sceneLoads
+    view.setPresents(demoPresents(s.demoSession))
     view.syncScene(s.scene)
     view.setSelection(s.selectedIds)
     view.setRunning(s.running)
@@ -1296,6 +1298,8 @@ export class EditorController {
     // session, and a flag the hand-off only ever cleared would make it once per session. The second
     // fork would fall through to the scene-switch branch and reframe the new slot from scratch.
     const demoRetired = this.prevDemoSession && !s.demoSession
+    // Only the demo is wrapped. A project forked from it is the user's own and gets cardboard.
+    if (s.demoSession !== this.prevDemoSession) this.view.setPresents(demoPresents(s.demoSession))
     this.prevDemoSession = s.demoSession
     if (demoRetired) {
       // A demo peek just ended, and the store says how (EditorStore.demoForkedSlot). The two endings

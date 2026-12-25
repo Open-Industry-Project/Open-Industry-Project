@@ -12,7 +12,7 @@ import { cargoBoxMesh } from '../parts/cargoBoxMesh'
 import { palletMesh } from '../parts/palletMesh'
 import { toteMesh } from '../parts/toteMesh'
 import { BagMesh } from './bagMesh'
-import { CARGO_BOX_TEXTURES, PALLET_TEXTURES, POLYBAG_TEXTURES } from './cargoTextures'
+import { CARGO_BOX_TEXTURES, PALLET_TEXTURES, POLYBAG_TEXTURES, PRESENT_PAPERS, PRESENT_RELIEF } from './cargoTextures'
 import { Film } from './film'
 import { mesh, ParcelMesh, type Mesh } from './mesh'
 import type { Target } from './piece'
@@ -33,6 +33,8 @@ class Body {
   ref?: CargoShapeRef
   /** Its mesh holds its colour, so a new one needs a new mesh. */
   painted = false
+  /** Picks the wrapping of a present. Unset on any other body. */
+  wrap?: number
   readonly slots: { item: Instance<Target>; local?: number[]; tinted: boolean; dressing?: boolean }[] = []
   private version = -1
   private base: number[]
@@ -100,6 +102,9 @@ function isBag(ref: CargoShapeRef | undefined) {
 }
 const byte = (c: number) => Math.min(255, Math.max(0, Math.round(c * 255)))
 const hex = ([r, g, b]: Vec3) => '#' + ((byte(r) << 16) | (byte(g) << 8) | byte(b)).toString(16).padStart(6, '0')
+/** A coloured box takes the white paper, because its colour multiplies the paper's own. */
+const paperOf = (wrap: number, r: number, g: number, b: number) =>
+  r === 1 && g === 1 && b === 1 ? Math.imul(wrap, 0x9e3779b1) >>> 30 : 0
 const sameTint = (b: Body, f: BoxFrame, o: number) =>
   b.tint[0] === f.colors[o] && b.tint[1] === f.colors[o + 1] && b.tint[2] === f.colors[o + 2]
 
@@ -112,6 +117,9 @@ export class Cargo {
   private products = new WeakMap<Template, Product>()
   private shapes = new Map<string, Mesh>()
   private cardboard?: [Surface, Surface]
+  /** Draw new boxes as Christmas presents. Factory.setPresents rebuilds the ones already there. */
+  presents = false
+  private papers: Surface[] = []
   private wood?: Surface
   private bagFilm?: Surface
   private film: Film
@@ -229,7 +237,7 @@ export class Cargo {
     item.color = [c[0] * linear(tint[0]), c[1] * linear(tint[1]), c[2] * linear(tint[2]), c[3]]
   }
 
-  private material(maps: typeof CARGO_BOX_TEXTURES | typeof PALLET_TEXTURES | typeof POLYBAG_TEXTURES) {
+  private material(maps: { color: string; normal: string; roughness: string }) {
     const textures = this.templates.textures
     // The pallet packs contact shadows and steel nail heads beside roughness.
     const packed = maps === PALLET_TEXTURES
@@ -245,6 +253,10 @@ export class Cargo {
     // Choose the printed faces by body id. The vertex stage applies the offset
     // so even a mixed stack can share a single WebGL fragment material.
     return this.cardboard[Math.imul(id, 0x9e3779b1) < 0 ? 1 : 0]
+  }
+
+  private present(paper: number) {
+    return this.papers[paper] ??= this.material({ ...PRESENT_RELIEF, color: PRESENT_PAPERS[paper]! })
   }
 
   private bagSurface() {
@@ -265,7 +277,7 @@ export class Cargo {
     return geometry
   }
 
-  private create(b: Body, ref: CargoShapeRef | undefined, deformation?: Float32Array, polybag = false) {
+  private create(b: Body, ref: CargoShapeRef | undefined, deformation: Float32Array | undefined, polybag: boolean, wrap: number) {
     const { id, partId, size, kind } = b
     const target: Target = { frameId: id, partId: partId ?? undefined }
     if (polybag) {
@@ -318,7 +330,7 @@ export class Cargo {
       : box
     const surface = tote ? finish(0xffffff) : pallet
       ? this.wood ??= this.material(PALLET_TEXTURES)
-      : this.carton(id)
+      : this.presents ? this.present(paperOf(b.wrap = wrap, ...b.tint)) : this.carton(id)
     const local = geometry === box ? fromTRS(undefined, undefined, times(size, 0.5)) : undefined
     const item = this.table.add(target, geometry, surface, local, true, b)
     this.tint(item, b.tint)
@@ -376,7 +388,7 @@ export class Cargo {
       this.poses.read(frame)
       this.moveRows(frame, rows)
       this.film.apply(frame.dressings, this.bodies)
-    } else this.apply(frame)
+    } else this.apply(frame, true)
     return { before, rows }
   }
 
@@ -390,7 +402,7 @@ export class Cargo {
     }
     return true
   }
-  apply(frame: BoxFrame) {
+  apply(frame: BoxFrame, authored = false) {
     const before = this.previous
     const rows = this.poses.read(frame)
     const revision = registryRevision()
@@ -425,12 +437,12 @@ export class Cargo {
         }
       }
     }
-    this.layout(frame, revision, published)
+    this.layout(frame, revision, authored, published)
     this.previous = frame
     this.film.apply(frame.dressings, this.bodies)
   }
 
-  private layout(frame: BoxFrame, revision: number, published?: BoxFrame) {
+  private layout(frame: BoxFrame, revision: number, authored: boolean, published?: BoxFrame) {
     // A queued update refers to the old layout. The next complete pose
     // sample supersedes it, including rotations from an earlier step.
     const pending = published && this.table.bodies.detach(this.ordered)
@@ -453,6 +465,7 @@ export class Cargo {
         (b.ref !== ref && JSON.stringify(b.ref) !== JSON.stringify(ref)))
       if (b && (replaced || b.kind !== kind || b.partId !== partId || b.shape !== shape || !!deformation !== b.soft ||
           (b.painted && !sameTint(b, frame, t)) ||
+          (b.wrap !== undefined && paperOf(b.wrap, ...b.tint) !== paperOf(b.wrap, frame.colors[t]!, frame.colors[t + 1]!, frame.colors[t + 2]!)) ||
           (!deformation && (sx !== b.size[0] || sy !== b.size[1] || sz !== b.size[2])))) {
         this.release(b)
         b = undefined
@@ -480,7 +493,9 @@ export class Cargo {
         b = new Body(id, partId, kind, tint, [sx, sy, sz], shape, !!deformation, seen, i, this.live, model, rotation)
         if (partId) this.owners = undefined
         this.bodies.set(id, b)
-        this.create(b, ref, deformation, kind === CARGO_KIND_BOX && !!shape && isBag(frame.shapeRefs?.[shape]))
+        // Authored ids differ from the run's. The run numbers authored cargo from 1 in scene order,
+        // so the authored row gives a present the same paper before, during and after Play.
+        this.create(b, ref, deformation, kind === CARGO_KIND_BOX && !!shape && isBag(frame.shapeRefs?.[shape]), authored ? i + 1 : id)
       } else {
         b.seen = seen
         if (!published) b.setPose(frame, i)
