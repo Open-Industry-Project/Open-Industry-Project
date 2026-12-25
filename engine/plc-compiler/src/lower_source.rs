@@ -897,8 +897,25 @@ fn lower_shifted(
             if !allow_constants {
                 return None;
             }
-            let (text, origins) = crate::constant_source::expand(source, tokens)?;
+            // A coil or a block output on a sheet can write a constant. Resolve
+            // names in the statements the sheet stands for.
             let mut fresh = Vec::new();
+            if (0..rows.len()).any(|i| {
+                let name = &source[rows[i][1] as usize..rows[i][2] as usize];
+                (eq_ascii(name, b"LADDER") || eq_ascii(name, b"FBD"))
+                    && lexer::opens_sheet(source, rows, i)
+            }) {
+                let sheets = diagrams(source, tokens)?;
+                lexer::lex(&sheets.text, &mut fresh);
+                let inner = lower_once(&sheets.text, &fresh, true)??;
+                let mut moved = Expansion::rewritten(None, inner.text, Vec::new(), false);
+                moved.move_sites(|at| unshift(sheets.operand_offset(at), shifts));
+                let mut result =
+                    Expansion::rewritten(Some(sheets), moved.text, inner.names, inner.functions);
+                result.constants = true;
+                return Some(Some(result));
+            }
+            let (text, origins) = crate::constant_source::expand(source, tokens)?;
             lexer::lex(&text, &mut fresh);
             let mut result = lower_once(&text, &fresh, false)?.unwrap_or(Expansion::plain(text));
             result.move_sites(|at| unshift(origin(&origins, at), shifts));

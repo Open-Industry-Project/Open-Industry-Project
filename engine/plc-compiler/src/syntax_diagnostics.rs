@@ -391,7 +391,7 @@ impl Cursor<'_, '_> {
         while self.doc.key(after) == "." && self.doc.kind(after + 1) == IDENT {
             after += 2;
         }
-        matches!(self.doc.key(after), ":" | ",")
+        matches!(self.doc.key(after), ":" | "," | "..")
     }
     fn case_integer(&mut self) -> Check {
         if matches!(self.key(), "+" | "-") {
@@ -416,7 +416,11 @@ impl Cursor<'_, '_> {
                     }
                 } else {
                     self.case_integer()?;
-                    if self.take("..") {
+                }
+                if self.take("..") {
+                    if self.kind() == IDENT {
+                        self.i += 1;
+                    } else {
                         self.case_integer()?;
                     }
                 }

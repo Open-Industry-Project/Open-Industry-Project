@@ -10,17 +10,27 @@ use crate::{
     source,
     source_build::word,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+#[path = "constant_calls.rs"]
+mod calls;
+use calls::{Calls, path_end};
 
 const PREFIX: &str = "OIP_CONST_";
 
+#[derive(Clone)]
 struct Constant {
-    ty: Scalar,
+    /// None is a type the program declares, or an array.
+    ty: Option<Scalar>,
+    /// The words of its declared type.
+    spelled: Vec<String>,
     value: Option<i128>,
+    /// The initial value as one literal, or empty when it is not one.
     literal: String,
     owner: usize,
     declared: usize,
-    aggregate: bool,
+    /// A constant that is only read from its cell, never folded.
+    opaque: bool,
 }
 
 impl Constant {
@@ -29,11 +39,41 @@ impl Constant {
     }
 }
 
+/// The constants of each name, one for each scope that declares it.
+#[derive(Default)]
+struct Symbols {
+    named: HashMap<String, Vec<Constant>>,
+    /// Every name a POU declares for itself, which hides a global.
+    local: HashSet<(usize, String)>,
+}
+
+impl Symbols {
+    /// The constant a name means in a scope, declared before or after it.
+    fn resolve(&self, name: &str, scope: usize) -> Option<&Constant> {
+        let found = self.named.get(name)?;
+        found.iter().find(|c| c.owner == scope).or_else(|| {
+            if self.local.contains(&(scope, name.to_owned())) {
+                return None;
+            }
+            found.iter().find(|c| c.owner == 0)
+        })
+    }
+
+    fn insert(&mut self, name: &str, constant: Constant) -> Option<()> {
+        let found = self.named.entry(name.to_owned()).or_default();
+        if found.iter().any(|c| c.owner == constant.owner) {
+            return None;
+        }
+        found.push(constant);
+        Some(())
+    }
+}
+
 struct Expression<'a> {
     words: &'a [String],
     first: usize,
     scope: usize,
-    symbols: &'a HashMap<String, Constant>,
+    symbols: &'a Symbols,
     at: usize,
     code: Vec<u32>,
 }
@@ -58,11 +98,11 @@ impl Expression<'_> {
                 self.at += 1;
             }
             _ => {
-                let (ty, n) = if let Some(c) = self.symbols.get(key) {
+                let (ty, n) = if let Some(c) = self.symbols.resolve(key, self.scope) {
                     if !c.visible(self.scope, self.first) {
                         return None;
                     }
-                    (c.ty, c.value?)
+                    (c.ty?, c.value?)
                 } else if let Some((ty, _)) = crate::source_body::numeric::typed(key) {
                     (ty, crate::source_body::numeric::case_label(key, false)?)
                 } else {
@@ -98,12 +138,7 @@ impl Expression<'_> {
     }
 }
 
-fn fold(
-    words: &[String],
-    first: usize,
-    scope: usize,
-    symbols: &HashMap<String, Constant>,
-) -> Option<i128> {
+fn fold(words: &[String], first: usize, scope: usize, symbols: &Symbols) -> Option<i128> {
     let mut e = Expression {
         words,
         first,
@@ -138,21 +173,104 @@ fn construct(src: &[u16], rows: &[[u32; STRIDE]], words: &[String], i: usize) ->
     }
 }
 
+/// Report a write to the constant at a word, spelled as the program spells it.
+fn refuse_write(src: &[u16], tokens: &[u32], at: usize, pin: Option<&str>) {
+    crate::diagnostics::record_tok(tokens, at, false, || {
+        let [_, from, to, ..] = tokens.as_chunks::<STRIDE>().0[at];
+        let name = String::from_utf16_lossy(&src[from as usize..to as usize]);
+        match pin {
+            Some(pin) => format!("cannot pass CONSTANT '{name}' to VAR_IN_OUT '{pin}'"),
+            None => format!("cannot assign to CONSTANT '{name}'"),
+        }
+    });
+}
+
+/// Whether a word names a member or a parameter, and not a variable.
+fn label(words: &[String], i: usize) -> bool {
+    let prev = i.checked_sub(1).map_or("", |i| words[i].as_str());
+    let next = words.get(i + 1).map_or("", String::as_str);
+    matches!(prev, "." | "#") || next == "=>" || next == ":=" && matches!(prev, "(" | ",")
+}
+
+/// Refuse a reference that would store into the read-only variable at a word.
+fn read_only(src: &[u16], tokens: &[u32], words: &[String], calls: &Calls, i: usize) -> Option<()> {
+    if let Some(pin) = calls.written_by(i) {
+        refuse_write(src, tokens, i, Some(pin));
+        return None;
+    }
+    if i > 0 && words[i - 1] == "=>"
+        || words.get(path_end(words, i)?).map(String::as_str) == Some(":=")
+    {
+        refuse_write(src, tokens, i, None);
+        return None;
+    }
+    Some(())
+}
+
+/// Whether a word stands in the labels of a CASE branch. No other statement has a list before a colon.
+fn case_label(rows: &[[u32; STRIDE]], words: &[String], i: usize) -> bool {
+    let end = (i..words.len()).find(|&k| {
+        !matches!(words[k].as_str(), "," | ".." | "-" | "+")
+            && !matches!(rows[k][0], lexer::IDENT | lexer::NUM)
+    });
+    end.is_some_and(|end| words[end] == ":")
+}
+
+/// The types a program declares, each with the position of its definition.
+fn declared_types(words: &[String]) -> HashMap<&str, usize> {
+    let mut found = HashMap::new();
+    let mut inside = false;
+    let mut structure = false;
+    for (i, key) in words.iter().enumerate() {
+        match key.as_str() {
+            "TYPE" => inside = true,
+            "END_TYPE" => inside = false,
+            "STRUCT" => structure = inside,
+            "END_STRUCT" => structure = false,
+            _ if inside
+                && !structure
+                && words.get(i + 1).is_some_and(|w| w == ":")
+                && matches!(words[i - 1].as_str(), "TYPE" | ";" | "END_STRUCT") =>
+            {
+                found.insert(key.as_str(), i + 2);
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The elementary type a name stands for. None is a structure, an array, an enumeration or a subrange.
+fn elementary(words: &[String], types: &HashMap<&str, usize>, mut at: usize) -> Option<Scalar> {
+    for _ in 0..32 {
+        let name = words.get(at)?.as_str();
+        if let Some(&next) = types.get(name) {
+            at = next;
+            continue;
+        }
+        let text = matches!(name, "STRING" | "WSTRING" | "USTRING");
+        return source::scalar(name).filter(|_| text || words.get(at + 1).is_none_or(|w| w != "("));
+    }
+    None
+}
+
 // A CONSTANT external can borrow a writable global for read access in
 // one POU. The qualifier cannot be folded to the initial value, as a
 // different POU can write the same cell before it is read.
-fn external_reads(src: &[u16], rows: &[[u32; STRIDE]], words: &[String]) -> Option<Vec<u16>> {
+fn external_reads(src: &[u16], tokens: &[u32], words: &[String]) -> Option<Vec<u16>> {
+    let rows = tokens.as_chunks::<STRIDE>().0;
     if words.iter().enumerate().any(|(i, w)| {
         w.starts_with(PREFIX)
             || matches!(
                 w.as_str(),
-                "VAR_IN_OUT" | "REF" | "REF_TO" | "VAR_ACCESS" | "LADDER" | "FBD"
+                "REF" | "REF_TO" | "VAR_ACCESS" | "LADDER" | "FBD"
             ) && construct(src, rows, words, i)
     }) {
         return None;
     }
+    let calls = Calls::new(words);
     let mut out = src.to_vec();
-    let mut scopes = vec![std::collections::HashSet::new()];
+    let mut scopes = vec![HashSet::new()];
     let mut i = 0;
     while i + 1 < words.len() {
         let key = words[i].as_str();
@@ -175,13 +293,11 @@ fn external_reads(src: &[u16], rows: &[[u32; STRIDE]], words: &[String]) -> Opti
                     }
                     continue;
                 }
-                if words.get(i)? != ":"
-                    || source::scalar(words.get(i + 1)?).is_none()
-                    || words.get(i + 2)? != ";"
-                {
+                let end = i + words[i..].iter().position(|w| w == ";")?;
+                if words.get(i)? != ":" || words[i..end].iter().any(|w| w == ":=") {
                     return None;
                 }
-                i += 3;
+                i = end + 1;
             }
             if first == i {
                 return None;
@@ -193,7 +309,7 @@ fn external_reads(src: &[u16], rows: &[[u32; STRIDE]], words: &[String]) -> Opti
             if scopes.len() > 32 {
                 return None;
             }
-            scopes.push(std::collections::HashSet::new());
+            scopes.push(HashSet::new());
         } else if matches!(
             key,
             "END_FUNCTION" | "END_FUNCTION_BLOCK" | "END_METHOD" | "END_CLASS" | "END_PROPERTY"
@@ -201,10 +317,10 @@ fn external_reads(src: &[u16], rows: &[[u32; STRIDE]], words: &[String]) -> Opti
             scopes.pop()?;
         } else if key == "END_PROGRAM" {
             scopes.last_mut()?.clear();
-        } else if scopes.iter().any(|frame| frame.contains(&words[i]))
-            && (matches!(words[i + 1].as_str(), ":=" | "." | "[") || i > 0 && words[i - 1] == "=>")
-        {
-            return None;
+        } else if scopes.iter().any(|frame| frame.contains(&words[i])) {
+            if !label(words, i) {
+                read_only(src, tokens, words, &calls, i)?;
+            }
         }
         i += 1;
     }
@@ -223,18 +339,29 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32,
             .windows(2)
             .all(|w| w[1] != "CONSTANT" || w[0] == "VAR_EXTERNAL")
     {
-        return Some((external_reads(src, rows, &words)?, Vec::new()));
+        return Some((external_reads(src, tokens, &words)?, Vec::new()));
     }
-    let mut symbols = HashMap::<String, Constant>::new();
+    let mut symbols = Symbols::default();
+    // A writable global that a scope declares as a CONSTANT external.
+    let mut borrowed = HashSet::new();
     let mut edited = Vec::new();
-    let mut declarations = std::collections::HashSet::new();
+    let mut declarations = HashSet::new();
     let mut scope = 1usize;
     let mut scopes = vec![scope; rows.len()];
     // The address pass enforces read-only bindings for outer constants.
     // A function must not see a constant from its caller's local scope.
     let references =
         (0..words.len()).any(|i| words[i] == "REF_TO" && construct(src, rows, &words, i));
+    let calls = Calls::new(&words);
     let mut function = false;
+    let types = declared_types(&words);
+    for d in &calls.declarations {
+        if let Some(owner) = d.owner
+            && !matches!(words[d.section].as_str(), "VAR_GLOBAL" | "VAR_EXTERNAL")
+        {
+            symbols.local.insert((owner + 1, words[d.name].clone()));
+        }
+    }
     let config = words
         .iter()
         .position(|w| w == "CONFIGURATION")
@@ -243,7 +370,7 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32,
     while i + 1 < rows.len() {
         let key = words[i].as_str();
         match key {
-            "FUNCTION" if !function && scope == 1 && (!references || symbols.is_empty()) => {
+            "FUNCTION" if !function && scope == 1 && (!references || symbols.named.is_empty()) => {
                 scope = i + 2;
                 function = true;
             }
@@ -261,16 +388,9 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32,
             _ => {}
         }
         if key.starts_with(PREFIX)
-            || matches!(
-                key,
-                "VAR_IN_OUT" | "METHOD" | "LADDER" | "FBD" | "EXTENDS" | "INTERFACE"
-            ) && construct(src, rows, &words, i)
+            || matches!(key, "METHOD" | "LADDER" | "FBD" | "EXTENDS" | "INTERFACE")
+                && construct(src, rows, &words, i)
         {
-            if key == "VAR_IN_OUT" && words.iter().any(|w| w == "CONSTANT") {
-                crate::diagnostics::record_span(0, 1, 1, 1, false, || {
-                    "cannot pass CONSTANT to VAR_IN_OUT".into()
-                });
-            }
             return None;
         }
         // A named type can reference globals, never a POU's local constants.
@@ -292,9 +412,6 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32,
             qualifier = qualifier.checked_sub(1)?;
         }
         let section = words[qualifier].as_str();
-        if function && section != "VAR_EXTERNAL" {
-            return None;
-        }
         let owner = match section {
             "VAR_GLOBAL" => 0,
             "VAR" | "VAR_EXTERNAL" => scope,
@@ -304,67 +421,67 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32,
         i += 1;
         let start = i;
         while words.get(i)? != "END_VAR" {
-            if rows[i][0] != lexer::IDENT
-                || words.get(i + 1)? != ":"
-                || words[i].starts_with(PREFIX)
+            let mut names = vec![i];
+            while words.get(i + 1)? == "," {
+                i += 2;
+                names.push(i);
+            }
+            if words.get(i + 1)? != ":"
+                || names
+                    .iter()
+                    .any(|&n| rows[n][0] != lexer::IDENT || words[n].starts_with(PREFIX))
             {
                 return None;
             }
-            let name = &words[i];
-            declarations.insert(i);
-            scopes[i] = scope;
-            if words.get(i + 2).map(String::as_str) == Some("ARRAY") && section != "VAR_EXTERNAL" {
-                let end = i + 3 + words.get(i + 3..)?.iter().position(|s| s == ";")?;
-                if !words[i + 3..end].iter().any(|s| s == ":=") {
-                    return None;
-                }
-                if symbols
-                    .insert(
-                        name.clone(),
-                        Constant {
-                            owner,
-                            ty: Scalar::Int,
-                            value: None,
-                            literal: String::new(),
-                            declared: i,
-                            aggregate: true,
-                        },
-                    )
-                    .is_some()
-                {
-                    return None;
-                }
-                i = end + 1;
-                continue;
+            for &n in &names {
+                declarations.insert(n);
+                scopes[n] = scope;
             }
-            let Some(ty) = source::scalar(words.get(i + 2)?) else {
+            let kind = i + 2;
+            let stop = kind + words.get(kind..)?.iter().position(|s| s == ";")?;
+            let assign = words[kind..stop].iter().position(|s| s == ":=");
+            let spelled = words[kind..assign.map_or(stop, |n| kind + n)].to_vec();
+            let ty = elementary(&words, &types, kind);
+            if ty.is_none()
+                && !matches!(spelled.first()?.as_str(), "ARRAY" | "(")
+                && !types.contains_key(spelled[0].as_str())
+                && source::scalar(&spelled[0]).is_none()
+            {
                 if section == "VAR_GLOBAL" && words.iter().any(|w| w == "CONFIGURATION") {
                     crate::diagnostics::record_tok(tokens, i, true, || {
                         format!("'{}' is read-only", words[i])
                     });
                 }
                 return None;
-            };
-            if !(ty.number() || ty.bits() || ty == Scalar::Bool) {
-                return None;
             }
+            i = stop + 1;
             if section == "VAR_EXTERNAL" {
-                let global = symbols.get(name)?;
-                if global.owner != 0 || ty != global.ty || words.get(i + 3)? != ";" {
+                if assign.is_some() {
                     return None;
                 }
-                i += 4;
+                for &n in &names {
+                    match symbols.named.get(&words[n]) {
+                        Some(found) => {
+                            let global = found.iter().find(|c| c.owner == 0)?;
+                            if global.spelled != spelled {
+                                return None;
+                            }
+                        }
+                        None => {
+                            declarations.remove(&n);
+                            borrowed.insert((scope, words[n].clone()));
+                        }
+                    }
+                }
                 continue;
             }
-            if words.get(i + 3)? != ":=" {
-                return None;
-            }
-            let first = i + 4;
-            let end = first + words.get(first..)?.iter().position(|s| s == ";")?;
+            let first = kind + assign? + 1;
+            let value = &words[first..stop];
+            let plain = |ty: Scalar| ty.number() || ty.bits() || ty == Scalar::Bool;
             // The normal declaration reader validates and rounds floating
             // literals. Never expose them as integer dimensions or indices.
-            let (value, text) = if ty.real() {
-                match &words[first..end] {
+            let (value, text) = match ty.filter(|&ty| plain(ty)) {
+                Some(ty) if ty.real() => match value {
                     [literal] if source::number(literal).is_some() => (None, literal.clone()),
                     [sign, literal]
                         if matches!(sign.as_str(), "+" | "-")
@@ -373,60 +490,107 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32,
                         (None, format!("{sign}{literal}"))
                     }
                     [atom] => {
-                        let symbol = symbols.get(atom)?;
-                        if symbol.ty != ty || !symbol.visible(owner, first) {
+                        let symbol = symbols.resolve(atom, owner)?;
+                        if symbol.ty != Some(ty) || !symbol.visible(owner, first) {
                             return None;
                         }
                         (None, symbol.literal.clone())
                     }
                     _ => return None,
-                }
-            } else if ty == Scalar::Bool {
-                let [atom] = &words[first..end] else {
-                    return None;
-                };
-                let n = match atom.as_str() {
-                    "TRUE" | "1" => 1,
-                    "FALSE" | "0" => 0,
-                    _ => {
-                        let symbol = symbols.get(atom)?;
-                        if symbol.ty != Scalar::Bool || !symbol.visible(owner, first) {
-                            return None;
+                },
+                Some(Scalar::Bool) => {
+                    let [atom] = value else {
+                        return None;
+                    };
+                    let n = match atom.as_str() {
+                        "TRUE" | "1" => 1,
+                        "FALSE" | "0" => 0,
+                        _ => {
+                            let symbol = symbols.resolve(atom, owner)?;
+                            if symbol.ty != Some(Scalar::Bool) || !symbol.visible(owner, first) {
+                                return None;
+                            }
+                            symbol.value?
                         }
-                        symbol.value?
-                    }
-                };
-                (Some(n), if n == 0 { "FALSE" } else { "TRUE" }.to_owned())
-            } else {
-                let n = fold(&words[first..end], first, owner, &symbols)?;
-                if !integer_fits(n, ty) {
-                    return None;
+                    };
+                    (Some(n), if n == 0 { "FALSE" } else { "TRUE" }.to_owned())
                 }
-                (Some(n), n.to_string())
+                Some(ty) => {
+                    let n = fold(value, first, owner, &symbols)?;
+                    if !integer_fits(n, ty) {
+                        return None;
+                    }
+                    (Some(n), n.to_string())
+                }
+                // Texts keep the case and the escapes of the source.
+                None => match value {
+                    [atom] => match symbols.resolve(atom, owner) {
+                        Some(symbol) => {
+                            if !symbol.visible(owner, first)
+                                || symbol.literal.is_empty()
+                                || (ty.is_none() || symbol.ty != ty) && symbol.spelled != spelled
+                            {
+                                return None;
+                            }
+                            (None, symbol.literal.clone())
+                        }
+                        None => {
+                            let [_, from, to, ..] = rows[first];
+                            let raw = src.get(from as usize..to as usize)?;
+                            (None, String::from_utf16(raw).ok()?)
+                        }
+                    },
+                    _ => (None, String::new()),
+                },
             };
-            if symbols
-                .insert(
-                    name.clone(),
+            let opaque = !ty.is_some_and(plain);
+            for &n in &names {
+                symbols.insert(
+                    &words[n],
                     Constant {
                         owner,
                         ty,
+                        spelled: spelled.clone(),
                         value,
                         literal: text.clone(),
-                        declared: i,
-                        aggregate: false,
+                        declared: n,
+                        opaque,
                     },
-                )
-                .is_some()
-            {
-                return None;
+                )?;
             }
-            edited.push((first, end, text));
-            i = end + 1;
+            if !text.is_empty() {
+                edited.push((first, stop, text));
+            }
         }
         if start == i {
             return None;
         }
         i += 1;
+    }
+    let mut named = HashSet::new();
+    for d in &calls.declarations {
+        // Renaming a constant would hide that another variable has its name.
+        let scope = match (words[d.section].as_str(), d.owner) {
+            (_, None) => None,
+            ("VAR_GLOBAL", _) => Some(0),
+            (_, Some(owner)) => Some(owner + 1),
+        };
+        if !declarations.contains(&d.name) {
+            let conflict = if words[d.section] == "VAR_EXTERNAL" {
+                symbols.resolve(&words[d.name], 0).is_some()
+            } else {
+                scope.is_some_and(|scope| {
+                    symbols
+                        .named
+                        .get(&words[d.name])
+                        .is_some_and(|found| found.iter().any(|c| c.owner == scope))
+                })
+            };
+            if conflict {
+                return None;
+            }
+            named.insert(d.name);
+        }
     }
     // Fold complete index expressions, never a partial reference. A variable
     // subscript stays available to the ordinary aggregate pass.
@@ -443,32 +607,109 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32,
         let capacity = i >= 2
             && matches!(words[i - 2].as_str(), "STRING" | "WSTRING" | "USTRING")
             && matches!(words[i - 1].as_str(), "[" | "(");
+        let constant = |k: usize, scope: usize| symbols.resolve(&words[k], scope);
+        let mut section = None;
+        if !calls.declaring[i] && i > 0 && matches!(words[i - 1].as_str(), "[" | "..") {
+            // A subscript that also reads a variable is left to the ordinary passes.
+            let stop = i + words[i..]
+                .iter()
+                .take(128)
+                .position(|s| matches!(s.as_str(), "]" | ".." | "," | ":"))?;
+            section = (i..stop)
+                .any(|k| constant(k, scopes[i]).is_some())
+                .then(|| fold(&words[i..stop], i, scopes[i], &symbols))
+                .flatten()
+                .map(|n| (stop, n.to_string()));
+        }
         let replacement = if edits.peek().is_some_and(|e| e.0 == i) {
             let (_, to, text) = edits.next()?;
             end = to;
             text
-        } else if i >= 4
-            && words[i - 3] == ":"
-            && words[i - 1] == ":="
-            && words[i + 1] == ";"
-            && let Some(symbol) = symbols.get(key)
+        } else if !calls.declaring[i]
+            && let Some(symbol) = constant(i, scopes[i])
             && symbol.visible(scopes[i], i)
-            && source::scalar(&words[i - 2]) == Some(symbol.ty)
+            && (symbol.value.is_some() || symbol.ty.is_none() && !symbol.literal.is_empty())
+            && case_label(rows, &words, i)
         {
             symbol.literal.clone()
+        } else if calls.declaring[i]
+            && i > 0
+            && words[i - 1] == ":="
+            && !named.contains(&i)
+            && let Some(stop) = words[i..].iter().take(128).position(|s| s == ";")
+            && stop > 1
+            && (i..i + stop).any(|k| constant(k, scopes[i]).is_some())
+            && let Some(n) = fold(&words[i..i + stop], i, scopes[i], &symbols)
+        {
+            end = i + stop;
+            n.to_string()
+        } else if let Some((stop, text)) = section {
+            end = stop;
+            text
+        } else if i >= 4
+            && words[i - 1] == ":="
+            && words[i + 1] == ";"
+            && let Some(symbol) = constant(i, scopes[i])
+            && symbol.visible(scopes[i], i)
+            && !symbol.literal.is_empty()
+            && (words[i - 3] == ":"
+                && (source::scalar(&words[i - 2]).is_some_and(|ty| symbol.ty == Some(ty))
+                    || symbol.spelled == words[i - 2..i - 1])
+                || calls.declaring[i]
+                    && matches!(words[i - 2].as_str(), ")" | "]")
+                    && matches!(
+                        symbol.ty,
+                        Some(Scalar::String | Scalar::Wstring | Scalar::Ustring)
+                    ))
+        {
+            symbol.literal.clone()
+        } else if calls.declaring[i]
+            && !declarations.contains(&i)
+            && !named.contains(&i)
+            && !label(&words, i)
+            && let Some(symbol) = constant(i, scopes[i])
+            && symbol.opaque
+            && symbol.visible(scopes[i], i)
+            && !symbol.literal.is_empty()
+        {
+            // A member's or an element's initial value.
+            symbol.literal.clone()
+        } else if calls.declaring[i]
+            && i >= 4
+            && words[i - 1] == ":="
+            && !named.contains(&i)
+            && let Some(symbol) = constant(i, scopes[i])
+            && symbol.visible(scopes[i], i)
+            && let (Some(ty), Some(value)) = (symbol.ty, symbol.value)
+            && match words[i + 1].as_str() {
+                ")" | "," => true,
+                ";" => {
+                    words[i - 3] == ":"
+                        && types.contains_key(words[i - 2].as_str())
+                        && elementary(&words, &types, i - 2).is_none()
+                }
+                _ => false,
+            }
+        {
+            // A subrange needs the value to check it. Keep the constant's type.
+            format!("{ty:?}#{value}").to_ascii_uppercase()
         } else if scopes[i] == 0 && i >= 2 && words[i - 1] == ":=" {
             let stop = i + words[i..]
                 .iter()
                 .take(128)
                 .position(|s| s == ";" || s == "END_TYPE")?;
             let section = &words[i..stop];
-            if !section.iter().any(|s| symbols.contains_key(s)) {
+            if !(i..stop).any(|k| constant(k, scopes[i]).is_some()) {
                 i += 1;
                 continue;
             }
             end = stop;
             fold(section, i, scopes[i], &symbols)?.to_string()
-        } else if capacity || i > 0 && matches!(words[i - 1].as_str(), "[" | "..") {
+        } else if capacity
+            || calls.declaring[i] | (scopes[i] == 0)
+                && i > 0
+                && matches!(words[i - 1].as_str(), "[" | "..")
+        {
             let parens = capacity && words[i - 1] == "(";
             let stop = i + words[i..].iter().take(128).position(|s| {
                 if parens {
@@ -480,61 +721,38 @@ pub(crate) fn expand(src: &[u16], tokens: &[u32]) -> Option<(Vec<u16>, Vec<(u32,
                 }
             })?;
             let section = &words[i..stop];
-            if section.iter().any(|s| symbols.contains_key(s)) {
+            let scope = if capacity { 0 } else { scopes[i] };
+            if (i..stop).any(|k| constant(k, scope).is_some()) {
                 end = stop;
-                let scope = if capacity { 0 } else { scopes[i] };
                 fold(section, i, scope, &symbols)?.to_string()
             } else {
                 i += 1;
                 continue;
             }
-        } else if let Some(symbol) = symbols.get(key) {
-            if i >= config && !declarations.contains(&i) {
-                crate::diagnostics::record_tok(tokens, i, true, || {
-                    format!("'{}' is read-only", words[i])
-                });
-                return None;
-            }
-            if rows[i][0] != lexer::IDENT
-                || (!declarations.contains(&i) && !symbol.visible(scopes[i], i))
-            {
-                return None;
-            }
+        } else if i >= config && !declarations.contains(&i) && symbols.named.contains_key(key) {
+            crate::diagnostics::record_tok(tokens, i, true, || {
+                format!("'{}' is read-only", words[i])
+            });
+            return None;
+        } else if named.contains(&i) || !declarations.contains(&i) && label(&words, i) {
+            i += 1;
+            continue;
+        } else if borrowed.contains(&(scopes[i], words[i].clone())) {
+            read_only(src, tokens, &words, &calls, i)?;
+            i += 1;
+            continue;
+        } else if let Some(symbol) = constant(i, scopes[i]) {
             let prev = words.get(i.checked_sub(1)?)?.as_str();
+            if rows[i][0] != lexer::IDENT {
+                return None;
+            }
             if !declarations.contains(&i) {
-                if symbol.aggregate {
-                    if matches!(words[i + 1].as_str(), ":=" | ":" | "(" | "." | "^" | "AT")
-                        || matches!(
-                            prev,
-                            "=>" | "."
-                                | "FOR"
-                                | "VAR"
-                                | "VAR_INPUT"
-                                | "VAR_OUTPUT"
-                                | "VAR_EXTERNAL"
-                                | "VAR_GLOBAL"
-                        )
-                    {
-                        return None;
-                    }
-                    if words[i + 1] == "[" {
-                        let close = i + 2 + words.get(i + 2..)?.iter().position(|s| s == "]")?;
-                        if words.get(close + 1).map(String::as_str) == Some(":=") {
-                            return None;
-                        }
-                    }
-                } else if matches!(words[i + 1].as_str(), ":=" | ":" | "(" | "." | "^" | "AT")
-                    || matches!(
-                        prev,
-                        "=>" | "."
-                            | "FOR"
-                            | "VAR"
-                            | "VAR_INPUT"
-                            | "VAR_OUTPUT"
-                            | "VAR_EXTERNAL"
-                            | "VAR_GLOBAL"
-                    )
-                {
+                if !symbol.visible(scopes[i], i) {
+                    return None;
+                }
+                read_only(src, tokens, &words, &calls, i)?;
+                let next = words[i + 1].as_str();
+                if matches!(next, ":" | "(" | "^" | "AT") || next == "." && !symbol.opaque {
                     return None;
                 }
             }
@@ -658,6 +876,76 @@ mod tests {
         ] {
             assert!(!direct(&bad), "{bad}");
         }
+    }
+
+    const BLOCKS: &str = "TYPE Row : STRUCT n : INT; v : ARRAY[0..1] OF INT; END_STRUCT; END_TYPE
+        FUNCTION_BLOCK Bump VAR_IN_OUT x : INT; END_VAR x := x + 1; END_FUNCTION_BLOCK
+        FUNCTION_BLOCK Show VAR_INPUT x : INT; END_VAR VAR_OUTPUT y : INT; END_VAR y := x; END_FUNCTION_BLOCK
+        FUNCTION_BLOCK Fill VAR_IN_OUT r : Row; END_VAR r.n := 1; END_FUNCTION_BLOCK
+        FUNCTION Adjust : INT VAR_INPUT inc : INT; END_VAR VAR_OUTPUT was : INT; END_VAR
+            VAR_IN_OUT x : INT; END_VAR VAR CONSTANT zero : INT := 0; END_VAR
+            was := x; x := x + inc + zero; Adjust := x; END_FUNCTION
+        VAR CONSTANT k : INT := 3; fixed : Row := (n := 4, v := [5, 6]); END_VAR
+        VAR b : Bump; bank : ARRAY[0..1] OF Bump; s : Show; f : Fill; n, i : INT; r : Row; END_VAR\n";
+
+    #[test]
+    fn constants_share_a_program_with_in_outs_and_can_be_a_structure() {
+        for body in [
+            "b(x := n); n := n + k;",
+            // The same pin name on another block is an input.
+            "s(x := k); s(k);",
+            "n := Adjust(k, n); n := Adjust(inc := k, x := n);",
+            "n := fixed.n + fixed.v[1]; r := fixed;",
+            "i := 1; n := fixed.v[i];",
+            "f(r := r); bank[1](x := r.v[0]);",
+            "s(x := fixed.n);",
+        ] {
+            assert!(direct(&format!("{BLOCKS}{body}")), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_constant_handed_to_an_in_out_is_named() {
+        for (body, name, pin) in [
+            ("b(x := k);", "k", "X"),
+            ("b(k);", "k", "X"),
+            ("b(x := (k));", "k", "X"),
+            ("bank[n + 1](x := k);", "k", "X"),
+            ("n := Adjust(1, k);", "k", "X"),
+            ("n := Adjust(x := k, inc := 1);", "k", "X"),
+            ("f(r := fixed);", "fixed", "R"),
+            ("b(x := fixed.n);", "fixed", "X"),
+            ("b(x := fixed.v[1]);", "fixed", "X"),
+        ] {
+            let src = format!("{BLOCKS}{body}");
+            assert!(!direct(&src), "{body}");
+            let found = crate::diagnose(&src.encode_utf16().collect::<Vec<_>>());
+            assert_eq!(
+                found.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+                [format!(
+                    "cannot pass CONSTANT '{name}' to VAR_IN_OUT '{pin}'"
+                )],
+                "{body}"
+            );
+            assert_eq!(found[0].line, src.matches('\n').count() as u32 + 1);
+        }
+        for body in ["fixed.n := 1;", "fixed.v[1] := 1;", "s(y => fixed.n);"] {
+            let src = format!("{BLOCKS}{body}");
+            assert!(!direct(&src), "{body}");
+            let found = crate::diagnose(&src.encode_utf16().collect::<Vec<_>>());
+            assert_eq!(found[0].message, "cannot assign to CONSTANT 'fixed'");
+        }
+    }
+
+    #[test]
+    fn a_read_only_external_is_not_bound_to_an_in_out() {
+        let src = "VAR_GLOBAL g : INT := 2; END_VAR
+            FUNCTION_BLOCK Bump VAR_IN_OUT x : INT; END_VAR VAR_EXTERNAL CONSTANT g : INT; END_VAR
+            x := x + g; END_FUNCTION_BLOCK
+            PROGRAM Main VAR_EXTERNAL CONSTANT g : INT; END_VAR VAR b : Bump; n : INT; END_VAR
+            b(x := n); END_PROGRAM";
+        assert!(direct(src));
+        assert!(!direct(&src.replace("x := n", "x := g")));
     }
 
     #[test]

@@ -3118,14 +3118,14 @@ impl<'a> ExportParser<'a> {
             return true;
         }
         if t.kind == TokKind::Ident {
-            if self.is_op_at(1, ":") || self.is_op_at(1, ",") {
+            if self.is_op_at(1, ":") || self.is_op_at(1, ",") || self.is_op_at(1, "..") {
                 return true;
             }
             let mut k = 1;
             while self.is_op_at(k, ".") && self.peek(k + 1).kind == TokKind::Ident {
                 k += 2;
             }
-            if k > 1 && (self.is_op_at(k, ":") || self.is_op_at(k, ",")) {
+            if k > 1 && (self.is_op_at(k, ":") || self.is_op_at(k, ",") || self.is_op_at(k, "..")) {
                 return true;
             }
         }
@@ -3168,13 +3168,18 @@ impl<'a> ExportParser<'a> {
                 }
             } else {
                 let lo = self.integer_literal_str()?;
-                if self.is_op("..") {
+                if self.is_op("..") && self.peek(1).kind != TokKind::Ident {
                     self.next();
                     let hi = self.integer_literal_str()?;
                     labels.push(CaseLabel::Range(lo, hi));
                 } else {
                     labels.push(CaseLabel::Single(lo));
                 }
+            }
+            // A constant can bound a range. Each end is a label here: only its name is resolved.
+            if self.is_op("..") {
+                self.next();
+                continue;
             }
             if self.is_op(",") {
                 self.next();

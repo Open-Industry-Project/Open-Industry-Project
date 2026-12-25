@@ -107,17 +107,6 @@ impl Doc<'_> {
                     }) {
                         if !g.fixed {
                             self.report(at,1,format!("{label} must be a constant (a literal, an enumeration member or a global CONSTANT): it is every variable's starting value, decided before anything runs"));
-                        } else {
-                            for v in vars {
-                                if self.key(v.ty) == self.key(i)
-                                    && fields[&v.scope].iter().any(|d| {
-                                        self.key(d.name) == self.key(at)
-                                            && self.key(d.section) != "VAR_GLOBAL"
-                                    })
-                                {
-                                    self.report(v.name,0,format!("'{}' starts with a type default that reads '{}', which this POU declares too: rename one, or qualify the enumeration member",self.spelling(v.name),self.spelling(at)));
-                                }
-                            }
                         }
                     } else {
                         self.initial(&label, f + 2, at, false);

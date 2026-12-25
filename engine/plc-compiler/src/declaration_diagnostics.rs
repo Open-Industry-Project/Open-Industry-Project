@@ -31,6 +31,8 @@ struct Doc<'a> {
     vars: Vec<Var>,
     defs: HashMap<String, usize>,
     constants: HashMap<String, i64>,
+    /// Constants whose value is an expression or whose type is declared in the file.
+    unread: HashSet<String>,
     scopes: Vec<usize>,
     declarations: Vec<bool>,
     pairs: HashMap<usize, usize>,
@@ -49,24 +51,8 @@ fn section(s: &str) -> bool {
 }
 
 pub(super) fn diagnose(src: &[u16], tokens: &[u32], tree: &[u32]) -> Option<Vec<Diagnostic>> {
-    let rows = tokens.as_chunks::<STRIDE>().0;
-    let raw = rows
-        .iter()
-        .map(|row| String::from_utf16(&src[row[1] as usize..row[2] as usize]).ok())
-        .collect::<Option<Vec<_>>>()?;
-    let keys = raw.iter().map(|w| w.to_ascii_uppercase()).collect();
-    let mut d = Doc {
-        rows,
-        raw,
-        keys,
-        errors: vec![],
-        vars: vec![],
-        defs: HashMap::new(),
-        constants: HashMap::new(),
-        scopes: vec![0; rows.len()],
-        declarations: vec![false; rows.len()],
-        pairs: HashMap::new(),
-    };
+    let mut d = Doc::read(src, tokens)?;
+    let rows = d.rows;
     let end = rows.len().checked_sub(1)?;
     if end == 0 {
         return None;
@@ -103,6 +89,30 @@ pub(super) fn diagnose(src: &[u16], tokens: &[u32], tree: &[u32]) -> Option<Vec<
         d.errors[0].length |= super::UNSUPPORTED;
     }
     (!d.errors.is_empty()).then_some(d.errors)
+}
+
+impl<'a> Doc<'a> {
+    fn read(src: &[u16], tokens: &'a [u32]) -> Option<Self> {
+        let rows = tokens.as_chunks::<STRIDE>().0;
+        let raw = rows
+            .iter()
+            .map(|row| String::from_utf16(&src[row[1] as usize..row[2] as usize]).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let keys = raw.iter().map(|w| w.to_ascii_uppercase()).collect();
+        Some(Self {
+            rows,
+            raw,
+            keys,
+            errors: vec![],
+            vars: vec![],
+            defs: HashMap::new(),
+            constants: HashMap::new(),
+            unread: HashSet::new(),
+            scopes: vec![0; rows.len()],
+            declarations: vec![false; rows.len()],
+            pairs: HashMap::new(),
+        })
+    }
 }
 
 impl Doc<'_> {
@@ -483,6 +493,8 @@ impl Doc<'_> {
                                 && let Ok(n) = self.spelling(at).parse::<i64>()
                             {
                                 self.constants.insert(self.key(name).to_owned(), n);
+                            } else if kind.ends_with("INT") || source::scalar(&kind).is_none() {
+                                self.unread.insert(self.key(name).to_owned());
                             }
                         } else {
                             self.report(
@@ -535,7 +547,7 @@ impl Doc<'_> {
                 .ok()
                 .or_else(|| self.constants.get(key).copied())
             else {
-                if self.kind(j) == lexer::IDENT {
+                if self.kind(j) == lexer::IDENT && !self.unread.contains(key) {
                     self.report(j,0,format!("{context} must be a constant: '{}' is not an integer CONSTANT declared before it",self.spelling(j)));
                 }
                 return None;
@@ -1042,7 +1054,9 @@ impl Doc<'_> {
             }
             j = self.pairs[&j] + 1;
         }
-        if self.key(j) == ":=" && v.fixed {
+        // `call(k := 1)` names a parameter of the call.
+        let formal = i > 0 && matches!(self.key(i - 1), "(" | ",");
+        if self.key(j) == ":=" && v.fixed && !formal {
             if i > 0 && self.key(i - 1) == "FOR" {
                 self.report(
                     i - 1,
