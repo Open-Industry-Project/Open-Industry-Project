@@ -7090,10 +7090,10 @@
     ]
   },
   "corpus": {
-    "groups": 28,
-    "cases": 298,
-    "rejectionCases": 72,
-    "replayedByOracle": 201,
+    "groups": 29,
+    "cases": 323,
+    "rejectionCases": 80,
+    "replayedByOracle": 216,
     "withheldFromOracle": [
       {
         "case": "integer division by zero faults the scan",
@@ -7482,6 +7482,46 @@
       {
         "case": "an R_EDGE input reads TRUE on the call its argument rose",
         "why": "MATIEC reads the R_EDGE declaration and then does not know the variable: every use of it in the block reports \"Variable not declared in this scope\" (measured on this case). The qualifier is IEC 2nd edition, so this is a limit of that compiler, and the case is held in-process"
+      },
+      {
+        "case": "a standard block's output is read through a computed index inside a loop and an IF",
+        "why": "no external compiler here can build it. MATIEC (2nd edition) has no arrays of function-block instances and refuses the declaration (\"invalid item data type in array specification\"), and STruC++ 0.6.2 cannot parse a call on an array element (\"Expected `Assign`, found `(`\"), so it never reaches the check. The goldens are checked in-process"
+      },
+      {
+        "case": "a function-block instance in VAR_GLOBAL takes a VAR_IN_OUT",
+        "why": "MATIEC accepts it, but the C it writes to copy an in-out back from an external instance uses a pointer as a structure and does not compile (measured on this case). STruC++ 0.6.2 cannot build a shared instance either."
+      },
+      {
+        "case": "a subrange field takes values inside its range and starts at its lower bound",
+        "why": "IEC 61131-3 sets the first value of a subrange to its lower bound, which MATIEC does not do for a field of a structure. The goldens are checked in-process"
+      },
+      {
+        "case": "a value outside a subrange field stops the scan and is not stored",
+        "why": "IEC 61131-3 makes a value outside a subrange an error but leaves what happens then to the implementation. Stopping the scan is this engine's rule, so no IEC compiler is asked about it"
+      },
+      {
+        "case": "rejects an initial value outside a subrange field",
+        "why": "IEC 61131-3 makes a value outside a subrange an error but leaves what happens then to the implementation. Stopping the scan is this engine's rule, so no IEC compiler is asked about it"
+      },
+      {
+        "case": "REF_TO reaches an element of an array of structures by a computed index",
+        "why": "no external compiler here can build it. MATIEC is a 2nd-edition compiler and has no REF_TO, and STruC++ 0.6.2 has no REF() of a structure inside an array (\"no matching function for call to REF\" in its C++). The goldens are checked in-process"
+      },
+      {
+        "case": "a ladder contact and coil on the fields of a structure",
+        "why": "LADDER ... END_LADDER is this engine's text for a ladder diagram; IEC gives LD no text, so an ST compiler never reads one. Exported, a rung is the ST it lowers to (the same text the engine ran), which the ST cases already hold to MATIEC; the ladder itself is exported as a PLCopen <LD> body"
+      },
+      {
+        "case": "inline enumerations as a variable, a field and an array element beside a TYPE section",
+        "why": "MATIEC and STruC++ take an enumeration in a declaration only as a plain variable or not at all, so neither reads one written inside a structure or an array. The goldens are checked in-process"
+      },
+      {
+        "case": "a constant names a CASE label and a range of them",
+        "why": "no external compiler here can build it. MATIEC is a 2nd-edition compiler, which takes only literals and enumeration values as CASE labels, and STruC++ 0.6.2 writes the constant as a C++ case label that is not a constant expression. The goldens are checked in-process"
+      },
+      {
+        "case": "rejects a call that leaves out a VAR_IN_OUT",
+        "why": "MATIEC leaves the missing reference to its generated C instead of refusing the call. IEC 61131-3 requires every VAR_IN_OUT to be connected"
       }
     ],
     "editionRejects": [
@@ -7556,6 +7596,10 @@
       {
         "case": "an interface base in the __SYSTEM namespace, and PUBLIC on a signature, read as saying nothing",
         "why": "MATIEC is a 2nd-edition compiler, and IEC added methods, interfaces, inheritance and references in the 3rd: it refuses the first METHOD, EXTENDS or REF_TO it meets. STruC++ (3rd edition) builds it"
+      },
+      {
+        "case": "a TYPE declared after the block that uses it",
+        "why": "MATIEC reads the file once, so a type must stand before its first use (\"invalid specification in variable declaration\"). STruC++ reads the whole file first and runs this."
       }
     ],
     "source": "src/plc/conformanceCases.ts",
@@ -7587,7 +7631,8 @@
       "ladder diagram",
       "tolerated input forms, exported in IEC form",
       "64-bit integers: LINT, ULINT and LWORD are exact past what a number holds",
-      "typed counters and edge-detecting inputs"
+      "typed counters and edge-detecting inputs",
+      "declarations that meet in one program"
     ]
   },
   "oracleCoverage": {
@@ -7599,8 +7644,8 @@
       "excluded": "cases the oracle skips (never replayed) and `rejects` cases (they prove refusal, not behaviour)",
       "grades": "executed = replayed through MATIEC tier 2. compiledOnly = reached only by an `editionReject` case, which MATIEC is expected to refuse, so nothing ever ran it. Kept apart so the headline cannot drift upward on the weaker evidence as more editionReject cases accrue."
     },
-    "casesConsidered": 151,
-    "casesExecuted": 133,
+    "casesConsidered": 160,
+    "casesExecuted": 141,
     "compiledOnly": [
       "BCD_TO_INT",
       "DIV_TIME",

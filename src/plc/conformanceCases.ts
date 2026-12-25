@@ -102,6 +102,10 @@ const OOP_IFACE_UNCHECKABLE =
 const WIDE_MIX_UNCHECKED =
   "the operands are of different families (signed with unsigned, or an integer with a real), which IEC requires a conversion between. What the mix means here is this engine's rule, so no IEC compiler is asked about it"
 
+/** Why a case about a value outside a subrange reaches no external compiler. */
+const SUBRANGE_CHECK_OURS =
+  "IEC 61131-3 makes a value outside a subrange an error but leaves what happens then to the implementation. Stopping the scan is this engine's rule, so no IEC compiler is asked about it"
+
 /** Why a ladder case reaches no ST oracle: MATIEC and STruC++ read text, and LADDER is only this engine's text. */
 const LADDER_TEXT =
   "LADDER ... END_LADDER is this engine's text for a ladder diagram; IEC gives LD no text, so an ST compiler never reads one. Exported, a rung is the ST it lowers to (the same text the engine ran), which the ST cases already hold to MATIEC; the ladder itself is exported as a PLCopen <LD> body"
@@ -4216,6 +4220,281 @@ total := c.n;`,
         src: 'FUNCTION_BLOCK B VAR_INPUT n : INT R_EDGE; END_VAR END_FUNCTION_BLOCK\nVAR b : B; END_VAR\nb();',
         steps: [],
         rejects: /R_EDGE marks a BOOL in VAR_INPUT of a FUNCTION_BLOCK/,
+      },
+    ],
+  },
+  {
+    // Each construct has a case of its own above. These hold the combinations.
+    title: 'declarations that meet in one program',
+    cases: [
+      {
+        name: 'a block has both a CONSTANT and a VAR_IN_OUT',
+        src: `FUNCTION_BLOCK Advance
+VAR_IN_OUT pos : DINT; END_VAR
+VAR CONSTANT stride : DINT := 3; END_VAR
+pos := pos + stride;
+END_FUNCTION_BLOCK
+VAR a : Advance; n : DINT; END_VAR
+a(pos := n);`,
+        steps: [{ expect: { n: 3 } }, { expect: { n: 6 } }],
+      },
+      {
+        name: 'a CONSTANT of a structure type is read by field',
+        src: `TYPE Limits : STRUCT low : DINT; high : DINT; END_STRUCT; END_TYPE
+VAR CONSTANT band : Limits := (low := 4, high := 9); END_VAR
+VAR n : DINT; END_VAR
+n := n + band.high - band.low;`,
+        steps: [{ expect: { n: 5 } }, { expect: { n: 10 } }],
+      },
+      {
+        name: 'rejects a write to a field of a CONSTANT structure',
+        src: `TYPE Limits : STRUCT low : DINT; high : DINT; END_STRUCT; END_TYPE
+VAR CONSTANT band : Limits := (low := 4, high := 9); END_VAR
+band.low := 1;`,
+        steps: [],
+        rejects: /cannot assign to CONSTANT/,
+      },
+      {
+        // the callee works on the caller's values: 7, then 7 + 2 and 9 + 2. A type's default applies where the
+        // variable is declared, not again at the reference
+        name: 'a VAR_IN_OUT structure keeps its caller\'s values, not its type\'s defaults',
+        src: `TYPE Cell : STRUCT count : DINT := 7; gain : DINT := 2; END_STRUCT; END_TYPE
+FUNCTION_BLOCK Raise
+VAR_IN_OUT c : Cell; END_VAR
+c.count := c.count + c.gain;
+END_FUNCTION_BLOCK
+VAR r : Raise; a : Cell; n : DINT; END_VAR
+r(c := a);
+n := a.count;`,
+        steps: [{ expect: { n: 9 } }, { expect: { n: 11 } }],
+      },
+      {
+        // each counter counts one rising edge on the first scan: 1 + 1 + 1, and none after it
+        name: 'a standard block\'s output is read through a computed index inside a loop and an IF',
+        src: `VAR c : ARRAY[0..3] OF CTU; i : INT; n : INT; full : INT; END_VAR
+n := 0; full := 0;
+FOR i := 0 TO 2 DO
+  c[i](CU := TRUE, R := FALSE, PV := 1);
+  n := n + c[i].CV;
+  IF c[i + 1].Q THEN full := full + 1; END_IF;
+END_FOR;`,
+        // Q of the next element is still the last scan's, and element 3 is never called
+        steps: [{ expect: { n: 3, full: 0 } }, { expect: { n: 3, full: 2 } }],
+        oracle: { skip: FB_ARRAY_UNCHECKABLE },
+      },
+      {
+        name: 'a TYPE declared after the block that uses it',
+        src: `FUNCTION_BLOCK Drive
+VAR_INPUT go : BOOL; END_VAR
+VAR_OUTPUT n : INT; END_VAR
+VAR s : Span; END_VAR
+IF go THEN s.hi := s.hi + 2; END_IF;
+n := s.hi;
+END_FUNCTION_BLOCK
+TYPE Span : STRUCT lo : INT; hi : INT; END_STRUCT; END_TYPE
+VAR d : Drive; n : INT; END_VAR
+d(go := TRUE);
+n := d.n;`,
+        steps: [{ expect: { n: 2 } }, { expect: { n: 4 } }],
+        oracle: { editionReject: 'MATIEC reads the file once, so a type must stand before its first use ("invalid specification in variable declaration"). STruC++ reads the whole file first and runs this.' },
+      },
+      {
+        name: 'FIND searches a literal for the text in a variable',
+        src: `VAR s : STRING := 'vey'; f : INT; g : INT; END_VAR
+f := FIND('Conveyor', s);
+s := 'zz';
+g := FIND('Conveyor', s);
+s := 'vey';`,
+        steps: [{ expect: { f: 4, g: 0 } }],
+      },
+      {
+        name: 'a function-block instance in VAR_GLOBAL takes a VAR_IN_OUT',
+        src: `VAR_GLOBAL shared : Raise; END_VAR
+
+TYPE Cell : STRUCT count : DINT; END_STRUCT; END_TYPE
+
+FUNCTION_BLOCK Raise
+VAR_INPUT up : DINT; END_VAR
+VAR_IN_OUT c : Cell; total : DINT; END_VAR
+VAR calls : DINT; END_VAR
+calls := calls + 1;
+c.count := c.count + up;
+total := total + calls;
+END_FUNCTION_BLOCK
+
+VAR_EXTERNAL shared : Raise; END_VAR
+VAR a : Cell; b : Cell; t : DINT; x : DINT; y : DINT; END_VAR
+shared(up := 2, c := a, total := t);
+shared(up := 5, c := b, total := t);
+x := a.count; y := b.count;`,
+        // the one instance counts its calls: 1 + 2, then 3 + 4 more
+        steps: [{ expect: { x: 2, y: 5, t: 3 } }, { expect: { x: 4, y: 10, t: 10 } }],
+        oracle: { skip: 'MATIEC accepts it, but the C it writes to copy an in-out back from an external instance uses a pointer as a structure and does not compile (measured on this case). STruC++ 0.6.2 cannot build a shared instance either.' },
+      },
+      {
+        name: 'rejects a text literal as the initial value of a number field',
+        src: `TYPE Cell : STRUCT count : DINT := 'abc'; END_STRUCT; END_TYPE
+VAR a : Cell; END_VAR
+a.count := 1;`,
+        steps: [],
+        rejects: /cannot assign STRING to the default of field 'count' of 'Cell' of type DINT/,
+      },
+      {
+        name: 'rejects a single initial value for a function-block instance',
+        src: `FUNCTION_BLOCK Hold
+VAR_INPUT v : DINT; END_VAR
+VAR_OUTPUT q : DINT; END_VAR
+q := v;
+END_FUNCTION_BLOCK
+VAR h : Hold := 5; END_VAR
+h();`,
+        steps: [],
+        rejects: /'h' is a function-block instance, which cannot take an initial value other than \(input := value\)/,
+      },
+      {
+        name: 'rejects an undeclared name in a program with a TYPE section',
+        src: `TYPE Cell : STRUCT count : DINT; END_STRUCT; END_TYPE
+VAR a : Cell; END_VAR
+a.count := Missing + 1;`,
+        steps: [],
+        rejects: /undeclared variable 'Missing'/,
+      },
+      {
+        name: 'constants of the types TIME and STRING are read like any other value',
+        src: `VAR CONSTANT wait : TIME := T#1s; name : STRING := 'belt'; END_VAR
+VAR t : TIME; n : INT; END_VAR
+t := wait + wait; n := LEN(name);
+IF name = 'belt' THEN n := n + 10; END_IF;`,
+        steps: [{ expect: { t: 2000, n: 14 } }],
+      },
+      {
+        name: 'a constant of an enumeration type is compared and assigned',
+        src: `TYPE Mode : (Idle, Run, Jam); END_TYPE
+VAR CONSTANT first : Mode := Jam; END_VAR
+VAR m : Mode := Run; n : INT; END_VAR
+IF m = first THEN n := n + 1; END_IF;
+m := first;`,
+        steps: [{ expect: { n: 0 } }, { expect: { n: 1 } }],
+      },
+      {
+        name: 'a constant of a named array type is read by index and copied whole',
+        src: `TYPE Trio : ARRAY[0..2] OF INT; END_TYPE
+VAR CONSTANT table : Trio := [10, 20, 30]; END_VAR
+VAR i : INT; n : INT; m : INT; copy : Trio; END_VAR
+i := 2; n := table[i]; copy := table; m := copy[1];`,
+        steps: [{ expect: { n: 30, m: 20 } }],
+      },
+      {
+        name: 'two blocks and a caller each use one name for their own constant or variable',
+        src: `FUNCTION_BLOCK Short
+VAR CONSTANT size : INT := 2; END_VAR
+VAR_OUTPUT q : INT; END_VAR
+q := size;
+END_FUNCTION_BLOCK
+FUNCTION_BLOCK Long
+VAR CONSTANT size : INT := 3; END_VAR
+VAR_OUTPUT q : INT; END_VAR
+VAR a : ARRAY[0..3] OF INT; END_VAR
+a[size] := size * 10; q := a[3];
+END_FUNCTION_BLOCK
+VAR s : Short; l : Long; size : INT; x : INT; y : INT; END_VAR
+size := 7; s(); l(); x := s.q; y := l.q;`,
+        steps: [{ expect: { size: 7, x: 2, y: 30 } }],
+      },
+      {
+        name: 'a subrange field takes values inside its range and starts at its lower bound',
+        src: `TYPE Level : INT(1..5); Tank : STRUCT fill : Level; id : DINT; END_STRUCT; END_TYPE
+VAR a : Tank; b : Tank; n : INT; m : INT; k : INT := 4; END_VAR
+n := a.fill;
+b.fill := k; a := b; m := a.fill;`,
+        steps: [{ expect: { n: 1, m: 4 } }],
+        oracle: { skip: 'IEC 61131-3 sets the first value of a subrange to its lower bound, which MATIEC does not do for a field of a structure. The goldens are checked in-process' },
+      },
+      {
+        name: 'a value outside a subrange field stops the scan and is not stored',
+        src: `TYPE Level : INT(1..5); Tank : STRUCT fill : Level; id : DINT; END_STRUCT; END_TYPE
+VAR a : ARRAY[0..2] OF Tank; i : INT := 1; k : INT := 5; END_VAR
+a[i].fill := k;
+k := k + 1;`,
+        steps: [{ expect: { k: 6 } }, { throws: /6 is outside Level/ }],
+        oracle: { skip: SUBRANGE_CHECK_OURS },
+      },
+      {
+        name: 'rejects an initial value outside a subrange field',
+        src: `TYPE Level : INT(1..5); Tank : STRUCT fill : Level; id : DINT; END_STRUCT; END_TYPE
+VAR a : Tank := (fill := 7); END_VAR
+a.id := 1;`,
+        steps: [],
+        rejects: /7 is outside Level \(1\.\.5\)/,
+        oracle: { skip: SUBRANGE_CHECK_OURS },
+      },
+      {
+        name: 'REF_TO reaches an element of an array of structures by a computed index',
+        src: `TYPE Box : STRUCT id : INT; END_STRUCT; END_TYPE
+VAR a : ARRAY[1..3] OF Box; p : REF_TO Box; i : INT := 1; n : INT; END_VAR
+p := REF(a[i + 1]);
+p^.id := p^.id + 4;
+n := a[2].id;`,
+        steps: [{ expect: { n: 4 } }, { expect: { n: 8 } }],
+        oracle: { skip: 'no external compiler here can build it. MATIEC is a 2nd-edition compiler and has no REF_TO, and STruC++ 0.6.2 has no REF() of a structure inside an array ("no matching function for call to REF" in its C++). The goldens are checked in-process' },
+      },
+      {
+        name: 'a ladder contact and coil on the fields of a structure',
+        src: `TYPE Panel : STRUCT start : BOOL := TRUE; lamp : BOOL; END_STRUCT; END_TYPE
+VAR p : Panel; q : BOOL; END_VAR
+LADDER
+|p.start| (p.lamp);
+|p.lamp| (q);
+END_LADDER`,
+        steps: [{ expect: { q: true } }],
+        oracle: { skip: LADDER_TEXT },
+      },
+      {
+        name: 'inline enumerations as a variable, a field and an array element beside a TYPE section',
+        src: `TYPE Cell : STRUCT mode : (Idle, Run) := Run; id : INT; END_STRUCT; END_TYPE
+VAR c : Cell; s : ARRAY[0..1] OF (Off, On); m : (Low, High); n : INT; END_VAR
+IF c.mode = Run THEN s[1] := On; m := High; END_IF;
+IF s[1] = On AND m = High THEN n := n + 1; END_IF;`,
+        steps: [{ expect: { n: 1 } }, { expect: { n: 2 } }],
+        oracle: { skip: 'MATIEC and STruC++ take an enumeration in a declaration only as a plain variable or not at all, so neither reads one written inside a structure or an array. The goldens are checked in-process' },
+      },
+      {
+        name: 'a constant names a CASE label and a range of them',
+        src: `VAR CONSTANT low : INT := 2; high : INT := 4; END_VAR
+VAR i : INT; n : INT; END_VAR
+n := 0;
+FOR i := 1 TO 5 DO
+  CASE i OF 1: n := n + 100; low..high: n := n + 1; 5: n := n + 10; END_CASE;
+END_FOR;`,
+        steps: [{ expect: { n: 113 } }],
+        oracle: { skip: 'no external compiler here can build it. MATIEC is a 2nd-edition compiler, which takes only literals and enumeration values as CASE labels, and STruC++ 0.6.2 writes the constant as a C++ case label that is not a constant expression. The goldens are checked in-process' },
+      },
+      {
+        name: 'rejects a call that leaves out a VAR_IN_OUT',
+        src: `FUNCTION_BLOCK Raise
+VAR_IN_OUT x : DINT; y : DINT; END_VAR
+x := y + 1;
+END_FUNCTION_BLOCK
+VAR r : Raise; n : DINT; END_VAR
+r(x := n);`,
+        steps: [],
+        rejects: /'Raise' requires VAR_IN_OUT 'y' on every call/,
+        oracle: { skip: 'MATIEC leaves the missing reference to its generated C instead of refusing the call. IEC 61131-3 requires every VAR_IN_OUT to be connected' },
+      },
+      {
+        name: 'rejects a type name used as a value',
+        src: `TYPE Box : STRUCT id : DINT; END_STRUCT; END_TYPE
+VAR a : Box; END_VAR
+a.id := Box;`,
+        steps: [],
+        rejects: /'Box' is a type, not a variable/,
+      },
+      {
+        name: 'rejects a write to a STRING constant',
+        src: `VAR CONSTANT name : STRING := 'belt'; END_VAR
+name := 'x';`,
+        steps: [],
+        rejects: /cannot assign to CONSTANT 'name'/,
       },
     ],
   },

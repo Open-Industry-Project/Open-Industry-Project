@@ -210,7 +210,7 @@ const RUN_GAPS = [
   {
     id: 'array-initial-value',
     kind: 'semantics',
-    cases: ['arrays in one list get separate storage, not a shared initialiser', 'assigning an array copies every element', 'a FUNCTION takes a whole array by value', 'a named array type copies whole and starts from a [...] list'],
+    cases: ['arrays in one list get separate storage, not a shared initialiser', 'assigning an array copies every element', 'a FUNCTION takes a whole array by value', 'a named array type copies whole and starts from a [...] list', 'a constant of a named array type is read by index and copied whole'],
     why: "A PROGRAM's array loses its [...] starting value: the program's generated constructor initialises the scalars and leaves the array at zero. A function block's array and a FUNCTION's local array keep theirs (the case \"an array's starting value holds in a function block and in a FUNCTION\" agrees).",
   },
   {

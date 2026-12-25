@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest'
 import { CONFORMANCE_CASES } from './conformanceCases'
 import { compile } from './compile'
 import { TaskScheduler } from './scanEngine'
-import { randomWrites, seeded, type ScanStep } from './scanEngineOracle'
+import { randomWrites, writeRandom, seeded, type ScanStep } from './scanEngineOracle'
 import type { CompiledProgram, TagValue } from './types'
 
 const hash = (s: string): number => [...s].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) | 0, 7)
@@ -46,7 +46,7 @@ function trace(p: CompiledProgram, steps: readonly ScanStep[], between?: ReturnT
     out.push(held(p))
     if (between) {
       const memory = p.memory
-      for (const [k, v] of Object.entries(between(i, Object.keys(memory), memory))) p.setInput(k, v as TagValue)
+      for (const [k, v] of Object.entries(between(i, Object.keys(memory), memory))) writeRandom(p, k, v as TagValue)
     }
   }
   return out

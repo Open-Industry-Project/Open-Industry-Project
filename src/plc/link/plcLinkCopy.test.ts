@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { CONFORMANCE_CASES } from '../conformanceCases'
 import { compile } from '../compile'
-import { randomWrites, seeded } from '../scanEngineOracle'
+import { randomWrites, writeRandom, seeded } from '../scanEngineOracle'
 import type { CompiledProgram, TagValue } from '../types'
 import { LocalPlcLink, type WiredBindings } from './plcLink'
 import { bindPorts } from './portBindings'
@@ -119,8 +119,8 @@ function copyDiffs(name: string, src: string, steps: readonly { in?: Record<stri
       // variables overwritten between scans, inputs among them: the next scan stores its inputs over them
       const memory = prog.memory
       for (const [key, v] of Object.entries(between(scans, Object.keys(memory), memory))) {
-        prog.setInput(key, v)
-        plain.prog.setInput(key, v)
+        writeRandom(prog, key, v)
+        writeRandom(plain.prog, key, v)
       }
     }
   }

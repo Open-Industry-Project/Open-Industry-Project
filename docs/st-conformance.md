@@ -342,6 +342,8 @@ bindings (`Q => y`), with METHODs, EXTENDS and IMPLEMENTS; INTERFACEs and variab
 with a default (`Speed : REAL := 1.5;`, under whatever a variable's own `(field := ...)` names); multi-dimensional
 `ARRAY [lo..hi]` with `:= [1, 2, 3(0)]` initialisers; `VAR`, `VAR_INPUT`, `VAR_OUTPUT`, `VAR_TEMP`, `VAR_GLOBAL`,
 `VAR_IN_OUT`, any of them `CONSTANT`. Assigning to a `FOR` control variable is refused.
+A `CONSTANT` can be of any elementary type, an enumeration, a structure read by field or a named array, and each POU
+has its own. A field or an array element can have a subrange type. A `TYPE` section can follow the POU that uses it.
 
 **A function-block instance is data.** It can be an array element (`delay : ARRAY [1..20] OF TON`), a struct
 field, a `VAR_GLOBAL`, or any mix, called and read through the same paths as everything else

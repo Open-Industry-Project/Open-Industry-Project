@@ -1,7 +1,7 @@
 // Test and audit support for the typed PLC engine. The conformance corpus and
 // expression fuzzer supply independent expected values for program semantics.
 
-import { isStringType, TypedUnsupported } from './types'
+import { isStringType, StError, TypedUnsupported } from './types'
 import { compile } from './compile'
 import { identKey } from './program'
 import { TaskScheduler } from './scanEngine'
@@ -119,7 +119,7 @@ export function checkScans(src: string, steps: readonly ScanStep[], opts: ScanOp
     }
     if (opts.between) {
       const values = program.memory
-      for (const [k, v] of Object.entries(opts.between(i, Object.keys(values), values))) program.setInput(k, v)
+      for (const [k, v] of Object.entries(opts.between(i, Object.keys(values), values))) writeRandom(program, k, v)
     }
   }
   return result
@@ -151,6 +151,15 @@ export function seeded(seed: number): () => number {
   return () => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0
     return s / 2 ** 32
+  }
+}
+
+/** Give a variable a value picked at random. A subrange refuses one outside its bounds and keeps what it has. */
+export function writeRandom(program: Pick<CompiledProgram, 'setInput'>, name: string, value: TagValue): void {
+  try {
+    program.setInput(name, value)
+  } catch (e) {
+    if (!(e instanceof StError) || !/ is outside /.test(e.message)) throw e
   }
 }
 

@@ -131,10 +131,13 @@ n := r.n; isFast := r.k = Fast;`,
     )
   })
 
-  it('refuses a default that is not a constant, or that a POU would read differently', () => {
+  it('refuses a default that is not a constant', () => {
     expect(refusal('VAR_GLOBAL g : INT; END_VAR\nTYPE R : STRUCT n : INT := g; END_STRUCT END_TYPE\nVAR r : R; END_VAR')).toMatch(/must be a constant/)
     expect(refusal("TYPE R : STRUCT n : INT := 'x'; END_STRUCT END_TYPE\nVAR r : R; END_VAR")).not.toBe('(accepted)')
-    expect(refusal('VAR_GLOBAL CONSTANT C : INT := 1; END_VAR\nTYPE R : STRUCT n : INT := C; END_STRUCT END_TYPE\nFUNCTION_BLOCK Fb\nVAR C : INT; r : R; END_VAR\nEND_FUNCTION_BLOCK\nVAR f : Fb; END_VAR')).toMatch(/reads 'C', which this POU declares too/)
+  })
+
+  it('reads the global constant in a default, also where a POU has a variable of that name', () => {
+    run('VAR_GLOBAL CONSTANT C : INT := 1; END_VAR\nTYPE R : STRUCT n : INT := C; END_STRUCT; END_TYPE\nFUNCTION_BLOCK Fb\nVAR C : INT := 50; r : R; END_VAR\nVAR_OUTPUT q : INT; END_VAR\nq := r.n * 100 + C;\nEND_FUNCTION_BLOCK\nVAR f : Fb; n : INT; END_VAR\nf(); n := f.q;', 1, { n: 150 })
   })
 })
 
