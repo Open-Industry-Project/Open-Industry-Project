@@ -81,6 +81,7 @@ pub(crate) struct Context<'a> {
     pub global_calls: &'a HashMap<String, (u32, u32)>,
     pub global_ports: &'a HashMap<String, (Slot, u8)>,
     pub required: &'a HashMap<String, usize>,
+    pub global_required: &'a HashMap<String, usize>,
     pub ports: &'a HashMap<String, (Slot, u8)>,
 }
 
@@ -641,7 +642,7 @@ impl Body<'_> {
             return Some(1);
         }
         let edges = crate::standard_records::edges(standard);
-        let mut count = 1 + args.len() + self.ctx.required.get(&target).copied().unwrap_or(0);
+        let mut count = 1 + args.len() + self.required(&target);
         if !edges.is_empty() {
             for (n, &[arg, _]) in args.iter().enumerate() {
                 if arg >> 31 == 0
@@ -731,6 +732,16 @@ impl Body<'_> {
             .get(name)
             .or_else(|| self.ctx.global_calls.get(name))
             .copied()
+    }
+
+    // How many VAR_IN_OUT pins a call to this instance has to bind.
+    fn required(&self, name: &str) -> usize {
+        let pins = if self.ctx.calls.contains_key(name) {
+            self.ctx.required
+        } else {
+            self.ctx.global_required
+        };
+        pins.get(name).copied().unwrap_or(0)
     }
 
     // A record operand references the allocated region by name. Verify the
@@ -1537,7 +1548,11 @@ impl Body<'_> {
             } else {
                 self.pin(record, i, standard as usize, n, arg)?
             };
-            let &(slot, direction) = ports.get(&format!("{target}.{name}"))?;
+            let &(mut slot, direction) = ports.get(&format!("{target}.{name}"))?;
+            if global && slot.base == emit::INDIRECT {
+                // The pin that holds the address is in the global instance.
+                slot.offset |= emit::GLOBAL_INSTANCE;
+            }
             let inline = edges.iter().position(|&pin| pin == name);
             let spelling = names.get(n).unwrap_or(&name);
             if !bound.insert(spelling.clone()) {
@@ -1692,7 +1707,7 @@ impl Body<'_> {
                 _ => return None,
             }
         }
-        if refs.len() != self.ctx.required.get(&target).copied().unwrap_or(0) {
+        if refs.len() != self.required(&target) {
             return None;
         }
         if standard < crate::standard_records::COUNT {
@@ -2092,6 +2107,7 @@ mod tests {
                 ("PULSE".into(), (104, u32::MAX - 9)),
             ]),
             required: &HashMap::new(),
+            global_required: &HashMap::new(),
             ports: &HashMap::from([
                 ("F.A".into(), (slot(Dint, 16), 1)),
                 ("F.EN".into(), (slot(Bool, 20), 1)),

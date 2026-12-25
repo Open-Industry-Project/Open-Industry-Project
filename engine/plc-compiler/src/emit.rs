@@ -534,7 +534,7 @@ fn scalar(
             }
             BIND_ADDRESS | CLEAR_ADDRESS => {
                 let destination = packet.uint()?;
-                part.code.extend([0x20, 0]);
+                part.instance_address(destination);
                 if tag == CLEAR_ADDRESS {
                     part.code.extend([0x41, 0]);
                 } else {
@@ -551,8 +551,7 @@ fn scalar(
                         _ => return None,
                     }
                 }
-                part.code.extend([0x36, 2]);
-                uint(&mut part.code, destination);
+                part.code.extend([0x36, 2, 0]);
             }
             TEXT_STORE | TEXT_VALUE => text_emit::emit(tag, &mut part, packet)?,
             FORMAT_REAL | FORMAT_TIME => {

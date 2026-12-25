@@ -344,12 +344,9 @@ impl Image {
         }
         self.expansion.as_ref().is_some_and(|e| {
             e.names.iter().any(|entry| {
-                entry.split_once(":!").is_some_and(|(_, member)| {
-                    member
-                        .split(':')
-                        .next()
-                        .is_some_and(is_motion_name)
-                })
+                entry
+                    .split_once(":!")
+                    .is_some_and(|(_, member)| member.split(':').next().is_some_and(is_motion_name))
             })
         })
     }
@@ -395,10 +392,7 @@ impl Image {
                 "OIP_FN_COPY_AT_",
             ] {
                 if let Some(rest) = upper.strip_prefix(prefix) {
-                    let digits: String = rest
-                        .chars()
-                        .take_while(|c| c.is_ascii_digit())
-                        .collect();
+                    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
                     let after = &rest[digits.len()..];
                     if !digits.is_empty()
                         && (after.is_empty()
@@ -463,9 +457,7 @@ impl Image {
                     matched = true;
                 }
             }
-            if matched
-                && let Some((_, after_open)) = site.split_once('(')
-            {
+            if matched && let Some((_, after_open)) = site.split_once('(') {
                 let mut depth = 1usize;
                 let mut end = None;
                 for (idx, ch) in after_open.char_indices() {
@@ -781,9 +773,6 @@ impl Record {
             *budget = budget.checked_sub(blocks[i].fields.len())?;
             for pin in &blocks[i].fields {
                 if pin.section == source::INOUT {
-                    if global {
-                        return None;
-                    }
                     *result.required.entry(name.clone()).or_default() += 1;
                 } else if !matches!(pin.section, 1 | 2) {
                     continue;
@@ -1404,6 +1393,7 @@ impl Bindings {
                 global_ports: &globals.ports,
                 calls: &self.calls,
                 required: &self.required,
+                global_required: &globals.required,
                 ports: &self.ports,
             },
         )?;
