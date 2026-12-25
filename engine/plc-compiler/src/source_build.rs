@@ -381,7 +381,7 @@ impl Image {
         let text = expanded.text.get(start..)?;
         let site = String::from_utf16_lossy(&text[..text.len().min(200)]);
         let upper = site.to_ascii_uppercase();
-        let range_kind = matches!(kind, 14 | 36 | 37 | 40 | 41 | 43 | 45);
+        let range_kind = matches!(kind, 13 | 14 | 36 | 37 | 40 | 41 | 43 | 45);
         let mut checked = false;
         let mut offset = expanded.original_offset(at);
         if range_kind {

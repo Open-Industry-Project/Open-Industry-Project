@@ -241,6 +241,9 @@ mod tests {
             assert!(result.is_err(), "{source}");
             let fault = ScanFault::read(program.arena()).unwrap();
             let (at, _) = image.fault_site(fault.body, fault.offset).unwrap();
+            // The browser and the desktop app each have a reader of the position.
+            let detail = image.fault_detail(fault.body, fault.offset, fault.kind);
+            assert_eq!(detail.map(|d| d.offset), Some(at), "{source}");
             let line = source[..at as usize].matches('\n').count();
             assert_eq!(source.lines().nth(line), Some("n[k].i.v:=4;"), "{source}");
         }
@@ -268,6 +271,9 @@ mod tests {
             assert!(program.scan(1.).is_err(), "{source}");
             let fault = ScanFault::read(program.arena()).unwrap();
             let (at, _) = image.fault_site(fault.body, fault.offset).unwrap();
+            // The browser and the desktop app each have a reader of the position.
+            let detail = image.fault_detail(fault.body, fault.offset, fault.kind);
+            assert_eq!(detail.map(|d| d.offset), Some(at), "{source}");
             let line = source[..at as usize].matches('\n').count();
             assert!(
                 source.lines().nth(line).unwrap().ends_with("// here"),
