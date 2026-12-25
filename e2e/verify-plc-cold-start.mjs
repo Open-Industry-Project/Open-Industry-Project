@@ -24,8 +24,8 @@ try {
   await page.keyboard.insertText(source)
   await page.getByTestId('org-pou').filter({ hasText: 'Station' }).waitFor()
   assert.equal(await page.evaluate(async () => {
-    const { parseStructure } = await import('/src/plc/structure.ts')
-    return parseStructure(window.__oip.store.getState().stProgram).ast?.programDefs[0]?.decls[0]?.name
+    const { listTags } = await import('/src/plc/tags.ts')
+    return listTags(window.__oip.store.getState().stProgram)[0]?.name
   }), 'Bank')
   assert.deepEqual(errors, [])
   console.log('PASS  The first PLC edit in a blank project has a ready lexer and readable array declarations')
