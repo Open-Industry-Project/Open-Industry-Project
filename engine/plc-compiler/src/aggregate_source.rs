@@ -2234,6 +2234,20 @@ mod tests {
     }
 
     #[test]
+    fn a_standard_blocks_output_is_read_through_a_computed_index_inside_a_branch() {
+        for src in [
+            "VAR d:ARRAY[1..2] OF TON; c:ARRAY[1..2] OF CTU; i,n:INT; t:TIME; q:BOOL; END_VAR
+            IF i>0 THEN t:=d[i].ET; n:=c[i].CV; END_IF; WHILE d[i].Q DO q:=d[i].Q; END_WHILE;",
+            "TYPE Cell: STRUCT b:TON; END_STRUCT; END_TYPE VAR d:ARRAY[1..2] OF Cell; i:INT; t:TIME; END_VAR
+            IF i>0 THEN t:=d[i].b.ET; END_IF;",
+        ] {
+            compile(src);
+            let missing = src.replace(".ET", ".XX").encode_utf16().collect::<Vec<_>>();
+            assert!(crate::Compiler::default().compile(&missing).is_none());
+        }
+    }
+
+    #[test]
     fn nested_defaults_are_inherited_per_field() {
         let types =
             "TYPE Axis : STRUCT Speed : REAL := 1.5; Limit : INT := 100; END_STRUCT END_TYPE

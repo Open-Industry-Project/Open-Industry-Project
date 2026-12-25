@@ -241,6 +241,12 @@ impl<'a> Emit<'a> {
                     }
                 } else if parent.is_none() {
                     suffix.push_str(&format!(".{member}"));
+                } else if let Some(mut pins) =
+                    standard_records::kind(&raw).and_then(crate::standard_pins)
+                {
+                    let pin = pins.find(|pin| pin.name == member)?;
+                    raw = format!("{:?}", pin.scalar).to_ascii_uppercase();
+                    suffix.push_str(&format!(".{member}"));
                 } else {
                     for name in &mut names {
                         name.push('.');
