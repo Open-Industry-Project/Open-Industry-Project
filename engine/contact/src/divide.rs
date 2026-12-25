@@ -97,7 +97,7 @@ impl Factory {
             span.mins += travel.min(Vector::ZERO);
             span.maxs += travel.max(Vector::ZERO);
             let span = span.loosened(GAP + turn);
-            // A carton sliding down a curved chute loses half its speed when
+            // A carton sliding down a curved chute loses some speed when
             // it takes the whole tick in one step.
             let loose = b.is_dynamic() && !b.sleeping;
             if loose {

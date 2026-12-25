@@ -7,8 +7,8 @@ use oip_rigid::{Contact, Drive, Mass, Material, Patch, Reaction, Step, Velocity,
 use parry3d::{
     bounding_volume::BoundingVolume,
     query::{
-        ContactManifold as Manifold, DefaultQueryDispatcher, PersistentQueryDispatcher,
-        ShapeCastOptions, cast_shapes,
+        ContactManifold as Manifold, DefaultQueryDispatcher, NonlinearRigidMotion,
+        PersistentQueryDispatcher, ShapeCastOptions, cast_shapes, cast_shapes_nonlinear,
     },
 };
 
@@ -144,6 +144,8 @@ struct Work {
     supports: Vec<Support>,
     driven: Vec<bool>,
     constrained: Vec<bool>,
+    /// A contact held the body up in the last step.
+    carried: Vec<bool>,
     rest: Vec<bool>,
 }
 
@@ -389,6 +391,17 @@ impl Work {
 
     fn contacts(&mut self, f: &mut Factory, dt: f32, previous: &[Support]) {
         let w = &f.world;
+        self.carried.clear();
+        self.carried.resize(self.handles.len(), false);
+        for s in previous {
+            let up = s.force.impulse.y;
+            let i = self.indices.get(registry::slot(s.ids[usize::from(up > 0.)]));
+            if up != 0.
+                && let Some(carried) = i.and_then(|&i| self.carried.get_mut(i))
+            {
+                *carried = true;
+            }
+        }
         for i in 0..self.candidates.len() {
             let (ca, cb) = self.candidates[i];
             let a = &w.colliders[ca];
@@ -524,32 +537,64 @@ impl Work {
 
                 // A separating plane at a rounded corner rotates during a
                 // glancing pass. Confirm a distant prediction by casting
-                // the two shapes and use the plane at first impact.
+                // the two shapes and use the plane at first impact. Without
+                // this a carton on a curved chute stops against the end of
+                // each plate that it is about to pass.
                 if m.points.iter().all(|p| p.dist > 0.001)
-                    && ra.velocity.angular.length_squared() + rb.velocity.angular.length_squared()
-                        < 1e-5
                     && a.shape().as_compound().is_none()
                     && b.shape().as_compound().is_none()
                 {
+                    // The fall that a support stops would sweep a load into
+                    // the edge of the next plate.
+                    let [va, vb] = [(rows[0], ra), (rows[1], rb)].map(|(row, r)| {
+                        if self.carried.get(row) == Some(&true) {
+                            r.start.linear
+                        } else {
+                            r.velocity.linear
+                        }
+                    });
+                    // Follow the turn too. A straight path from the middle of
+                    // a load that follows a curved wall cuts through the wall
+                    // and hits the hidden end of its next plate.
+                    let turning = ra.velocity.angular.length_squared()
+                        + rb.velocity.angular.length_squared()
+                        >= 1e-5;
                     let cast = |velocity| {
-                        cast_shapes(
-                            &at,
-                            velocity,
-                            a.shape(),
-                            &to,
-                            rb.velocity.linear,
-                            b.shape(),
-                            ShapeCastOptions::with_max_time_of_impact(dt),
+                        if !turning {
+                            return cast_shapes(
+                                &at,
+                                velocity,
+                                a.shape(),
+                                &to,
+                                vb,
+                                b.shape(),
+                                ShapeCastOptions::with_max_time_of_impact(dt),
+                            );
+                        }
+                        let motion = |b: &Solid, r: oip_rigid::Body, pose: Pose, linear| {
+                            let center = pose.inverse_transform_point(b.center_of_mass());
+                            NonlinearRigidMotion::new(pose, center, linear, r.velocity.angular)
+                        };
+                        let from = motion(ba, ra, at, velocity);
+                        let onto = motion(bb, rb, to, vb);
+                        cast_shapes_nonlinear(&from, a.shape(), &onto, b.shape(), 0., dt, false).map(
+                            |hit| {
+                                hit.map(|mut hit| {
+                                    let turned = from.position_at_time(hit.time_of_impact).rotation;
+                                    hit.normal1 = at.rotation.inverse() * (turned * hit.normal1);
+                                    hit
+                                })
+                            },
                         )
                     };
-                    let mut velocity = ra.velocity.linear;
+                    let mut velocity = va;
                     let mut hit = cast(velocity);
                     if matches!(hit, Ok(None)) && adjustment(n) != 0. {
                         velocity.y += adjustment(n);
                         hit = cast(velocity);
                     }
                     if matches!(hit, Ok(None)) && driven(n) > 0. {
-                        velocity = rb.velocity.linear + n * driven(n);
+                        velocity = vb + n * driven(n);
                         hit = cast(velocity);
                     }
                     match hit {
@@ -557,17 +602,17 @@ impl Work {
                         Ok(Some(hit)) if hit.time_of_impact > 0. => {
                             let impact = at.rotation * hit.normal1;
                             if impact.is_normalized() && impact.dot(n) < 0.9995 {
-                                let speed = (velocity - rb.velocity.linear).dot(impact);
-                                if speed > 0. {
-                                    let position = (at.transform_point(hit.witness1)
-                                        + to.transform_point(hit.witness2))
-                                        * 0.5;
+                                // How far apart the two points that meet are now.
+                                let [p1, p2] =
+                                    [at.transform_point(hit.witness1), to.transform_point(hit.witness2)];
+                                let gap = (p2 - p1).dot(impact);
+                                if gap > 0. {
                                     self.faces.add(
                                         impact,
                                         [m.subshape1, m.subshape2],
                                         Contact {
-                                            position,
-                                            gap: hit.time_of_impact * speed,
+                                            position: (p1 + p2) * 0.5,
+                                            gap,
                                         },
                                     );
                                     continue;

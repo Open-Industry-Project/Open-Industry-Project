@@ -2281,32 +2281,45 @@ fn spiral(f: &mut Factory) {
     }
 }
 
+/// Seconds a carton takes down the spiral in this many steps a tick.
+fn arrival(pressed: bool, parts: usize) -> f32 {
+    let mut f = Factory::new(false);
+    spiral(&mut f);
+    let tool = pressed.then(|| pressed_bag(&mut f));
+    let pose = Pose::from_parts(
+        Vector::new(0.22, 0.16, 0.82),
+        Rotation::from_rotation_y(15_f32.to_radians()),
+    );
+    let size = Geometry::Box([0.15, 0.1, 0.12]);
+    let id = load(&mut f, size, pose, 3., 0.5, 0.);
+    for tick in 1..=900 {
+        if let Some(tool) = tool {
+            press(&mut f, tool, tick);
+        }
+        for _ in 0..parts {
+            f.step(1. / 60. / parts as f32);
+        }
+        if f.state(id).unwrap().position[1] < -2. {
+            return tick as f32 / 60.;
+        }
+    }
+    panic!("the carton stopped on the slide");
+}
+
+#[test]
+fn a_carton_leaves_a_spiral_on_time_in_whole_steps() {
+    // Finer steps than these change the arrival by less than the tolerance.
+    let expected = arrival(false, 24);
+    let time = arrival(false, 1);
+    assert!(
+        (time - expected).abs() < 0.08 * expected,
+        "{time} s, {expected} s"
+    );
+}
+
 #[test]
 fn a_carton_leaves_a_spiral_on_time_while_a_distant_bag_is_pressed() {
     // Finer steps than these change the arrival by less than the tolerance.
-    let arrival = |pressed: bool, parts: usize| {
-        let mut f = Factory::new(false);
-        spiral(&mut f);
-        let tool = pressed.then(|| pressed_bag(&mut f));
-        let pose = Pose::from_parts(
-            Vector::new(0.22, 0.16, 0.82),
-            Rotation::from_rotation_y(15_f32.to_radians()),
-        );
-        let size = Geometry::Box([0.15, 0.1, 0.12]);
-        let id = load(&mut f, size, pose, 3., 0.5, 0.);
-        for tick in 1..=900 {
-            if let Some(tool) = tool {
-                press(&mut f, tool, tick);
-            }
-            for _ in 0..parts {
-                f.step(1. / 60. / parts as f32);
-            }
-            if f.state(id).unwrap().position[1] < -2. {
-                return tick as f32 / 60.;
-            }
-        }
-        panic!("the carton stopped on the slide");
-    };
     let expected = arrival(false, 24);
     let time = arrival(true, 1);
     assert!(
