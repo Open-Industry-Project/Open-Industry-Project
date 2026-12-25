@@ -177,7 +177,11 @@ impl Body<'_> {
             } else {
                 self.text_arguments(r, root)?.try_into().ok()?
             };
-            if !(node(r, left)?.0 == Kind::Call as u32 || node(r, right)?.0 == Kind::Call as u32)
+            // A literal searched for a variable's text needs a slot too.
+            let literal = name == "FIND" && self.kind(node(r, left)?.1)? == lexer::STR;
+            if !(literal
+                || node(r, left)?.0 == Kind::Call as u32
+                || node(r, right)?.0 == Kind::Call as u32)
                 || !self.text_result(r, left, depth)?
                 || !self.text_result(r, right, depth)?
             {

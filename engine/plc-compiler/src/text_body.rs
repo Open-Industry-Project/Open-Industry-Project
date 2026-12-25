@@ -1345,6 +1345,10 @@ impl Body<'_> {
                     return None;
                 }
                 let right = rhs.whole()?;
+                if name == "FIND" && matches!((&left, &right), (Piece::Data(_), Piece::Slice(..))) {
+                    // The nested form gives the literal a slot to search.
+                    return None;
+                }
                 let op = match name {
                     "FIND" => 1,
                     "=" | "EQ" => 2,
