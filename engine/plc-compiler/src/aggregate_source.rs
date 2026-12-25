@@ -738,6 +738,9 @@ struct Scope<'a> {
     inputs: Vec<String>,
     result_type: Option<String>,
     inouts: HashSet<String>,
+    /// The section being read is a VAR_IN_OUT. It names the caller's storage, so the
+    /// initial values of its type do not apply.
+    by_reference: bool,
     enums: HashMap<String, usize>,
     enum_result: Option<(String, String)>,
     intervals: HashMap<String, Interval>,
@@ -830,6 +833,16 @@ struct Emit<'a> {
 }
 
 impl<'a> Emit<'a> {
+    /// The generated name of a slot. An enumeration's slot has a prefix of its own.
+    fn slot(&self, id: usize) -> Option<String> {
+        let stem = if self.names.get(id)?.contains(':') {
+            "OIP_ENUM_"
+        } else {
+            "OIP_DATA_"
+        };
+        Some(format!("{stem}{id}"))
+    }
+
     fn reserve_leaf(&mut self, extra: usize) -> Option<()> {
         self.leaves_left = self.leaves_left.checked_sub(1)?;
         self.budget = self.budget.checked_sub(extra + 32)?;
@@ -847,6 +860,7 @@ impl<'a> Emit<'a> {
         let d = self.doc;
         let section = d.key(i);
         self.section = section.clone();
+        scope.by_reference = section == "VAR_IN_OUT";
         self.text.push_str(&section);
         self.text.push(' ');
         i += 1;
@@ -879,6 +893,11 @@ impl<'a> Emit<'a> {
                 continue;
             }
             let ty = types.declaration(decl)?;
+            let inherited = types
+                .initials
+                .get(&d.key(decl.token()))
+                .filter(|_| !scope.by_reference)
+                .copied();
             for at in (i..decl.token()).step_by(2) {
                 if self.text.len() > MAX_DOCUMENT {
                     return None;
@@ -903,10 +922,7 @@ impl<'a> Emit<'a> {
                 let off = scope.size.checked_next_multiple_of(ty.align)?;
                 if let Form::Atom(raw) = &ty.kind {
                     self.text.push_str(&format!("{name} : {raw}"));
-                    if let Some(init) = decl
-                        .child(1)
-                        .or_else(|| types.initials.get(&d.key(decl.token())).copied())
-                    {
+                    if let Some(init) = decl.child(1).or(inherited) {
                         self.text.push_str(" := ");
                         self.text.push_str(&self.initial(raw, init)?);
                     }
@@ -940,9 +956,7 @@ impl<'a> Emit<'a> {
                         }
                         continue;
                     }
-                    let init = decl
-                        .child(1)
-                        .or_else(|| types.initials.get(&d.key(decl.token())).copied());
+                    let init = decl.child(1).or(inherited);
                     let usage = (init.is_none() && ty.leaves() > 256)
                         .then(|| self.usage.get_or_init(|| array_usage(d)).get(&d.key(at)))
                         .flatten();
@@ -1191,7 +1205,8 @@ impl<'a> Emit<'a> {
                         self.text.push_str(", ");
                     }
                     self.budget = self.budget.checked_sub(prefix.len() + 24)?;
-                    self.text.push_str(&format!("{prefix}OIP_DATA_{src}"));
+                    let src = self.slot(src)?;
+                    self.text.push_str(&format!("{prefix}{src}"));
                 }
                 i = next;
                 continue;
@@ -1238,10 +1253,9 @@ impl<'a> Emit<'a> {
                     if k > 0 {
                         self.text.push_str(", ");
                     }
-                    self.text.push_str(&format!(
-                        "OIP_DATA_{dst} {} {prefix}OIP_DATA_{src}",
-                        d.words[i + 1]
-                    ));
+                    let (dst, src) = (self.slot(dst)?, self.slot(src)?);
+                    self.text
+                        .push_str(&format!("{dst} {} {prefix}{src}", d.words[i + 1]));
                 }
                 i = next;
                 continue;
@@ -1298,13 +1312,8 @@ impl<'a> Emit<'a> {
                     }
                     for (dst, src) in place.leaves.zip(rhs.leaves) {
                         self.budget = self.budget.checked_sub(owner.len() + 32)?;
-                        let stem = if self.names.get(dst)?.contains(':') {
-                            "OIP_ENUM_"
-                        } else {
-                            "OIP_DATA_"
-                        };
-                        self.text
-                            .push_str(&format!("{stem}{dst} := {owner}{stem}{src};\n"));
+                        let (dst, src) = (self.slot(dst)?, self.slot(src)?);
+                        self.text.push_str(&format!("{dst} := {owner}{src};\n"));
                     }
                     i = after + 1;
                 }
@@ -1364,8 +1373,11 @@ impl<'a> Emit<'a> {
                 let value = def.value(self.doc, init.first().copied())?;
                 self.names
                     .push(format!("{name}:{}:{}", def.name, def.first));
-                self.text
-                    .push_str(&format!("OIP_ENUM_{first} : INT := {value}; "));
+                self.text.push_str(&if scope.by_reference {
+                    format!("OIP_ENUM_{first} : INT; ")
+                } else {
+                    format!("OIP_ENUM_{first} : INT := {value}; ")
+                });
                 scope.size = at.checked_add(ty.size)?;
             }
             Form::Atom(raw) => {
@@ -1403,7 +1415,7 @@ impl<'a> Emit<'a> {
                     let mut value = values
                         .remove(&field.name.to_ascii_uppercase())
                         .unwrap_or_default();
-                    value.extend(field.init);
+                    value.extend(field.init.filter(|_| !scope.by_reference));
                     self.flatten(
                         scope,
                         &format!("{name}.{}", field.name),
@@ -1444,7 +1456,11 @@ impl<'a> Emit<'a> {
                         &format!("{name}{}", indices(i, dims)),
                         element,
                         at.checked_add(element.size.checked_mul(i as u32)?)?,
-                        values.get(i).copied().or(*initial).as_slice(),
+                        values
+                            .get(i)
+                            .copied()
+                            .or(initial.filter(|_| !scope.by_reference))
+                            .as_slice(),
                         depth + 1,
                     )?;
                 }
@@ -2231,6 +2247,21 @@ mod tests {
         assert_eq!(names, ["d[1]", "d[2]"]);
         compile(src);
         compile(&src.replace("d[i]", "d[2]"));
+    }
+
+    #[test]
+    fn a_referenced_structure_keeps_its_callers_values() {
+        let src = "TYPE Mode: (Idle, Run) := Run; Level: STRUCT low:DINT:=4; END_STRUCT;
+            Cell: STRUCT on:BOOL:=TRUE; n:DINT:=2; m:Mode; at:Level; row:ARRAY[0..1] OF Level; END_STRUCT; END_TYPE
+            FUNCTION_BLOCK Raise VAR_IN_OUT c:Cell; END_VAR
+            IF c.m = Run THEN c.n:=c.n+c.at.low; END_IF; END_FUNCTION_BLOCK
+            PROGRAM Main VAR a:Cell:=(n:=7); b:Cell; r:Raise; END_VAR r(c:=a); r(c:=b); END_PROGRAM";
+        let (image, _) = compile(src);
+        let fields = image.main.fields.iter().filter(|f| f.name.ends_with(".n"));
+        assert_eq!(
+            fields.map(|f| f.init).collect::<Vec<_>>(),
+            [Some(7.), Some(2.)]
+        );
     }
 
     #[test]
