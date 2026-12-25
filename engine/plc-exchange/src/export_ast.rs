@@ -3185,6 +3185,11 @@ impl<'a> ExportParser<'a> {
         Ok(labels)
     }
 
+    /// A contact's or coil's mark is followed by its operand. A variable can have a mark's name (`|p.start|`).
+    fn starts_place_at(&self, n: usize) -> bool {
+        matches!(self.peek(n).kind, TokKind::Ident | TokKind::Kw) || self.is_op_at(n, "?")
+    }
+
     fn ladder_series(&mut self, out: &mut Vec<Stmt>) -> Result<(), String> {
         while !self.is_op(";")
             && !self.is_op(",")
@@ -3198,9 +3203,7 @@ impl<'a> ExportParser<'a> {
                 let pos = self.next().pos;
                 if self.is_op("/") {
                     self.next();
-                } else if (self.is_word("P") || self.is_word("N"))
-                    && !self.is_op_at(1, "|")
-                {
+                } else if (self.is_word("P") || self.is_word("N")) && self.starts_place_at(1) {
                     self.next();
                 }
                 if self.is_op("?") {
@@ -3218,7 +3221,7 @@ impl<'a> ExportParser<'a> {
                     || self.is_word("R")
                     || self.is_word("P")
                     || self.is_word("N"))
-                    && !self.is_op_at(1, ")")
+                    && self.starts_place_at(1)
                 {
                     self.next();
                 }

@@ -565,9 +565,16 @@ impl Ladder<'_> {
             sampled = self.temp("C");
             writeln!(self.st, "{sampled} := {name};").unwrap();
             (sampled.as_str(), None)
-        } else if let Some((root, field)) = name.split_once('.') {
+        } else if let Some((root, field)) = name.split_once('.')
+            && self.block(root)?
+        {
             (self.pin(root, field)? == 2).then_some(())?;
             (name, Some(root))
+        } else if name.contains('.') {
+            // A structure's field. The assignment checks that it is a BOOL.
+            sampled = self.temp("C");
+            writeln!(self.st, "{sampled} := {name};").unwrap();
+            (sampled.as_str(), None)
         } else {
             let ty = self.instances.get(name)?;
             if ty != "BOOL" {
@@ -596,8 +603,12 @@ impl Ladder<'_> {
     }
 
     fn coil(&mut self, i: usize, mode: &str, name: &str) -> Option<()> {
-        if !name.contains('[') && (name.contains('.') || self.instances.get(name)? != "BOOL") {
-            return None;
+        if !name.contains('[') {
+            let writable = match name.split_once('.') {
+                Some((root, _)) => !self.block(root)?,
+                None => self.instances.get(name)? == "BOOL",
+            };
+            writable.then_some(())?;
         }
         self.before_write(&[name]);
         let link = &self.links[i].expr;
@@ -617,6 +628,16 @@ impl Ladder<'_> {
             }
         }
         Some(())
+    }
+
+    /// Whether a variable is a function block instance, whose pins have directions.
+    fn block(&self, name: &str) -> Option<bool> {
+        let ty = self.instances.get(name)?;
+        Some(
+            standard_records::kind(ty).is_some()
+                || self.instances.contains_key(&format!("{name}."))
+                || self.instances.contains_key(&format!("{name}..")),
+        )
     }
 
     // Only BOOL ports can carry power. Explicitly wired arguments are
