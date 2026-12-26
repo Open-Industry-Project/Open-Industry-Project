@@ -25,13 +25,16 @@ export async function decodeDraco(data: Uint8Array, ids: Record<string, number>)
     if (!status.ok()) throw Error(status.error_msg())
     const indices = extract(mod, 3 * shape.num_faces(), (ptr, size) => decoder.GetTrianglesUInt32Array(shape, size, ptr), Uint32Array)
     const attributes: Record<string, Float32Array> = Object.create(null)
+    // Draco scales an attribute it holds as normalized to 0..1 (or -1..1) itself when read as floats.
+    const scaled = new Set<string>()
     for (const [name, id] of Object.entries(ids)) {
       const attribute = decoder.GetAttributeByUniqueId(shape, id)
       if (!attribute) throw Error('Missing Draco attribute ' + name)
+      if (attribute.normalized()) scaled.add(name)
       attributes[name] = extract(mod, shape.num_points() * attribute.num_components(),
         (ptr, size) => decoder.GetAttributeDataArrayForAllPoints(shape, attribute, mod.DT_FLOAT32, size, ptr), Float32Array)
     }
-    return { indices, attributes }
+    return { indices, attributes, scaled }
   } finally {
     mod.destroy(shape)
     mod.destroy(decoder)

@@ -3,7 +3,7 @@ declare module 'draco3dgltf/draco_decoder_gltf_nodejs.js' {
     num_points(): number
     num_faces(): number
   }
-  interface Attribute { num_components(): number }
+  interface Attribute { num_components(): number; normalized(): boolean }
   interface DracoDecoder {
     DecodeArrayToMesh(bytes: Int8Array, length: number, target: DracoMesh): { ok(): boolean; error_msg(): string }
     GetAttributeByUniqueId(mesh: DracoMesh, id: number): Attribute | null

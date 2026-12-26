@@ -176,7 +176,9 @@ async function primitive(doc: Document, buffers: Uint8Array[], p: Element): Prom
     const id = attributes[key]
     if (id === undefined) return
     const array = decoded?.attributes[key]
-    return array ? uvTransform(normalize(array, doc.accessors![id]!), texture) : accessorF32(doc, buffers, id, texture)
+    // scaling a second time would take a color's alpha to nearly 0, which hides the mesh
+    if (array) return uvTransform(decoded.scaled.has(key) ? array : normalize(array, doc.accessors![id]!), texture)
+    return accessorF32(doc, buffers, id, texture)
   }
   const positions = value('POSITION')
   if (!positions) throw Error('Missing glTF positions')
