@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
+import { download } from './nativeDownload.mjs'
 
 const version = '2.7.3'
 const release = `https://github.com/libplctag/libplctag/releases/download/v${version}/libplctag_${version}_`
@@ -48,11 +49,8 @@ function platformSpec() {
 /** The files that stagePlctag puts beside the program. */
 export const plctagFiles = () => [platformSpec().library, notice]
 
-async function download(url, sha256) {
-  console.log('Downloading', url)
-  const response = await fetch(url)
-  if (!response.ok) throw Error(`${url}: HTTP ${response.status}`)
-  const bytes = Buffer.from(await response.arrayBuffer())
+async function verified(url, sha256) {
+  const bytes = await download(url)
   const hash = createHash('sha256').update(bytes).digest('hex')
   if (hash !== sha256) throw Error(`${url}: the SHA-256 is ${hash}, expected ${sha256}`)
   return bytes
@@ -91,8 +89,8 @@ export async function plctagSdk(target) {
   const spec = platformSpec()
   const sdk = join(target, 'libplctag-' + version)
   if (existsSync(sdk)) return sdk
-  const files = unzip(await download(release + spec.archive, spec.sha256), [spec.library, spec.server])
-  files.set(notice, await download(license.url, license.sha256))
+  const files = unzip(await verified(release + spec.archive, spec.sha256), [spec.library, spec.server])
+  files.set(notice, await verified(license.url, license.sha256))
   mkdirSync(target, { recursive: true })
   // The folder gets its name last, so a folder with that name is complete.
   const temp = mkdtempSync(join(target, 'libplctag-download-'))

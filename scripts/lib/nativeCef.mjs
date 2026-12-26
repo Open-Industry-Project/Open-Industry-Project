@@ -9,6 +9,7 @@ import {
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { buildVersion, numericBuildVersion } from './build-id.mjs'
+import { download } from './nativeDownload.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const version = '158.0.7'
@@ -86,10 +87,7 @@ export async function cefSdk(target) {
     throw Error('The tar of this Windows cannot unpack bzip2, which Chromium comes in. Build on Windows 11.')
   }
   const url = `https://cef-builds.spotifycdn.com/${encodeURIComponent(spec.build)}.tar.bz2`
-  console.log('Downloading', url)
-  const response = await fetch(url)
-  if (!response.ok) throw Error(`${url}: HTTP ${response.status}`)
-  const bytes = Buffer.from(await response.arrayBuffer())
+  const bytes = await download(url)
   if (spec.sha256) {
     const hash = createHash('sha256').update(bytes).digest('hex')
     if (hash !== spec.sha256) throw Error(`${url}: the SHA-256 is ${hash}, expected ${spec.sha256}`)

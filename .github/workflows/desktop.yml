@@ -4,7 +4,8 @@ name: Desktop
 # A push builds and tests each platform, and installs and starts the unsigned packages.
 # A manual run on main with `upload` signs the Windows installer and publishes both platforms together to
 # downloads.openindustryproject.org/desktop/, which installed copies check for updates. Without `upload` it does the
-# same and stops before publishing. It still signs, which spends KeyLocker signatures.
+# same and stops before publishing. It still signs, which spends KeyLocker signatures. Publishing needs a passed CI run
+# (ci.yml) of the same commit, because the app carries the editor that only CI tests.
 #
 # The signing key stays in DigiCert KeyLocker. Secrets: SM_API_KEY, SM_CLIENT_CERT_FILE_B64 (the .p12 in base64),
 # SM_CLIENT_CERT_PASSWORD, CLOUDFLARE_API_TOKEN ("Workers R2 Storage: Edit") and CLOUDFLARE_ACCOUNT_ID.
@@ -312,6 +313,22 @@ jobs:
           pattern: desktop-{windows,linux}
           merge-multiple: true
           path: release
+      - name: Stop unless CI passed on this commit
+        # CI is usually done long before this. A run that has not ended gets 30 minutes.
+        if: env.UPLOAD == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 60); do
+            read -r status conclusion url < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" --jq '.workflow_runs[0] | "\(.status) \(.conclusion) \(.html_url)"') || true
+            echo "CI: ${status:-unknown} ${conclusion:-} ${url:-}"
+            if [ "${status:-}" = completed ]; then break; fi
+            sleep 30
+          done
+          if [ "${conclusion:-}" != success ]; then
+            echo "::error::CI has not passed on $GITHUB_SHA. Run it again until it passes, then run this job again."
+            exit 1
+          fi
       - name: Check the files, and publish them with upload
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
