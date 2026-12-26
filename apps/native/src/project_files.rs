@@ -52,6 +52,13 @@ struct State {
     watcher: Option<os::Watch>,
 }
 
+/// What finding a project takes from the state.
+struct Known {
+    projects: Option<PathBuf>,
+    rows: BTreeMap<String, Value>,
+    attached: Option<String>,
+}
+
 impl ProjectFiles {
     /// The folder picker belongs to the window.
     pub fn new(bench: Option<&Path>, window: isize) -> Result<Self> {
@@ -126,11 +133,15 @@ impl ProjectFiles {
     }
 
     pub fn list_projects(&self) -> Value {
-        self.state.lock().unwrap().list_projects()
+        // the lock is released here, before the folders are read
+        let known = self.state.lock().unwrap().known();
+        known.list_projects()
     }
 
     pub fn resolve_project(&self, query: &str) -> Result<(String, String, bool)> {
-        self.state.lock().unwrap().resolve_project(query)
+        // the lock is released here, before the folders are read
+        let known = self.state.lock().unwrap().known();
+        known.resolve_project(query)
     }
 
     pub fn grant_root(&self, root: &str) -> Result<String> {
@@ -197,6 +208,162 @@ fn canonical(path: &Path) -> Result<String> {
     })
 }
 
+fn same_path(a: &str, b: &str) -> bool {
+    #[cfg(windows)]
+    {
+        a.eq_ignore_ascii_case(b)
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+fn projects_root(projects: Option<&Path>) -> Result<PathBuf> {
+    if let Some(projects) = projects {
+        Ok(projects.to_owned())
+    } else {
+        Ok(os::documents()
+            .map_err(|e| e.to_string())?
+            .join("Open Industry Project"))
+    }
+}
+
+fn by_path<'a>(rows: &'a BTreeMap<String, Value>, root: &str) -> Option<&'a str> {
+    rows.iter()
+        .find_map(|(id, row)| (row["path"] == root).then_some(id.as_str()))
+}
+
+impl Known {
+    fn project_name(dir: &Path) -> String {
+        fs::read_to_string(dir.join("project.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v["name"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
+            .unwrap_or_else(|| {
+                dir.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
+    }
+
+    fn list_projects(&self) -> Value {
+        let mut rows: Vec<_> = self
+            .rows
+            .values()
+            .filter(|row| row["path"].is_string())
+            .collect();
+        rows.sort_by_key(|row| std::cmp::Reverse(row["openedAt"].as_u64().unwrap_or_default()));
+        let mut out: Vec<(String, String, Option<u64>)> = Vec::new();
+        for row in rows {
+            let Some(path) = row["path"].as_str() else { continue };
+            if !Path::new(path).join("project.json").is_file() {
+                continue;
+            }
+            let name = row["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| Self::project_name(Path::new(path)));
+            out.push((name, path.to_owned(), row["openedAt"].as_u64()));
+        }
+        let folder = projects_root(self.projects.as_deref()).ok();
+        let canonical_root = folder.as_deref().and_then(|p| canonical(p).ok());
+        if let Some(root_str) = &canonical_root
+            && let Ok(entries) = fs::read_dir(root_str)
+        {
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if !dir.is_dir() || !dir.join("project.json").is_file() {
+                    continue;
+                }
+                let Ok(dir_str) = canonical(&dir) else { continue };
+                if out.iter().any(|(_, p, _)| same_path(p, &dir_str)) {
+                    continue;
+                }
+                out.push((Self::project_name(&dir), dir_str, None));
+            }
+        }
+        let current = self.attached.as_deref();
+        let list: Vec<Value> = out
+            .into_iter()
+            .map(|(name, path, opened)| {
+                let open = current.is_some_and(|c| same_path(&path, c));
+                json!({
+                    "name": name,
+                    "path": path,
+                    "openedAt": opened,
+                    "open": open,
+                })
+            })
+            .collect();
+        json!({
+            "projects": list,
+            "projectsFolder": canonical_root.or_else(|| folder.map(|p| p.to_string_lossy().into_owned())),
+        })
+    }
+
+    fn resolve_project(&self, query: &str) -> Result<(String, String, bool)> {
+        let trimmed = query.trim();
+        let opens_unasked = |root: &str| {
+            if by_path(&self.rows, root).is_some() {
+                return true;
+            }
+            let Ok(base) = projects_root(self.projects.as_deref()).and_then(|p| canonical(&p)) else {
+                return false;
+            };
+            Path::new(root)
+                .parent()
+                .and_then(|p| canonical(p).ok())
+                .is_some_and(|parent| same_path(&parent, &base))
+        };
+        // A network path is only compared with folders the user opened before. Opening
+        // another one would offer that computer the user's Windows login.
+        let recent = |path: &str| {
+            self.rows.values().filter_map(|row| row["path"].as_str()).find(|known| same_share(known, path))
+        };
+        let refused = || {
+            format!("{trimmed} is a network or device path. An agent can open a network folder only if it is in the user's recent projects, so ask the user to open it first")
+        };
+        let given = if is_network(trimmed) { recent(trimmed).ok_or_else(refused)? } else { trimmed };
+        if Path::new(given).is_absolute() {
+            let root = canonical(Path::new(given))?;
+            // A mapped drive shows its server only here.
+            if is_network(&root) && recent(&root).is_none() {
+                return Err(refused());
+            }
+            if !Path::new(&root).join("project.json").is_file() {
+                return Err(format!("{trimmed} is not a project folder (it has no project.json)"));
+            }
+            let name = Self::project_name(Path::new(&root));
+            return Ok((root.clone(), name, opens_unasked(&root)));
+        }
+        let want = trimmed.to_ascii_lowercase();
+        let listed = self.list_projects();
+        let hits: Vec<_> = listed["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["name"].as_str().is_some_and(|n| n.to_ascii_lowercase() == want))
+            .collect();
+        match hits.as_slice() {
+            [only] => {
+                let root = only["path"].as_str().unwrap_or("").to_owned();
+                let name = only["name"].as_str().unwrap_or("").to_owned();
+                if is_network(&root) && recent(&root).is_none() {
+                    return Err(refused());
+                }
+                Ok((root.clone(), name, opens_unasked(&root)))
+            }
+            [] => Err(format!("no project named '{trimmed}' (list_projects lists them; a folder elsewhere is given by its absolute path)")),
+            many => {
+                let paths: Vec<_> = many.iter().filter_map(|p| p["path"].as_str()).collect();
+                Err(format!("{} projects are named '{trimmed}'; give one by path:\n{}", many.len(), paths.join("\n")))
+            }
+        }
+    }
+}
+
 impl State {
     fn new(
         registry: Option<PathBuf>,
@@ -228,6 +395,12 @@ impl State {
             attached: None,
             watcher: None,
         }
+    }
+
+    /// A copy to look for projects with. The folders it names can be on a drive that is
+    /// slow or offline, and looking there must not keep the state lock from other work.
+    fn known(&self) -> Known {
+        Known { projects: self.projects.clone(), rows: self.rows.clone(), attached: self.attached.clone() }
     }
 
     fn shelf_dir(&self) -> Result<PathBuf> {
@@ -321,152 +494,7 @@ impl State {
     }
 
     fn projects_root(&self) -> Result<PathBuf> {
-        if let Some(projects) = &self.projects {
-            Ok(projects.clone())
-        } else {
-            Ok(os::documents()
-                .map_err(|e| e.to_string())?
-                .join("Open Industry Project"))
-        }
-    }
-
-    fn project_name(dir: &Path) -> String {
-        fs::read_to_string(dir.join("project.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| v["name"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
-            .unwrap_or_else(|| {
-                dir.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            })
-    }
-
-    fn same_path(a: &str, b: &str) -> bool {
-        #[cfg(windows)]
-        {
-            a.eq_ignore_ascii_case(b)
-        }
-        #[cfg(not(windows))]
-        {
-            a == b
-        }
-    }
-
-    fn list_projects(&self) -> Value {
-        let mut rows: Vec<_> = self
-            .rows
-            .values()
-            .filter(|row| row["path"].is_string())
-            .collect();
-        rows.sort_by_key(|row| std::cmp::Reverse(row["openedAt"].as_u64().unwrap_or_default()));
-        let mut out: Vec<(String, String, Option<u64>)> = Vec::new();
-        for row in rows {
-            let Some(path) = row["path"].as_str() else { continue };
-            if !Path::new(path).join("project.json").is_file() {
-                continue;
-            }
-            let name = row["name"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| Self::project_name(Path::new(path)));
-            out.push((name, path.to_owned(), row["openedAt"].as_u64()));
-        }
-        let folder = self.projects_root().ok();
-        let canonical_root = folder.as_deref().and_then(|p| canonical(p).ok());
-        if let Some(root_str) = &canonical_root
-            && let Ok(entries) = fs::read_dir(root_str)
-        {
-            for entry in entries.flatten() {
-                let dir = entry.path();
-                if !dir.is_dir() || !dir.join("project.json").is_file() {
-                    continue;
-                }
-                let Ok(dir_str) = canonical(&dir) else { continue };
-                if out.iter().any(|(_, p, _)| Self::same_path(p, &dir_str)) {
-                    continue;
-                }
-                out.push((Self::project_name(&dir), dir_str, None));
-            }
-        }
-        let current = self.attached.as_deref();
-        let list: Vec<Value> = out
-            .into_iter()
-            .map(|(name, path, opened)| {
-                let open = current.is_some_and(|c| Self::same_path(&path, c));
-                json!({
-                    "name": name,
-                    "path": path,
-                    "openedAt": opened,
-                    "open": open,
-                })
-            })
-            .collect();
-        json!({
-            "projects": list,
-            "projectsFolder": canonical_root.or_else(|| folder.map(|p| p.to_string_lossy().into_owned())),
-        })
-    }
-
-    fn resolve_project(&self, query: &str) -> Result<(String, String, bool)> {
-        let trimmed = query.trim();
-        let opens_unasked = |root: &str| {
-            if self.by_path(root).is_some() {
-                return true;
-            }
-            let Ok(base) = self.projects_root().and_then(|p| canonical(&p)) else {
-                return false;
-            };
-            Path::new(root)
-                .parent()
-                .and_then(|p| canonical(p).ok())
-                .is_some_and(|parent| Self::same_path(&parent, &base))
-        };
-        // A network path is only compared with folders the user opened before. Opening
-        // another one would offer that computer the user's Windows login.
-        let recent = |path: &str| {
-            self.rows.values().filter_map(|row| row["path"].as_str()).find(|known| same_share(known, path))
-        };
-        let refused = || {
-            format!("{trimmed} is a network or device path. An agent can open a network folder only if it is in the user's recent projects, so ask the user to open it first")
-        };
-        let given = if is_network(trimmed) { recent(trimmed).ok_or_else(refused)? } else { trimmed };
-        if Path::new(given).is_absolute() {
-            let root = canonical(Path::new(given))?;
-            // A mapped drive shows its server only here.
-            if is_network(&root) && recent(&root).is_none() {
-                return Err(refused());
-            }
-            if !Path::new(&root).join("project.json").is_file() {
-                return Err(format!("{trimmed} is not a project folder (it has no project.json)"));
-            }
-            let name = Self::project_name(Path::new(&root));
-            return Ok((root.clone(), name, opens_unasked(&root)));
-        }
-        let want = trimmed.to_ascii_lowercase();
-        let listed = self.list_projects();
-        let hits: Vec<_> = listed["projects"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|p| p["name"].as_str().is_some_and(|n| n.to_ascii_lowercase() == want))
-            .collect();
-        match hits.as_slice() {
-            [only] => {
-                let root = only["path"].as_str().unwrap_or("").to_owned();
-                let name = only["name"].as_str().unwrap_or("").to_owned();
-                if is_network(&root) && recent(&root).is_none() {
-                    return Err(refused());
-                }
-                Ok((root.clone(), name, opens_unasked(&root)))
-            }
-            [] => Err(format!("no project named '{trimmed}' (list_projects lists them; a folder elsewhere is given by its absolute path)")),
-            many => {
-                let paths: Vec<_> = many.iter().filter_map(|p| p["path"].as_str()).collect();
-                Err(format!("{} projects are named '{trimmed}'; give one by path:\n{}", many.len(), paths.join("\n")))
-            }
-        }
+        projects_root(self.projects.as_deref())
     }
 
     fn newest_project_path(&self) -> Option<String> {
@@ -479,9 +507,7 @@ impl State {
     }
 
     fn by_path(&self, root: &str) -> Option<&str> {
-        self.rows
-            .iter()
-            .find_map(|(id, row)| (row["path"] == root).then_some(id.as_str()))
+        by_path(&self.rows, root)
     }
 
     fn grant(&mut self, path: &Path) -> Result<String> {
@@ -559,7 +585,7 @@ impl State {
         let Some(path) = row["path"].as_str() else { return false };
         let path = canonical(Path::new(path)).unwrap_or_else(|_| path.to_owned());
         self.rows.iter().any(|(id, other)| {
-            row["docId"] != id.as_str() && other["path"].as_str().is_some_and(|p| Self::same_path(p, &path))
+            row["docId"] != id.as_str() && other["path"].as_str().is_some_and(|p| same_path(p, &path))
         })
     }
 

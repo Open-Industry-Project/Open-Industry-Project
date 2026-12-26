@@ -255,16 +255,16 @@ fn an_agent_opens_a_network_folder_only_from_the_recent_projects() {
 
     for path in crate::network_path::NETWORK {
         for query in [(*path).to_owned(), format!("  {path} ")] {
-            let error = state.resolve_project(&query).unwrap_err();
+            let error = state.known().resolve_project(&query).unwrap_err();
             assert!(error.contains("is a network or device path"), "{error}");
         }
     }
     // This path opens the folder through the object manager, as a server's path would.
     let global = format!(r"\\?\GLOBALROOT\??\{root}");
     assert!(fs::metadata(&global).is_ok());
-    assert!(state.resolve_project(&global).is_err());
+    assert!(state.known().resolve_project(&global).is_err());
     for local in [root.clone(), format!(r"\\?\{root}"), format!(r"\\.\{root}"), "Line".into()] {
-        assert_eq!(state.resolve_project(&local).unwrap(), (root.clone(), "Line".into(), true));
+        assert_eq!(state.known().resolve_project(&local).unwrap(), (root.clone(), "Line".into(), true));
     }
 
     // The recorded folder is opened, by the path the app recorded for it. This one is
@@ -272,9 +272,9 @@ fn an_agent_opens_a_network_folder_only_from_the_recent_projects() {
     let known = r"\\127.0.0.1\oip-none\line";
     state.rows.insert("a".into(), json!({"docId":"a","path":known}));
     for query in [known, "//127.0.0.1/OIP-none/line/", r"\\?\UNC\127.0.0.1\oip-none\line"] {
-        assert!(!state.resolve_project(query).unwrap_err().contains("network or device path"), "{query}");
+        assert!(!state.known().resolve_project(query).unwrap_err().contains("network or device path"), "{query}");
     }
     for query in [r"\\127.0.0.1\oip-none\line2", r"\\127.0.0.1\oip-none\line\..\line2"] {
-        assert!(state.resolve_project(query).unwrap_err().contains("network or device path"), "{query}");
+        assert!(state.known().resolve_project(query).unwrap_err().contains("network or device path"), "{query}");
     }
 }
