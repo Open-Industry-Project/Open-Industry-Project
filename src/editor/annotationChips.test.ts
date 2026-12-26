@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NO_VALUE, readoutText } from './annotationChips'
+import { CHIP_STACK_STEP, chipViews, NO_VALUE, readoutText, type ChipProjection } from './annotationChips'
 import { createPart } from '../core/scene/scene'
 import { subtreeIds } from '../core/scene/hierarchy'
 import type { AnnotationPart, PartInstance } from '../core/types'
@@ -37,6 +37,17 @@ describe('readoutText - blank is not zero', () => {
   it('prints NaN/Infinity as blank - a broken number must not read as a measurement', () => {
     expect(readoutText(Number.NaN)).toBe(NO_VALUE)
     expect(readoutText(Number.POSITIVE_INFINITY, 2, '%')).toBe(NO_VALUE)
+  })
+})
+
+describe('chipViews', () => {
+  it('stacks the notes on one point, and leaves a hidden one out of the stack', () => {
+    const chip = (id: string, x: number, over: Partial<ChipProjection> = {}): ChipProjection =>
+      ({ id, x, y: 200, visible: true, distance: 5, text: id, glyph: '', value: '', selected: false, ...over })
+    const views = chipViews([chip('a', 100), chip('off', 100, { visible: false }), chip('b', 100), chip('elsewhere', 300), chip('c', 100)])
+    expect(views.map((v) => [v.id, v.y])).toEqual([
+      ['a', 200], ['b', 200 - CHIP_STACK_STEP], ['elsewhere', 200], ['c', 200 - 2 * CHIP_STACK_STEP],
+    ])
   })
 })
 

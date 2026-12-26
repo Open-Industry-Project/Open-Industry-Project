@@ -1430,7 +1430,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
         {benchEnabled && <Suspense fallback={null}><BenchOverlay run={benchRun} recovered={benchRecovered} /></Suspense>}
         {/* the scene's own notes - visible in pilot mode too, since walking the plant and reading the
             labels is half of what they are for */}
-        <AnnotationOverlay store={store} view={view} controller={controller} show={state.showNotes} />
+        <AnnotationOverlay store={store} view={view} controller={controller} show={state.showNotes} placing={state.mode === 'placing'} />
         {view && selectedMachine && !state.running && !presenting && state.mode !== 'pilot' && !state.packageEdit && !state.liveFollowing && (
           <Suspense fallback={null}>
             <MachinePortOverlay store={store} view={view} program={selectedMachine} parts={state.scene.parts} />

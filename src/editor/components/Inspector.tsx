@@ -328,9 +328,15 @@ function InspectorBody({ store, state, controller, packageThumbnails }: Inspecto
       if (row) {
         row.scrollIntoView({ block: 'nearest' })
         const field = row.querySelector<HTMLElement>('input, select, textarea, button')
+        // Typing after Add Note replaces the default caption. The field may still show the last selected note's
+        // text, and replacing that text drops the selection, so wait until it shows this note's.
+        const caption = target?.type === 'annotation' && paramFocus.param === 'text' && field instanceof HTMLInputElement ? field : null
+        if (caption && target?.type === 'annotation' && caption.value !== target.params.text && ++tries < 30) {
+          frame = requestAnimationFrame(find)
+          return
+        }
         field?.focus()
-        // Typing after Add Note replaces the default caption.
-        if (target?.type === 'annotation' && paramFocus.param === 'text' && field instanceof HTMLInputElement) field.select()
+        caption?.select()
         row.classList.add('prop-row-flash')
         setTimeout(() => row.classList.remove('prop-row-flash'), 1200)
         store.clearParamFocus()

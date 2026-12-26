@@ -37,12 +37,16 @@
   line-height: 1.35;
   text-align: left;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* no overflow clip here: it would cut off the stem. The caption and the value clip themselves. */
   cursor: pointer;
   pointer-events: auto;
   /* readable over a bright floor or a dark wall without a drop shadow on the text */
   box-shadow: 0 1px 6px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.45));
+}
+
+/* while a part is being placed, a press on a chip places the part (the preview's own chip can be under the cursor) */
+.note-layer.placing .note-chip {
+  pointer-events: none;
 }
 
 .note-chip:hover {
@@ -71,6 +75,9 @@
    so the label and the measurement don't read as one sentence. */
 .note-chip-value {
   flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding-left: 7px;
   margin-left: 1px;
   border-left: 1px solid var(--panel-edge);

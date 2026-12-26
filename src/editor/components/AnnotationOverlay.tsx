@@ -62,9 +62,11 @@ interface AnnotationOverlayProps {
   controller: EditorController | null
   /** the View → Show Annotations toggle; off renders nothing at all */
   show: boolean
+  /** a part is being placed: chips let the pointer through, so a press on one places the part under it */
+  placing: boolean
 }
 
-export function AnnotationOverlay({ store, view, controller, show }: AnnotationOverlayProps): ReactElement | null {
+export function AnnotationOverlay({ store, view, controller, show, placing }: AnnotationOverlayProps): ReactElement | null {
   const [chips, setChips] = useState<ChipView[]>([])
   const lastKey = useRef('')
   const layerRef = useRef<HTMLDivElement>(null)
@@ -158,7 +160,7 @@ export function AnnotationOverlay({ store, view, controller, show }: AnnotationO
   if (!show || !revealed) return null
 
   return (
-    <div className="note-layer" ref={layerRef}>
+    <div className={`note-layer${placing ? ' placing' : ''}`} ref={layerRef}>
       {chips.map((chip) => (
         <button
           type="button"

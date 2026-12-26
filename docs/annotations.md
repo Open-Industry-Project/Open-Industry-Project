@@ -25,7 +25,9 @@ and uses the scene tree, selection, transform gizmo, undo, save/load, collaborat
 
 [Annotation chips](../src/editor/annotationChips.ts) use `view.worldToScreen` to project a world
 position onto the screen. They face the camera and keep a fixed pixel size. Off-screen notes are
-hidden. Visible notes start fading at 22 m and disappear at 45 m.
+hidden. Visible notes start fading at 22 m and disappear at 45 m. Notes at the same point stack upward,
+oldest lowest, so several notes on one machine stay readable. While a part is being placed, clicks pass
+through the notes to the scene.
 
 Attach a note to the equipment it describes so it stays with the machine when you rearrange the
 layout. The note uses the same `parent` relationship as other parts. A translation moves the whole

@@ -17,6 +17,9 @@
 export const CHIP_FADE_START = 22
 export const CHIP_FADE_END = 45
 
+/** Rise (px) between chips that mark the same point: a chip's height plus its stem (styles/annotations.css). */
+export const CHIP_STACK_STEP = 36
+
 /** What a bound-but-unreadable tag prints. Not '0' - see {@link readoutText}. */
 export const NO_VALUE = '--'
 
@@ -81,14 +84,21 @@ export function chipOpacity(distance: number, start = CHIP_FADE_START, end = CHI
 /**
  * The chips worth drawing, in the order given. Drops anything off-screen, behind the camera, or faded out -
  * so the overlay renders a short list rather than mounting a node per annotation and hiding most of them.
+ *
+ * Chips on the same point stack upward, first one lowest. Add Note puts every note of a machine above its centre,
+ * so without this the newest would cover the rest. The rise is in pixels because chips keep their size at any zoom.
  */
 export function chipViews(projections: readonly ChipProjection[], fadeStart = CHIP_FADE_START, fadeEnd = CHIP_FADE_END): ChipView[] {
   const out: ChipView[] = []
+  const stacked = new Map<string, number>()
   for (const p of projections) {
     if (!p.visible || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue
     const opacity = chipOpacity(p.distance, fadeStart, fadeEnd)
     if (opacity <= 0) continue
-    out.push({ ...p, opacity })
+    const point = `${p.x},${p.y}`
+    const below = stacked.get(point) ?? 0
+    stacked.set(point, below + 1)
+    out.push({ ...p, y: p.y - below * CHIP_STACK_STEP, opacity })
   }
   return out
 }
