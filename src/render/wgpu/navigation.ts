@@ -3,7 +3,7 @@ import { activeNav, middleDragAction } from '../../core/navigation'
 import type { Vec3 } from '../../core/rig/rigPose'
 import type { PartInstance } from '../../core/types'
 import { DEFAULT_CAMERA_POSE, type FocusOptions, type IRenderView, type ProjectionMode, type ViewDirection } from '../api'
-import { angles, axisViewDir, clickedAxis, ease, frame, maxDistance, maxPolar, spherical } from '../scene/framing'
+import { axisViewDir, clickedAxis, ease, frame, maxDistance, maxPolar, minPolar, orbitAngles, spherical } from '../scene/framing'
 import { poseOf, Projection, rayPlane, type Pose, type Rect } from '../scene/projection'
 import { centre, type Queries } from '../scene/queries'
 import { WHEEL_ZOOM, wheelZoomLog, zoomAt } from '../scene/wheel'
@@ -212,7 +212,7 @@ export class Navigation {
     const box = action === 'orbit' && this.selection.length && activeNav().orbitSelection ? this.queries.bounds(this.selection) : null
     const selected = box && centre(box)
     const pivot = selected && p.project(selected).visible ? selected : p.target
-    return { from: p, at: p, pivot, ...angles(times(p.forward, -1)) }
+    return { from: p, at: p, pivot, ...orbitAngles(p) }
   }
 
   drag(dx: number, dy: number, alt: boolean) {
@@ -223,8 +223,8 @@ export class Navigation {
     if (this.camera !== o.at) Object.assign(o, this.orbitBase(o.action))
     const k = 2 * Math.PI / this.camera.rect.height
     o.theta -= dx * k
-    o.phi = Math.max(1e-6, Math.min(maxPolar, o.phi - dy * k))
-    const stop = alt ? snapOrbitAngles(o.theta, o.phi, 1e-6, maxPolar) : null
+    o.phi = Math.max(minPolar, Math.min(maxPolar, o.phi - dy * k))
+    const stop = alt ? snapOrbitAngles(o.theta, o.phi, minPolar, maxPolar) : null
     const axis = spherical(stop?.theta ?? o.theta, stop?.phi ?? o.phi)
     const p = o.from
     const offset = minus(o.pivot, p.target)

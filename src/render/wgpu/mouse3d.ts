@@ -4,7 +4,7 @@
 import { dot, minus, plus, times } from '../../core/geometry/affine'
 import type { Mouse3dMotion } from '../../core/mouse3d'
 import type { Vec3 } from '../../core/rig/rigPose'
-import { angles, maxDistance, maxPolar, spherical } from '../scene/framing'
+import { maxDistance, maxPolar, minPolar, orbitAngles, spherical } from '../scene/framing'
 import { poseOf, Projection, type Pose } from '../scene/projection'
 import { centre, type Queries } from '../scene/queries'
 import { WHEEL_ZOOM } from '../scene/wheel'
@@ -19,8 +19,6 @@ const PAN_RATE = 1
 const DOLLY_RATE = 1.5
 /** Magnitudes below this read as at rest. */
 const DEAD = 1e-4
-/** Polar clamp away from straight up, safely outside camera.rs's 1e-12 pole fallback. */
-const POLE_EPS = 1e-4
 
 /** Per-view 3D mouse state held by Navigation. */
 export class Mouse3dNavState {
@@ -129,12 +127,9 @@ export function applyMouse3d(
   const mode = p.ortho ? 'orthographic' : 'perspective'
   if (rx !== 0 || ry !== 0) {
     const start = p
-    const a = angles(times(start.forward, -1))
-    // Derive azimuth from camera right so an exact top view (phi = 0, forward = [0, -1, 0])
-    // keeps its screen orientation instead of jumping by pi from atan2(-0, -0).
-    const baseTheta = Math.atan2(-start.right[2] || 0, start.right[0])
-    const theta = baseTheta + ry * ROTATE_RATE * dt
-    const phi = Math.max(POLE_EPS, Math.min(maxPolar, a.phi + rx * ROTATE_RATE * dt))
+    const a = orbitAngles(start)
+    const theta = a.theta + ry * ROTATE_RATE * dt
+    const phi = Math.max(minPolar, Math.min(maxPolar, a.phi + rx * ROTATE_RATE * dt))
     const axis = spherical(theta, phi)
     const turned = new Projection(poseOf(plus(start.target, times(axis, start.distance)), start.target), mode, start.rect)
     if (state.pivot) {

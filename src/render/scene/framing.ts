@@ -9,6 +9,9 @@ import { rustEasePose } from './sceneMeshKernel'
 import { clearest, SIGHT_CONTACT, SIGHT_MAX_PARTS, SIGHT_SPREAD } from './sight'
 
 export const maxDistance = 500
+/** Closest an orbit comes to straight down. Rust `look` uses a fixed right vector once sin² of this angle is under
+ *  1e-12. A limit on that threshold makes rounding switch between the two and the view flickers. */
+export const minPolar = 1e-4
 export const maxPolar = Math.PI / 2 - 0.05
 const xyz = ([x, y, z]: Vec3) => ({ x, y, z })
 const mix = (a: Vec3, b: Vec3, t: number) => plus(times(a, 1 - t), times(b, t))
@@ -63,6 +66,12 @@ export function spherical(theta: number, phi: number): Vec3 {
 
 export function angles(v: Vec3) {
   return { theta: Math.atan2(v[0], v[2]), phi: Math.acos(Math.max(-1, Math.min(1, v[1]))) }
+}
+
+/** The orbit angles a camera is at. The azimuth comes from camera right, since straight down the forward vector has
+ *  none: atan2(-0, -0) is -pi, which would spin the screen half a turn. */
+export function orbitAngles({ forward, right }: Pick<Projection, 'forward' | 'right'>) {
+  return { theta: Math.atan2(-right[2] || 0, right[0]), phi: angles(times(forward, -1)).phi }
 }
 
 /** Interpolate around the target. A straight path through it would cross the near plane on opposite views. */

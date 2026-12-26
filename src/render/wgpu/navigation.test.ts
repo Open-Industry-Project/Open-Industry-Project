@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { minus } from '../../core/geometry/affine'
+import { dot, minus } from '../../core/geometry/affine'
 import type { Queries } from '../scene/queries'
 import { Navigation } from './navigation'
 
@@ -91,4 +91,33 @@ it('orbits with one finger', () => {
   finger('pointermove', 1, 180, 200)
   expect(nav.camera.distance).toBeCloseTo(before.distance, 6)
   expect(Math.hypot(...minus(nav.camera.forward, before.forward))).toBeGreaterThan(0.1)
+})
+
+/** How far the screen turned between two cameras, in radians. */
+function screenTurn(a: typeof nav.camera, b: typeof nav.camera) {
+  return Math.acos(Math.max(-1, Math.min(1, dot(a.right, b.right))))
+}
+
+it('turns the screen steadily while an orbit is held against straight down', () => {
+  nav.setPose({ px: 13.7, py: 9.3, pz: -4.1, tx: 3.3, ty: 0.7, tz: -8.9 }, true)
+  nav.begin()
+  nav.drag(0, 2000, false)
+  const step = 3 * 2 * Math.PI / 800
+  for (let i = 0; i < 400; i++) {
+    const before = nav.camera
+    nav.drag(3, 1, false)
+    expect(screenTurn(before, nav.camera)).toBeCloseTo(step, 4)
+  }
+})
+
+it('starts an orbit from the top view without spinning the screen', () => {
+  nav.snap([0, 1, 0])
+  nav.tick(1)
+  const top = nav.camera
+  for (const dy of [1, -1]) {
+    nav.begin()
+    nav.drag(1, dy, false)
+    expect(screenTurn(top, nav.camera)).toBeLessThan(0.02)
+    nav.end(true)
+  }
 })
