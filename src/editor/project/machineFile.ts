@@ -141,8 +141,8 @@ export async function readMachineFile(bytes: Uint8Array): Promise<MachineFile> {
   })
   if (!result.ok) throw new Error(result.errors.join('\n'))
   if (result.repairs?.length) throw new Error(result.repairs.join('\n'))
-  const { scene, controller, stProgram, packages = [], module, stDialect, tests, tutorials } = result.project
-  if (module || stDialect || scene.plcs || tests || tutorials || scene.packages?.length) {
+  const { scene, controller, stProgram, packages = [], module, stDialect, tests, tutorials, comments } = result.project
+  if (module || stDialect || scene.plcs || tests || tutorials || comments || scene.packages?.length) {
     throw new Error(t(msg.contents))
   }
   const root = rootOf(scene.parts)

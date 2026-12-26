@@ -713,6 +713,16 @@ button:disabled {
   font-weight: 500;
 }
 
+/* may view links comment: under Can view, its box where the other rows have their icon */
+.share-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px 8px 38px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 /* Back to the project (Toolbar backToProject): no icon of its own, so its text lines up with the options' text */
 .share-popover .share-back {
   margin-top: 4px;

@@ -8,6 +8,8 @@
 //              the owner tab's presence client id, so everyone can be told who the owner is (liveRelay.mjs `o`)
 //   close      close the room, when the token is its owner's
 //   spotlight  arg 1 or 0: the owner asks everyone to watch its run, or stops
+//   comments   arg 1 or 0: view-only links may add comments, or not (visitorComments.mjs). Everyone is told on joining
+//              and on a change, as `room1|comments|<1 or 0>`, which also tells a client that this server knows the message
 // The server keeps only a hash of the token. A closed room is deleted, and refused from then on.
 
 import { createHash } from 'node:crypto'
@@ -26,16 +28,18 @@ export function parseRoomMessage(payload) {
   if (kind === 'close' && arg === undefined) return { kind, token }
   // an older build claims with no client id
   if (kind === 'claim' && (arg === undefined || CLIENT_RE.test(arg))) return { kind, token, client: arg ?? null }
-  if (kind === 'spotlight' && (arg === '1' || arg === '0')) return { kind, token, on: arg === '1' }
+  if ((kind === 'spotlight' || kind === 'comments') && (arg === '1' || arg === '0')) return { kind, token, on: arg === '1' }
   return null
 }
 
 /**
- * One room message from a connection, against `store` ({ ownerOf(name), setOwner(name, hash), close(name) }, async).
+ * One room message from a connection, against `store` ({ ownerOf(name), setOwner(name, hash), setComments(name, on),
+ * close(name) }, async).
  * Returns { reply } for the sender, and:
  *   close: true        the room was closed (the caller ends its connections)
  *   owner: client id   the owner proved its token and said who it is (the caller tells everyone)
  *   spotlight: boolean the owner turned the spotlight on or off
+ *   comments: boolean  the owner turned comments from view-only links on or off
  * Throws for a message the connection may not send.
  */
 export async function handleRoomMessage(store, documentName, payload, { readOnly }) {
@@ -51,6 +55,10 @@ export async function handleRoomMessage(store, documentName, payload, { readOnly
   }
   if (owner === null || owner !== hash) return { reply: `${ROOM_PREFIX}${msg.kind}|refused` }
   if (msg.kind === 'spotlight') return { reply: `${ROOM_PREFIX}spotlight|ok`, spotlight: msg.on }
+  if (msg.kind === 'comments') {
+    await store.setComments(documentName, msg.on)
+    return { reply: `${ROOM_PREFIX}comments|ok`, comments: msg.on }
+  }
   await store.close(documentName)
   return { reply: `${ROOM_PREFIX}close|ok`, close: true }
 }

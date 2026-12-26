@@ -5,6 +5,7 @@ import { cargoKindName } from '../../core/frame'
 import { cargoTiltDeg, cargoYawDeg } from '../../core/project/projectProbe'
 import { assetsBusy, whenAssetsQuiet } from '../../render/assetActivity'
 import { ISO_CORNERS, type FocusSight } from '../../render/api'
+import { commentNumbered } from './commentTools'
 import { captureRecordedFrame } from './recordingTools'
 import {
   AGENT_LABEL,
@@ -84,15 +85,20 @@ async function captureLive(ctx: AgentToolContext, args: Record<string, unknown>)
   const view = needController(ctx).view
   if (!view) throw new AgentToolError('the viewport is still loading; try again in a moment')
   if (view.pilotPose() !== null || view.isVRPresenting?.()) throw new AgentToolError('the user is walking the scene (or in VR), which owns the camera: try again once they leave walk mode')
+  const number = optNum(args, 'comment')
+  const comment = number === undefined ? undefined : commentNumbered(ctx.store.getState().comments, number)
+  if (comment && (args.parts !== undefined || args.from !== undefined)) throw new AgentToolError("'comment' shows the view that comment was written from, so it does not go with 'parts' or 'from'")
   const asked = args.parts === undefined ? undefined : strList(args, 'parts')
   const scene = ctx.store.getState().scene
   for (const id of asked ?? []) findPart(scene, id)
   const line = scene.parts.filter((p) => p.type !== 'building').map((p) => p.id)
   const parts = asked ?? (line.length > 0 ? line : undefined)
-  const from = optStr(args, 'from') ?? 'iso'
+  const from = comment ? 'current' : (optStr(args, 'from') ?? 'iso')
   if (from !== 'current' && !VIEW_FROM[from]) throw new AgentToolError(`'from' must be one of: ${[...Object.keys(VIEW_FROM), 'current', 'window'].join(', ')}`)
   const keepCamera = optBool(args, 'keepCamera') ?? false
   const pose0 = view.cameraPose()
+  const projection0 = view.projectionMode()
+  const auto0 = view.projectionAuto()
   const selected = ctx.store.getState().selectedIds
   let bare: ReturnType<typeof bareCanvas> = null
   const deadline = performance.now() + CAPTURE_WAIT_MS
@@ -100,6 +106,11 @@ async function captureLive(ctx: AgentToolContext, args: Record<string, unknown>)
   await byDeadline(view.whenPartsRevealed(), deadline)
   let sight: FocusSight | null = null
   try {
+    if (comment) {
+      const { position: p, target: at, projection } = comment.view
+      view.setProjection(projection)
+      view.setCameraPose({ px: p[0], py: p[1], pz: p[2], tx: at[0], ty: at[1], tz: at[2] }, { instant: true })
+    }
     if (from === 'iso' && asked !== undefined && asked.length > 0) {
       sight = view.focusOn(asked, { instant: true, from: ISO_CORNERS, see: asked })
     } else {
@@ -122,6 +133,7 @@ async function captureLive(ctx: AgentToolContext, args: Record<string, unknown>)
     return new AgentImageResult(
       {
         from,
+        ...(comment ? { comment: comment.number } : {}),
         framed: asked ?? (from === 'current' ? 'nothing: the camera as it was' : parts ? 'every part but the building' : 'the whole scene'),
         camera: { position: [p.px, p.py, p.pz].map(round), target: [p.tx, p.ty, p.tz].map(round) },
         ...(from === 'iso' && asked !== undefined && asked.length > 0 ? { corner: `${p.px >= p.tx ? '+' : '-'}x${p.pz >= p.tz ? '+' : '-'}z` } : {}),
@@ -137,7 +149,10 @@ async function captureLive(ctx: AgentToolContext, args: Record<string, unknown>)
   } finally {
     bare?.restore()
     if (selected.length > 0) ctx.store.selectMany(selected)
-    if (!keepCamera) view.setCameraPose(pose0, { instant: true })
+    if (!keepCamera) {
+      if (comment) view.loadProjection(projection0, auto0)
+      view.setCameraPose(pose0, { instant: true })
+    }
   }
 }
 
@@ -152,6 +167,7 @@ export const captureView: AgentTool = {
       parts: { type: 'array', items: { type: 'string' }, description: 'part ids to frame (default: all non-building parts)' },
       from: { type: 'string', enum: [...Object.keys(VIEW_FROM), 'current', 'window'] },
       keepCamera: { type: 'boolean' },
+      comment: { type: 'number', description: 'show the view this review comment was written from (its number)' },
       time: { type: 'number', description: 'optional recorded simulation time (s) to capture' },
     },
     additionalProperties: false,

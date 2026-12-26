@@ -102,6 +102,29 @@ fn archives_keep_graphical_programs_and_independent_device_sources() {
 }
 
 #[test]
+fn folder_joins_comments_by_file_name() {
+    use std::fs;
+
+    let dir = std::env::temp_dir().join(format!("oip-project-comments-{}", std::process::id()));
+    fs::create_dir_all(dir.join("comments")).unwrap();
+    fs::write(dir.join("scene.json"), r#"{"version":4,"parts":[]}"#).unwrap();
+    let manifest = |path: &str| {
+        let text = json!({"version":12,"name":"Line","scene":"scene.json","comments":[path]});
+        fs::write(dir.join("project.json"), text.to_string()).unwrap();
+    };
+    fs::write(dir.join("comments/c1.comment.json"), r#"{"number":1,"text":"Too close"}"#).unwrap();
+    manifest("comments/c1.comment.json");
+    let project = load(&dir).unwrap();
+    assert_eq!(project["version"], 12);
+    assert_eq!(project["comments"], json!([{"number":1,"text":"Too close","id":"c1"}]));
+    for path in ["comments/gone.comment.json", "scene.json", "comments/c1.json"] {
+        manifest(path);
+        assert!(load(&dir).is_err(), "{path}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn snapshots_refuse_ambiguous_ids_and_unsupported_programs() {
     let part = json!({"id":"a", "type":"group", "position":[0,0,0], "rotationY":0});
     assert!(
@@ -110,7 +133,7 @@ fn snapshots_refuse_ambiguous_ids_and_unsupported_programs() {
             .contains("duplicate")
     );
     for patch in [
-        json!({"version":12}),
+        json!({"version":13}),
         json!({"module":{}}),
         json!({"stDialect":"unknown"}),
         json!({"packages":[{"id":"p"},{"id":"p"}]}),

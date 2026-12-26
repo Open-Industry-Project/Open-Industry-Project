@@ -507,6 +507,7 @@
 
 /* the panels were grid cells; make them fill the drawer instead */
 .mobile-drawer .inspector,
+.mobile-drawer .comments-panel,
 .mobile-drawer .left-panel,
 .mobile-drawer .dock {
   width: 100%;

@@ -1,3 +1,5 @@
+import { writeComments } from './comments'
+import type { ProjectComment } from '../core/project/projectComment'
 import type { ProjectModule } from '../core/project/projectModule'
 import { writePlcModule } from './schema'
 import { HocuspocusProvider } from '@hocuspocus/provider'
@@ -101,6 +103,7 @@ export function seedIfEmpty(
   edited?: ReadonlySet<string>,
   /** the project's compiled program, which the creator's own gate is told of by the caller */
   module?: ProjectModule,
+  comments: readonly ProjectComment[] = [],
 ): boolean {
   let seeded = false
   ydoc.transact(() => {
@@ -114,6 +117,7 @@ export function seedIfEmpty(
     // dialect too, so a program this build cannot run reaches the room as what it is rather than as IEC
     if (stProgram && stProgram !== '') writeStDoc(ydoc, stProgram, stScanMs, undefined, controller ?? undefined, stDialect)
     if (module) writePlcModule(ydoc, module)
+    if (comments.length > 0) writeComments(ydoc, [], comments)
     // the step rate belongs to the project, so it seeds whether or not there is a program (a default-rate
     // seed writes nothing: absent already reads as the default)
     if (simHz !== undefined) writeSimHz(ydoc, simHz)

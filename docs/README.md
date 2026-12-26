@@ -62,6 +62,7 @@ and building a part from a model.
 - [Scene composition](scene-composition.md) - parts, groups and soft parenting, and why reuse goes through parts
 - [Scene-change consumers](scene-change-consumers.md) - how the editor limits updates to affected parts
 - [Annotations](annotations.md) - labels pinned to a place in the scene, optionally showing a live PLC tag
+- [Review comments](comments.md) - remarks pinned to parts and spots, answered by people and agents and resolved by people
 - [Project tests](project-tests.md) - regression tests for a project's control logic
 
 ## PLC

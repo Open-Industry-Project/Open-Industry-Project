@@ -37,6 +37,7 @@ const M = defineMessages('agentActivity', {
   lineCounts: '{before} lines before, {after} now',
   scanOrTasks: 'Scan time or tasks',
   testsNote: 'Revert leaves the tests as they are: a kept test is not an undo step.',
+  comments: { one: 'The agent also wrote {count} comment. Revert leaves it in the Comments panel.', other: 'The agent also wrote {count} comments. Revert leaves them in the Comments panel.' },
   history: 'Steps in History',
   revertAll: 'Revert all',
 })
@@ -138,6 +139,8 @@ function AgentReview({
     if (dialogRef.current) trapTab(dialogRef.current, e)
   })
   if (!changes) return null
+  const since = new Date(baseline?.startedAt ?? 0).toISOString()
+  const comments = state.comments.filter((c) => c.author.kind === 'agent' && c.created >= since).length
   const show = (ids: string[]): void => {
     store.selectMany(ids)
     controller?.view?.focusOn(ids)
@@ -250,6 +253,7 @@ function AgentReview({
         {changes.tests.added.length + changes.tests.removed.length + changes.tests.changed.length > 0 && (
           <p className="agent-review-note">{t(M.testsNote)}</p>
         )}
+        {comments > 0 && <p className="agent-review-note" data-testid="agent-review-comments">{t(M.comments, { count: comments })}</p>}
         <details className="agent-review-steps">
           <summary>{t(M.history)}</summary>
           <ol>

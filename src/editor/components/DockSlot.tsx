@@ -15,6 +15,7 @@ import { defineMessages, t } from '../../core/i18n'
 const M = defineMessages('dock', {
   events: DOCK_COMMAND_TITLES.events,
   count: { one: '{count} event', other: '{count} events' },
+  openComments: { one: '{count} open comment', other: '{count} open comments' },
   armed: 'Breakpoints enabled',
   show: 'Show {panel}',
   hide: 'Hide {panel}',
@@ -54,6 +55,7 @@ interface DockSlotProps {
   onPopout?: (panel: DockPanelId) => void
   canPopout?: (panel: DockPanelId) => boolean
   eventLog?: FlowFactLog
+  openComments?: number
   renderPanel: (panel: DockPanelId) => ReactNode
 }
 
@@ -65,6 +67,13 @@ export function EventIndicators({ log }: { log: FlowFactLog }) {
     {count > 0 && <span className="dock-event-count" role="img" aria-label={t(M.count, { count })}>{count}</span>}
     {armed && <span className="dock-event-armed" role="img" aria-label={t(M.armed)} title={t(M.armed)} />}
   </>
+}
+
+/** how many comments are open, on the Comments tab */
+export function OpenComments({ count }: { count: number }) {
+  if (count === 0) return null
+  const label = t(M.openComments, { count })
+  return <span className="dock-event-count" role="img" aria-label={label} title={label}>{count}</span>
 }
 
 // Drag-to-dock is a fine-pointer (desktop) affordance; touch keeps the ▾ menu, which
@@ -99,6 +108,7 @@ export function DockSlot({
   onPopout,
   canPopout,
   eventLog,
+  openComments = 0,
   renderPanel,
 }: DockSlotProps) {
   // the panel whose move menu is open (null = closed)
@@ -292,6 +302,7 @@ export function DockSlot({
           >
             {dockPanelTitle(panel)}
             {panel === 'events' && eventLog && <EventIndicators log={eventLog} />}
+            {panel === 'comments' && <OpenComments count={openComments} />}
           </button>
         ))}
         <span className="dock-slot-tab-spacer" />

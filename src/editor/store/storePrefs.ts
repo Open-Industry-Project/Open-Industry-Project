@@ -21,6 +21,7 @@ export const GRIDSNAP_KEY = 'oip-web/gridsnap'
 export const FLOWARROWS_KEY = 'oip-web/flowarrows'
 export const SHOWGRID_KEY = 'oip-web/showgrid'
 export const SHOWNOTES_KEY = 'oip-web/shownotes'
+export const SHOWCOMMENTS_KEY = 'oip-web/showcomments'
 export const SHOWSTATS_KEY = 'oip-web/showstats'
 export const TREETYPES_KEY = 'oip-web/tree-types'
 export const TRACKBALL_KEY = 'oip-web/trackball'
@@ -69,6 +70,14 @@ export function readShowGrid(): boolean {
     return localStorage.getItem(SHOWGRID_KEY) === 'true'
   } catch {
     return false
+  }
+}
+
+export function readShowComments(): boolean {
+  try {
+    return localStorage.getItem(SHOWCOMMENTS_KEY) !== 'false'
+  } catch {
+    return true
   }
 }
 

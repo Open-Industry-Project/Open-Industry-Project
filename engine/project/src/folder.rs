@@ -37,7 +37,7 @@ fn valid_path(path: &str) -> bool {
     if names.clone().next().is_none() {
         return matches!(root, "project.json" | "scene.json" | "program.st");
     }
-    matches!(root, "plc" | "parts" | "scenes" | "tests" | "tutorials")
+    matches!(root, "plc" | "parts" | "scenes" | "tests" | "tutorials" | "comments")
         && names.clone().count() <= 3
         && names.all(|name| {
             !name.is_empty()
@@ -146,6 +146,7 @@ impl Source {
             );
         }
         files.tutorials(&mut root)?;
+        files.comments(&mut root)?;
         Ok(root)
     }
 }
@@ -412,6 +413,28 @@ impl Files {
         }
         if !images.is_empty() {
             root["tutorialImages"] = images.into()
+        }
+        Ok(())
+    }
+
+    fn comments(&mut self, root: &mut Value) -> Result<()> {
+        let mut comments = Vec::new();
+        for item in list(root, "comments")? {
+            let path = reference(&item)?;
+            let id = path
+                .strip_prefix("comments/")
+                .and_then(|s| s.strip_suffix(".comment.json"))
+                .filter(|id| valid_name(id, 80))
+                .ok_or("invalid comment path")?;
+            let mut comment = self.json(&path)?;
+            if !comment.is_object() {
+                return Err(format!("expected an object in {path}"));
+            }
+            comment["id"] = id.into();
+            comments.push(comment);
+        }
+        if !comments.is_empty() {
+            root["comments"] = comments.into()
         }
         Ok(())
     }

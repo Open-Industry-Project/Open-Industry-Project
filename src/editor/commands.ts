@@ -39,6 +39,7 @@ import type { EditorController } from './controller'
 import type { AxisViewId } from './controller/camera'
 import { guardOpeningsTarget } from './store/store'
 import { addNoteToPart, canPlaceNote, startNotePlacement } from './sceneNotes'
+import { canComment, draftOnPart, startCommentPlacement } from './comments/commentSession'
 import { canPasteProperties, copyProperties, pasteProperties, propertiesSource } from './store/storeProperties'
 import { hasTags } from './program/assignController'
 import type { EditorState, EditorStore } from './store/store'
@@ -332,6 +333,7 @@ const PANEL_COMMANDS: readonly (readonly [id: string, panel: DockPanelId])[] = [
   ['view.watch', 'watch'],
   ['view.events', 'events'],
   ['view.lesson', 'lesson'],
+  ['view.comments', 'comments'],
 ]
 
 /** an axis view's command, under its keymap action's id and chord */
@@ -799,6 +801,20 @@ const COMMAND_DEFS: readonly Command[] = [
     },
   },
   {
+    // On a part a menu names it opens the box there; otherwise the next click says where it goes. Offered while a run
+    // is going: a comment is not an edit of the scene.
+    id: 'edit.addComment',
+    label: 'Add Comment',
+    group: 'Edit',
+    keys: 'edit.addComment',
+    findBy: ['review', 'remark', 'feedback'],
+    enabled: (ctx) => ctx.controller !== null && canComment(ctx.state),
+    run({ store, controller, target }) {
+      if (target?.partId && controller) draftOnPart(store, controller.view, target.partId)
+      else startCommentPlacement(store)
+    },
+  },
+  {
     id: 'edit.delete',
     label: 'Delete',
     group: 'Edit',
@@ -1180,6 +1196,14 @@ const COMMAND_DEFS: readonly Command[] = [
     enabled: (ctx) => ctx.state.scene.parts.some((p) => p.type === 'annotation'),
     checked: (ctx) => ctx.state.showNotes,
     run: ({ store }) => store.toggleShowNotes(),
+  },
+  {
+    id: 'view.showComments',
+    label: 'Show Comments',
+    group: 'View',
+    enabled: (ctx) => ctx.state.comments.length > 0,
+    checked: (ctx) => ctx.state.showComments,
+    run: ({ store, state }) => store.setShowComments(!state.showComments),
   },
   // The viewport toolbar's display toggles and the Settings read-out, here so a palette search finds them
   {

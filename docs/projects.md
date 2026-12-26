@@ -11,7 +11,7 @@ A `ProjectJSON` (`src/core/project/project.ts`) is a manifest over pieces that a
 
 ```
 ProjectJSON {
-  version                    // 9 in memory. Saves use 11 for machine parameters, 10 for device PLCs, otherwise 9.
+  version                    // 9 in memory. Saves use 12 for review comments, 11 for machine parameters, 10 for device PLCs, otherwise 9.
   name
   scene: SceneJSON           // the layout; its parts name their packages by id, and it carries no copies;
                              //   also its Units, ignoredEvents rules and controllers (plcs, src/plc/DEVICE-IO.md)
@@ -221,6 +221,7 @@ parts/<id>/locales/<tag>.json its translations, one file per language, named by 
 tests/<name>.test.json       each project test
 tutorials/<id>.tutorial.json each project tutorial (project-tutorials.md)
 tutorials/images/<name>.png  the pictures and short clips (.mp4, .webm) their steps show
+comments/<id>.comment.json   each review comment (comments.md)
 ```
 
 A folder from before format 4 lists `scenes` (`scenes/<id>.scene.json` + `scenes/<id>.st`). It still reads, and
@@ -275,6 +276,16 @@ number the PLC sends to run that program, so 1 is the first. Before format 9 the
 older format has its placed parts' rows moved up one when it is read, and a stored package of package format 6 has its
 defaults moved up by its format upgrade. The project CLIs move a folder's rows up the same way before they write it,
 and a collab room seeded before then is moved up once by the first editor of a newer build to join it.
+
+#### Review comments (format 12)
+
+A project with review comments uses format 12, whatever else it holds. An older build refuses it, since its next save
+would drop them. Deleting the last comment brings the format back down. Each comment is one file named by its id, so
+people who comment on different branches do not write the same file. `project.json`'s `comments` lists them, and a
+listed file that is missing or malformed refuses the project
+([projectComment.ts](../src/core/project/projectComment.ts)). When two comments carry the same number, the lower id
+keeps it and the other takes the next free one. Comments are never part of the scene, and a machine file cannot hold
+any.
 
 #### Machine parameters (format 11)
 

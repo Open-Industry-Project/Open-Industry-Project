@@ -6,6 +6,7 @@ import type { SdkPart } from '../../core/types'
 import { readPlcReading } from '../program/plcReading'
 import { syncFolderAndReport } from '../project/projectFolderSync'
 import { reviewChanges } from './agentReview'
+import { commentsContext } from './commentTools'
 import { round, type AgentTool } from './toolKit'
 import { walkthroughContext } from './tutorialTools'
 
@@ -14,7 +15,7 @@ const SELECTION_SHOWN = 25
 export const getContext: AgentTool = {
   name: 'get_context',
   description:
-    'Read what the user is focused on: selected parts, isolated part, PLC open POU/cursor, run state, camera pose, active walkthrough, and review status of your previous edits.',
+    'Read what the user is focused on: selected parts, isolated part, PLC open POU/cursor, run state, camera pose, active walkthrough, open review comments, and review status of your previous edits.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   run: ({ store, session, controller }) => {
     const s = store.getState()
@@ -53,6 +54,7 @@ export const getContext: AgentTool = {
           : null,
       lastAnswer: activity?.answer ?? null,
       walkthrough: walkthroughContext(),
+      comments: commentsContext(store),
       camera,
     }
   },

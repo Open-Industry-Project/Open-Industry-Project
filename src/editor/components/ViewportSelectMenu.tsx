@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { commandEnabledOn, getCommand, runCommandOn } from '../commands'
+import { draftAtScreen } from '../comments/commentSession'
 import type { EditorController } from '../controller'
 import { ContextMenu } from './inspector/menu'
 import { PART_DEFS } from '../../core/types'
@@ -22,6 +23,7 @@ interface ViewportSelectMenuProps {
 }
 
 const MENU_W = 220
+const MENU_COMMANDS = ['edit.addNote', 'edit.addComment'] as const
 const ITEM_H = 30
 
 /** Right-click targets the equipment under the pointer without changing the selection. */
@@ -32,17 +34,21 @@ export function ViewportPartMenu({ controller }: { controller: EditorController 
     view.onRightClick = (x, y) => {
       if (controller.drag || controller.reposition) return
       const partId = view.pickPart(x, y)
-      if (!partId || !commandEnabledOn('edit.addNote', { partId })) return
+      if (!partId || !MENU_COMMANDS.some((id) => commandEnabledOn(id, { partId }))) return
       // Chromium sends contextmenu after pointerup. Let it finish before mounting the dismissing backdrop.
       window.setTimeout(() => setMenu({ x, y, partId }), 0)
     }
     return () => { view.onRightClick = null }
   }, [controller])
   if (!menu) return null
-  const cmd = getCommand('edit.addNote')!
-  return <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
-    { label: cmd.label, testid: 'viewport-add-note', onClick: () => runCommandOn(cmd.id, { partId: menu.partId }) },
-  ]} />
+  const target = { partId: menu.partId }
+  return <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={MENU_COMMANDS.map((id) => ({
+    label: getCommand(id)!.label,
+    testid: id === 'edit.addNote' ? 'viewport-add-note' : 'viewport-add-comment',
+    disabled: !commandEnabledOn(id, target),
+    // a comment goes on the spot that was clicked, not on the part as a whole
+    onClick: () => id === 'edit.addComment' ? void draftAtScreen(controller.store, controller.view, menu.x, menu.y) : runCommandOn(id, target),
+  }))} />
 }
 
 /**

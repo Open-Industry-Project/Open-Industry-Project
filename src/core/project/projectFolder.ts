@@ -19,6 +19,8 @@
 //                                 individually; the path shape scripts/test-project.mjs globs
 //   tutorials/<id>.tutorial.json  each project tutorial (docs/project-tutorials.md), named by its id
 //   tutorials/images/<name>.png   the pictures their steps show, as files under their own names
+//   comments/<id>.comment.json    each review comment (docs/comments.md), named by its id, so two people who
+//                                 comment on different branches write different files
 //
 // A part folder uses the parts-workspace format (apps/native/src/project_files/parts.rs): a behavior script and a
 // manifest without the behavior-baked fields (`params`, `format`, `interactive`, `snap`;
@@ -60,6 +62,8 @@ import type { SplitOptions } from '../parts/partAssets'
 import { base64ToBytes, bytesToBase64 } from '../parts/partAssets'
 import { isTutorialImagePath, tutorialFilePath, tutorialIdOfPath, tutorialImageNames, TUTORIAL_IMAGES_DIR, TUTORIALS_DIR } from './projectTutorial'
 import type { StoredTutorial, TutorialImage } from './projectTutorial'
+import { commentFilePath, commentIdOfPath, COMMENTS_DIR } from './projectComment'
+import type { ProjectComment } from './projectComment'
 
 /** The manifest file marking a folder as a project (the folder-equivalent of a .oip document). */
 export const PROJECT_MANIFEST = 'project.json'
@@ -334,6 +338,7 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
     tests?: { name?: string }[]
     tutorials?: StoredTutorial[]
     tutorialImages?: TutorialImage[]
+    comments?: ProjectComment[]
   }
   const files: ProjectFolderFile[] = []
   const testSlug = slugAllocator()
@@ -387,6 +392,14 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
     if (bytes) files.push({ path: `${TUTORIAL_IMAGES_DIR}/${image.name}`, contents: bytes })
   }
 
+  // One file per comment, named by its id, which the file itself then leaves out
+  const commentPaths = (doc.comments ?? []).map((comment) => {
+    const { id, ...body } = comment
+    const path = commentFilePath(id)
+    files.push({ path, contents: JSON.stringify(body, null, 2) + '\n' })
+    return path
+  })
+
   // The scan time, the controller table, the dialect and the step rate are small structured data, so they sit in the
   // manifest beside the program's path rather than in files of their own (an agent or an organizer edits them
   // as data). serializeProject already left out the defaults, so a plain 60 Hz IEC folder never gains the keys.
@@ -403,6 +416,7 @@ export function projectToFolderFiles(project: ProjectJSON, opts?: FolderOptions)
     ...(typeof doc.simHz === 'number' ? { simHz: doc.simHz } : {}),
     ...(testPaths.length > 0 ? { tests: testPaths } : {}),
     ...(tutorialPaths.length > 0 ? { tutorials: tutorialPaths } : {}),
+    ...(commentPaths.length > 0 ? { comments: commentPaths } : {}),
   }
   const guideScene: GuideScene = {
     id: 'scene',
@@ -516,6 +530,7 @@ export function unreferencedProjectFiles(files: readonly ProjectFolderFile[]): s
   }
   for (const t of Array.isArray(m.tests) ? m.tests : []) ref(t)
   for (const t of Array.isArray(m.tutorials) ? m.tutorials : []) ref(t)
+  for (const c of Array.isArray(m.comments) ? m.comments : []) ref(c)
   // a picture counts as referenced: which steps name it is in the tutorial files, and one nothing shows does no harm
   assetDirs.push(`${TUTORIAL_IMAGES_DIR}/`)
 
@@ -541,7 +556,7 @@ export function unreferencedProjectFiles(files: readonly ProjectFolderFile[]): s
  * every CLI reads through) keeps a copy, since plain Node cannot import it, and projectFolder.test.ts pins that copy:
  * a directory missing from it makes a manifest ref fail as "file not found".
  */
-export const PROJECT_SUBDIRS = [PROGRAM_DIR, 'scenes', 'parts', 'tests', TUTORIALS_DIR, 'assemblies'] as const
+export const PROJECT_SUBDIRS = [PROGRAM_DIR, 'scenes', 'parts', 'tests', TUTORIALS_DIR, COMMENTS_DIR, 'assemblies'] as const
 
 /**
  * The files the format keeps at the folder's root: the manifest, and since format 4 the scene and its program. Shared
@@ -633,6 +648,7 @@ export function folderFilesToProject(
   needsList(m.packages, 'packages', 'part folders')
   needsList(m.tests, 'tests', 'test files')
   needsList(m.tutorials, 'tutorials', 'tutorial files')
+  needsList(m.comments, 'comments', 'comment files')
 
   // The machine: a format-4 folder's own scene + program, or an older folder's scene list (handed on as a list:
   // validateProject is what splits it).
@@ -749,6 +765,19 @@ export function folderFilesToProject(
     return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? { ...raw, id } : raw
   })
 
+  // Comment refs are JSON files named by the comment's id. validateProject checks what they hold.
+  const comments = (Array.isArray(m.comments) ? m.comments : []).map((ref: unknown, i: number) => {
+    const at = `comments[${i}]`
+    const raw = readJson(ref, at)
+    if (raw === undefined) return undefined
+    const id = commentIdOfPath(String(ref))
+    if (id === null) {
+      errors.push(`${at}: "${String(ref)}" is not a comment file path (${COMMENTS_DIR}/<name>.comment.json)`)
+      return undefined
+    }
+    return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? { ...raw, id } : raw
+  })
+
   // retired saved assemblies: only their refs go on, so validateProject can say they were left out; their files are
   // never read, so one that is missing or broken cannot refuse the folder
   const assemblies = Array.isArray(m.assemblies) ? m.assemblies : []
@@ -770,6 +799,7 @@ export function folderFilesToProject(
     ...(tests.length > 0 ? { tests } : {}),
     ...(tutorials.length > 0 ? { tutorials } : {}),
     ...(tutorialImages.length > 0 ? { tutorialImages } : {}),
+    ...(comments.length > 0 ? { comments } : {}),
     ...(assemblies.length > 0 ? { assemblies } : {}),
   })
 }

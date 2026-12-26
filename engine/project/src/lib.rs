@@ -80,7 +80,7 @@ pub fn from_value(project: Value) -> Result<Value> {
                 check_machine(machine)?;
             }
         }
-        Some(4..=11) => check_machine(&project)?,
+        Some(4..=12) => check_machine(&project)?,
         _ => return Err(format!("unsupported project format {}", project["version"])),
     }
     if let Some(packages) = project.get("packages") {

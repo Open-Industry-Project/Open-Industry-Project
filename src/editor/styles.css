@@ -23,6 +23,7 @@
 @import './styles/history.css';
 @import './styles/command-palette.css';
 @import './styles/annotations.css';
+@import './styles/comments.css';
 @import './styles/shortcuts-tests-crash.css';
 @import './styles/problems.css';
 @import './styles/plc-controller.css';

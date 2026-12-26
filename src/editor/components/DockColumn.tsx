@@ -29,6 +29,7 @@ interface DockColumnProps {
   onPopout?: (panel: DockPanelId) => void
   canPopout?: (panel: DockPanelId) => boolean
   eventLog?: FlowFactLog
+  openComments?: number
   renderPanel: (panel: DockPanelId) => ReactNode
 }
 
@@ -57,6 +58,7 @@ export function DockColumn({
   onPopout,
   canPopout,
   eventLog,
+  openComments,
   renderPanel,
 }: DockColumnProps) {
   const top = layout[topId]
@@ -84,6 +86,7 @@ export function DockColumn({
       onPopout={onPopout}
       canPopout={canPopout}
       eventLog={eventLog}
+      openComments={openComments}
       renderPanel={renderPanel}
     />
   )

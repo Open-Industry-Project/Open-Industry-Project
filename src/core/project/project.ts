@@ -26,6 +26,8 @@ import { validateTestSpec } from './projectTest'
 import type { TestSpec } from './projectTest'
 import { validateTutorials } from './projectTutorial'
 import type { StoredTutorial, TutorialImage } from './projectTutorial'
+import { validateComments } from './projectComment'
+import type { ProjectComment } from './projectComment'
 import { validateController } from '../controller'
 import type { Controller } from '../controller'
 import { storedDialect, validateDialect } from '../dialect'
@@ -34,6 +36,7 @@ import { DEFAULT_SIM_HZ, MAX_SIM_HZ, MIN_SIM_HZ, SCENE_VERSION, toSimRate } from
 import type { PartInstance, SceneJSON, SimRate } from '../types'
 
 /** project format version - bump on breaking changes to the container shape */
+// 12: a project with review comments (core/project/projectComment.ts). An older build would drop them on its next save.
 // 11: a machine can carry settings that drive PLC inputs. An older build would silently discard them.
 // 10: projects with independent PLC devices keep a program per device. Older readers must refuse them
 // before they can save the project without those programs. The in-memory version stays at 9.
@@ -57,10 +60,16 @@ import type { PartInstance, SceneJSON, SimRate } from '../types'
 export const PROJECT_VERSION = 9
 export const DEVICE_PROJECT_VERSION = 10
 export const PARAMETER_PROJECT_VERSION = 11
+export const COMMENT_PROJECT_VERSION = 12
+/** the highest project format this build reads */
+const NEWEST_PROJECT_VERSION = COMMENT_PROJECT_VERSION
 /** the first project format whose program params count their programs from 1; an older one is moved up on read */
 export const PROGRAMS_FROM_ONE_VERSION = 9
 
-export function projectFormat(controller?: Controller): number {
+/** The format a project is written in: the lowest one whose readers keep everything it holds. A folder's manifest can
+ *  pass its own `comments`, which are file paths. */
+export function projectFormat(controller?: Controller, comments?: readonly unknown[]): number {
+  if (comments?.length) return COMMENT_PROJECT_VERSION
   if (controller?.programs?.some(p => p.parameters?.length)) return PARAMETER_PROJECT_VERSION
   return controller?.devices?.length ? DEVICE_PROJECT_VERSION : PROJECT_VERSION
 }
@@ -133,6 +142,8 @@ export interface ProjectJSON extends ProjectMachine {
   tutorials?: StoredTutorial[]
   /** the pictures those tutorials' steps show, by file name */
   tutorialImages?: TutorialImage[]
+  /** The project's review comments (docs/comments.md). Never part of the scene. */
+  comments?: ProjectComment[]
 }
 
 export type ProjectValidationResult =
@@ -483,10 +494,10 @@ export function validateProject(data: unknown): ProjectValidationResult {
   }
   const root = data as Record<string, unknown>
   const listed = root.version === 2 || root.version === 3
-  if (!listed && !(Number.isInteger(root.version) && (root.version as number) >= 4 && (root.version as number) <= PARAMETER_PROJECT_VERSION)) {
+  if (!listed && !(Number.isInteger(root.version) && (root.version as number) >= 4 && (root.version as number) <= NEWEST_PROJECT_VERSION)) {
     errors.push(
-      typeof root.version === 'number' && root.version > PARAMETER_PROJECT_VERSION
-        ? `saved by a newer version of the app (project format ${root.version}; this build reads up to ${PARAMETER_PROJECT_VERSION})`
+      typeof root.version === 'number' && root.version > NEWEST_PROJECT_VERSION
+        ? `saved by a newer version of the app (project format ${root.version}; this build reads up to ${NEWEST_PROJECT_VERSION})`
         : `version must be ${PROJECT_VERSION}`,
     )
   }
@@ -605,7 +616,12 @@ export function validateProject(data: unknown): ProjectValidationResult {
   if (!guides.ok) errors.push(...guides.errors)
   else repairs.push(...guides.repairs)
 
-  if (errors.length > 0 || machines.length === 0 || !guides.ok) return { ok: false, errors: errors.length > 0 ? errors : ['the project has no scene'] }
+  // Comments, checked whole for the same reason.
+  const review = validateComments(root.comments)
+  if (!review.ok) errors.push(...review.errors)
+  else repairs.push(...review.repairs)
+
+  if (errors.length > 0 || machines.length === 0 || !guides.ok || !review.ok) return { ok: false, errors: errors.length > 0 ? errors : ['the project has no scene'] }
 
   // which listed scene is the project (the one that was active); the rest split off
   let active = 0
@@ -627,6 +643,7 @@ export function validateProject(data: unknown): ProjectValidationResult {
       // a tutorial walks through the scene that was open, so it stays with that one when an older document splits
       ...(isActive && guides.tutorials.length > 0 ? { tutorials: guides.tutorials } : {}),
       ...(isActive && guides.images.length > 0 ? { tutorialImages: guides.images } : {}),
+      ...(isActive && review.comments.length > 0 ? { comments: review.comments } : {}),
     })
   }
   const kept = machines[active]!
@@ -664,7 +681,7 @@ export function serializeProject(
   return (
     JSON.stringify(
       {
-        version: projectFormat(project.controller),
+        version: projectFormat(project.controller, project.comments),
         name: project.name,
         ...(library.length > 0 ? { packages: library } : {}),
         scene: { version: SCENE_VERSION, parts, ...(own.length > 0 ? { packages: own } : {}), ...sceneSettings(project.scene) },
@@ -678,6 +695,7 @@ export function serializeProject(
         ...(project.tests && project.tests.length > 0 ? { tests: project.tests } : {}),
         ...(project.tutorials && project.tutorials.length > 0 ? { tutorials: project.tutorials } : {}),
         ...(project.tutorialImages && project.tutorialImages.length > 0 ? { tutorialImages: project.tutorialImages } : {}),
+        ...(project.comments && project.comments.length > 0 ? { comments: project.comments } : {}),
       },
       null,
       opts?.pretty === false ? undefined : 2,

@@ -100,8 +100,8 @@ describe('agent tools: the list', () => {
 
   it('a tool that changes nothing carries the read-only hint, and every name in that list is a tool', () => {
     const defs = new Map(agentToolDefinitions().map((d) => [d.name, d]))
-    expect(AGENT_TOOLS).toHaveLength(35)
-    expect(READ_ONLY_TOOLS.size).toBe(21)
+    expect(AGENT_TOOLS).toHaveLength(37)
+    expect(READ_ONLY_TOOLS.size).toBe(22)
     for (const name of READ_ONLY_TOOLS) expect(defs.has(name), name).toBe(true)
     expect(defs.get('get_scene')?.annotations).toEqual({ readOnlyHint: true })
     expect(defs.get('apply_edits')?.annotations).toBeUndefined()

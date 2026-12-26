@@ -20,6 +20,7 @@ import {
   readGridSnap,
   readLiveSnap,
   readShowGrid,
+  readShowComments,
   readShowNotes,
   readShowStats,
   readSpace,
@@ -29,6 +30,7 @@ import {
 import type { ExternalPlcSettings } from './storePrefs'
 import { plcSetupOf } from './storePlcs'
 import type { PlcSetup } from './storePlcs'
+import { COMMENT_UI, NO_COMMENTS, type CommentList, type CommentUi } from './storeComments'
 import type { PropertyClipboard } from './storeProperties'
 
 /** Dev-only (see setState): recursively freeze a part snapshot so any in-place mutation throws at the
@@ -235,6 +237,8 @@ export interface EditorState {
   /** draw the scene's annotation chips over the viewport (defaults ON - a placed note is content). Off is
    *  for when the notes are in the way of the thing they annotate, and for a clean presentation shot. */
   showNotes: boolean
+  /** draw the comments' pins over the viewport (View > Show Comments) */
+  showComments: boolean
   /** show the performance stats overlay (fps/ms/cargo/draws) in the viewport (defaults off) */
   showStats: boolean
   /** show the dim type subtitle on scene-tree rows (defaults on; off yields the width to part names) */
@@ -430,6 +434,13 @@ export interface EditorState {
   testCount: number
   /** how many tutorials the project carries (core/project/project.ts `tutorials`), a count for the same reason */
   tutorialCount: number
+  /** the project's comments (store/storeComments.ts); empty while the demo is only being looked at */
+  comments: CommentList
+  commentUi: CommentUi
+  /** this tab is on a view link */
+  visitor: boolean
+  /** whether the room's view links may comment (server/visitorComments.mjs); null outside a room, or when its server cannot say */
+  visitorComments: boolean | null
   /** the linked project folder's name while the app is following one (see projectFolderLink.ts), else
    *  null. Display + enablement only; the handle itself never enters store state. */
   linkedFolder: string | null
@@ -512,6 +523,7 @@ export function initialEditorState(scene: SceneJSON | undefined, stProgram: stri
     flowArrows: readFlowArrows(),
     showGrid: readShowGrid(),
     showNotes: readShowNotes(),
+    showComments: readShowComments(),
     showStats: readShowStats(),
     treeTypes: readTreeTypes(),
     trackball: readTrackball(),
@@ -570,6 +582,10 @@ export function initialEditorState(scene: SceneJSON | undefined, stProgram: stri
     projectName: 'Untitled Project',
     testCount: 0,
     tutorialCount: 0,
+    comments: NO_COMMENTS,
+    commentUi: COMMENT_UI,
+    visitor: false,
+    visitorComments: null,
     linkedFolder: null,
     folderError: null,
     folderErrorKind: null,

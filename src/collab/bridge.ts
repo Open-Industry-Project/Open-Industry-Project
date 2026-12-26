@@ -1,3 +1,5 @@
+import { commentsMap, readComments, writeComments } from './comments'
+import type { ProjectComment } from '../core/project/projectComment'
 import * as Y from 'yjs'
 import type { PartInstance, SceneJSON, SimRate } from '../core/types'
 import type { PartPackage } from '../core/parts/partPackage'
@@ -138,6 +140,10 @@ export interface BridgeStore {
   setSimHzSink(sink: ((hz: SimRate) => void) | null): void
   /** hand the store the room's physics step rate (join + every later change). See store. */
   applyRemoteSimHz(hz: SimRate): void
+  /** install the writer that keeps a comment change (room mode: the shared comments map). Optional, as below. */
+  setCommentSink?(sink: ((before: readonly ProjectComment[], after: readonly ProjectComment[]) => void) | null): void
+  /** hand the store the room's comments (join + every later change), and the ids of those this build cannot read. */
+  applyRemoteComments?(comments: readonly ProjectComment[], unread: readonly string[]): void
   /** a newer build of the app has joined the room: go view-only and say why (see ROOM_BUILD_META). Optional so a
    *  test store that does not care about builds need not stub it. */
   yieldToNewerBuild?(): void
@@ -380,6 +386,9 @@ export class CollabBridge {
   private unsubModules: () => void = () => {}
   // observer on the room's physics step rate (the `meta` simHz key), mirrored into store state
   private readonly simHzObserver: () => void
+  // deep observer on the room's comments (collab/comments.ts), this client's own writes included
+  private readonly commentsObserver: () => void
+  private unreadComments = ''
 
   constructor(
     private readonly store: BridgeStore,
@@ -479,6 +488,18 @@ export class CollabBridge {
     metaMap(ydoc).observe(this.simHzObserver)
     this.simHzObserver() // adopt the room's rate at join time
 
+    // doc -> store for the comments, for a viewer too: the store takes this client's own change from here as well
+    this.commentsObserver = (): void => {
+      const { comments, unread } = readComments(this.ydoc)
+      if (unread.join() !== this.unreadComments) {
+        this.unreadComments = unread.join()
+        if (unread.length > 0) console.warn(`[oip] ${unread.length} comments in this room could not be read and are not shown`)
+      }
+      this.store.applyRemoteComments?.(comments, unread)
+    }
+    commentsMap(ydoc).observeDeep(this.commentsObserver)
+    this.commentsObserver()
+
     // The build check. A room a newer build has joined may hold what this build cannot read, and every write-back
     // path of an older build loses what it could not: so this client watches instead of writing, and the store says
     // why. At join that is a view-only start; later (a newer tab joins while this one is open) it is stopWriting().
@@ -541,6 +562,9 @@ export class CollabBridge {
     })
     // store -> doc for the scene's step rate (the Inspector's scene properties)
     store.setSimHzSink((hz) => writeSimHz(this.ydoc, hz))
+
+    // store -> doc for the comments: outside the undo manager's scope, so undo never takes a remark away
+    store.setCommentSink?.((before, after) => writeComments(this.ydoc, before, after))
 
     // store -> doc for packages: the store calls this on a committed package edit or a new authored part
     store.setPackageSink(
@@ -851,6 +875,7 @@ export class CollabBridge {
     this.store.setStProgramSink(null)
     this.store.setProgramTransaction(null)
     this.store.setSimHzSink(null)
+    this.store.setCommentSink?.(null)
     this.store.setUndoDelegate(null)
     this.undoManager?.destroy()
   }
@@ -881,5 +906,6 @@ export class CollabBridge {
     stProgramText(this.ydoc).unobserve(this.stObserver)
     metaMap(this.ydoc).unobserve(this.stObserver)
     metaMap(this.ydoc).unobserve(this.simHzObserver)
+    commentsMap(this.ydoc).unobserveDeep(this.commentsObserver)
   }
 }

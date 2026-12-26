@@ -27,8 +27,8 @@ Without git metadata, build strings fall back to `0.0.0-dev` (or `0.0.0.0` where
 The app build date never gates file loading. Each surface carries its own monotonic number or content hash:
 
 - **Project format** ([src/core/project/project.ts](../src/core/project/project.ts)): integer `PROJECT_VERSION`
-  and feature-gated format numbers (`DEVICE_PROJECT_VERSION`, `PARAMETER_PROJECT_VERSION`). An older build refuses
-  a higher number by name instead of saving back a truncated file.
+  and feature-gated format numbers (`DEVICE_PROJECT_VERSION`, `PARAMETER_PROJECT_VERSION`,
+  `COMMENT_PROJECT_VERSION`). An older build refuses a higher number by name instead of saving back a truncated file.
 - **Part package format** ([src/core/parts/partUpgrade.ts](../src/core/parts/partUpgrade.ts)): integer
   `PACKAGE_FORMAT` and `PACKAGE_UPGRADES` steps that translate older stored manifests on load.
 - **Part SDK level** ([src/core/parts/partSdk.ts](../src/core/parts/partSdk.ts)): integer `PART_SDK_LEVEL`

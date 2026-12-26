@@ -300,7 +300,7 @@ export async function projectLibrary(vite, folder, { create = true, log = consol
     const out = { ...project }
     if (out.packages.length === 0) delete out.packages
     // written in the current format: a folder this wrote copies into is format 5's (an older one is read and completed)
-    out.version = projectFormat(out.controller)
+    out.version = projectFormat(out.controller, out.comments)
     writeJson(scenePath, scene)
     writeJson(manifestPath, out)
   }

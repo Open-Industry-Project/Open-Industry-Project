@@ -18,7 +18,7 @@ const MANIFEST = 'project.json'
 // the root files and subfolders (src/core/project/projectFolder.ts PROJECT_ROOT_FILES / PROJECT_SUBDIRS - keep in sync;
 // projectFolder.test.ts pins this copy)
 const ROOT_FILES = [MANIFEST, 'scene.json', 'program.st']
-const SUBDIRS = ['plc', 'scenes', 'parts', 'tests', 'tutorials', 'assemblies']
+const SUBDIRS = ['plc', 'scenes', 'parts', 'tests', 'tutorials', 'comments', 'assemblies']
 const TEXT_EXTENSIONS = ['.json', '.st', '.ld', '.sfc', '.fbd', '.js', '.oips']
 const MAX_DEPTH = 3 // parts/ may later hold per-part folders; a runaway symlink loop must not
 

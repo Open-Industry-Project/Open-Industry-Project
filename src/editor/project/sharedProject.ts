@@ -117,7 +117,7 @@ export function ownSharedProject(href: string = typeof location === 'undefined' 
 function projectNow(store: EditorStore, shared: SharedProject): ProjectJSON {
   const p = JSON.parse(serializeProject(store.snapshotProject(), { pretty: false })) as ProjectJSON
   p.name = shared.project
-  // A room carries the scene, the program and the parts, not everything a project holds (its tests, for one). A tab
+  // A room carries the scene, the program, the parts and the comments, not everything a project holds (its tests, for one). A tab
   // that opened the project straight into its room never loaded the rest, so it is kept from the project as last saved:
   // writing the room back must never take away what the room does not carry.
   const saved = shared.docId === null || currentDocumentId() === shared.docId ? loadStoredProject()?.project : undefined
@@ -128,6 +128,11 @@ function projectNow(store: EditorStore, shared: SharedProject): ProjectJSON {
   // whose bytes are not here yet, is not gone: the project keeps its own.
   const s = store.getState()
   if (s.plcModule === null && s.plcModuleHeld === null) delete p.module
+  // It carries the comments too, so one that is gone from it was deleted. One this build cannot read is not gone.
+  const unread = new Set(store.unreadRoomComments())
+  const comments = [...s.comments, ...(saved?.comments ?? []).filter((c) => unread.has(c.id))]
+  if (comments.length > 0) p.comments = comments
+  else delete p.comments
   return p
 }
 
@@ -165,7 +170,7 @@ function writeBack(store: EditorStore, shared: SharedProject): string[] {
 
 /**
  * Keep the project in step with its room while this tab is in it: a write a moment after each change to the document
- * (the scene, the program, the parts), and one before the page goes. Returns the immediate write.
+ * (the scene, the program, the parts, the comments), and one before the page goes. Returns the immediate write.
  */
 export function startWriteBack(store: EditorStore, shared: SharedProject): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -181,7 +186,7 @@ export function startWriteBack(store: EditorStore, shared: SharedProject): () =>
   if (store.projectTests().length === 0) for (const spec of saved?.tests ?? []) store.saveProjectTest(spec)
   const doc = () => {
     const s = store.getState()
-    return [documentSceneOf(s), s.stProgram, s.plcModule, s.userPackages, store.projectTests()] as const
+    return [documentSceneOf(s), s.stProgram, s.plcModule, s.userPackages, store.projectTests(), s.comments] as const
   }
   let last = doc()
   store.subscribe(() => {
@@ -229,6 +234,12 @@ export function claimRoom(shared: SharedProject, line: NonNullable<typeof ownerL
 export function setSpotlight(on: boolean): void {
   const token = ownSharedProject()?.ownerToken
   if (ownerLine && token) ownerLine.send(`room1|spotlight|${token}|${on ? 1 : 0}`)
+}
+
+/** Let view-only links comment in the owner's room, or not (server/roomOwners.mjs comments). The server tells everyone. */
+export function setVisitorComments(on: boolean): void {
+  const token = ownSharedProject()?.ownerToken
+  if (ownerLine && token) ownerLine.send(`room1|comments|${token}|${on ? 1 : 0}`)
 }
 
 /** Ask the room's server to close the room. True once it has; false when it refused, or did not answer in time. */

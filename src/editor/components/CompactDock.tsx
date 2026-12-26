@@ -3,7 +3,7 @@ import { defineMessages, t } from '../../core/i18n'
 import type { EditorController } from '../controller'
 import { dockPanelTitle, type DockPanelId } from '../dockLayout'
 import type { EditorState, EditorStore } from '../store/store'
-import { EventIndicators } from './DockSlot'
+import { EventIndicators, OpenComments } from './DockSlot'
 import { ProblemRows, useProblemsReport } from './ProblemsPanel'
 import { MaximizeIcon, OverflowIcon, RestoreIcon } from './toolbarIcons'
 
@@ -21,6 +21,7 @@ const icons: Record<DockPanelId, string> = {
   problems: 'M10 3 2 17h16zM10 8v3m0 3v.1',
   watch: 'M1 10Q10 -3 19 10Q10 23 1 10ZM13 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   events: 'M1 10h4l3-7 4 14 3-7h4',
+  comments: 'M3 4h14v9H9l-4 4v-4H3z',
   history: 'M3 9a7 7 0 1 1 2 6M3 4v5h5m2-3v5l3 2',
   lesson: 'M10 5Q6 3 2 4v12q4-1 8 1 4-2 8-1V4q-4-1-8 1v12',
 }
@@ -33,11 +34,12 @@ interface Props {
   maximized: boolean
   showPlc: boolean
   showLesson: boolean
+  openComments: number
   select: (panel: DockPanelId | null, maximize?: boolean) => void
   renderPanel: (panel: DockPanelId) => ReactNode
 }
 
-export function CompactDock({ active, maximized, showPlc, showLesson, select, renderPanel, ...props }: Props) {
+export function CompactDock({ active, maximized, showPlc, showLesson, openComments, select, renderPanel, ...props }: Props) {
   const report = useProblemsReport(props, active !== 'problems')
   const count = report ? report.errors + report.warnings : 0
   const bar = useRef<HTMLElement>(null)
@@ -70,9 +72,10 @@ export function CompactDock({ active, maximized, showPlc, showLesson, select, re
       <span>{dockPanelTitle(id)}</span>
       {id === 'events' && props.controller && <EventIndicators log={props.controller.sim.flowFacts} />}
       {id === 'problems' && count > 0 && <b>{count}</b>}
+      {id === 'comments' && <OpenComments count={openComments} />}
     </button>
   )
-  const side = !maximized && (active === 'tree' || active === 'inspector')
+  const side = !maximized && (active === 'tree' || active === 'inspector' || active === 'comments')
   return <>
     {active && <div className={side ? 'compact-side' : 'compact-panel dock-slot'} data-panel={active} data-expanded={maximized}>
       <div className="dock-slot-content">

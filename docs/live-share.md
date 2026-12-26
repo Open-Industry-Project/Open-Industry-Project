@@ -248,7 +248,8 @@ Check the server named in the notice before joining. Desktop links
 ## Gates
 
 - `e2e/verify-collab-auth.mjs` checks audience counts, delivery to followers, snapshot reuse,
-  compatibility with older messages, view-only restrictions and owner authorization for Spotlight.
+  compatibility with older messages, view-only restrictions, owner authorization for Spotlight and
+  [comments from view-only links](comments.md#view-only-links).
 - `e2e/verify-shared-project.mjs` checks joining in place, saving edits by multiple people,
   reopening the shared project and invalidating its links after **Stop sharing**.
 - Unit coverage includes `src/core/live/*.test.ts`, `src/collab/liveShare.test.ts`,

@@ -166,6 +166,8 @@ Set these with `Environment=` lines in `/etc/systemd/system/oip-collab.service`.
 | `MAX_AWARENESS_KB` | 256 | Maximum presence message size in KiB |
 | `MAX_CONNS_PER_IP` | 32 | Connections per IP or IPv6 /64 |
 | `MAX_NEW_ROOMS_PER_IP_HOUR` | 60 | New rooms per IP per hour |
+| `MAX_VISITOR_COMMENTS_PER_IP_HOUR` | 60 | Comment requests from view-only links per IP per hour |
+| `MAX_VISITOR_COMMENTS_PER_ROOM_HOUR` | 200 | Comment requests from view-only links per room per hour |
 | `ROOM_TTL_DAYS` | 90 | Days before an idle room expires. Use 0 to disable expiry. |
 | `SNAPSHOT_MINUTES` | 30 | Minimum interval between snapshots. Use 0 to disable snapshots. |
 | `SNAPSHOT_KEEP` | 24 | Snapshots retained per room |

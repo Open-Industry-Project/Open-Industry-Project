@@ -13,7 +13,7 @@
 
 import { defineMessages, t } from '../core/i18n'
 
-export type DockPanelId = 'tree' | 'inspector' | 'catalog' | 'st' | 'history' | 'problems' | 'watch' | 'events' | 'lesson'
+export type DockPanelId = 'tree' | 'inspector' | 'catalog' | 'st' | 'history' | 'problems' | 'watch' | 'events' | 'lesson' | 'comments'
 export type DockSlotId =
   | 'leftTop'
   | 'leftBottom'
@@ -49,7 +49,7 @@ const COLUMN_IDS: DockColumnId[] = ['left', 'left2', 'right', 'right2']
 export type DockLocation = DockSlotId | 'floating' | 'popout'
 
 /** every movable panel */
-export const ALL_PANELS: DockPanelId[] = ['tree', 'inspector', 'catalog', 'st', 'history', 'problems', 'watch', 'events', 'lesson']
+export const ALL_PANELS: DockPanelId[] = ['tree', 'inspector', 'catalog', 'st', 'history', 'problems', 'watch', 'events', 'lesson', 'comments']
 
 /** panels that can be detached into a floating window (only the PLC editor) */
 export const FLOATABLE_PANELS: DockPanelId[] = ['st']
@@ -97,6 +97,7 @@ export const DOCK_PANEL_TITLES: Record<DockPanelId, string> = {
   watch: 'Watch',
   events: 'Events',
   lesson: 'Lesson',
+  comments: 'Comments',
 }
 
 export const DOCK_COMMAND_TITLES = { ...DOCK_PANEL_TITLES, events: 'Simulation Events' }
@@ -160,6 +161,8 @@ const DEFAULT_LOCATION: Record<DockPanelId, DockSlotId | 'floating'> = {
   // Under the Inspector. That column runs the window's full height beside the bottom dock, so a tall PLC editor
   // takes nothing from the lesson. Under the Scene tree it was left about 200px, with the step's button out of sight.
   lesson: 'rightBottom',
+  // beside the Inspector, so a comment can be read while a lesson is followed under it
+  comments: 'rightTop',
 }
 
 export type DockLayout = Record<DockSlotId, DockPanelId[]> & {
@@ -232,7 +235,7 @@ export function defaultDockLayout(): DockLayout {
     leftBottom: [],
     leftTop2: [],
     leftBottom2: [],
-    rightTop: ['inspector'],
+    rightTop: ['inspector', 'comments'],
     rightBottom: ['lesson'],
     rightTop2: [],
     rightBottom2: [],
@@ -745,6 +748,7 @@ export const DEFAULT_BOTTOM_HEIGHT: Record<DockPanelId, number | { share: number
   inspector: 230,
   history: 230,
   lesson: 230,
+  comments: 230,
 }
 
 /** The bottom dock's track for the panel in front, as a CSS length: its own height if it has one, else its default. */

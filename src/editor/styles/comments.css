@@ -1,0 +1,171 @@
+/* ===== Review comments: pins and the add box (CommentLayer), the dock (CommentsPanel) ===== */
+/* over the notes, which are scene content, and under the rest of the viewport's controls */
+.comment-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: 4;
+  pointer-events: none;
+}
+.comment-catch {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  pointer-events: auto;
+}
+.comment-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 2px solid light-dark(#fff, #17181a);
+  border-radius: 11px;
+  color: #fff;
+  font: 600 11px/18px var(--font, inherit);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.comment-layer.busy .comment-pin { pointer-events: none; }
+.comment-issue { background: #c2341f; }
+.comment-suggestion { background: #2f6fc4; }
+.comment-question { background: #86640a; }
+.comment-pin.resolved { background: #5f666e; }
+.comment-pin.open { z-index: 1; outline: 3px solid var(--accent); }
+/* the app's own button hover would pale the pin under its number */
+.comment-pin:hover { z-index: 2; filter: brightness(1.12); }
+
+.comment-box {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.3);
+  pointer-events: auto;
+}
+.comment-box textarea,
+.comments-panel textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  padding: 6px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+.comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.comment-gap { flex: 1; }
+.comment-box button:not(.comment-pin),
+.comments-panel .comment-actions button,
+.comments-panel .comment-bar button {
+  padding: 3px 9px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.comments-panel .comment-actions button:hover:not(:disabled),
+.comments-panel .comment-bar button:hover:not(:disabled) { background: var(--control-alt); }
+.comments-panel button:disabled,
+.comment-box button:disabled { opacity: 0.5; cursor: default; }
+.comment-box button.comment-primary:not(.comment-pin),
+.comments-panel .comment-actions button.comment-primary {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.comment-actions select,
+.comments-panel select {
+  min-width: 0;
+  padding: 3px 4px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.comments-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+}
+.comment-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--panel-edge);
+}
+.comment-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.comment-empty { padding: 12px; color: var(--text-dim); font-size: 12px; line-height: 1.5; }
+.comment-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--panel-edge);
+  border-inline-start: 3px solid transparent;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.comment-row:hover { background: var(--control-alt); }
+.comment-row.on-selection { border-inline-start-color: var(--accent); }
+.comment-row.resolved .comment-first { color: var(--text-dim); }
+.comment-first { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comment-meta { grid-column: 2; overflow: hidden; color: var(--text-dim); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.comment-number {
+  align-self: start;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+.comment-row.resolved .comment-number { background: #5f666e; }
+.comment-entry { padding: 8px 10px; border-bottom: 1px solid var(--panel-edge); }
+.comment-by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: var(--text-dim); font-size: 11px; }
+.comment-by b { color: var(--text); font-size: 12px; }
+.comment-badge { padding: 0 4px; border: 1px solid var(--panel-edge); border-radius: 3px; font-size: 10px; }
+.comment-body { margin: 4px 0 0; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+.comment-link { padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; font-size: 11px; text-decoration: underline; cursor: pointer; }
+.comment-reply-box { flex: none; padding: 8px 10px; border-top: 1px solid var(--panel-edge); }
+
+/* why a comment or a reply was not kept */
+.comment-refused {
+  font-size: 12px;
+  color: var(--danger);
+}

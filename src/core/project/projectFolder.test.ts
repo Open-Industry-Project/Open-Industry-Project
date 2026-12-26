@@ -262,7 +262,7 @@ describe('folderFilesToProject', () => {
       const files = projectToFolderFiles(sampleProject()).map((f) => (f.path === PROJECT_MANIFEST ? { ...f, contents: JSON.stringify({ ...JSON.parse(f.contents as string), tests }) } : f))
       return expectErrors(folderFilesToProject(files, { bakePart: testBaker }))
     }
-    expect(withTests(['controls/a.test.json'])[0]).toContain('tests[0]: file "controls/a.test.json" is in a folder a project does not read (it reads plc, scenes, parts, tests, tutorials, assemblies)')
+    expect(withTests(['controls/a.test.json'])[0]).toContain('tests[0]: file "controls/a.test.json" is in a folder a project does not read (it reads plc, scenes, parts, tests, tutorials, comments, assemblies)')
     expect(withTests(['tests/gone.test.json'])[0]).toContain('tests[0]: file "tests/gone.test.json" not found in the folder')
   })
 

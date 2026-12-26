@@ -103,6 +103,7 @@ export const KEY_BINDINGS = [
   { id: 'edit.cut', mode: 'editor', group: 'Edit', label: 'Cut', keys: ['ctrl+KeyX'], match: 'logical' },
   { id: 'edit.paste', mode: 'editor', group: 'Edit', label: 'Paste', keys: ['ctrl+KeyV'], match: 'logical' },
   { id: 'edit.delete', mode: 'editor', group: 'Edit', label: 'Delete', keys: ['Delete', 'Backspace'] },
+  { id: 'edit.addComment', mode: 'editor', group: 'Edit', label: 'Add comment', keys: ['KeyK'], hint: 'then click the part or the spot it is about' },
   { id: 'edit.sideGuards', mode: 'editor', group: 'Edit', label: 'Edit guard openings', keys: ['KeyG'], hint: 'with a conveyor selected: drag along a guard to cut an opening, Delete removes the clicked one, Esc exits' },
   // Tab only while nothing on the page holds the focus, so Tab still walks the fields and buttons (controller/keyboard.ts)
   { id: 'part.editor', mode: 'editor', group: 'Edit', label: 'Open / close Part Editor', keys: ['Tab'], hint: 'the selected custom part; double-clicking it in the viewport does the same' },

@@ -321,7 +321,7 @@ eslint enforces both.
   A project holds one scene and its own copy of every part it uses. Built-ins carry `origin.app` and never
   update automatically. A folder stores the program one file per POU under `plc/` in manifest order.
   Use [projectFormat](src/core/project/project.ts) on save. Projects use version 9 in memory and save as 9,
-  10 with device PLCs or 11 with machine parameters. Read [docs/part-sources.md](docs/part-sources.md) and [docs/projects.md](docs/projects.md)
+  10 with device PLCs, 11 with machine parameters or 12 with review comments. Read [docs/part-sources.md](docs/part-sources.md) and [docs/projects.md](docs/projects.md)
   before changing how parts or projects are stored. In the Catalog ✎ session the document's scene is parked in
   `packageEdit.document`: code that means the document reads `documentSceneOf(state)`. A new project-reading CLI reads
   the folder through `scripts/lib/projectFolderFiles.mjs` and declares built-ins (`scripts/lib/builtIns.mjs`) before

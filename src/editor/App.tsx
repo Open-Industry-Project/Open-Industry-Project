@@ -120,6 +120,7 @@ import {
   type DockSide,
   type DockSlotId,
 } from './dockLayout'
+import { commentsVisible } from './comments/commentSession'
 import { acceleratorCommand, commandEnabled, runCommand, setCommandCtx, type CommandUi } from './commands'
 import type { EditorStore } from './store/store'
 import type { ProjectJSON } from '../core/project/project'
@@ -153,6 +154,8 @@ const ProjectsOverlay = lazy(() => import('./components/ProjectsOverlay').then((
 const TestResultsOverlay = lazy(() => import('./components/TestResultsOverlay').then((m) => ({ default: m.TestResultsOverlay })))
 // desktop only, and loaded at an agent's first call, so it stays off the first frame
 // LAZY: the watch dock is a background tab until a program is being debugged, and it brings the declaration reader
+const CommentLayer = lazy(() => import('./components/CommentLayer').then((m) => ({ default: m.CommentLayer })))
+const CommentsPanel = lazy(() => import('./components/CommentsPanel').then((m) => ({ default: m.CommentsPanel })))
 const EventsPanel = lazy(() => import('./components/EventsPanel'))
 // The first Watch lookup can precede the idle warmup of the Rust lexer.
 const WatchPanel = lazy(() => Promise.all([import('./components/plc/WatchPanel'), prepareProgramCompiler()]).then(([m]) => ({ default: m.WatchPanel })))
@@ -162,6 +165,7 @@ const M = defineMessages('app', {
   tabScene: 'Scene',
   tabParts: 'Parts',
   tabInspect: 'Inspect',
+  tabComments: 'Comments',
   tabPlc: 'PLC',
   rendererUnavailable: 'Renderer unavailable: {error}',
   retryViewport: 'Retry viewport',
@@ -253,7 +257,7 @@ const MOBILE_QUERY = '(max-width: 820px), (orientation: landscape) and (max-heig
 // Orientation-independent so a phone stays a phone when rotated: ≤560 on its short side.
 // PHONE_QUERY lives in phoneDemo.ts, because the boot reads it too (an empty phone opens the demo).
 
-type MobilePanel = 'tree' | 'catalog' | 'inspector' | 'st'
+type MobilePanel = 'tree' | 'catalog' | 'inspector' | 'st' | 'comments'
 
 function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(
@@ -299,6 +303,14 @@ function InspectTabIcon() {
   )
 }
 
+function CommentsTabIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <path d="M3 4h14v9H9l-4 4v-4H3z" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 /** The PLC tab: a chip with two legs, the "there's a controller in here" glyph */
 function PlcTabIcon() {
   return (
@@ -316,10 +328,12 @@ interface MobileTabBarProps {
   showCatalog: boolean
   /** the PLC tab - hidden when the panel is in a window of its own (see App) */
   showPlc: boolean
+  /** the Comments tab, once the project has a comment */
+  showComments: boolean
 }
 
 /** Mobile nav: one tap toggles each panel's drawer open/closed */
-function MobileTabBar({ panel, onToggle, showCatalog, showPlc }: MobileTabBarProps) {
+function MobileTabBar({ panel, onToggle, showCatalog, showPlc, showComments }: MobileTabBarProps) {
   const tab = (id: MobilePanel, label: string, Icon: () => ReactElement) => (
     <button
       className={`mobile-tab${panel === id ? ' active' : ''}`}
@@ -336,6 +350,7 @@ function MobileTabBar({ panel, onToggle, showCatalog, showPlc }: MobileTabBarPro
       {showCatalog && tab('catalog', t(M.tabParts), PartsTabIcon)}
       {tab('inspector', t(M.tabInspect), InspectTabIcon)}
       {showPlc && tab('st', t(M.tabPlc), PlcTabIcon)}
+      {showComments && tab('comments', t(M.tabComments), CommentsTabIcon)}
     </nav>
   )
 }
@@ -594,12 +609,13 @@ export function App({ store, sim, ctrlRef }: AppProps) {
 
   // Pin to Scene can start in a maximized PLC editor that covers the viewport.
   const placingNote = state.mode === 'placing' && state.placingType === 'annotation'
+  const placingComment = state.commentUi.placing
   useEffect(() => {
-    if (!placingNote) return
+    if (!placingNote && !placingComment) return
     setDockLayout(clearMaximized)
     setExpanded(false)
     setMobilePanel(null)
-  }, [placingNote])
+  }, [placingNote, placingComment])
 
   // Persist the dock sizes on a trailing delay, never inline with the change: the write is a
   // synchronous JSON.stringify + localStorage round-trip, and a gutter drag or a reset can
@@ -854,13 +870,14 @@ export function App({ store, sim, ctrlRef }: AppProps) {
     () =>
       store.onRevealPanel((panel) => {
         if (store.getState().distractionFree && revealNeedsDocks(dockLayout, panel)) store.toggleDistractionFree()
+        if (isMobile && panel === 'comments') setMobilePanel('comments')
         if (compact) {
           if (!isPoppedOut(dockLayout, panel)) selectCompact(panel)
           return
         }
         setDockLayout((l) => revealDockPanel(l, panel))
       }),
-    [store, dockLayout, compact, selectCompact],
+    [store, dockLayout, compact, isMobile, selectCompact],
   )
 
   // Catalog icons load as static /thumbnails/*.webp (generated by `npm run
@@ -1223,6 +1240,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
     }),
     [sizes, dockTrack],
   )
+  const openComments = useMemo(() => state.comments.filter((c) => !c.resolved).length, [state.comments])
   const presenting = state.presenting // only the scene (components/PresentOverlay.tsx; its grid is in toolbar.css)
   const selectedMachine = useMemo(() => state.selectedIds.length === 1
     ? state.controller?.programs.find((p) => p.machineRoot === state.selectedIds[0] && p.ports?.some((port) => port.physical))
@@ -1283,6 +1301,8 @@ export function App({ store, sim, ctrlRef }: AppProps) {
         return <ProblemsPanel store={store} state={state} controller={controller} />
       case 'lesson':
         return lesson ? <lesson.LessonPanel store={store} state={state} /> : null
+      case 'comments':
+        return <Suspense fallback={null}><CommentsPanel store={store} state={state} controller={controller} /></Suspense>
       case 'events':
         return controller ? <Suspense fallback={null}><EventsPanel controller={controller} /></Suspense> : null
       case 'watch':
@@ -1330,7 +1350,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
         canFloat={canFloat}
         onPopout={popoutDock}
         canPopout={canPopout}
-        eventLog={controller?.sim.flowFacts}
+        eventLog={controller?.sim.flowFacts} openComments={openComments}
         renderPanel={renderDockPanel}
       />
     )
@@ -1361,7 +1381,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
   // native-shell carries the window chrome for the Windows CEF+winit shell (apps/native/src/chromium/frame.rs).
   return (
     <div
-      className={`app${narrow ? ' mobile' : ''}${isPhone ? ' phone' : ''}${isPhone && showMobileChrome && mobilePanel === 'inspector' ? ' inspecting' : ''}${nativeShell ? ' native-shell' : ''}${presenting ? ' presenting' : ''}`}
+      className={`app${narrow ? ' mobile' : ''}${isPhone ? ' phone' : ''}${isPhone && showMobileChrome && (mobilePanel === 'inspector' || mobilePanel === 'comments') ? ' inspecting' : ''}${nativeShell ? ' native-shell' : ''}${presenting ? ' presenting' : ''}`}
       style={appStyle}
     >
       {!presenting && <Toolbar store={store} state={state} controller={controller} clipPicker={clipPicker} />}
@@ -1430,7 +1450,10 @@ export function App({ store, sim, ctrlRef }: AppProps) {
         {benchEnabled && <Suspense fallback={null}><BenchOverlay run={benchRun} recovered={benchRecovered} /></Suspense>}
         {/* the scene's own notes - visible in pilot mode too, since walking the plant and reading the
             labels is half of what they are for */}
-        <AnnotationOverlay store={store} view={view} controller={controller} show={state.showNotes} placing={state.mode === 'placing'} />
+        <AnnotationOverlay store={store} view={view} controller={controller} show={state.showNotes} placing={state.mode === 'placing' || placingComment} />
+        {view && commentsVisible(state) && (placingComment || state.commentUi.draft || (state.showComments && state.comments.length > 0)) && (
+          <Suspense fallback={null}><CommentLayer store={store} state={state} view={view} /></Suspense>
+        )}
         {view && selectedMachine && !state.running && !presenting && state.mode !== 'pilot' && !state.packageEdit && !state.liveFollowing && (
           <Suspense fallback={null}>
             <MachinePortOverlay store={store} view={view} program={selectedMachine} parts={state.scene.parts} />
@@ -1527,7 +1550,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
             canFloat={canFloat}
             onPopout={popoutDock}
             canPopout={canPopout}
-            eventLog={controller?.sim.flowFacts}
+            eventLog={controller?.sim.flowFacts} openComments={openComments}
             renderPanel={renderDockPanel}
           />
         </>
@@ -1536,7 +1559,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
         {compactBottom && !expanded && <ResizeGutter className="gutter gutter-dock" {...bottomResize} />}
         <CompactDock store={store} state={state} controller={controller}
           active={compactPanel} maximized={expanded} select={selectCompact}
-          showPlc={showMobilePlc} showLesson={lessonWanted} renderPanel={renderDockPanel} />
+          showPlc={showMobilePlc} showLesson={lessonWanted} openComments={openComments} renderPanel={renderDockPanel} />
       </>}
       {showMobileChrome && (
         <>
@@ -1556,6 +1579,11 @@ export function App({ store, sim, ctrlRef }: AppProps) {
           {mobilePanel === 'inspector' && (
             <div className={`mobile-drawer ${isPhone ? 'inspect' : 'right'}`}>
               <Inspector store={store} state={state} controller={controller} packageThumbnails={packageThumbnails} />
+            </div>
+          )}
+          {mobilePanel === 'comments' && (
+            <div className={`mobile-drawer ${isPhone ? 'inspect' : 'right'}`}>
+              <Suspense fallback={null}><CommentsPanel store={store} state={state} controller={controller} /></Suspense>
             </div>
           )}
           {!isPhone && mobilePanel === 'catalog' && (
@@ -1588,6 +1616,7 @@ export function App({ store, sim, ctrlRef }: AppProps) {
             onToggle={(p) => setMobilePanel((cur) => (cur === p ? null : p))}
             showCatalog={!isPhone}
             showPlc={showMobilePlc}
+            showComments={state.comments.length > 0}
           />
         </>
       )}

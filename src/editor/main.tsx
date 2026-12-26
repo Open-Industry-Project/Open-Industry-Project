@@ -2,6 +2,8 @@
 // (core/lockdownBoot.ts, docs/part-sandbox.md)
 import '../core/lockdownBoot'
 import { prepareCoreWasm } from '../core/wasmStore'
+import type { ProjectComment } from '../core/project/projectComment'
+import { VisitorLine, visitorCommentsState } from '../collab/visitorComments'
 import { moduleKey, type ProjectModule } from '../core/project/projectModule'
 import { createRef, lazy, Suspense } from 'react'
 import { demoPresents } from './demo/demoPresents'
@@ -97,7 +99,7 @@ followAppearance(document)
  * it), or a default building. Read as one unit, because that is what a room seed has to carry: a seed
  * that took its program from anywhere else could produce a room with a layout and no logic.
  */
-function soloDocOrDefault(): { scene: SceneJSON; stProgram: string; stScanMs: number; controller: Controller | null; stDialect?: string; module?: ProjectModule; simHz: SimRate; library: Set<string> } {
+function soloDocOrDefault(): { scene: SceneJSON; stProgram: string; stScanMs: number; controller: Controller | null; stDialect?: string; module?: ProjectModule; simHz: SimRate; library: Set<string>; comments: readonly ProjectComment[] } {
   const loaded = loadStoredProject()
   return {
     scene: loaded?.scene ?? blankScene(),
@@ -109,6 +111,7 @@ function soloDocOrDefault(): { scene: SceneJSON; stProgram: string; stScanMs: nu
     simHz: loaded?.simHz ?? DEFAULT_SIM_HZ,
     // the parts this user authored or forked: they seed a room as edits, not snapshots (schema.editedPackageIds)
     library: new Set((loaded?.library ?? []).map((p) => p.id)),
+    comments: loaded?.project.comments ?? [],
   }
 }
 
@@ -477,7 +480,17 @@ async function bootRoom(resolved: ResolvedRoom, seedHere: SeedKind | null = null
   })
   provider.on('stateless', ({ payload }: { payload: string }) => {
     if (payload === 'room1|closed|') leaveClosed()
+    // whether view links may comment; a server from before that says nothing, and the choice is not offered
+    const visitors = visitorCommentsState(payload)
+    if (visitors !== null) store.setState({ visitorComments: visitors })
   })
+  provider.on('disconnect', () => store.setState({ visitorComments: null }))
+  if (resolved.view) {
+    const line = new VisitorLine((payload) => provider.sendStateless(payload))
+    provider.on('stateless', ({ payload }: { payload: string }) => line.accept(payload))
+    provider.on('disconnect', () => line.drop())
+    store.setVisitorLine(line)
+  }
   // room-unique part ids so two clients minting from the same count don't collide
   const idSuffix = '~' + ydoc.clientID.toString(36)
   setNextIdSuffix(idSuffix)
@@ -512,7 +525,7 @@ async function bootRoom(resolved: ResolvedRoom, seedHere: SeedKind | null = null
     }
     if (known || serverSynced()) {
       const solo = soloDocOrDefault()
-      if (seedIfEmpty(ydoc, solo.scene, solo.stProgram, solo.stScanMs, solo.simHz, solo.controller, solo.stDialect, solo.library, solo.module)) {
+      if (seedIfEmpty(ydoc, solo.scene, solo.stProgram, solo.stScanMs, solo.simHz, solo.controller, solo.stDialect, solo.library, solo.module, solo.comments)) {
         seededModule = solo.module
       }
     }

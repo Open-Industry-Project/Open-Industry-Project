@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bytesToBase64 } from '../parts/partAssets'
 import { agreedBaseline, planFolderSync, sceneUntouched } from './folderSync'
-import { PARAMETER_PROJECT_VERSION, emptyProject, PROJECT_VERSION, projectToScene, serializeProject, trimForExport, validateProject, type ProjectJSON } from './project'
+import { COMMENT_PROJECT_VERSION, emptyProject, PROJECT_VERSION, projectToScene, serializeProject, trimForExport, validateProject, type ProjectJSON } from './project'
 import { oipBytesToProject, projectToOipBytes } from './projectArchive'
 import { folderFilesToProject, isPartSourceFile, projectToFolderFiles, unreferencedProjectFiles } from './projectFolder'
 import { MAX_MODULE_FILE_BYTES, MODULE_MANIFEST_FILE, moduleKey, projectModule, sameModule, type ProjectModule } from './projectModule'
@@ -42,7 +42,7 @@ describe('a project holding a compiled program', () => {
     expect((JSON.parse(serializeProject(project())) as { version: number }).version).toBe(PROJECT_VERSION)
     expect(PROJECT_VERSION).toBeGreaterThanOrEqual(8)
     expect(serializeProject(project())).not.toContain('module')
-    expect(errorsOf(validateProject({ ...project(), version: PARAMETER_PROJECT_VERSION + 1 }))).toMatch(/newer version/)
+    expect(errorsOf(validateProject({ ...project(), version: COMMENT_PROJECT_VERSION + 1 }))).toMatch(/newer version/)
   })
 
   it('keeps its bytes as a file named by their hash, which nothing calls unreferenced', () => {

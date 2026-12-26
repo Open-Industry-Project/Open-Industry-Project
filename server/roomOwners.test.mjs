@@ -9,8 +9,11 @@ const writer = { readOnly: false }
 function memoryStore() {
   const owners = new Map()
   const closed = new Set()
+  const comments = new Map()
   return {
     owners,
+    comments,
+    setComments: async (name, on) => void comments.set(name, on),
     closed,
     ownerOf: async (name) => owners.get(name) ?? null,
     setOwner: async (name, hash) => void owners.set(name, hash),
@@ -51,6 +54,19 @@ test('only the owner turns the spotlight on or off', async () => {
   assert.deepEqual(await handleRoomMessage(store, 'r-a', `room1|spotlight|${TOKEN}|1`, writer), { reply: 'room1|spotlight|ok', spotlight: true })
   assert.deepEqual(await handleRoomMessage(store, 'r-a', `room1|spotlight|${TOKEN}|0`, writer), { reply: 'room1|spotlight|ok', spotlight: false })
   await assert.rejects(handleRoomMessage(store, 'r-a', `room1|spotlight|${TOKEN}|1`, { readOnly: true }))
+})
+
+test('only the owner lets view-only links comment', async () => {
+  const store = memoryStore()
+  assert.deepEqual(await handleRoomMessage(store, 'r-a', `room1|comments|${TOKEN}|1`, writer), { reply: 'room1|comments|refused' })
+  await handleRoomMessage(store, 'r-a', `room1|claim|${TOKEN}`, writer)
+  assert.deepEqual(await handleRoomMessage(store, 'r-a', `room1|comments|${OTHER}|1`, writer), { reply: 'room1|comments|refused' })
+  await assert.rejects(handleRoomMessage(store, 'r-a', `room1|comments|${TOKEN}|1`, { readOnly: true }))
+  await assert.rejects(handleRoomMessage(store, 'r-a', `room1|comments|${TOKEN}|yes`, writer))
+  assert.equal(store.comments.size, 0)
+  assert.deepEqual(await handleRoomMessage(store, 'r-a', `room1|comments|${TOKEN}|1`, writer), { reply: 'room1|comments|ok', comments: true })
+  assert.deepEqual(await handleRoomMessage(store, 'r-a', `room1|comments|${TOKEN}|0`, writer), { reply: 'room1|comments|ok', comments: false })
+  assert.equal(store.comments.get('r-a'), false)
 })
 
 test('only the owner closes the room; an editor, or anyone in an unowned room, is refused', async () => {

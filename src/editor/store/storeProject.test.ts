@@ -657,3 +657,20 @@ describe('project tests in the store', () => {
     ])
   })
 })
+
+describe('review comments on a project', () => {
+  it('survive an edit and its autosave', () => {
+    vi.stubGlobal('localStorage', fakeStorage())
+    const author = { kind: 'person' as const, name: 'Sam', id: 'browser-1' }
+    const comments: ProjectJSON['comments'] = [{
+      id: 'c1', number: 1, type: 'issue', text: 'Too close to the aisle', author, created: '2026-01-31T09:30:00Z',
+      target: { kind: 'part', part: 'a', name: 'Guard', offset: [0, 1, 0] },
+      view: { position: [4, 3, 4], target: [0, 0, 0], projection: 'perspective' }, replies: [],
+    }]
+    const store = new EditorStore()
+    store.loadProject({ ...plantProject(), comments })
+    store.loadStProgram('Motor := Start;')
+    expect(savedProject()!.stProgram).toBe('Motor := Start;')
+    expect(savedProject()!.comments).toEqual(comments)
+  })
+})

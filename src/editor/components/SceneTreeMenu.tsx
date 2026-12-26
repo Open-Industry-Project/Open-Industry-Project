@@ -74,8 +74,9 @@ export function SceneTreeMenu({ menu, state, store, controller, onClose, beginRe
   const editorTarget = oneCustom ? { partId: oneCustom.id } : null
   const editorEnabled = editorCommand !== null && editorTarget !== null && commandEnabledOn(editorCommand, editorTarget)
   const noteTarget = menu.src.kind === 'part' && menu.src.part.type === 'part' ? { partId: menu.src.part.id } : null
+  const commentTarget = menu.src.kind === 'part' ? { partId: menu.src.part.id } : null
   // a part's menu is tall (full scene ops); a rig link's is short (the capability subset) - clamp by kind.
-  const menuH = menu.src.kind === 'rigLink' ? 232 : noteTarget ? 534 : 506
+  const menuH = menu.src.kind === 'rigLink' ? 232 : noteTarget ? 562 : 534
   const menuStyle = { left: Math.min(menu.x, window.innerWidth - MENU_W - 8), top: Math.max(8, Math.min(menu.y, window.innerHeight - menuH - 8)) }
 
   // Every shortcut in this menu comes from the active keymap, in this platform's notation (⌘ on a Mac).
@@ -99,6 +100,11 @@ export function SceneTreeMenu({ menu, state, store, controller, onClose, beginRe
             onClick={run(() => runCommandOn('edit.addNote', noteTarget))}
           >
             {getCommand('edit.addNote')?.label}
+          </button>
+        )}
+        {commentTarget && (
+          <button className="context-item" disabled={!commandEnabledOn('edit.addComment', commentTarget)} onClick={run(() => runCommandOn('edit.addComment', commentTarget))}>
+            {getCommand('edit.addComment')?.label}
           </button>
         )}
         {controller && menu.src.kind === 'part' && <button className="context-item" onClick={run(() => {

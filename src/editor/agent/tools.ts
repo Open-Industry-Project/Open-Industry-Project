@@ -20,6 +20,7 @@ import { FOLDER_OPTIONS } from '../project/folderOptions'
 import type { ProjectTestRun } from '../project/projectTestsRun'
 import type { EditorStore } from '../store/store'
 import { documentSceneOf } from '../store/storeDocument'
+import { getComments, writeComments } from './commentTools'
 import { getContext, syncFolder } from './contextTools'
 import { configureController, getControllers } from './controllerTools'
 import { applyEdits, dockDoors, perimeterSides } from './editTools'
@@ -649,6 +650,8 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   listTutorials,
   manageTutorial,
   showWalkthroughTool,
+  getComments,
+  writeComments,
   syncFolder,
 ]
 
@@ -675,6 +678,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'run_test',
   'list_tutorials',
   'show_walkthrough',
+  'get_comments',
 ])
 
 function unknownArguments(tool: AgentTool, args: Record<string, unknown>): string {

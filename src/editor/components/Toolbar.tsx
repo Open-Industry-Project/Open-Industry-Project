@@ -7,7 +7,7 @@ import { getCollabSnapshot, getPeers, subscribeCollab } from '../../collab/sessi
 import { docNameForSecret, EDIT_PREFIX, markRoomForSeed, mintEditSecret, type SeedKind } from '../../collab/rooms'
 import { partSandboxActive } from '../../core/parts/partSandbox'
 import { enterRoomInPlace } from '../roomEntry'
-import { mintOwnerToken, noteSharedProject, ownSharedProject, setSpotlight, stopSharing } from '../project/sharedProject'
+import { mintOwnerToken, noteSharedProject, ownSharedProject, setSpotlight, setVisitorComments, stopSharing } from '../project/sharedProject'
 import { currentDocumentId } from '../project/documentStore'
 import { collabUrl, onOtherCollabServer, SERVER_PARAM, shareableLink } from '../../collab/collabServer'
 import { keymapRev, subscribeKeymap } from '../../core/keymap'
@@ -109,6 +109,10 @@ const M = defineMessages('toolbar', {
   copy: 'Copy',
   canView: 'Can view',
   canViewSub: 'Anyone with the link can watch, not edit',
+  canViewCommentSub: 'Anyone with the link can watch and comment, not edit',
+  visitorComments: 'View links can comment',
+  visitorCommentsTitle: 'People with a view link can add comments and reply. They cannot edit, delete or resolve.',
+  commentsShared: { one: 'Anyone with a link can read the {count} comment in this project.', other: 'Anyone with a link can read the {count} comments in this project.' },
   viewLinkCopied: 'View link copied',
   forDisplay: 'For a display',
   forDisplaySub: 'Full screen and locked, following your run and view',
@@ -568,10 +572,17 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
                   </span>
                   <span className="share-option-text">
                     <span className="share-option-label">{t(M.canView)}</span>
-                    <span className="share-option-sub">{t(M.canViewSub)}</span>
+                    <span className="share-option-sub">{t(state.visitorComments ? M.canViewCommentSub : M.canViewSub)}</span>
                   </span>
                   <span className="share-option-copy">{t(M.copy)}</span>
                 </button>
+                {/* the owner's choice, kept by the room's server (project/sharedProject.ts setVisitorComments) */}
+                {collab.room && collab.owner === collab.selfId && ownSharedProject() && state.visitorComments !== null && (
+                  <label className="share-check" title={t(M.visitorCommentsTitle)}>
+                    <input type="checkbox" data-testid="share-visitor-comments" checked={state.visitorComments} onChange={(e) => setVisitorComments(e.target.checked)} />
+                    {t(M.visitorComments)}
+                  </label>
+                )}
                 {/* the same view-only access, opened locked in Present (main.tsx): a way to start Can view, not a third level */}
                 <button className="share-option share-sub-option" data-testid="share-display" title={t(M.forDisplayTitle)} onClick={() => void copyShareLink('display')}>
                   <span className="share-option-icon">
@@ -616,6 +627,7 @@ export function Toolbar({ store, state, controller, clipPicker }: ToolbarProps) 
                 )}
                 {/* a shared project's undo is the room's, kept per person (collab/bridge.ts), so it starts empty */}
                 {!collab.room && !shareLabel && store.canUndo && <div className="share-popover-note">{t(M.undoStartsOver)}</div>}
+                {state.comments.length > 0 && !shareLabel && <div className="share-popover-note" data-testid="share-comments">{t(M.commentsShared, { count: state.comments.length })}</div>}
                 {shareLabel && (
                   <div className="share-popover-status" role="status">
                     {t(shareLabel)}

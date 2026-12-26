@@ -21,7 +21,9 @@
 //   - per-message and per-document size caps (ws maxPayload + beforeHandleMessage), and a
 //     separate, much smaller cap on awareness (presence) messages
 //   - stateless messages carry only live share (liveRelay.mjs): a writer's run, sent by the server to the
-//     connections following it, and anyone's follow and catch-up requests. BroadcastStateless is refused,
+//     connections following it, and anyone's follow and catch-up requests; a room's owner messages; and a view-only
+//     link's request to add a comment (visitorComments.mjs), which the server checks, limits per IP and per room, and
+//     writes itself, in rooms whose owner turned that on. BroadcastStateless is refused,
 //     because it would let any viewer relay arbitrary text to every connection in a room
 //   - idle-room GC: rooms untouched for ROOM_TTL_DAYS are deleted (daily sweep)
 //   - periodic snapshots of each active room into a `snapshots` table (restore = one
@@ -41,7 +43,7 @@ import { dirname, join } from 'node:path'
 import { Server } from '@hocuspocus/server'
 import { SQLite, upsertQuery } from '@hocuspocus/extension-sqlite'
 import sqlite3 from 'sqlite3'
-import { encodeStateAsUpdate } from 'yjs'
+import { encodeStateAsUpdate, Map as YMap } from 'yjs'
 import {
   MSG_AWARENESS,
   MSG_BROADCAST_STATELESS,
@@ -56,6 +58,7 @@ import {
 import { createAssetStore } from './assets.mjs'
 import { LiveRelay, MAX_SNAPSHOT_CHARS } from './liveRelay.mjs'
 import { handleRoomMessage, ROOM_PREFIX } from './roomOwners.mjs'
+import { BadRequest, COMMENT_PREFIX, CommentRate, MAX_REQUEST_BYTES, parseCommentRequest, writeVisitorComment } from './visitorComments.mjs'
 
 const port = Number(process.env.PORT ?? 1234)
 // Loopback by default. Caddy on the same VM terminates TLS and proxies to 127.0.0.1:PORT, so
@@ -137,6 +140,9 @@ await dbRun(`CREATE TABLE IF NOT EXISTS closed_rooms (
   name TEXT PRIMARY KEY,
   at INTEGER NOT NULL
 )`)
+
+// the rooms whose owners let view-only links comment (visitorComments.mjs)
+await dbRun('CREATE TABLE IF NOT EXISTS comment_rooms (name TEXT PRIMARY KEY)')
 
 // --- per-IP accounting (in memory; resets on restart, which is fine for abuse control)
 
@@ -251,6 +257,7 @@ async function sweepIdleRooms() {
       await dbRun('DELETE FROM snapshots WHERE name = $name', { $name: name })
       await dbRun('DELETE FROM room_meta WHERE name = $name', { $name: name })
       await dbRun('DELETE FROM room_owners WHERE name = $name', { $name: name })
+      await dbRun('DELETE FROM comment_rooms WHERE name = $name', { $name: name })
       docBytes.delete(name)
       pendingBytes.delete(name)
       ledgerEpoch.delete(name)
@@ -327,9 +334,26 @@ const live = new LiveRelay()
 const sendTo = (document, sends) => {
   for (const c of document.getConnections()) for (const p of sends.get(c.socketId) ?? []) c.sendStateless(p)
 }
+/** the loaded rooms whose view-only links may comment; the table holds every room's answer */
+const commentRooms = new Set()
+let settingComments = Promise.resolve()
+const commentRate = new CommentRate({
+  perIpHour: Number(process.env.MAX_VISITOR_COMMENTS_PER_IP_HOUR ?? 60),
+  perRoomHour: Number(process.env.MAX_VISITOR_COMMENTS_PER_ROOM_HOUR ?? 200),
+})
 const owners = {
   ownerOf: async (name) => (await dbGet('SELECT token_hash FROM room_owners WHERE name = $name', { $name: name }))?.token_hash ?? null,
   setOwner: (name, hash) => dbRun('INSERT OR IGNORE INTO room_owners (name, token_hash) VALUES ($name, $hash)', { $name: name, $hash: hash }),
+  // one at a time: two quick presses must not reach the table in the other order
+  setComments: (name, on) => {
+    const done = settingComments.then(async () => {
+      await dbRun(on ? 'INSERT OR IGNORE INTO comment_rooms (name) VALUES ($name)' : 'DELETE FROM comment_rooms WHERE name = $name', { $name: name })
+      if (on) commentRooms.add(name)
+      else commentRooms.delete(name)
+    })
+    settingComments = done.catch(() => {})
+    return done
+  },
   close: async (name) => {
     closedHere.add(name)
     await dbRun('INSERT OR REPLACE INTO closed_rooms (name, at) VALUES ($name, $at)', { $name: name, $at: Date.now() })
@@ -337,12 +361,34 @@ const owners = {
     await dbRun('DELETE FROM snapshots WHERE name = $name', { $name: name })
     await dbRun('DELETE FROM room_meta WHERE name = $name', { $name: name })
     await dbRun('DELETE FROM room_owners WHERE name = $name', { $name: name })
+    await owners.setComments(name, false)
     live.unload(name)
   },
 }
 const isClosed = async (name) => closedHere.has(name) || (await dbGet('SELECT 1 AS one FROM closed_rooms WHERE name = $name', { $name: name })) != null
-/** a view-only connection may send only a resync request, which is a few dozen bytes */
+/** all a view-only connection sends but a comment is a few dozen bytes (live share's follow and resync) */
 const MAX_VIEWER_STATELESS_BYTES = 256
+const commentsState = (name) => `${ROOM_PREFIX}comments|${commentRooms.has(name) ? 1 : 0}`
+
+/** One comment request: what to answer. Throws for one the app never sends. */
+function takeComment({ connection, documentName, document, payload }) {
+  const now = Date.now()
+  const ip = connIp.get(`${connection.socketId}/${documentName}`) ?? 'unknown'
+  const bytes = Buffer.byteLength(payload)
+  if (!connection.readOnly) throw new BadRequest('an editor writes to the document itself')
+  // counted before it is read, so a flood costs the server no parsing
+  const within = commentRate.allow(ip, documentName, now)
+  const answer = (rest) => `${COMMENT_PREFIX}${payload.slice(COMMENT_PREFIX.length, COMMENT_PREFIX.length + 36)}|${rest}`
+  if (!within) return answer('no|busy')
+  const request = parseCommentRequest(payload)
+  if (!commentRooms.has(documentName) || closedHere.has(documentName)) return answer('no|off')
+  if (estimatedDocBytes(documentName) + bytes > MAX_DOC_BYTES) return answer('no|full')
+  // Hocuspocus stores a change only when its origin is a connection
+  const refused = writeVisitorComment(document, request, { newMap: () => new YMap(), now, origin: connection })
+  if (refused !== null) return answer(`no|${refused}`)
+  pendingBytes.set(documentName, (pendingBytes.get(documentName) ?? 0) + bytes)
+  return answer(`ok|${request.author.id}`)
+}
 
 const server = new Server({
   port,
@@ -400,9 +446,23 @@ const server = new Server({
   // a connection joining is told who owns the room and whether they asked everyone to watch; runs are followed by asking
   async connected({ documentName, connection }) {
     for (const payload of live.joinMessages(documentName)) connection.sendStateless(payload)
+    connection.sendStateless(commentsState(documentName))
   },
 
   async onStateless({ connection, documentName, document, payload }) {
+    if (payload.startsWith(COMMENT_PREFIX)) {
+      try {
+        connection.sendStateless(takeComment({ connection, documentName, document, payload }))
+      } catch (err) {
+        console.warn(`[comments] refused from ${connection.socketId}: ${err.message}`)
+        connection.close({ code: 4403, reason: 'comment refused' })
+      }
+      return
+    }
+    if (connection.readOnly && payload.length > MAX_VIEWER_STATELESS_BYTES) {
+      connection.close({ code: 4403, reason: 'message too long' })
+      return
+    }
     if (typeof payload === 'string' && payload.startsWith(ROOM_PREFIX)) {
       let result
       try {
@@ -421,6 +481,7 @@ const server = new Server({
             ? live.setSpotlight(documentName, connection.socketId, result.spotlight)
             : null
       if (state) document.broadcastStateless(state)
+      if (result.comments !== undefined) document.broadcastStateless(commentsState(documentName))
       if (result.close) {
         // everyone in it is told, then let go; their reconnects meet onConnect's refusal
         document.broadcastStateless(`${ROOM_PREFIX}closed|`)
@@ -461,7 +522,7 @@ const server = new Server({
   //     and step 1 (a request to be sent the doc) is never refused: a full room stays readable.
   //   - awareness (presence) is capped at MAX_AWARENESS_BYTES, from viewers and writers alike.
   //   - stateless messages: BroadcastStateless is refused; a plain stateless message is capped at a live
-  //     snapshot's size from a writer and a resync request's from a viewer (onStateless checks the rest).
+  //     snapshot's size from a writer and a comment request's from a viewer (onStateless checks the rest).
   async beforeHandleMessage({ documentName, document, update, connection }) {
     if (update.byteLength > MAX_MESSAGE_BYTES) {
       throw new Error(`message exceeds ${MAX_DOC_MB} MB`)
@@ -476,7 +537,7 @@ const server = new Server({
     }
     if (head.type === MSG_BROADCAST_STATELESS) throw new Error('broadcast stateless messages are not accepted')
     if (head.type === MSG_STATELESS) {
-      const cap = connection?.readOnly ? MAX_VIEWER_STATELESS_BYTES : MAX_SNAPSHOT_CHARS + 1024
+      const cap = connection?.readOnly ? MAX_REQUEST_BYTES : MAX_SNAPSHOT_CHARS + 1024
       if (update.byteLength > cap) throw new Error(`stateless message exceeds ${cap} bytes`)
       return
     }
@@ -511,6 +572,8 @@ const server = new Server({
     touchRoom(documentName)
     pendingBytes.delete(documentName)
     await refreshDocSize(documentName)
+    if (await dbGet('SELECT 1 AS one FROM comment_rooms WHERE name = $name', { $name: documentName })) commentRooms.add(documentName)
+    else commentRooms.delete(documentName)
   },
 
   async afterStoreDocument({ documentName }) {
@@ -526,6 +589,7 @@ const server = new Server({
 
   async afterUnloadDocument({ documentName }) {
     live.unload(documentName)
+    commentRooms.delete(documentName)
     pendingBytes.delete(documentName)
     lastRederive.delete(documentName)
   },

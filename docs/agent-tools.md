@@ -105,6 +105,8 @@ The desktop MCP server exposes **37 tools** (35 editor tools + 2 native project 
 | `list_tutorials` | yes | List kept project tutorials and return the tutorial/walkthrough format vocabulary (`format`). |
 | `manage_tutorial` | no | `save` or `delete` a project tutorial (not an undo step). |
 | `show_walkthrough` | yes | Show a temporary step-by-step walkthrough in the Lesson panel (nothing saved). |
+| `get_comments` | yes | Review comments pinned to parts and spots, with replies and the saved view; open ones by default (`number`, `status`, `part`, `type`, `author`). |
+| `write_comments` | no | Batch of `add`, `reply`, `edit` and `withdraw` (not an undo step). Only a person can resolve a comment ([comments.md](comments.md)). |
 | `sync_folder` | no | Sync files written directly into the desktop project folder into the editor. |
 | `list_projects` | yes | Native host: list recent and default-folder projects, marking the open one. |
 | `open_project` | no | Native host: open a project by name or folder path, or pass `create: true` to start a new empty project. |

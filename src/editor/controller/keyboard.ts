@@ -4,6 +4,7 @@
 
 import { axisKeyOf, resolveKeyAction } from '../../core/keymap'
 import { inDialogOrMenu, isElement, keyBelongsToTarget } from '../dialogHost'
+import { startCommentPlacement } from '../comments/commentSession'
 import * as dragOps from './drag'
 import * as placementOps from './placement'
 import type { EditorController } from '../controller'
@@ -90,6 +91,7 @@ export function onKeyDown(ec: EditorController, e: KeyboardEvent): void {
     // editing the display's values included: each change is saved as it is made, so leaving loses nothing
     if (s.presenting) ec.store.setState({ presenting: false })
     else if (ec.rulerVisible) ec.clearRuler()
+    else if (s.commentUi.placing) ec.store.setCommentUi({ placing: false })
     else if (s.mode === 'placing') ec.store.cancelPlacing()
     // guard-openings mode backs out one level at a time: the selected opening, then the mode (the conveyor
     // stays selected), and only then the selection
@@ -296,6 +298,10 @@ export function onKeyDown(ec: EditorController, e: KeyboardEvent): void {
       // in guard-openings mode Delete removes the selected opening and never the conveyor being edited
       if (s.sideGuardMode) ec.store.removeSelectedGuardOpening()
       else ec.store.deleteSelection()
+      e.preventDefault()
+      return
+    case 'edit.addComment':
+      if (!e.repeat) startCommentPlacement(ec.store)
       e.preventDefault()
       return
     case 'sim.use':

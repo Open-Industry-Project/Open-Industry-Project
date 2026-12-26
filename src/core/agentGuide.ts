@@ -405,6 +405,7 @@ export function agentGuideMarkdown(doc: GuideDoc, opts?: { measure?: MeasureExte
       '| Write or edit the ST program | `set_program` (whole text or one `pou`), `get_program` (`pou="list"` or `checkSource` to dry-run check) |',
       '| Write, keep and run tests | `run_test` (a spec, every kept test, or `listOnly=true`), `manage_test` (`save`, `delete`, `from_run`) |',
       '| Write a lesson for a student | `list_tutorials` (the format, its places and conditions), `manage_tutorial`, `show_walkthrough`; grade it with a kept test |',
+      '| Work through review comments, or pin your own | `get_comments`, `capture_view` (`comment=12` shows what the reviewer saw), `write_comments`: reply with what you changed and how you checked it; the user resolves |',
       '| Place, move, snap and retune parts | `get_catalog`, `get_scene` (`id` or `line=true`), `apply_edits` (atomic batch `add` with `ref`/`onto`/`port`, `update` + snap, `duplicate`, `delete`, `set_program`, `rename_tag`) |',
       '| Compose machines | `get_machines` (with `previewConnection`), `edit_machine` (`configure`, `attach`, `assign_plc`, `set_port`, `connect`, `disconnect`), `control_sim` (`action="machine_plc"`) |',
       '| Wire parts to the program | part tag params (`apply_edits` `update`), `apply_edits` `rename_tag`, `configure_controller` (`action="assign_io"`) |',

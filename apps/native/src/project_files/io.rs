@@ -21,7 +21,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
-const DIRS: &[&str] = &["plc", "scenes", "parts", "tests", "tutorials", "assemblies"];
+const DIRS: &[&str] = &["plc", "scenes", "parts", "tests", "tutorials", "comments", "assemblies"];
 const ROOTS: &[&str] = &["project.json", "scene.json", "program.st"];
 
 pub fn valid_name(name: &str) -> bool {
@@ -96,7 +96,7 @@ fn kind(rel: &str, write: bool) -> Option<Kind> {
             ["parts", _, "locales", _] => ext == "json",
             ["plc", "module.json"] | ["plc", "devices", _, "controller.json"] => true,
             ["plc", _] | ["plc", "devices", _, _] => program,
-            ["tests" | "tutorials" | "assemblies", _] => ext == "json",
+            ["tests" | "tutorials" | "comments" | "assemblies", _] => ext == "json",
             ["scenes", _] => program || ext == "json",
             _ => false,
         }
@@ -498,4 +498,6 @@ fn reject_invalid_paths_and_protect_source() {
     }
     assert_eq!(kind("parts/a/part.js", false), Some(Kind::Text));
     assert_eq!(kind("parts/a/locales/zh-CN.json", true), Some(Kind::Text));
+    assert_eq!(kind("comments/c1.comment.json", true), Some(Kind::Text));
+    assert_eq!(kind("comments/c1.png", true), None);
 }

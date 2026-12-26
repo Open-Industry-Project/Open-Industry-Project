@@ -1,5 +1,6 @@
 import { PLC_MODULE_META } from './schema'
 import * as Y from 'yjs'
+import { commentsMap } from './comments'
 import type { SceneJSON, SimRate } from '../core/types'
 import type { Controller } from '../core/controller'
 import {
@@ -170,7 +171,8 @@ export function syncDemoRoom(ydoc: Y.Doc, seed: DemoSeed, opts: { minted: boolea
   if (!opts.serverSynced) return 'offline'
   const claim = readRoomBuild(ydoc)
   if (claim !== undefined && (opts.build === undefined || claim > opts.build)) return 'newer-build'
-  if (roomFingerprint(ydoc) !== marker) return 'edited'
+  // someone's comments are about the demo as it was when they wrote them
+  if (roomFingerprint(ydoc) !== marker || commentsMap(ydoc).size > 0) return 'edited'
   const next = demoFingerprint(seed)
   if (next === marker) return 'current'
   writeDemo(ydoc, seed, next)

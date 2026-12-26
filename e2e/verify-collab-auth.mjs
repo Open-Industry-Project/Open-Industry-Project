@@ -6,6 +6,7 @@
 //   - edit secret  -> read-write
 //   - doc-name only (view link, or a view link with ?view stripped) -> readonly, and its
 //     writes are dropped server-side (the CRDT never propagates them)
+//   - a view link may ask the server to add a comment only while the room's owner allows it, within limits
 //   - any other doc name (the retired legacy rooms, a garbled r-) -> refused before a room exists
 //   - GET /healthz -> 200 for uptime monitors
 //
@@ -41,7 +42,7 @@ const check = (name, ok, info = '') => {
 
 const port = await freePort()
 const dbPath = join(mkdtempSync(join(tmpdir(), 'oip-collab-smoke-')), 'db.sqlite')
-const server = await startCollabServer({ port: port, dbPath: dbPath, log: true })
+let server = await startCollabServer({ port: port, dbPath: dbPath, log: true })
 
 const url = `ws://localhost:${port}`
 const secret = 'e-11111111-2222-3333-4444-555555555555'
@@ -118,7 +119,8 @@ try {
   check('the follower starts from the snapshot, then gets each delta', heard.join(' ') === 'live2|s|run-1|U05BUA== live2|d|run-1|RDI=', JSON.stringify(heard))
   const late = connect(docName, 'view')
   const lateHeard = []
-  late.provider.on('stateless', ({ payload }) => lateHeard.push(payload))
+  // on joining, the server also says whether view links may comment (section 6b)
+  late.provider.on('stateless', ({ payload }) => payload.startsWith('live2|') && lateHeard.push(payload))
   await late.synced
   late.provider.sendStateless('live2|f|run-1|')
   await sleep(500)
@@ -145,6 +147,77 @@ try {
   editor.provider.sendStateless('room1|spotlight|o-11111111-2222-3333-4444-555555555555|1')
   await sleep(300)
   check("the owner's spotlight reaches everyone", heard.includes('live2|o|4242|1'), JSON.stringify(heard.slice(-2)))
+
+  // --- 6b. comments from view-only links (server/visitorComments.mjs): off until the owner turns them on, written by the
+  // server alone, limited, and kept over a restart
+  const owner = 'o-11111111-2222-3333-4444-555555555555'
+  const stranger = 'o-99999999-8888-7777-6666-555555555555'
+  const visit = async () => {
+    const c = connect(docName, 'view')
+    const said = []
+    c.provider.on('stateless', ({ payload }) => said.push(payload))
+    await c.synced
+    await sleep(200)
+    return { ...c, said, closed: new Promise((resolve) => c.provider.on('close', () => resolve(true))) }
+  }
+  const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const ask = async (c, id, more = {}) => {
+    const body = { op: 'add', browser: 'a-aaaaaaaa-bbbb-cccc', name: 'Vic', type: 'issue', text: 'too close', target: { kind: 'point', at: [0, 0, 0] }, view: { position: [1, 1, 1], target: [0, 0, 0], projection: 'perspective' }, ...more }
+    c.provider.sendStateless(`comment1|${id}|${JSON.stringify(body)}`)
+    await sleep(300)
+    return c.said.findLast((p) => p.startsWith(`comment1|${id}|`))?.split('|').slice(2).join('|')
+  }
+  const kept = () => [...editor.document.getMap('comments').values()].map((c) => c.toJSON())
+  let visitor = await visit()
+  check('a visitor is told on joining that view links may not comment', visitor.said.includes('room1|comments|0'), JSON.stringify(visitor.said))
+  check('a comment is refused until the owner allows them', (await ask(visitor, uuid(1))) === 'no|off' && kept().length === 0)
+  editor.provider.sendStateless(`room1|comments|${stranger}|1`)
+  await sleep(300)
+  check('an editor who is not the owner cannot allow them', (await ask(visitor, uuid(1))) === 'no|off' && replies.includes('room1|comments|refused'))
+  editor.provider.sendStateless(`room1|comments|${owner}|1`)
+  await sleep(300)
+  check('the owner allows them, and everyone is told', visitor.said.includes('room1|comments|1'))
+  const partsBefore = JSON.stringify(editor.document.getMap('parts').toJSON())
+  check('then a visitor\'s comment is written, and an editor sees it', /^ok\|v-/.test(await ask(visitor, uuid(1))) && kept()[0]?.text === 'too close', JSON.stringify(kept()))
+  check('...as a person\'s, numbered by the server', kept()[0]?.author.kind === 'person' && kept()[0]?.number === 1)
+  await ask(visitor, uuid(1), { text: 'again' })
+  check('the same request again writes nothing', kept().length === 1 && kept()[0].text === 'too close')
+  const forged = await visit()
+  forged.document.getMap('comments').delete(`c-${uuid(1)}`)
+  forged.document.getMap('parts').set('forged', 'yes')
+  await sleep(500)
+  check('a visitor still writes nothing to the document itself', kept().length === 1 && JSON.stringify(editor.document.getMap('parts').toJSON()) === partsBefore)
+  await ask(forged, uuid(2), { op: 'resolve' })
+  check('a request the app never sends cuts the connection', await Promise.race([forged.closed, timeout(2000, false)]))
+  forged.provider.destroy()
+  const loud = await visit()
+  loud.provider.sendStateless(`live2|f|${'x'.repeat(5000)}|`)
+  check("the larger allowance is a comment's only", await Promise.race([loud.closed, timeout(2000, false)]))
+  loud.provider.destroy()
+  const big = await visit()
+  big.provider.sendStateless(`comment1|${uuid(3)}|${'x'.repeat(20000)}`)
+  check('an oversized request cuts the connection', await Promise.race([big.closed, timeout(2000, false)]))
+  big.provider.destroy()
+  let answer = ''
+  for (let i = 10; i < 22 && answer !== 'no|busy'; i++) answer = await ask(visitor, uuid(i), { text: `${i}` })
+  check('too many requests in a minute are refused, and the connection stays', answer === 'no|busy' && kept().length <= 10, `${kept().length} kept, ${answer}`)
+  const count = kept().length
+
+  // the comments are stored though only the server wrote them, and so is the owner's choice
+  visitor.provider.destroy()
+  await sleep(3000)
+  const exited = new Promise((resolve) => server.once('exit', resolve))
+  server.kill()
+  await exited
+  server = await startCollabServer({ port: port, dbPath: dbPath, log: true })
+  visitor = await visit()
+  check('both are kept over a restart', visitor.said.includes('room1|comments|1') && visitor.document.getMap('comments').size === count, `${visitor.document.getMap('comments').size} of ${count}`)
+  await sleep(2500) // the editor's provider reconnects
+  editor.provider.sendStateless(`room1|comments|${owner}|0`)
+  await sleep(500)
+  check('turned off again, they stop, and what was said stays', (await ask(visitor, uuid(40))) === 'no|off' && kept().length === count)
+  visitor.provider.destroy()
+
   editor.provider.sendStateless('room1|close|o-99999999-8888-7777-6666-555555555555')
   await sleep(400)
   check('a close with any other token is refused, and the room stays open', replies.includes('room1|close|refused') && (await fetch(`http://localhost:${port}/healthz`).then((r) => r.json())).openDocs >= 1)

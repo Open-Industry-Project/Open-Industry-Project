@@ -37,6 +37,7 @@ import {
   GRIDSNAP_KEY,
   LIVESNAP_KEY,
   SHOWGRID_KEY,
+  SHOWCOMMENTS_KEY,
   SHOWNOTES_KEY,
   SHOWSTATS_KEY,
   SPACE_KEY,
@@ -61,6 +62,8 @@ import { LiveEditSession } from './storeLiveEdit'
 import { StoreSubscribers } from './storeListeners'
 import { ProgramChannels } from './storeProgram'
 import type { ProgramSink } from './storeProgram'
+import { COMMENT_UI, CommentArea, NO_COMMENTS, type CommentList, type CommentSink, type CommentUi } from './storeComments'
+import type { VisitorAnswer, VisitorLine, VisitorRequest } from '../../collab/visitorComments'
 import { RevealRequests } from './storeReveal'
 import { RoomSinks } from './storeRoom'
 import * as tree from './storeTree'
@@ -127,6 +130,8 @@ export class EditorStore {
   private readonly program = new ProgramChannels()
   // "bring this on screen" requests: a dock panel, a place in the code, the organizer's tasks (RevealRequests)
   private readonly reveals = new RevealRequests()
+  // the project's comments: the room's writer, and what the room holds that this build cannot read (CommentArea)
+  private readonly commentArea = new CommentArea()
   // monotonic key for build-failure toasts so each notice has a stable React key / dismiss handle
   private noticeSeq = 0
   // monotonic key for viewport hints so a re-flash restarts the badge's dismiss timer
@@ -1852,6 +1857,7 @@ export class EditorStore {
           projectName: forkedAs,
           testCount: 0,
           tutorialCount: 0,
+          comments: NO_COMMENTS,
           demoSession: false,
           demoForkNotice: this.projectForkNotice(forkedAs, (this.demoForkLeft = project.name)),
         })
@@ -1973,6 +1979,7 @@ export class EditorStore {
     // slot, and enteringDemo holds off stashDemoSession for the same window (see the field).
     this.enteringDemo = true
     this.demoSession = true
+    this.setState({ comments: NO_COMMENTS, commentUi: COMMENT_UI })
     // The demo runs this build's parts. The project's library holds its own copy of every part it uses, built-ins
     // included, so left live it would draw the demo with that project's older copies and offer to "update" them.
     // The library stays in the project document (captureLiveScene no-ops in a demo), which the fork files as it was.
@@ -2040,7 +2047,14 @@ export class EditorStore {
     this.project = project
     // published before the adoptOnly bail: a peek adopts ownership of the document, so its tests are
     // the ones "Run Project Tests" would run even while the demo is what's on screen
-    this.setState({ testCount: project.tests?.length ?? 0, tutorialCount: project.tutorials?.length ?? 0, projectName: project.name })
+    // (its comments are not: they are about its own scene, which a peek does not show)
+    this.setState({
+      testCount: project.tests?.length ?? 0,
+      tutorialCount: project.tutorials?.length ?? 0,
+      projectName: project.name,
+      comments: opts?.adoptOnly ? NO_COMMENTS : (project.comments ?? NO_COMMENTS),
+      commentUi: COMMENT_UI,
+    })
     if (!opts?.adoptOnly) this.adoptProjectLibrary(project.packages ?? [])
     if (opts?.adoptOnly) return
     this.applyProject()
@@ -2070,7 +2084,12 @@ export class EditorStore {
     this.project = project
     this.adoptProjectLibrary(project.packages ?? [])
     this.captureLiveScene() // the live scene, edits made here and all, into the new copy
-    this.setState({ projectName: project.name, testCount: project.tests?.length ?? 0, tutorialCount: project.tutorials?.length ?? 0 })
+    this.setState({
+      projectName: project.name,
+      testCount: project.tests?.length ?? 0,
+      tutorialCount: project.tutorials?.length ?? 0,
+      comments: project.comments ?? NO_COMMENTS,
+    })
     this.persistProject()
   }
 
@@ -2179,6 +2198,7 @@ export class EditorStore {
         this.state.controller,
         this.state.stDialect,
       ))
+      if (this.state.comments.length > 0) this.project.comments = [...this.state.comments]
       this.setState({ projectName: this.project.name })
     }
     return this.project
@@ -2348,6 +2368,66 @@ export class EditorStore {
     this.setState({ tutorialCount: kept.length })
     this.persistProject()
     return true
+  }
+
+  /**
+   * Change the project's comments (core/project/commentEdits.ts). They are kept at once and are not an undo step, so
+   * undo never takes a remark away. Commenting on the demo makes it the person's own project, as an edit does. False
+   * when nothing was kept: a view-only editor, a demo that cannot be kept, or an edit that changed nothing.
+   */
+  changeComments(edit: (list: CommentList) => CommentList): boolean {
+    if (this.readOnly) return false
+    if (this.state.demoSession) this.persistProject()
+    if (this.state.demoSession) return false
+    const before = this.state.comments
+    const after = edit(before)
+    if (after === before) return false
+    if (this.collab) {
+      if (!this.commentArea.sink) return false
+      this.commentArea.sink(before, after) // the room answers through applyRemoteComments
+      return true
+    }
+    this.ensureProject().comments = [...after]
+    this.setState({ comments: after })
+    this.persistProject()
+    return true
+  }
+
+  /** Install the writer that keeps a comment change (room mode). */
+  setCommentSink(sink: CommentSink | null): void {
+    this.commentArea.sink = sink
+  }
+
+  /** On a view link: how this tab asks the room's server to add a comment for it. */
+  setVisitorLine(line: VisitorLine): void {
+    this.commentArea.visitor = line
+    this.setState({ visitor: true })
+  }
+
+  askAsVisitor(id: string, request: VisitorRequest): Promise<VisitorAnswer> {
+    return this.commentArea.visitor?.ask(id, request) ?? Promise.resolve({ ok: false, reason: 'offline' })
+  }
+
+  /** The room's comments (at join and after each change), and the ids of those this build cannot read. */
+  applyRemoteComments(comments: CommentList, unread: readonly string[]): void {
+    this.commentArea.unread = unread
+    if (this.project) this.project.comments = [...comments]
+    this.setState({ comments })
+  }
+
+  /** Comments the room holds that this build cannot read (project/sharedProject.ts keeps the saved copies). */
+  unreadRoomComments(): readonly string[] {
+    return this.commentArea.unread
+  }
+
+  setCommentUi(ui: Partial<CommentUi>): void {
+    this.setState({ commentUi: { ...this.state.commentUi, ...ui } })
+  }
+
+  setShowComments(showComments: boolean): void {
+    if (showComments === this.state.showComments) return
+    this.setState({ showComments })
+    persistPref(SHOWCOMMENTS_KEY, String(showComments))
   }
 
   /** A tutorial picture's bytes as base64, by its file name, or null when the project has none of that name. */

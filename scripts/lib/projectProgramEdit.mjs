@@ -22,7 +22,7 @@ export async function openProgramProject(vite, folder) {
   const loaded = await loadProject(vite, folder)
   if (loaded.errors) throw Object.assign(new Error(`${folder} does not load:\n  ${loaded.errors.join('\n  ')}`), { exit: 1 })
   const { projectToFolderFiles } = await vite.ssrLoadModule('/src/core/project/projectFolder.ts')
-  const { PARAMETER_PROJECT_VERSION, PROGRAMS_FROM_ONE_VERSION, programRowsMovedUp, projectToScene } = await vite.ssrLoadModule('/src/core/project/project.ts')
+  const { COMMENT_PROJECT_VERSION, PARAMETER_PROJECT_VERSION, PROGRAMS_FROM_ONE_VERSION, programRowsMovedUp, projectToScene } = await vite.ssrLoadModule('/src/core/project/project.ts')
   const { programFiles } = await vite.ssrLoadModule('/src/plc/programFiles.ts')
   const before = new Map(readProjectFolder(folder).map((f) => [f.path, f.contents]))
   const manifest = JSON.parse(before.get('project.json'))
@@ -56,7 +56,8 @@ export async function openProgramProject(vite, folder) {
     const coded = JSON.parse(files.get('project.json'))
     const patched = { ...manifest }
     if (manifest.controller?.devices?.length || coded.controller?.devices?.length ||
-      manifest.version === PARAMETER_PROJECT_VERSION || coded.version === PARAMETER_PROJECT_VERSION) {
+      manifest.version === PARAMETER_PROJECT_VERSION || coded.version === PARAMETER_PROJECT_VERSION ||
+      coded.version === COMMENT_PROJECT_VERSION) {
       patched.version = coded.version
       delete patched.stProgram
     }

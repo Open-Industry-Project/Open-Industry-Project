@@ -169,10 +169,14 @@ const GATES = [
     why: 'jointed turntable hardware and rollers follow joint transforms and never freeze in static batches',
   },
 
-  // ─── Security, trust & data-loss / compatibility (18) ────────────────────────────────────────
+  // ─── Security, trust & data-loss / compatibility (19) ────────────────────────────────────────
   {
     script: 'verify-repo-self-contained.mjs',
     why: 'static repo integrity: cited probes are tracked under e2e/probes/ and no tracked file imports an untracked module',
+  },
+  {
+    script: 'verify-collab-auth.mjs',
+    why: 'view-only links write nothing to a room, and comment only through the server, when the owner allows it, within limits',
   },
   {
     script: 'verify-collab-code-trust.mjs',

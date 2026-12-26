@@ -669,6 +669,38 @@ describe('agent tools: seeing the scene', () => {
     }
   })
 
+  it('capture_view of a comment shows the view it was written from, then puts the camera and projection back', async () => {
+    const set: string[] = []
+    let pose = { px: 9, py: 9, pz: 9, tx: 0, ty: 0, tz: 0 }
+    const view = {
+      pilotPose: () => null,
+      whenPartsRevealed: async () => {},
+      cameraPose: () => ({ ...pose }),
+      setCameraPose: (p: typeof pose) => { pose = { ...p } },
+      projectionMode: () => 'perspective',
+      projectionAuto: () => false,
+      setProjection: (m: string) => set.push(m),
+      heldParts: () => [],
+      loadProjection: (m: string) => set.push(`back to ${m}`),
+    }
+    vi.stubGlobal('window', { innerWidth: 1280, innerHeight: 720 })
+    vi.stubGlobal('document', { querySelector: () => null, querySelectorAll: () => [{ clientWidth: 8, clientHeight: 8, parentElement: null, getBoundingClientRect: () => ({ x: 0, y: 0, width: 8, height: 8 }) }] })
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 0))
+    try {
+      let seen: unknown = null
+      const shell = { capture: async () => ((seen = { ...pose }), { data: 'AA==', mimeType: 'image/jpeg' }) }
+      const c = { ...ctx({ view, plcFault: null } as unknown as AgentController), shell }
+      await ok(c, 'write_comments', { operations: [{ op: 'add', text: 'gap', position: [1, 0, 1], view: { position: [4, 3, 2], target: [1, 0, 1], projection: 'orthographic' } }] })
+      expect(await refused(c, 'capture_view', { comment: 1, from: 'top' })).toMatch(/does not go with/)
+      await ok(c, 'capture_view', { comment: 1 })
+      expect(seen).toEqual({ px: 4, py: 3, pz: 2, tx: 1, ty: 0, tz: 1 })
+      expect(pose).toMatchObject({ px: 9, py: 9, pz: 9 })
+      expect(set).toEqual(['orthographic', 'back to perspective'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("capture_view with time routes through recording.capture", async () => {
     vi.stubGlobal('window', { innerWidth: 1280, innerHeight: 720 })
     try {
