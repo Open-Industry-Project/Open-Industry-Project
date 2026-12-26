@@ -56,10 +56,13 @@ ssh -o StrictHostKeyChecking=accept-new "$HOST" '
 '
 
 echo ">>> websocket handshake check (101 = good) ..."
-if curl -isS -N --max-time 8 \
+# curl exits with a timeout even after a good handshake, because the socket stays open. So judge by the
+# response, not by curl's exit code (which pipefail would report).
+handshake="$(curl -isS -N --max-time 8 \
      -H "Connection: Upgrade" -H "Upgrade: websocket" \
      -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" -H "Sec-WebSocket-Version: 13" \
-     "https://$DOMAIN/" 2>&1 | grep -qm1 "101 Switching Protocols"; then
+     "https://$DOMAIN/" 2>&1 | tr -d '\000' || true)"
+if [[ "$handshake" == *"101 Switching Protocols"* ]]; then
   echo "OK — wss://$DOMAIN is live"
 else
   echo "WARN: did not observe a 101 handshake; check manually (the service may still be fine)"
