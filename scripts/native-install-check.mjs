@@ -20,6 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { openNative } from '../e2e/_native-window.mjs'
 import { releaseFolder } from './lib/nativePaths.mjs'
 import { assemble, FEED, signProgram } from './native-installer.mjs'
+import { newer } from './native-release.mjs'
 
 if (!process.env.CI) throw Error('This installs and removes the desktop app. It runs only in CI.')
 const allUsers = process.argv.includes('--all-users')
@@ -147,6 +148,8 @@ if (starts) {
 const hive = allUsers ? 'HKLM' : 'HKCU'
 assert.ok(!entry('HKLM') && !entry('HKCU'), 'The app is installed here already')
 const setup = resolve(target)
+const version = /-Setup-(\d+\.\d+\.\d+)\.exe$/.exec(setup)?.[1]
+assert.ok(version, 'The installer has no version in its name: ' + setup)
 let before
 if (!allUsers) {
   execFileSync(await released(), ['/S'], { stdio: 'inherit' })
@@ -157,11 +160,13 @@ if (!allUsers) {
 execFileSync(setup, allUsers ? ['/S', '/allusers'] : ['/S', '--updated'], { stdio: 'inherit' })
 const now = entry(hive)
 assert.ok(now, 'The app did not install')
+assert.equal(now.version, version, 'The installed version is not the one of the installer')
 const folder = dirname(now.remove)
 const exe = join(folder, 'Open Industry Project.exe')
 if (before) {
   assert.equal(folder, dirname(before.remove), 'The update went to another folder')
-  assert.notEqual(now.version, before.version)
+  // A push build takes the next free version, and a release that runs beside it can publish that number first.
+  if (process.env.GITHUB_EVENT_NAME !== 'push') assert.ok(newer(version, before.version), `${version} is not newer than the released ${before.version}`)
   assert.ok(!existsSync(join(folder, 'resources/app.asar')), 'Files of the released app are left')
 } else {
   assert.ok(folder.toLowerCase().startsWith(process.env.ProgramFiles.toLowerCase()), folder)
