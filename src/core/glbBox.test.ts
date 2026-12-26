@@ -48,6 +48,24 @@ describe('meshLinkBox with keepNode and hideNodes', () => {
   })
 })
 
+describe('KHR_node_visibility', () => {
+  const hidden = { KHR_node_visibility: { visible: false } }
+  const flag = (...names: string[]) => ({ ...json, nodes: json.nodes.map((n) => (names.includes(n.name) ? { ...n, extensions: hidden } : n)) })
+
+  it('leaves a node marked not visible out of the box, with everything under it', () => {
+    expect(meshLinkBox(flag('Bit'), {})).toEqual({ min: [0, 0, 0], max: [3, 1, 1] })
+    expect(meshLinkBox(flag('Head'), {})).toEqual({ min: [0, 0, 0], max: [1, 1, 1] })
+    expect(meshLinkBox(flag('Head'), { node: 'Head' })).toBeNull()
+    expect(meshLinkBox(flag('Head'), { keepNode: 'Bit' })).toBeNull()
+    expect(nodeRefExtras(flag('Bit'), { node: 'Head' })).toEqual([])
+  })
+
+  it('does not count it when a model is fitted to a height', () => {
+    const tall = { ...json, nodes: json.nodes.map((n) => (n.name === 'Bit' ? { ...n, scale: [1, 9, 1], extensions: hidden } : n)) }
+    expect(meshLinkBox(tall, { fitHeight: 2 })).toEqual({ min: [-3, 0, -1], max: [3, 2, 1] })
+  })
+})
+
 describe('a node ref', () => {
   const node = (name: string) => ({ shape: { kind: 'mesh', asset: 'm', node: name } })
 

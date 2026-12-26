@@ -4,7 +4,7 @@
 // or the problems that stop it. The model itself is the part's one asset, carved into links by `keepNode` and
 // `hideNodes`.
 import type { ConveyorDecl, MeshNodeSlide, MeshNodeSpin, PartMaterial, PartPort, RigGeometry, RigJoint, RigLink } from './partPackage'
-import { apply, emptyBox, growBox, isEmpty, mul, nodeMatrix, type Box3Like } from '../glbBox'
+import { apply, emptyBox, growBox, invisibleNodes, isEmpty, mul, nodeMatrix, type Box3Like } from '../glbBox'
 
 /** The convention's version this reader knows. */
 export const SIM_READY_VERSION = 1
@@ -384,15 +384,16 @@ export function simReadyPart(json: GltfJson, asset = 'model'): SimReadyResult {
   }
   if (problems.length) return { ok: false, problems }
 
-  // the drawn model's box (hidden nodes left out), in the part's frame
+  // the drawn model's box (hidden and invisible nodes left out), in the part's frame
   const box = emptyBox()
   const hiddenSelf = (n: NodeInfo): boolean => n.oip?.hidden === true && n.node.mesh != null
   const underHidden = (n: NodeInfo): boolean => {
     for (let p: number | null = n.index; p !== null; p = info[p]!.parent) if (hiddenSelf(info[p]!)) return true
     return false
   }
+  const invisible = invisibleNodes(json.nodes ?? [])
   for (const n of all) {
-    if (n.node.mesh == null || underHidden(n)) continue
+    if (n.node.mesh == null || invisible.has(n.index) || underHidden(n)) continue
     for (const prim of json.meshes?.[n.node.mesh]?.primitives ?? []) {
       const a = json.accessors?.[prim.attributes?.POSITION]
       if (!a?.min || !a?.max) continue

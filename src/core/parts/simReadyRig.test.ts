@@ -131,6 +131,15 @@ describe('simReadyPart', () => {
     near([at1[0]! - at0[0]!, at1[1]! - at0[1]!, at1[2]! - at0[2]!], [0.2, 0, 0])
   })
 
+  it('reads a collider that KHR_node_visibility also hides, and leaves other invisible nodes out of the bounds', () => {
+    const plain = machine()
+    const invisible = { KHR_node_visibility: { visible: false } }
+    const nodes = plain.nodes.map((n) => (String(n.name).startsWith('COL_') ? { ...n, extensions: invisible } : n))
+    nodes[0] = { ...nodes[0], children: [...(nodes[0]!.children as number[]), nodes.length] }
+    nodes.push({ name: 'Envelope', mesh: 0, scale: [5, 5, 5], extensions: invisible })
+    expect(read({ ...plain, nodes }).geometry).toEqual(read(plain).geometry)
+  })
+
   it('reads beams, ports, the bed and the bounds in the part frame', () => {
     const part = read(machine())
     expect(part.geometry.links.find((l) => l.name === 'PE_In')).toMatchObject({ shape: { kind: 'frame' }, offset: [-0.4, 0.05, 0.3], beam: { range: 0.6 } })

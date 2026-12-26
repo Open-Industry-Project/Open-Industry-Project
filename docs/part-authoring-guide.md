@@ -2260,6 +2260,9 @@ Define mass, friction, colliders and joints in the part. The importer does
 not record the model's licence. Add required credits to the manifest's
 `attribution` field.
 
+A GLB node marked `"visible": false` with `KHR_node_visibility` is not drawn, and neither are the nodes under it.
+They do not count toward the model's size or its collider, and **Split into pieces** does not list them.
+
 The USD reader runs in the browser and desktop editor. The `import_asset` agent
 tool reads a `.usd` file with layers and images under its folder. The
 `import-model` CLI does not read USD. For other file formats, convert to GLB first.

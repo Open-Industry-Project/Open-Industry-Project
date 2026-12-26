@@ -71,6 +71,27 @@ export function apply(m: readonly number[], p: readonly number[]): Vec3 {
   return [m[0]! * p[0]! + m[4]! * p[1]! + m[8]! * p[2]! + m[12]!, m[1]! * p[0]! + m[5]! * p[1]! + m[9]! * p[2]! + m[13]!, m[2]! * p[0]! + m[6]! * p[1]! + m[10]! * p[2]! + m[14]!]
 }
 
+/** The nodes KHR_node_visibility marks not visible, with everything under them. */
+export function invisibleNodes(nodes: readonly GltfJson[]): Set<number> {
+  const out = new Set<number>()
+  const add = (i: number): void => {
+    if (out.has(i) || !nodes[i]) return
+    out.add(i)
+    for (const c of nodes[i].children ?? []) add(c)
+  }
+  nodes.forEach((n, i) => {
+    if (n?.extensions?.KHR_node_visibility?.visible === false) add(i)
+  })
+  return out
+}
+
+/** A file's nodes as they are drawn: one that is not visible keeps its place in the tree and loses its mesh. */
+export function drawnNodes(json: GltfJson): GltfJson[] {
+  const nodes: GltfJson[] = json.nodes ?? []
+  const invisible = invisibleNodes(nodes)
+  return invisible.size === 0 ? nodes : nodes.map((n, i) => (invisible.has(i) ? { ...n, mesh: undefined } : n))
+}
+
 export const emptyBox = (): Box3Like => ({ min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] })
 export const isEmpty = (b: Box3Like): boolean => !(b.min[0]! <= b.max[0]!)
 export function growBox(box: Box3Like, p: readonly number[]): void {
@@ -158,7 +179,7 @@ export function drawnElsewhere(links: readonly CarvingLink[], link: CarvingLink)
  * nor `hideNodes` takes out. A model's collider cubes parented to a moving node are the usual case.
  */
 export function nodeRefExtras(json: GltfJson, shape: MeshShapeLike): string[] {
-  const nodes: GltfJson[] = json.nodes ?? []
+  const nodes = drawnNodes(json)
   const root = shape.node !== undefined ? nodes[glbNodeIndex(nodes, shape.node)] : undefined
   if (shape.node === undefined || !root) return []
   const skip = glbNodeSet(nodes, [...(shape.hideNodes ?? []), ...(shape.drawnElsewhere ?? [])])
@@ -207,7 +228,7 @@ export function meshLinkNodeNames(json: GltfJson, shape: MeshShapeLike): Set<str
  */
 export function wholeSceneDoubles(json: GltfJson, shape: MeshShapeLike, named: readonly string[]): string[] {
   if (shape.node !== undefined || named.length === 0) return []
-  const nodes: GltfJson[] = json.nodes ?? []
+  const nodes = drawnNodes(json)
   const hide = glbNodeSet(nodes, shape.hideNodes)
   const elsewhere = glbNodeSet(nodes, shape.drawnElsewhere)
   const keep = shape.keepNode === undefined ? -1 : glbNodeIndex(nodes, shape.keepNode)
@@ -235,11 +256,12 @@ export function wholeSceneDoubles(json: GltfJson, shape: MeshShapeLike, named: r
  * - whole scene: the full tree, normalised by `fitHeight` (scale to height, XZ-centred, underside on y=0) using
  *   the FULL scene's box, then carved - `hideNodes` drops subtrees, `keepNode` keeps one subtree, and
  *   `drawnElsewhere` drops the subtrees other links keep from inside it;
+ * - a node KHR_node_visibility hides is left out of both boxes, with the nodes under it;
  * - `scale` multiplies the result. (`sizeParams` node stretching is not applied: default params give ~1.)
  */
 export function meshLinkBox(json: GltfJson, shape: MeshShapeLike): Box3Like | null {
   const box = emptyBox()
-  const nodes: GltfJson[] = json.nodes ?? []
+  const nodes = drawnNodes(json)
   if (shape.node !== undefined) {
     const root = nodes[glbNodeIndex(nodes, shape.node)]
     const skip = glbNodeSet(nodes, [...(shape.hideNodes ?? []), ...(shape.drawnElsewhere ?? [])])

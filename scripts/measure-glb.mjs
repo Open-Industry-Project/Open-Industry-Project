@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { apply, ident, mul, nodeMatrix, parseGlb } from './lib/glb.mjs'
+import { apply, ident, invisibleNodes, mul, nodeMatrix, parseGlb } from './lib/glb.mjs'
 
 function measure(file) {
   const buf = readFileSync(file)
@@ -52,6 +52,7 @@ function nodesOf(file) {
   const accessors = json.accessors ?? []
   const materials = json.materials ?? []
   const nodes = []
+  const invisible = invisibleNodes(json.nodes ?? [])
   const visit = (nodeIdx, parent, parentWorld, depth) => {
     const n = json.nodes[nodeIdx]
     const world = mul(parentWorld, nodeMatrix(n))
@@ -75,6 +76,7 @@ function nodesOf(file) {
       parent,
       depth,
       mesh: n.mesh != null,
+      ...(invisible.has(nodeIdx) ? { visible: false } : {}),
       local: n.matrix ? { matrix: n.matrix } : { ...(n.translation ? { translation: n.translation } : {}), ...(n.rotation ? { rotation: n.rotation } : {}), ...(n.scale ? { scale: n.scale } : {}) },
       // column-major, as glTF writes a matrix; the position is its last column
       world: [...world],
@@ -105,7 +107,7 @@ function inspect(file) {
     const l = n.local
     const trs = l.matrix ? 'matrix' : [l.translation && `t${f(l.translation)}`, l.rotation && `q${f(l.rotation)}`, l.scale && `s${f(l.scale)}`].filter(Boolean).join(' ') || 'identity'
     const box = n.bounds ? `world ${f(n.bounds.min)}..${f(n.bounds.max)} size ${f(n.bounds.max.map((v, k) => v - n.bounds.min[k]))}` : 'no geometry'
-    return `${pad}${n.name ?? `(node ${n.index})`}${n.mesh ? ' [mesh]' : ''}  local ${trs}\n${pad}    ${box}${n.materials.length ? `  materials: ${n.materials.join(', ')}` : ''}${n.extras !== undefined ? `\n${pad}    extras ${cut(n.extras)}` : ''}`
+    return `${pad}${n.name ?? `(node ${n.index})`}${n.mesh ? ' [mesh]' : ''}${n.visible === false ? ' [not visible]' : ''}  local ${trs}\n${pad}    ${box}${n.materials.length ? `  materials: ${n.materials.join(', ')}` : ''}${n.extras !== undefined ? `\n${pad}    extras ${cut(n.extras)}` : ''}`
   })
   const head = Object.entries(extras).map(([k, v]) => `${k} extras ${cut(v)}`)
   return `${file}${draco ? '  (Draco-compressed - the app decodes it)' : ''}${head.length ? `\n${head.join('\n')}` : ''}\n${lines.join('\n')}`

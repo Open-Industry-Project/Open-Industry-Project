@@ -1,4 +1,4 @@
-import { nodeMatrix, parseGlb } from '../../core/glbBox'
+import { drawnNodes, nodeMatrix, parseGlb } from '../../core/glbBox'
 import type { Vec3 } from '../../core/rig/rigPose'
 import { mesh } from './mesh'
 import type { Model, Primitive } from './model'
@@ -244,7 +244,7 @@ export async function decodeGlb(file: Uint8Array): Promise<Model> {
     return { mime: match[1]!, bytes: Uint8Array.from(atob(match[2]!), c => c.charCodeAt(0)) }
   })
   const roots = doc.scenes[doc.scene ?? 0]!.nodes ?? []
-  const nodes = (doc.nodes ?? []).map(n => ({
+  const nodes = (drawnNodes(doc) as NonNullable<Document['nodes']>).map(n => ({
     name: n.name ?? '', matrix: nodeMatrix(n), children: n.children ?? [], mesh: n.mesh,
   }))
   const visited = new Set<number>()

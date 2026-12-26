@@ -4,6 +4,8 @@
 // which ones ship fully-metallic, which render dark with no scene envMap). This parses the GLB container (12-byte header + a JSON chunk) - pure, no DOM beyond atob - so it runs in
 // the editor without loading the model into the renderer.
 
+import { invisibleNodes } from '../../core/glbBox'
+
 export interface GlbMaterialInfo {
   name: string
   /** glTF metallicFactor (defaults to 1). High + untextured renders near-black without a scene envMap. */
@@ -15,7 +17,7 @@ export interface GlbMaterialInfo {
 }
 
 export interface GlbContents {
-  /** named nodes (a mesh link can ref one via shape.node to take just that node's geometry) */
+  /** named nodes, less those KHR_node_visibility hides, which draw nothing (a mesh link can ref one via shape.node to take just that node's geometry) */
   nodes: string[]
   /** materials by name (remap each via shape.materials → a package material id) */
   materials: GlbMaterialInfo[]
@@ -46,7 +48,8 @@ export function inspectGlb(dataBase64: string): GlbContents {
       nodes?: { name?: string }[]
       materials?: { name?: string; pbrMetallicRoughness?: Pbr }[]
     }
-    const nodes = (json.nodes ?? []).map((n) => n.name).filter((n): n is string => typeof n === 'string' && n !== '')
+    const invisible = invisibleNodes(json.nodes ?? [])
+    const nodes = (json.nodes ?? []).filter((_, i) => !invisible.has(i)).map((n) => n.name).filter((n): n is string => typeof n === 'string' && n !== '')
     const materials = (json.materials ?? [])
       .filter((m): m is { name: string; pbrMetallicRoughness?: Pbr } => typeof m.name === 'string' && m.name !== '')
       .map((m) => ({

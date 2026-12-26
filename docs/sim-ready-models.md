@@ -96,7 +96,9 @@ that draws its subtree. Links of nodes under a moving node hang from its frame. 
 frame, and a joint value of 0 is the pose the model was exported in.
 
 **Colliders and decks.** A `hidden` node with a mesh and no `shape` becomes a box link the size of its own mesh's
-bounds, in its own frame, with the node's scale applied. The model leaves that node out of what it draws. A node
+bounds, in its own frame, with the node's scale applied. The model leaves that node out of what it draws. Add
+`KHR_node_visibility` with `"visible": false` to such a node as well, so other glTF viewers do not draw it: the
+import still reads its box. A node
 without a mesh, or one that is not hidden, takes the `shape` it gives, or a `frame`.
 
 **Flow.** A `conveys` link moves cargo along its own +X. `flow` names another axis (`[-1, 0, 0]`, `[0, 0, 1]` or
