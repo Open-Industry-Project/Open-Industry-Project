@@ -107,6 +107,18 @@ describe('a product model as an assembly', () => {
     expect(loose[0]!.manifest.assembly!.becomes).toBeUndefined()
   })
 
+  it('makes a part of a piece whose estimated mass is over the usual limit, with room to raise it', () => {
+    const big = model([
+      { name: 'Frame', at: [0, 1, 0], size: [2, 2, 2] },
+      { name: 'Lid', at: [0, 2.1, 0], size: [1, 0.1, 1] },
+    ])
+    const [frame, lid] = productParts(big, asset, { name: 'Machine', order: ['Frame', 'Lid'], sequence: true })
+    const massOf = (behavior: string) => instantiatePartScript(behavior).def?.params?.mass
+    expect(massOf(frame!.behavior)).toMatchObject({ default: 2800, max: 5600 })
+    expect(massOf(lid!.behavior)).toMatchObject({ default: 35, max: 500 })
+    expect(massOf(finishedPart(big, asset, 'user.machine.finished', 'Machine').behavior)).toMatchObject({ default: 3010, max: 6020 })
+  })
+
   it('calls a renamed piece by its new name in its part, its id, its slot and the fixture slot that holds it', () => {
     const plan = { name: 'Phone', order: ['Carrier', 'BottomCover', 'Fuse', 'TopCover'], sequence: true, fixture: true, names: { BottomCover: 'Lower Shell', Fuse: 'Fuse 5A', TopCover: '  ' } }
     const parts = productParts(model(PHONE), asset, plan)

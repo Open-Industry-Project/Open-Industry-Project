@@ -119,10 +119,14 @@ export function pieceName(plan: Pick<ProductPlan, 'names'>, node: string): strin
   return plan.names?.[node]?.trim() || node
 }
 
-/** Cargo runs nothing of its own: the script only declares the mass. */
+/** the most a piece's mass can be set to (kg), unless its own estimate needs more */
+const MAX_MASS = 500
+
+/** Cargo runs nothing of its own: the script only declares the mass. A default over the param's max is refused, so a
+ *  heavy piece gets a max of twice its estimate, which leaves room to correct it upward. */
 const cargoScript = (mass: number): string[] => [
   'oip ProductPart {',
-  `  param mass: number = ${mass} { min: 0.001, max: 500, step: 0.001, label: "Mass (kg)" };`,
+  `  param mass: number = ${mass} { min: 0.001, max: ${mass > MAX_MASS ? Math.ceil(mass * 2) : MAX_MASS}, step: 0.001, label: "Mass (kg)" };`,
   '  passive;',
   '}',
 ]
