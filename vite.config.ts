@@ -258,7 +258,9 @@ export default defineConfig({
         clientsClaim: true,
         // The physics module exceeds Workbox's default 2 MiB limit.
         // Precache the physics and WebGPU modules to keep Play available offline.
-        globPatterns: ['**/*.{js,css,html,wasm}'],
+        // The editor's shell is the only page kept. A precached page is served from the cache until the new worker
+        // takes over, so the landing and the guides would stay old after a deploy for anyone who had opened the editor.
+        globPatterns: ['**/*.{js,css,wasm}', 'app/index.html'],
         // ...except the model importers' readers: the STEP CAD kernel (editor/stepImport.ts, 7.6 MB) and the USD
         // reader (editor/usdImport.ts, 2.3 MB). Only an author importing such a file needs them, so they download
         // on that first import instead of for every visitor

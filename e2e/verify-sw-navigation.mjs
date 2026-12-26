@@ -13,8 +13,10 @@
 //      and not a download: /LICENSE has no extension, so without its _headers block it is
 //      application/octet-stream and page.goto throws "Download is starting")
 //   2. a path nothing serves gets public/404.html at 404, not the editor
-//   3. non-vacuity: an /app/ URL the precache misses (a query string) is answered by the worker
-//      with the shell. Without this, a worker that never installed would pass 1 and 2.
+//   3. the site's own pages (the landing, the PLC page, the guides) reach the network, so a deploy shows at once
+//      to someone who has opened the editor before. A precached page stays old until the new worker takes over
+//   4. non-vacuity: an /app/ URL the precache misses (a query string) is answered by the worker
+//      with the shell. Without this, a worker that never installed would pass 1 to 3.
 //
 // The worker is registered from the landing page with the same URL + scope virtual:pwa-register
 // uses, rather than by booting the editor: what is under test is sw.js's routing, and the editor's
@@ -84,7 +86,17 @@ async function main() {
       )
     }
 
-    // ── 3. the worker still owns the editor's deep links (the check that makes 1 and 2 mean something)
+    // ── 3. the site's pages come from the server, not from a copy the worker keeps
+    for (const path of ['/', '/plc/', '/privacy/', '/guides/', '/guides/modbus/']) {
+      const res = await page.goto(`${prod.url}${path}`, { waitUntil: 'commit' })
+      check(
+        `${path} reaches the network`,
+        !res.fromServiceWorker() && res.status() === 200,
+        `fromServiceWorker=${res.fromServiceWorker()} status=${res.status()}`,
+      )
+    }
+
+    // ── 4. the worker still owns the editor's deep links (the check that makes the others mean something)
     {
       // 'commit': the shell's HTML is the whole assertion, so there is no need to boot the editor
       const res = await page.goto(`${prod.url}/app/?scene=demo`, { waitUntil: 'commit' })
