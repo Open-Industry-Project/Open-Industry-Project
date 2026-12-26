@@ -1,17 +1,21 @@
 name: Cloudflare Pages
 
 # THE production deploy: www.openindustryproject.org is served by the `oip-web` Cloudflare Pages
-# project, and a push to main lands here. Requires repo secrets CLOUDFLARE_API_TOKEN (scope:
+# project, and a push to main lands here once CI has passed on it. Requires repo secrets CLOUDFLARE_API_TOKEN (scope:
 # Account → Cloudflare Pages → Edit) and CLOUDFLARE_ACCOUNT_ID. Measurements and hosting traps:
 # docs/cdn-runbook.md.
 on:
-  # www.openindustryproject.org is served by this Pages project, so a push to main must deploy here
-  # or the site silently stops updating.
-  push:
+  # Runs when a CI run (ci.yml) on main ends, and deploys only if it passed. A failed CI run that passes when it is
+  # run again deploys then. GitHub matches this by the workflow's name, so renaming CI stops the site from updating.
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
     branches:
       - main
   # Manual runs: leave `production` unchecked to publish a throwaway preview URL, which tests a
-  # deploy without touching the live domain.
+  # deploy without touching the live domain. A manual run does not wait for CI.
   workflow_dispatch:
     inputs:
       production:
@@ -24,21 +28,56 @@ on:
 permissions:
   contents: read
 
-# One deploy at a time, in order: two quick pushes could otherwise finish out of order and leave the
-# older build live. Queued, never cancelled, so every push to main still deploys.
-concurrency:
-  group: pages-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  deploy:
+  # Decides whether to deploy, before any job that holds a secret starts.
+  ready:
     # Only the repo that holds the Cloudflare secrets deploys, marked by the repo variable DEPLOY_PAGES=true;
     # anywhere else (forks, a mirror) the job would fail for want of secrets.
-    if: vars.DEPLOY_PAGES == 'true'
+    # The event and repository checks keep out a pull request from a fork whose branch is also called main: its CI run
+    # passes the branch filter above, and this workflow would build its code with the deploy token.
+    if: >-
+      vars.DEPLOY_PAGES == 'true' && (github.event_name == 'workflow_dispatch' || (
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.newest.outputs.deploy }}
+    steps:
+      - name: Check that this is still the newest commit on main
+        # Running CI again on an old commit would otherwise put that commit back on the live site. When main has moved
+        # on, the newer commit's own CI run deploys.
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          deploy=true
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            if [ "$newest" != "$TESTED_SHA" ]; then
+              deploy=false
+              echo "::notice::Not deployed: $TESTED_SHA passed CI, but main is now at $newest."
+            fi
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: ready
+    if: needs.ready.outputs.deploy == 'true'
+    # One deploy at a time: two could otherwise finish out of order and leave the older build live. A deploy that has
+    # started is never cancelled. Set on this job and not the workflow, because a group holds one waiting run: a CI run
+    # that failed would take the place of a deploy that is waiting.
+    concurrency:
+      group: pages-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The commit CI tested. Without this a workflow_run checks out whatever main is by now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
           # The sitemap's lastmod dates come from each page's last commit (scripts/lib/sitemap.mjs), which needs
           # the history. blob:none fetches commits and trees only, which is all `git log -- <file>` reads.
@@ -74,7 +113,7 @@ jobs:
           # anything else lands on a preview URL that is safe to point the checks below at.
           command: >-
             pages deploy dist --project-name=oip-web
-            --branch=${{ (github.event_name == 'push' || (inputs.production && github.ref == 'refs/heads/main')) && 'main' || format('preview-{0}', github.run_number) }}
+            --branch=${{ (github.event_name == 'workflow_run' || (inputs.production && github.ref == 'refs/heads/main')) && 'main' || format('preview-{0}', github.run_number) }}
 
       - name: Smoke-test the deployment
         # Pointed at whatever URL this deployment got, so a broken header, an uncompressed wasm or

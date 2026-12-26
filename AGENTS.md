@@ -57,8 +57,9 @@ Leave layout and wording to review. Missing UI translations fall back to English
 ## Hosting
 
 `www.openindustryproject.org` is the `oip-web` Cloudflare Pages project; a push to `main` deploys it
-(`deploy-pages.yml`, which then runs `smoke-prod` and `edge-bench`). `public/_headers`, `public/_redirects` and
-`public/404.html` are the production config, and [e2e/_edge-server.mjs](e2e/_edge-server.mjs) replays them locally.
+once CI passes on that commit (`deploy-pages.yml`, which then runs `smoke-prod` and `edge-bench`).
+`public/_headers`, `public/_redirects` and `public/404.html` are the production config, and
+[e2e/_edge-server.mjs](e2e/_edge-server.mjs) replays them locally.
 **Keep a top-level `404.html`:** without one Pages goes into SPA mode and answers a not-yet-propagated chunk with the
 landing at 200, which the `/assets/*` immutable header then pins for a year. DNS is on Cloudflare;
 `collab.openindustryproject.org` is an unproxied A record to its own VM. There is one hosting target, so nothing in

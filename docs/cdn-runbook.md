@@ -1,8 +1,11 @@
 # Hosting on Cloudflare Pages
 
 `www.openindustryproject.org` is served by the `oip-web` Cloudflare Pages project. DNS is on Cloudflare, and a push
-to `main` deploys via `.github/workflows/deploy-pages.yml`. `collab.openindustryproject.org` is an unproxied A record
-to the collab server, so its WebSocket and TLS go straight to that machine ([server/DEPLOY.md](../server/DEPLOY.md)).
+to `main` deploys via `.github/workflows/deploy-pages.yml` after CI passes on it. If CI fails, the site stays on the
+last deployed commit. If `main` has moved on by the time CI passes, only the newer commit deploys. To deploy without
+waiting for CI, run the workflow by hand on `main` with `production` checked.
+
+`collab.openindustryproject.org` is an unproxied A record to the collab server, so its WebSocket and TLS go straight to that machine ([server/DEPLOY.md](../server/DEPLOY.md)).
 
 ## Measurements
 

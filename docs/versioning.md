@@ -44,7 +44,7 @@ The app build date never gates file loading. Each surface carries its own monoto
 
 ## Rolling updates and dated snapshots
 
-The web app deploys on every push to `main`. The desktop app is released by hand from `main`, and installed copies
+The web app deploys from `main` when CI passes. The desktop app is released by hand from `main`, and installed copies
 [update from the release feed](native-desktop.md#updates). An MSIX signed with an update address updates through
 Windows App Installer, with strictly increasing `YYYY.M.D.<run_number>` versions.
 
