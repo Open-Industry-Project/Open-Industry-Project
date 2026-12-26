@@ -177,13 +177,20 @@ each message carries only what changed since the previous one:
 - per-part records (joints, lamps, displays, tags, belt speeds, mobile bases) whose value changed
 - dressings as patches, and each cargo shape once
 
-Measured on the demo with the line running: 0.8 KB a frame on average, 16 KB/s per viewer at 20 Hz before the
-WebSocket's own compression, and a worst position error of 0.44 mm. A snapshot for a late joiner is about 150 KB.
+Measured on the demo with the line running: 0.8 KB a frame on average, 16 KB/s per viewer at 20 Hz, and a worst position error of 0.44 mm. A snapshot for a late joiner is about 150 KB.
 
 A runner sends 20 frames a second, and only while someone follows its run, plus 10 s after the last one leaves so
 someone who looks away and back starts at once ([collab/liveShare.ts](../src/collab/liveShare.ts)). A snapshot goes out
 only when the server asks for one. While more than 32 KB is still queued on the socket, a frame is skipped and the next
-carries every change since: on a slow upload a follower gets fewer frames instead of falling further behind. A follower
+carries every change since: on a slow upload a follower gets fewer frames instead of falling further behind.
+
+A message over 256 KB is deflated before it is sent, since most of a large program's message is repeated variable
+names. The server drops a connection that sends a delta over 1 MB or a snapshot over 8 MB, so the runner checks both
+after compressing. A delta over the limit, such as the first frame of a large line, is replaced by a snapshot. A run
+whose snapshot is over the limit is not sent, and its runner is told so. A tab the server does drop from the room
+closes its connection and joins again ([collab/roomRejoin.ts](../src/collab/roomRejoin.ts)).
+
+A follower
 plays about 0.12 s behind the newest frame and blends the two either side of its play time
 ([core/live/livePlayback.ts](../src/core/live/livePlayback.ts)). Its play clock runs at the runner's rate, so a
 fast-forwarded run plays fast and a paused one holds.
@@ -204,8 +211,9 @@ only to its followers ([server/liveRelay.mjs](../server/liveRelay.mjs)). They ne
 | `o` owner | the server, on joining and on a change | who owns the room (a presence id) and whether the spotlight is on |
 
 A kept snapshot is current only while deltas keep coming; a runner that went quiet is asked for a fresh one. A snapshot
-request goes to a runner at most every 2 s, so following and unfollowing cannot make it upload, and past 1 MB of deltas
-after the snapshot the runner is asked for a new one, which keeps a joiner's catch-up small. Only a connection holding
+request goes to a runner at most every 2 s, so following and unfollowing cannot make it upload, and the
+runner is asked for a new one once the deltas after the snapshot pass both 1 MB and the snapshot's own size, which
+keeps a joiner's catch-up small without spending a large line's upload on snapshots. Only a connection holding
 the edit secret may run (`a`, `s`, `d`, `e`); a view-only one may follow and ask to be caught up. BroadcastStateless
 stays refused, because it would let any viewer relay text to everyone in the room. A runner that disconnects ends its
 run for its followers, and after a reconnect, which the server sees as a new connection, the tab announces its run and

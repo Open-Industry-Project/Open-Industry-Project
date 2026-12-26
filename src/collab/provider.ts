@@ -8,6 +8,7 @@ import { IndexeddbPersistence } from 'y-indexeddb'
 import type { SceneJSON, SimRate } from '../core/types'
 import type { Controller } from '../core/controller'
 import type { ResolvedRoom } from './rooms'
+import { rejoinWhenDropped } from './roomRejoin'
 import { LOCAL_ORIGIN, partsMap, sceneToDoc, writeSimHz, writeStDoc } from './schema'
 import { collabUrl, defaultCollabUrl } from './collabServer'
 
@@ -48,6 +49,7 @@ export function connectRoom(resolved: ResolvedRoom): RoomConnection {
     document: ydoc,
     token: resolved.token,
   })
+  rejoinWhenDropped(provider)
 
   let serverDone = false
   let serverAnswered = (): void => {}

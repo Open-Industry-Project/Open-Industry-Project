@@ -3,6 +3,7 @@
 // core/live/liveFrameWire.ts messages, base64 in a Hocuspocus stateless string that the collab server sends to that
 // run's followers only (server/liveRelay.mjs) and never writes into the document.
 
+import { deflateSync, inflateSync } from 'fflate'
 import type { BoxFrame } from '../core/frame'
 import { LiveFrameDecoder, LiveFrameEncoder, type LiveWatchValue } from '../core/live/liveFrameWire'
 
@@ -20,6 +21,18 @@ export const LIVE_GRACE_MS = 10_000
  */
 export const LIVE_MAX_QUEUED_BYTES = 32 * 1024
 const RESYNC_MS = 1000
+/** The server's limits (server/liveRelay.mjs). It drops a connection that sends more. */
+export const LIVE_MAX_DELTA_CHARS = 1024 * 1024
+export const LIVE_MAX_SNAPSHOT_CHARS = 8 * 1024 * 1024
+/**
+ * Messages above this many bytes are compressed. A large program's values are mostly repeated names, which shrink
+ * about tenfold. Smaller messages stay as they were, so a tab on an older build can still read them.
+ */
+export const LIVE_PACK_BYTES = 256 * 1024
+/** the first byte of a compressed message, where a plain one has the frame format's version */
+const PACKED = 0x7a
+/** a compressed message may not say it is larger than this, so nobody can make a viewer fill its memory */
+const MAX_UNPACKED_BYTES = 64 * 1024 * 1024
 
 /** a live message as the server sends it: `live2|<kind>|<stream>|<body>` */
 export function parseLiveMessage(payload: string): { kind: string; stream: string; body: string } | null {
@@ -39,6 +52,8 @@ export class LiveShareSender {
   /** sending until then, though nobody follows (LIVE_GRACE_MS) */
   private graceUntil = -Infinity
   private snapshotWanted = false
+  /** even a snapshot is over the server's limit, so this run is not sent */
+  private tooLarge = false
   /** bytes sent, for the share status line */
   sentBytes = 0
 
@@ -47,6 +62,8 @@ export class LiveShareSender {
     private readonly now: () => number = () => performance.now(),
     /** bytes still queued on the socket */
     private readonly queued: () => number = () => 0,
+    /** the run is too large to send, said once */
+    private readonly onTooLarge: () => void = () => {},
   ) {
     this.send(`${LIVE_PREFIX}a|${this.stream}|`)
   }
@@ -70,6 +87,7 @@ export class LiveShareSender {
 
   /** a frame of the run, with the PLC variables at that moment; most are skipped to keep LIVE_FRAME_MS between sends */
   push(frame: BoxFrame, watch: Readonly<Record<string, LiveWatchValue>> | null = null): void {
+    if (this.tooLarge) return
     const t = this.now()
     if (this.watchers === 0 && !this.snapshotWanted && t > this.graceUntil) return
     // a little slack, so frames arriving at 60 Hz with jitter still send every third one
@@ -78,11 +96,17 @@ export class LiveShareSender {
     if (!this.snapshotWanted && this.queued() > LIVE_MAX_QUEUED_BYTES) return
     this.lastSent = t
     // the frame first, for anyone already drawing the run; then the snapshot of the same moment, for whoever waits
-    this.post('d', this.enc.encode(frame, watch))
-    if (this.snapshotWanted) {
-      this.snapshotWanted = false
-      this.post('s', this.enc.snapshot())
-    }
+    const first = this.enc.lastSeq === 0
+    const delta = this.enc.encode(frame, watch)
+    // nobody draws a run before its first snapshot, so a large first frame is not packed and sent twice
+    const sent = !(first && this.snapshotWanted && delta.length > LIVE_PACK_BYTES) && this.post('d', delta, LIVE_MAX_DELTA_CHARS)
+    // The first frame carries the whole run, and on a large line it can be over a delta's limit. A snapshot may be
+    // larger. Followers already drawing find the gap at the next delta, and the server answers with this snapshot.
+    if (sent && !this.snapshotWanted) return
+    this.snapshotWanted = false
+    if (this.post('s', this.enc.snapshot(), LIVE_MAX_SNAPSHOT_CHARS)) return
+    this.tooLarge = true
+    this.onTooLarge()
   }
 
   /** the run stopped */
@@ -90,10 +114,15 @@ export class LiveShareSender {
     this.send(`${LIVE_PREFIX}e|${this.stream}|`)
   }
 
-  private post(kind: 's' | 'd', bytes: Uint8Array): void {
-    const payload = `${LIVE_PREFIX}${kind}|${this.stream}|${toBase64(bytes)}`
+  /** false, and nothing sent, when the message is over the server's limit */
+  private post(kind: 's' | 'd', bytes: Uint8Array, maxChars: number): boolean {
+    if (bytes.length > MAX_UNPACKED_BYTES) return false
+    const body = pack(bytes)
+    if (Math.ceil(body.length / 3) * 4 > maxChars) return false
+    const payload = `${LIVE_PREFIX}${kind}|${this.stream}|${toBase64(body)}`
     this.sentBytes += payload.length
     this.send(payload)
+    return true
   }
 }
 
@@ -155,7 +184,7 @@ export class LiveShareReceiver {
     if (!dec) return // a frame before the snapshot this follower waits for
     let result
     try {
-      result = dec.apply(fromBase64(body))
+      result = dec.apply(unpack(fromBase64(body)))
     } catch {
       result = 'gap' as const
     }
@@ -172,6 +201,25 @@ export class LiveShareReceiver {
     this.lastResync = t
     this.send(`${LIVE_PREFIX}r|${stream}|`)
   }
+}
+
+/** A large message as PACKED, its size (4 bytes, little endian) and the deflated bytes. A small one as it is. */
+function pack(bytes: Uint8Array): Uint8Array {
+  if (bytes.length <= LIVE_PACK_BYTES) return bytes
+  const deflated = deflateSync(bytes, { level: 1 })
+  const out = new Uint8Array(5 + deflated.length)
+  out[0] = PACKED
+  new DataView(out.buffer).setUint32(1, bytes.length, true)
+  out.set(deflated, 5)
+  return out
+}
+
+function unpack(bytes: Uint8Array): Uint8Array {
+  if (bytes[0] !== PACKED) return bytes
+  const size = new DataView(bytes.buffer, bytes.byteOffset).getUint32(1, true)
+  if (size > MAX_UNPACKED_BYTES) throw new Error('live frame: too large')
+  // a buffer of the stated size does not grow, whatever the message holds
+  return inflateSync(bytes.subarray(5), { out: new Uint8Array(size) })
 }
 
 function toBase64(bytes: Uint8Array): string {

@@ -110,6 +110,20 @@ test('a growing backlog asks for a fresh snapshot; one past its cap stops servin
   assert.equal(late.reply, undefined, 'not served from a backlog past its cap')
 })
 
+test('a snapshot larger than the usual backlog is asked for again only once the deltas outgrow it', () => {
+  const { r, clock } = running()
+  r.handle('room', msg('f', 'a'), viewer)
+  r.handle('room', msg('s', 'a', 'S'.repeat(4 * REBASE_BACKLOG_CHARS)), runner)
+  const part = 'A'.repeat(REBASE_BACKLOG_CHARS / 2)
+  const askedAt = []
+  for (let i = 1; i <= 9; i++) {
+    clock.t += ASK_EVERY_MS
+    if (r.handle('room', msg('d', 'a', part), runner).reply?.includes(msg('q', 'a'))) askedAt.push(i)
+  }
+  // eight halves are as many characters as the snapshot, give or take the messages' heads
+  assert.ok(askedAt[0] >= 8, `asked after ${askedAt[0]} deltas`)
+})
+
 test('a resync is answered to that follower alone, rate-limited', () => {
   const { r, clock } = running()
   r.handle('room', msg('f', 'a'), viewer)

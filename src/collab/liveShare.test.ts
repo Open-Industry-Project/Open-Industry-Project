@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { BoxFrame } from '../core/frame'
-import { LIVE_FRAME_MS, LIVE_GRACE_MS, LIVE_MAX_QUEUED_BYTES, LiveShareReceiver, LiveShareSender, parseLiveMessage } from './liveShare'
+// @ts-expect-error the server is plain JavaScript, with no types of its own
+import { LiveRelay, MAX_DELTA_CHARS, MAX_SNAPSHOT_CHARS } from '../../server/liveRelay.mjs'
+import { LIVE_FRAME_MS, LIVE_GRACE_MS, LIVE_MAX_DELTA_CHARS, LIVE_MAX_QUEUED_BYTES, LIVE_MAX_SNAPSHOT_CHARS, LiveShareReceiver, LiveShareSender, parseLiveMessage } from './liveShare'
 
 const frame = (simTime: number, xs: number[]): BoxFrame => ({
   count: xs.length,
@@ -151,5 +153,77 @@ describe('live share receiver', () => {
     // nothing was drawn yet, so nothing to stop; the stream is still the one asked for
     expect(ended).toBe(0)
     expect(viewer.following).toBe('a')
+  })
+})
+
+describe('a large run, through the server\'s relay', () => {
+  /** text that does not compress to nothing: the same on every run */
+  const noise = (n: number, seed: number): string => {
+    let x = seed
+    let out = ''
+    while (out.length < n) {
+      x = (Math.imul(x, 1664525) + 1013904223) >>> 0
+      out += x.toString(36)
+    }
+    return out.slice(0, n)
+  }
+  /** a runner and a viewer on a real relay, which throws for a message the server would drop the runner over */
+  function shared() {
+    const s = { now: 0, tooLarge: 0, seen: null as Readonly<Record<string, unknown>> | null, x: 0 }
+    const relay = new LiveRelay(() => s.now)
+    const wire: [string, string][] = []
+    const toRelay = (key: string, p: string): void => {
+      const out = relay.handle('room', p, { readOnly: key === 'viewer', key }) as { reply?: string[]; send?: Map<string, string[]> }
+      for (const m of out.reply ?? []) wire.push([key, m])
+      for (const [k, list] of out.send ?? []) for (const m of list) wire.push([k, m])
+    }
+    const sender = new LiveShareSender((p) => toRelay('runner', p), () => s.now, undefined, () => s.tooLarge++)
+    const viewer = new LiveShareReceiver((p) => toRelay('viewer', p), { frame: (f, w) => { s.x = f.positions[0]!; s.seen = w }, end: () => {} }, () => s.now)
+    const settle = (): void => { for (let m = wire.shift(); m; m = wire.shift()) deliver(m[0] === 'runner' ? sender : viewer, m[1]) }
+    viewer.follow(sender.stream)
+    settle()
+    const push = (x: number, watch: Record<string, number | string>): void => {
+      s.now += LIVE_FRAME_MS
+      sender.push(frame(s.now / 1000, [x]), watch)
+      settle()
+    }
+    return { s, push }
+  }
+
+  it('keeps to the limits the server has', () => {
+    expect([LIVE_MAX_DELTA_CHARS, LIVE_MAX_SNAPSHOT_CHARS]).toEqual([MAX_DELTA_CHARS, MAX_SNAPSHOT_CHARS])
+  })
+
+  it('a program of 50,000 values is watched, not refused', () => {
+    const { s, push } = shared()
+    const values: Record<string, number> = {}
+    for (let i = 0; i < 50_000; i++) values[`Main.Zones[${i}].Count`] = i
+    push(1, values)
+    expect(s.seen).toEqual(values)
+    push(2, { ...values, 'Main.Zones[7].Count': -1 })
+    expect(s.x).toBe(2)
+    expect(s.seen!['Main.Zones[7].Count']).toBe(-1)
+  })
+
+  it('a change over the delta limit reaches a viewer already watching, by a snapshot', () => {
+    const { s, push } = shared()
+    push(1, { a: 'small' })
+    expect(s.seen).toEqual({ a: 'small' })
+    const big = { a: noise(2_000_000, 1) }
+    s.now += 2000
+    push(2, big)
+    push(3, big) // the gap is found here
+    expect(s.x).toBe(3)
+    expect(s.seen).toEqual(big)
+    expect(s.tooLarge).toBe(0)
+  })
+
+  it('a run over the snapshot limit is not sent, and says so once', () => {
+    const { s, push } = shared()
+    const huge = { a: noise(13_000_000, 1) }
+    push(1, huge)
+    push(2, huge)
+    expect(s.seen).toBeNull()
+    expect(s.tooLarge).toBe(1)
   })
 })

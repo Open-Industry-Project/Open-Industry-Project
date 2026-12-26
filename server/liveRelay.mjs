@@ -26,7 +26,8 @@ export const LIVE_PREFIX = 'live2|'
 const OLD_PREFIX = 'live1|'
 export const MAX_SNAPSHOT_CHARS = 8 * 1024 * 1024
 export const MAX_DELTA_CHARS = 1024 * 1024
-/** past this much backlog after the snapshot, the runner is asked for a fresh one, so a joiner's catch-up stays small */
+/** past this much backlog after the snapshot, and more than the snapshot itself, the runner is asked for a fresh one.
+ *  A joiner's catch-up stays small, and a large line does not spend its upload on snapshots. */
 export const REBASE_BACKLOG_CHARS = 1024 * 1024
 /** a runner that ignores the request: past this, joiners are not served from the backlog at all */
 export const MAX_BACKLOG_CHARS = 16 * 1024 * 1024
@@ -114,7 +115,7 @@ export class LiveRelay {
           st.backlog.push(payload)
           st.backlogChars += payload.length
           if (st.backlogChars > MAX_BACKLOG_CHARS) this.dropSnapshot(st)
-          else if (st.backlogChars > REBASE_BACKLOG_CHARS) this.ask(st, out)
+          else if (st.backlogChars > Math.max(REBASE_BACKLOG_CHARS, st.snapshot.length)) this.ask(st, out)
         }
         // a follower still waiting (its request was held back by the rate limit) is asked for again
         if ([...st.followers.values()].includes('waiting')) this.ask(st, out)

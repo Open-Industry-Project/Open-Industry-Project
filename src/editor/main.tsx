@@ -327,7 +327,12 @@ function joinLiveShare(
     const { running, packageEdit } = store.getState()
     const want = canShare && running && !packageEdit
     if (want && !sender) {
-      sender = new live.LiveShareSender(send, undefined, queued)
+      sender = new live.LiveShareSender(send, undefined, queued, () =>
+        store.showSaveNotice(
+          'This run is too large to share live',
+          'Other people in this shared project cannot watch it. Everything else in the project is still shared.',
+        ),
+      )
       liveChannel.out = sender
       setLocalStream(sender.stream)
     } else if (!want && sender) {
