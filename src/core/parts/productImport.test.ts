@@ -42,6 +42,20 @@ describe('a product model as an assembly', () => {
     expect(productPieces(model(PHONE, true)).map((p) => p.node)).toEqual(['TopCover', 'Carrier', 'Fuse', 'BottomCover'])
   })
 
+  it('reads through the wrapping node when nodes that draw nothing stand beside it', () => {
+    const names = ['TopCover', 'Carrier', 'Fuse', 'BottomCover']
+    const beside = (extra: object) => {
+      const json = model(PHONE, true) as { scenes: { nodes: number[] }[]; nodes: object[] }
+      json.scenes[0]!.nodes.push(json.nodes.push(extra) - 1)
+      return productPieces(json).map((p) => p.node)
+    }
+    // an empty, a light or a camera
+    expect(beside({ name: 'Light', translation: [0, 1, 0] })).toEqual(names)
+    expect(beside({ name: 'Colliders', mesh: 0, extensions: { KHR_node_visibility: { visible: false } } })).toEqual(names)
+    // a second node that draws is a piece of its own, so the level with both is the product's
+    expect(beside({ name: 'Stand', mesh: 0 })).toEqual(['Assembly', 'Stand'])
+  })
+
   it('proposes the lowest piece as the base and the rest from the bottom up, a piece inside before the cover over it', () => {
     expect(defaultProductOrder(productPieces(model(PHONE)))).toEqual(['Carrier', 'BottomCover', 'Fuse', 'TopCover'])
   })

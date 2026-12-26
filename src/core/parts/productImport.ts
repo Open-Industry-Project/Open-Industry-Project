@@ -12,7 +12,7 @@
 // second piece, which is the product's base, so the product can be lifted out of it and set down in another. A second
 // model of the finished product (finishedPart) can stand in for the pieces once the last one is on.
 
-import { isEmpty, meshLinkBox } from '../glbBox'
+import { drawnNodes, isEmpty, meshLinkBox } from '../glbBox'
 import type { Box3Like } from '../glbBox'
 import type { AssemblyDecl, AssemblyMode, AssemblySlot, PackageManifest, PartAsset, Vec3Tuple } from './partPackage'
 
@@ -35,13 +35,19 @@ const MIN_MASS = 0.005
 /**
  * The components of a product model: its named nodes that draw geometry, taken at the first level of the scene that
  * has more than one. A model exported under one wrapping node (a CAD assembly, a collection) is read through to what
- * is inside it. Names are kept only when unique, since a part keeps its node by name.
+ * is inside it, whatever stands beside it that draws nothing (an empty, a light, a hidden collider). Names are kept
+ * only when unique, since a part keeps its node by name.
  */
 export function productPieces(json: GltfJson): ProductPiece[] {
-  const nodes: GltfJson[] = json.nodes ?? []
+  const nodes = drawnNodes(json)
+  const draws = (i: number): boolean => nodes[i]?.mesh != null || (nodes[i]?.children ?? []).some(draws)
   let level: number[] = json.scenes?.[json.scene ?? 0]?.nodes ?? []
-  // descend through single wrappers that draw nothing themselves
-  while (level.length === 1 && nodes[level[0]!]?.mesh == null && (nodes[level[0]!]?.children ?? []).length > 0) level = nodes[level[0]!].children
+  // descend while one node holds all that is drawn and draws nothing itself
+  for (;;) {
+    const drawing = level.filter(draws)
+    if (drawing.length !== 1 || nodes[drawing[0]!].mesh != null) break
+    level = nodes[drawing[0]!].children
+  }
   const count = new Map<string, number>()
   for (const n of nodes) if (typeof n?.name === 'string') count.set(n.name, (count.get(n.name) ?? 0) + 1)
   const out: ProductPiece[] = []
