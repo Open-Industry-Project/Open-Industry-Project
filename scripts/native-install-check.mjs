@@ -36,9 +36,9 @@ async function until(what, check) {
 }
 
 /** The program shows the editor and finds the native parts beside it. */
-async function start(exe) {
+async function start(exe, updated = false) {
   const { page, child } = await openNative({ dir: mkdtempSync(join(tmpdir(), 'oip-start-')), exe,
-    size: { width: 1200, height: 800 }, launcher: exe.endsWith('.AppImage') })
+    size: { width: 1200, height: 800 }, launcher: exe.endsWith('.AppImage'), updated })
   child.on('exit', (code, signal) => { if (code !== 0) console.error('The program ended with', signal ?? code) })
   await page.waitForFunction(() => window.__oip?.store?.getState().projectName, null, { timeout: 60000 })
   assert.ok(await page.evaluate(() => window.crossOriginIsolated))
@@ -172,6 +172,7 @@ assert.equal(JSON.parse(readFileSync(join(folder, 'release.json'), 'utf8')).vers
 const link = `${hive}\\Software\\Classes\\openindustry\\shell\\open\\command`
 assert.ok(execFileSync('reg', ['query', link, '/ve'], { encoding: 'utf8' }).includes(`"${exe}" "%1"`))
 await start(exe)
+if (!allUsers) await start(exe, true)
 // The uninstaller goes on from a copy of itself after this returns.
 execFileSync(now.remove, [allUsers ? '/allusers' : '/currentuser', '/S'], { stdio: 'inherit' })
 await until('the app is removed', () => !existsSync(exe) && !entry(hive))

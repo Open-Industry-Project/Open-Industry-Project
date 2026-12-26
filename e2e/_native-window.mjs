@@ -14,14 +14,16 @@ function clean(dir) {
   }
 }
 
-/** `launcher`: `exe` starts the program as a process of its own, as an AppImage does. */
-export async function openNative({ dir, size, exe, scale = 1, project, link, launcher = false }) {
+/** `launcher`: `exe` starts the program as a process of its own, as an AppImage does.
+ *  `updated`: start it as the Windows installer does after an update. */
+export async function openNative({ dir, size, exe, scale = 1, project, link, launcher = false, updated = false }) {
   clean(dir)
   const port = await freePort()
   const endpoint = 'http://127.0.0.1:' + port
   const args = ['--bench', dir, '--width', String(size.width), '--height', String(size.height)]
   if (project) args.push('--project', project)
   if (link) args.push(link)
+  if (updated) args.push('--updated')
   const child = ownSpawn(exe, args, { stdio: 'inherit', windowsHide: true, env: { ...process.env,
     OIP_CEF_DEBUG_PORT: String(port), OIP_CEF_SCALE: String(scale) } })
   child.on('exit', () => spawnedPids.delete(child.pid))

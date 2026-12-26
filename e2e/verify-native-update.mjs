@@ -39,7 +39,7 @@ let app
 async function open(name) {
   const dir = join(root, name)
   mkdirSync(dir)
-  app = await openNative({ dir, exe, size: { width: 1200, height: 800 } })
+  app = await openNative({ dir, exe, size: { width: 1200, height: 800 }, updated: true })
   return { dir, page: app.page }
 }
 

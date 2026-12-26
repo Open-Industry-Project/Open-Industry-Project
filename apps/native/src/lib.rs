@@ -80,6 +80,8 @@ impl Options {
             if flag == "--no-sandbox" {
                 return Err("This system does not let the AppImage protect itself with Chromium's sandbox. Install the .deb package instead, from https://www.openindustryproject.org/#desktop".into());
             }
+            // The Windows installer starts the app with this after an update. It has no value.
+            if flag == "--updated" { continue; }
             let value = args
                 .next()
                 .ok_or_else(|| format!("Missing {flag} argument"))?;
