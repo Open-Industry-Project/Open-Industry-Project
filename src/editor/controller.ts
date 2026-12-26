@@ -30,6 +30,7 @@ import type { MqttPublisherStatus } from './links/mqttPublisherStatus'
 import type { LiveChanges, LiveSource } from './links/liveLink'
 import { liveChanges } from './controller/liveChanges'
 import { LateScripts } from './controller/lateScripts'
+import { draftAtCrosshair } from './comments/commentSession'
 import { LiveSourceState } from './controller/liveSource'
 import { programOutOfDate, type ReloadBlocker } from './program/programReload'
 import { withProgramCompiler } from './program/compiledProgram'
@@ -1492,6 +1493,8 @@ export class EditorController {
       this.view.setPilotActive(true, {
         onExit: this.pilotExit, onInteract: this.pilotInteract,
         onCarry: () => pilotOps.pilotCarryTick(this.pilot, this),
+        onComment: () => draftAtCrosshair(this.store, this.view),
+        onToggleView: () => this.store.setPilotThirdPerson(!this.store.getState().pilotThirdPerson),
       })
     } else if (this.prevMode === 'pilot' && s.mode !== 'pilot') {
       pilotOps.dropCarried(this.pilot, this)
@@ -1501,6 +1504,11 @@ export class EditorController {
       // (a device the character operated stays as it was left: Use is one model in and out of walk mode, and
       // what it holds is shown and reset in the Inspector. The walk's own state - dock doors, flex shapes - was
       // dropped by the store in the same change.)
+    }
+    if (s.mode === 'pilot') {
+      this.view.setPilotThirdPerson(s.pilotThirdPerson)
+      // the comment box takes the keys and the pointer while it is open
+      this.view.setPilotPaused(s.commentUi.draft !== null)
     }
     this.prevMode = s.mode
     // tool / Use-Trackball / space all change which handle (or the interior trackball
@@ -1811,7 +1819,7 @@ export class EditorController {
     cargoOps.selectBox(this, box, shift)
   }
 
-  // --- pilot mode (first-person walk-around) -------------------------------
+  // --- pilot mode (walk-around) -------------------------------
   // Implemented in ./controller/pilot.ts; these arrow-fn fields keep stable callback
   // identities for view.setPilotActive (see onStoreChange).
 

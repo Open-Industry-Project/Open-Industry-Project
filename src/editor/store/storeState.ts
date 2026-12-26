@@ -20,6 +20,7 @@ import {
   readGridSnap,
   readLiveSnap,
   readShowGrid,
+  readPilotThirdPerson,
   readShowComments,
   readShowNotes,
   readShowStats,
@@ -261,7 +262,7 @@ export interface EditorState {
   sideGuardMode: boolean
   /** guard-openings mode: the opening clicked last (a row of the selected part's guardOpenings, on one wall) */
   selectedGuardOpening: { index: number; guard: 'left' | 'right' } | null
-  /** 'pilot' is the first-person walk-around mode */
+  /** 'pilot' is the walk-around mode */
   mode: 'idle' | 'placing' | 'pilot'
   placingType: PartType | null
   /** when placing a 'part' instance, the package id being placed (drives the catalog card highlight) */
@@ -368,6 +369,8 @@ export interface EditorState {
   listSelect: ListSelectMenu | null
   /** pilot-mode crosshair prompt ('Pick up' / 'Drop'); null shows no prompt */
   pilotPrompt: string | null
+  /** pilot mode shows the walking person from behind instead of through their eyes (this browser's choice) */
+  pilotThirdPerson: boolean
   /**
    * Dock-door leaves the walking character has used this walk session: building id → the leaf keys that
    * building shows open. Walk mode is a session, not authoring - what the character does is never committed,
@@ -570,6 +573,7 @@ export function initialEditorState(scene: SceneJSON | undefined, stProgram: stri
     collab: false,
     listSelect: null,
     pilotPrompt: null,
+    pilotThirdPerson: readPilotThirdPerson(),
     walkDoors: null,
     walkFlex: null,
     usedIds: [],

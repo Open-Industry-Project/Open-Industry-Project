@@ -161,7 +161,7 @@ export const KEY_BINDINGS = [
 
   // --- simulation ----------------------------------------------------------
   { id: 'sim.use', mode: 'editor', group: 'Simulation', label: 'Use selected part', keys: ['KeyC'], hint: 'blade stops, transfers; freezes selected live cargo' },
-  { id: 'pilot.enter', mode: 'editor', group: 'Simulation', label: 'Pilot mode', keys: ['KeyP'], hint: 'first-person walk-around' },
+  { id: 'pilot.enter', mode: 'editor', group: 'Simulation', label: 'Pilot mode', keys: ['KeyP'], hint: 'walk around the scene' },
   // The transport, bound by the app (editor/App.tsx) so the browser has one, and in the desktop app beside the
   // menu's F5 / F6 / Shift+F5 (commands.ts `accelerator`: different chords, so nothing fires twice). Not F5 in
   // the browser: the page owns it, and a Ctrl+F5 hard reload can't be prevented. Space is what a web visitor
@@ -239,6 +239,8 @@ export const KEY_BINDINGS = [
   { id: 'pilot.right', mode: 'pilot', group: 'Pilot mode', label: 'Strafe right', keys: ['KeyD'], anyModifiers: true },
   { id: 'pilot.sprint', mode: 'pilot', group: 'Pilot mode', label: 'Run', keys: ['Shift'], match: 'logical', anyModifiers: true, hint: 'hold' },
   { id: 'pilot.interact', mode: 'pilot', group: 'Pilot mode', label: 'Use / pick up', keys: ['KeyE', 'KeyF'], anyModifiers: true },
+  { id: 'pilot.view', mode: 'pilot', group: 'Pilot mode', label: 'First or third person', keys: ['KeyV'] },
+  { id: 'pilot.comment', mode: 'pilot', group: 'Pilot mode', label: 'Comment on what the crosshair is on', keys: ['KeyK'] },
   { id: 'pilot.exit', mode: 'pilot', group: 'Pilot mode', label: 'Leave pilot mode', keys: ['Escape', 'KeyP'] },
 ] as const satisfies readonly KeyBinding[]
 

@@ -50,13 +50,14 @@ test('what a visitor adds is a comment the app accepts, and only the comments ch
   doc.getMap('parts').set('belt_1', 'as it was')
   seed(doc, 'c-1', { number: 7 })
   assert.equal(write(doc, send(add())), null)
-  assert.equal(write(doc, send(add({ target: { kind: 'point', at: [1, 0, 2] } }), uuid(2))), null)
+  assert.equal(write(doc, send(add({ target: { kind: 'point', at: [1, 0, 2] }, view: { ...add().view, person: { position: [3, 0, 3], yaw: 0.8 } } }), uuid(2))), null)
   assert.equal(write(doc, send(reply(), uuid(3))), null)
   const checked = validateComments(read(doc))
   assert.deepEqual(checked.errors, undefined)
   const byNumber = checked.comments.toSorted((a, b) => a.number - b.number)
   assert.deepEqual(byNumber.map((c) => c.number), [7, 8, 9])
   assert.equal(byNumber[0].replies[0].text, 'agreed')
+  assert.deepEqual(byNumber[2].view.person, { position: [3, 0, 3], yaw: 0.8 })
   assert.equal(byNumber[1].author.kind, 'person')
   assert.equal(byNumber[1].created, '2026-01-31T00:00:00.000Z', "the server's clock, not the sender's")
   assert.equal(doc.getMap('parts').get('belt_1'), 'as it was')
@@ -111,6 +112,8 @@ test('a request the app never sends is refused', () => {
     add({ target: { kind: 'part', part: 'x'.repeat(201), name: 'x', offset: [0, 0, 0] } }),
     add({ view: { position: [0, 0, 0], target: [0, 0, 0], projection: 'fisheye' } }),
     add({ view: { position: [0, 0, 0], target: [0, 0, 0] } }),
+    add({ view: { position: [0, 0, 0], target: [0, 0, 0], projection: 'perspective', person: { position: [0, 0], yaw: 0 } } }),
+    add({ view: { position: [0, 0, 0], target: [0, 0, 0], projection: 'perspective', person: { position: [0, 0, 0], yaw: '0' } } }),
     reply({ comment: '../../x' }),
     reply({ comment: 5 }),
     reply({ replyId: 'r-1' }),

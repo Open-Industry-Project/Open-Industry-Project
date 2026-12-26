@@ -4,6 +4,7 @@
 
 import { bodyAabb } from '../../core/cargoAssembly'
 import { isCargoPart } from '../../core/frame'
+import { defineMessages, t } from '../../core/i18n'
 import { quatFromYXZ } from '../../core/math'
 import { partDisplayNames } from '../../core/parts/partDisplayName'
 import { partFootprint } from '../../core/parts/partGeometry'
@@ -17,9 +18,13 @@ import { mayComment } from '../store/storeComments'
 
 type Point = [number, number, number]
 
+const M = defineMessages('commentSession', {
+  nothingAhead: 'Nothing to comment on there. Point the crosshair at a part or the floor.',
+})
+
 /** The scene is on screen and its comments can be drawn over it. The Part Editor shows a part alone, not the line. */
 export function commentsVisible(s: EditorState): boolean {
-  return !s.presenting && !s.presentLocked && !s.packageEdit && s.mode !== 'pilot'
+  return !s.presenting && !s.presentLocked && !s.packageEdit
 }
 
 export function canComment(s: EditorState): boolean {
@@ -29,7 +34,7 @@ export function canComment(s: EditorState): boolean {
 /** Wait for the click that says where the next comment goes (K, Add Comment). A second press stops waiting. */
 export function startCommentPlacement(store: EditorStore): void {
   const s = store.getState()
-  if (!canComment(s)) return
+  if (!canComment(s) || s.mode === 'pilot') return // the walking person has a crosshair: draftAtCrosshair
   if (s.commentUi.placing) {
     store.setCommentUi({ placing: false })
     return
@@ -51,7 +56,9 @@ export function currentView(view: IRenderView): CommentView {
 
 function startDraft(store: EditorStore, view: IRenderView, target: CommentTarget): void {
   store.setShowComments(true)
-  store.setCommentUi({ placing: false, draft: { target, view: currentView(view) } })
+  // only a person's own comment keeps where they stand, not one an agent writes
+  const person = view.pilotStanding()
+  store.setCommentUi({ placing: false, draft: { target, view: { ...currentView(view), ...(person ? { person } : {}) } } })
 }
 
 /** The document's part under a hit, or undefined for one a comment cannot follow: the building, and cargo a run moves. */
@@ -75,6 +82,18 @@ export function draftAtScreen(store: EditorStore, view: IRenderView, x: number, 
   const part = followable(store, surface?.partId)
   startDraft(store, view, part ? targetOnPart(part, nameOf(store.documentScene().parts, part), at) : { kind: 'point', at })
   return true
+}
+
+/** Start a comment on what the walking person's crosshair is on, at any distance: a part, a wall or the floor. */
+export function draftAtCrosshair(store: EditorStore, view: IRenderView): void {
+  if (!canComment(store.getState())) return
+  const seen = view.pilotSurface()
+  if (!seen) {
+    store.flashViewportHint(t(M.nothingAhead))
+    return
+  }
+  const part = followable(store, seen.partId)
+  startDraft(store, view, part ? targetOnPart(part, nameOf(store.documentScene().parts, part), seen.point) : { kind: 'point', at: seen.point })
 }
 
 /** The top of a part's middle, for a comment made without a click on it. */

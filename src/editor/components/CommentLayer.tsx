@@ -24,6 +24,8 @@ const M = defineMessages('commentLayer', {
 
 const BOX_W = 260
 const BOX_H = 150
+/** a pin this close (px) to the walking person's crosshair shows what it says, since they have no pointer to hover with */
+const READ_WITHIN = 30
 
 interface ShownPin extends CommentPin {
   x: number
@@ -39,6 +41,16 @@ export function CommentLayer({ store, state, view }: { store: EditorStore; state
   const { placing, draft, open } = state.commentUi
   const [pins, setPins] = useState<readonly ShownPin[]>([])
   const [box, setBox] = useState<{ x: number; y: number } | null>(null)
+  const walking = state.mode === 'pilot'
+  const [readId, setReadId] = useState<string | null>(null)
+
+  // the open comment's writer, where they stood. Someone walking has their own figure for scale.
+  const person = walking ? undefined : state.comments.find((c) => c.id === open)?.view.person
+  useEffect(() => {
+    if (!person) return
+    view.setStandIn(person)
+    return () => view.setStandIn(null)
+  }, [view, person])
 
   useEffect(() => {
     let raf = 0
@@ -67,6 +79,18 @@ export function CommentLayer({ store, state, view }: { store: EditorStore; state
         next.push({ ...pin, x, y })
         key += `${pin.comment.id}:${x},${y}|`
       }
+      let reading: string | null = null
+      if (s.mode === 'pilot' && !s.commentUi.draft) {
+        let near = READ_WITHIN
+        for (const pin of next) {
+          const off = Math.hypot(pin.x - rect.width / 2, pin.y - rect.height / 2)
+          if (off < near) {
+            near = off
+            reading = pin.comment.id
+          }
+        }
+      }
+      setReadId(reading)
       const d = s.commentUi.draft
       if (d) {
         const at = targetPoint(d.target, d.target.kind === 'part' ? parts.find((p) => p.id === (d.target as { part: string }).part) : undefined)
@@ -107,9 +131,10 @@ export function CommentLayer({ store, state, view }: { store: EditorStore; state
     view.pointerDownThrough(e.nativeEvent)
   }
 
-  const busy = placing || state.mode === 'placing'
+  const busy = placing || walking || state.mode === 'placing'
+  const read = walking ? pins.find((p) => p.comment.id === readId) : undefined
   return (
-    <div className={`comment-layer${busy ? ' busy' : ''}`} ref={layer}>
+    <div className={`comment-layer${busy ? ' busy' : ''}${walking && draft ? ' over-walk' : ''}`} ref={layer}>
       {placing && (
         <>
           <div
@@ -137,6 +162,12 @@ export function CommentLayer({ store, state, view }: { store: EditorStore; state
           {c.number}
         </button>
       ))}
+      {read && (
+        <div className="comment-read" data-testid="comment-read" style={{ left: read.x, top: read.y }}>
+          <b>{read.comment.author.name}</b>
+          <span>{read.comment.text}</span>
+        </div>
+      )}
       {draft && box && <CommentBox key={JSON.stringify(draft)} store={store} draft={draft} x={box.x} y={box.y} />}
     </div>
   )

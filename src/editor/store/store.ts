@@ -37,6 +37,7 @@ import {
   GRIDSNAP_KEY,
   LIVESNAP_KEY,
   SHOWGRID_KEY,
+  PILOTVIEW_KEY,
   SHOWCOMMENTS_KEY,
   SHOWNOTES_KEY,
   SHOWSTATS_KEY,
@@ -1347,6 +1348,12 @@ export class EditorStore {
   exitPilot(): void {
     if (this.state.mode !== 'pilot') return
     this.setState({ mode: 'idle', pilotPrompt: null })
+  }
+
+  setPilotThirdPerson(pilotThirdPerson: boolean): void {
+    if (pilotThirdPerson === this.state.pilotThirdPerson) return
+    this.setState({ pilotThirdPerson })
+    persistPref(PILOTVIEW_KEY, String(pilotThirdPerson))
   }
 
   setPilotPrompt(prompt: string | null): void {

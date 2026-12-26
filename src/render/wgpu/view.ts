@@ -217,10 +217,16 @@ class WgpuView implements IRenderView {
   pilotLookParts() { return this.walk.parts() }
   pilotLookLink(id: string) { return this.walk.link(id) }
   pilotLookDockLeaf() { return this.walk.door() }
-  pilotHoldPoint() { return this.walk.held }
+  pilotHoldPoint(size?: Arg<'pilotHoldPoint'>) { return this.walk.held(size) }
+  pilotHeadroom() { return this.walk.headroom }
+  pilotStanding() { return this.walk.standing }
+  setStandIn(person: Arg<'setStandIn'>) { this.walk.setStandIn(person) }
   setPilotSpeedLimit(limit: number | null) { this.walk.speedLimit = limit }
   pilotBodyPosition() { return this.walk.pose?.position ?? null }
   pilotPose() { return this.walk.pose }
+  pilotSurface() { return this.walk.surface() }
+  setPilotThirdPerson(on: boolean) { this.walk.setThirdPerson(on) }
+  setPilotPaused(paused: boolean) { this.walk.setPaused(paused) }
   pilotSetMove(fwd: number, strafe: number) { this.walk.move(fwd, strafe) }
   pilotLook(x: number, y: number) { this.walk.look(x, y) }
   pilotInteract() { this.walk.interact() }

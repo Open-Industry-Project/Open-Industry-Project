@@ -37,6 +37,29 @@
 /* the app's own button hover would pale the pin under its number */
 .comment-pin:hover { z-index: 2; filter: brightness(1.12); }
 
+/* the walking person's box goes over the touch controls, which cover the viewport (.pilot-touch, 6) */
+.comment-layer.over-walk { z-index: 7; }
+.comment-read {
+  position: absolute;
+  z-index: 2;
+  transform: translate(-50%, calc(-100% - 18px));
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+  width: max-content;
+  max-width: 280px;
+  padding: 6px 9px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.comment-read b { display: block; color: var(--text-dim); font-size: 11px; }
+
 .comment-box {
   position: absolute;
   z-index: 3;

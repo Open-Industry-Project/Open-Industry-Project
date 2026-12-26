@@ -28,7 +28,7 @@ type EdState = ReturnType<EditorController['store']['getState']>
 /** What the walking character holds, and the memo behind its "In auto" prompt: session state, never the document. */
 export class PilotState {
   // The body keeps its frame id while a spawner box is promoted to a part.
-  carry: { partId: string; frameId: number; target?: Pick<BoxPick, 'position' | 'rotationY'> } | null = null
+  carry: { partId: string; frameId: number; size: BoxPick['size']; target?: Pick<BoxPick, 'position' | 'rotationY'> } | null = null
   // pilot mode: the flex conveyor end (or control point) the character is holding (pulled to the hold point each
   // rendered frame, a walk-session overlay: store.walkFlex); null otherwise
   flex: { partId: string; grip: FlexGrip; at: number; towing: boolean } | null = null
@@ -85,7 +85,8 @@ export function pilotInteract(p: PilotState, ec: PilotDeps): void {
         // sim's one-holder table, sim/bodyHolds.ts claim). So only the pin's bookkeeping is left to drop here.
         ec.frozenCargo.delete(partId)
         ec.sim.holdBody(partId, true)
-        p.carry = { partId, frameId: box.frameId }
+        p.carry = { partId, frameId: box.frameId, size: box.size }
+        ec.view.setPilotSpeedLimit(CARRY_SPEED)
         ec.store.setPilotPrompt('Drop')
       }
       return
@@ -208,6 +209,9 @@ function idleUsePart(ec: PilotDeps, partId: string, link?: string): void {
   const params = ((part as SdkPart).params ?? {}) as Record<string, ParamValue>
   ec.pressIdle(partId, idleKey(pkg.behavior, params, zones), () => IdleUseSession.open(pkg.behavior, params, zones, rigJointsJson(pkg.geometry), posableArraysJson(pkg.geometry)), link)
 }
+
+/** walking speed with a box in the hands, m/s: an ordinary walk */
+const CARRY_SPEED = 1.4
 
 /** how far from the hands a flex conveyor's control point can be and still be taken hold of, metres */
 const FLEX_REACH = 2.5
@@ -334,6 +338,7 @@ export function dropCarried(p: PilotState, ec: PilotDeps): void {
   if (!p.carry) return
   ec.sim.holdBody(p.carry.partId, false)
   p.carry = null
+  ec.view.setPilotSpeedLimit(null)
   ec.store.setPilotPrompt(null)
 }
 
@@ -357,6 +362,7 @@ export function pilotFrameTick(p: PilotState, ec: PilotDeps, frame: Pick<BoxFram
   if (replacement >= 0) carry.frameId = frame.ids[replacement]!
   else {
     p.carry = null
+    ec.view.setPilotSpeedLimit(null)
     ec.store.setPilotPrompt(null)
   }
 }
@@ -367,14 +373,14 @@ export function pilotCarryTick(p: PilotState, ec: Pick<EditorController, 'store'
   if (!carry) return null
   const s = ec.store.getState()
   if (!s.running || s.paused || ec.recording.preview) return null
-  const hold = ec.view.pilotHoldPoint()
+  const hold = ec.view.pilotHoldPoint(carry.size)
   if (!hold) return null
   const last = carry.target
   if (!last || last.rotationY !== hold.rotationY || hold.position.some((v, i) => v !== last.position[i])) {
     ec.sim.setHoldTarget(carry.partId, hold.position, hold.rotationY)
     carry.target = hold
   }
-  return { frameId: carry.frameId, timeScale: s.timeScale }
+  return { frameId: carry.frameId, size: carry.size, timeScale: s.timeScale }
 }
 
 /**

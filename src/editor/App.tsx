@@ -120,7 +120,7 @@ import {
   type DockSide,
   type DockSlotId,
 } from './dockLayout'
-import { commentsVisible } from './comments/commentSession'
+import { canComment, commentsVisible, draftAtCrosshair } from './comments/commentSession'
 import { acceleratorCommand, commandEnabled, runCommand, setCommandCtx, type CommandUi } from './commands'
 import type { EditorStore } from './store/store'
 import type { ProjectJSON } from '../core/project/project'
@@ -474,6 +474,12 @@ function nullView(): IRenderView {
     setPilotSpeedLimit() {},
     pilotBodyPosition: () => null,
     pilotPose: () => null,
+    pilotSurface: () => null,
+    pilotHeadroom: () => null,
+    pilotStanding: () => null,
+    setStandIn() {},
+    setPilotThirdPerson() {},
+    setPilotPaused() {},
     pilotSetMove() {},
     pilotLook() {},
     pilotInteract() {},
@@ -1465,9 +1471,9 @@ export function App({ store, sim, ctrlRef }: AppProps) {
         {placingNote && !presenting
           ? <div className="viewport-hint" role="status">{t(isTouch ? M.placeNoteTouch : M.placeNote)}</div>
           : state.viewportHint && !presenting && <ViewportHint hint={state.viewportHint} store={store} pilot={state.mode === 'pilot'} />}
-        {state.mode === 'pilot' && <PilotHud prompt={state.pilotPrompt} />}
+        {state.mode === 'pilot' && <PilotHud view={view} scene={state.scene} prompt={state.pilotPrompt} canComment={canComment(state)} />}
         {state.mode === 'pilot' && isTouch && view && (
-          <PilotTouchControls view={view} store={store} prompt={state.pilotPrompt} />
+          <PilotTouchControls view={view} store={store} prompt={state.pilotPrompt} onComment={canComment(state) ? () => draftAtCrosshair(store, view) : null} />
         )}
         {/* the toolbar's pilot button is hidden on the mobile layout; give touch users this FAB
             instead. Large touch tablets keep the toolbar button (room to spare), so no FAB there. */}

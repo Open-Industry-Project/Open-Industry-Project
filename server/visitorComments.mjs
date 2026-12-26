@@ -80,9 +80,18 @@ function target(raw) {
 }
 
 function view(raw) {
-  onlyKeys(raw, ['position', 'target', 'projection'], 'view')
+  onlyKeys(raw, ['position', 'target', 'projection', 'person'], 'view')
   if (raw.projection !== 'perspective' && raw.projection !== 'orthographic') throw new BadRequest('view.projection must be perspective or orthographic')
-  return { position: point(raw.position, 'view.position'), target: point(raw.target, 'view.target'), projection: raw.projection }
+  return {
+    position: point(raw.position, 'view.position'), target: point(raw.target, 'view.target'), projection: raw.projection,
+    ...(raw.person === undefined ? {} : { person: person(raw.person) }),
+  }
+}
+
+function person(raw) {
+  onlyKeys(raw, ['position', 'yaw'], 'view.person')
+  if (typeof raw.yaw !== 'number' || !Number.isFinite(raw.yaw)) throw new BadRequest('view.person.yaw must be a number')
+  return { position: point(raw.position, 'view.person.position'), yaw: raw.yaw }
 }
 
 /**

@@ -34,6 +34,8 @@ export interface CommentView {
   position: [number, number, number]
   target: [number, number, number]
   projection: 'perspective' | 'orthographic'
+  /** where the writer stood, feet and heading (radians), when they wrote it walking in third person */
+  person?: { position: [number, number, number]; yaw: number }
 }
 
 export interface CommentReply {
@@ -138,10 +140,18 @@ function checkView(raw: unknown, at: string, errors: string[]): void {
     errors.push(`${at} must be { position, target, projection }`)
     return
   }
-  onlyKeys(raw, ['position', 'target', 'projection'], at, errors)
+  onlyKeys(raw, ['position', 'target', 'projection', 'person'], at, errors)
   checkPoint(raw.position, `${at}.position`, errors)
   checkPoint(raw.target, `${at}.target`, errors)
   if (raw.projection !== 'perspective' && raw.projection !== 'orthographic') errors.push(`${at}.projection must be perspective or orthographic`)
+  if (raw.person === undefined) return
+  if (!isRecord(raw.person)) {
+    errors.push(`${at}.person must be { position, yaw }`)
+    return
+  }
+  onlyKeys(raw.person, ['position', 'yaw'], `${at}.person`, errors)
+  checkPoint(raw.person.position, `${at}.person.position`, errors)
+  if (typeof raw.person.yaw !== 'number' || !Number.isFinite(raw.person.yaw)) errors.push(`${at}.person.yaw must be a number`)
 }
 
 function checkReply(raw: unknown, at: string, errors: string[]): void {

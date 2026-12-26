@@ -1,11 +1,18 @@
 import { useEffect, useRef } from 'react'
 import type { IRenderView } from '../../render/api'
-import type { PilotPose } from '../../collab/session'
+import type { PeerView, PilotPose } from '../../collab/session'
 import { getPeers, presenceColor, setLocalCursor, setLocalPilot } from '../../collab/session'
 import type { EditorStore } from '../store/store'
 
-/** the avatar marker tracks the head; pilot poses are feet positions (eye height above) */
-const PILOT_EYE = 1.6 // render/viewport/pilot.ts PILOT_EYE_HEIGHT
+/** Pilot poses are feet positions. The eye is this far above them, and the name goes just over the figure's head. */
+const PILOT_EYE = 1.6 // render/scene/walkSettings.ts PILOT_EYE_HEIGHT
+const NAME_AT = 1.86 // over FIGURE_HEIGHT, render/scene/figure.ts
+
+/** whether a walking peer's camera is at their own head, not behind them in third person. Both come from the same
+ *  peer, so following them late does not matter. An unpublished camera counts as at the head. */
+function seesFromHead(at: PilotPose, camera: PeerView | null): boolean {
+  return !camera || Math.hypot(camera.px - at.x, camera.py - at.y - PILOT_EYE, camera.pz - at.z) < 0.8
+}
 
 /** true once a pilot pose has moved/turned enough to be worth re-broadcasting (anti-flood) */
 function pilotMoved(a: PilotPose, b: PilotPose): boolean {
@@ -143,13 +150,13 @@ export function PresenceOverlay({ view, store }: { view: IRenderView; store: Pic
       }
 
       // The peer whose camera this client's camera follows (the same test as LiveCamera.wanted). Their avatar and
-      // name are left out: the followed camera eases toward their 10 Hz view, so it trails their pilot pose, and a
-      // peer walking forward would otherwise have their own capsule in front of the follower's lens.
+      // name are left out while they look through their own eyes: the followed camera eases toward their 10 Hz view, so it trails their pilot pose, and a
+      // peer walking forward would otherwise have their own figure in front of the follower's lens.
       const s = store.getState()
       const lens = s.liveTarget && !s.liveViewDetached && s.mode !== 'pilot' && !view.isVRPresenting?.() ? s.liveTarget.who : null
 
       const live = new Set<string>()
-      // peer pilot poses to reconcile into in-world 3D capsule avatars (collected this frame)
+      // peer pilot poses to reconcile into in-world 3D figures (collected this frame)
       const avatars: { id: number; color: string; position: [number, number, number]; yaw: number }[] = []
       for (const peer of getPeers()) {
         // The peer's color lands in inline styles and an SVG fill below. getPeers() already reduced it
@@ -201,17 +208,17 @@ export function PresenceOverlay({ view, store }: { view: IRenderView; store: Pic
             place(el, s)
           }
         }
-        // the peer's first-person presence while piloting: an in-world 3D capsule avatar (added
+        // the peer's presence while piloting: an in-world 3D figure (added
         // below via setPilotAvatars, so it's occluded by real geometry) plus a DOM name billboard
         // floating above their head for crisp, depth-independent legibility
-        if (peer.pilot && peer.clientId !== lens) {
+        if (peer.pilot && !(peer.clientId === lens && seesFromHead(peer.pilot, peer.view))) {
           avatars.push({
             id: peer.clientId,
             color,
             position: [peer.pilot.x, peer.pilot.y, peer.pilot.z],
             yaw: peer.pilot.yaw,
           })
-          const head = view.worldToScreen(peer.pilot.x, peer.pilot.y + PILOT_EYE, peer.pilot.z)
+          const head = view.worldToScreen(peer.pilot.x, peer.pilot.y + NAME_AT, peer.pilot.z)
           if (head.visible) {
             const key = `pilot:${peer.clientId}`
             live.add(key)
@@ -227,7 +234,7 @@ export function PresenceOverlay({ view, store }: { view: IRenderView; store: Pic
           }
         }
       }
-      // reconcile the in-world capsule avatars with whoever is piloting this frame
+      // reconcile the in-world figures with whoever is piloting this frame
       view.setPilotAvatars(avatars)
       // drop markers for peers/selections that vanished this frame
       for (const [key, el] of nodes) {
@@ -258,7 +265,7 @@ export function PresenceOverlay({ view, store }: { view: IRenderView; store: Pic
       window.removeEventListener('pointerout', onLeave)
       for (const el of nodes.values()) el.remove()
       nodes.clear()
-      view.setPilotAvatars([]) // tear down the in-world capsule avatars
+      view.setPilotAvatars([]) // tear down the in-world figures
       setLocalCursor(null)
       setLocalPilot(null)
     }

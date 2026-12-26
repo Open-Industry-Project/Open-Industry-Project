@@ -257,8 +257,12 @@ export interface PilotHandlers {
   onExit: () => void
   /** the user pressed interact (E / F / click) - pick up or drop carried cargo */
   onInteract: () => void
+  /** the user asked for the other camera, first or third person */
+  onToggleView?: () => void
+  /** the user asked to comment on what the crosshair is on */
+  onComment?: () => void
   /** Update the hold target after the camera moves. Only a live carry needs interpolation. */
-  onCarry?: () => { frameId: number; timeScale: number } | null
+  onCarry?: () => { frameId: number; size: [number, number, number]; timeScale: number } | null
 }
 
 /**
@@ -673,7 +677,7 @@ export interface IRenderView {
    */
   worldToScreen(x: number, y: number, z: number): { x: number; y: number; visible: boolean }
 
-  // Pilot mode (first-person walk-around): a grounded capsule with
+  // Pilot mode (walk-around, first or third person): a grounded capsule with
   // gravity/jump, pointer-lock mouse-look, and raycast world collision.
   /** enter/leave pilot mode; handlers route in-viewport exit/interact back to the editor */
   setPilotActive(active: boolean, handlers?: PilotHandlers): void
@@ -685,8 +689,21 @@ export interface IRenderView {
   pilotLookLink(partId: string): string | null
   /** the dock-door leaf (owning building id + leaf key) under the pilot crosshair within reach, or null */
   pilotLookDockLeaf(): { partId: string; leafKey: string } | null
-  /** world hold point in front of the pilot camera for carried cargo, or null when not piloting */
-  pilotHoldPoint(): { position: [number, number, number]; rotationY: number } | null
+  /** where the hands are, or null when not piloting: in front of the body for a box of this full `size` (length, height,
+   *  width), else the point ahead of the camera that a flex conveyor's end is pulled to */
+  pilotHoldPoint(size?: readonly [number, number, number]): { position: [number, number, number]; rotationY: number } | null
+  /** the surface under the pilot crosshair at any distance, or null: where a comment made while walking goes */
+  pilotSurface(): { point: [number, number, number]; partId: string | undefined } | null
+  /** the clearance under what has just stopped the walking person's head, metres, or null */
+  pilotHeadroom(): number | null
+  /** where the walking person stands while the camera is behind them, or null in first person */
+  pilotStanding(): { position: [number, number, number]; yaw: number } | null
+  /** show a standing person for scale, as a comment written in third person keeps one; null removes them */
+  setStandIn(person: { position: [number, number, number]; yaw: number } | null): void
+  /** third-person camera while walking (a headset stays first person) */
+  setPilotThirdPerson(on: boolean): void
+  /** hand the keys and the pointer to a box being typed in, without leaving pilot mode; false takes them back */
+  setPilotPaused(paused: boolean): void
   /** cap the pilot's walking speed (m/s) while it hauls something heavy, a flex conveyor's end; null frees it */
   setPilotSpeedLimit(limit: number | null): void
   /** feet position of the active pilot for the sim-side push-body capsule, or null when not piloting */
@@ -701,7 +718,7 @@ export interface IRenderView {
   pilotInteract(): void
   /** whether Use would act on what the walk is aiming at (the prompt is non-empty); VR colours its laser with it */
   setPilotAimLive(live: boolean): void
-  /** reconcile in-world peer pilot avatars (collab presence capsules); pass [] to clear */
+  /** reconcile in-world peer pilot avatars (collab presence figures); pass [] to clear */
   setPilotAvatars(avatars: ReadonlyArray<{ id: number; color: string; position: [number, number, number]; yaw: number }>): void
 
   /**

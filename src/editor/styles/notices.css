@@ -49,8 +49,8 @@
   box-shadow: 0 1px 3px light-dark(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.5));
 }
 
-/* first-person avatar: a peer walking the scene in pilot mode. The body is an in-world 3D
-   capsule (render/viewport/viewPilot.ts setPilotAvatars); this is just the floating name billboard. */
+/* avatar: a peer walking the scene in pilot mode. The body is an in-world 3D
+   figure (render/wgpu/walk.ts setAvatars); this is just the floating name billboard. */
 .presence-pilot {
   position: absolute;
   pointer-events: none;
@@ -272,6 +272,12 @@
   color: var(--text);
   font-size: 13px;
   box-shadow: 0 4px 16px light-dark(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.5));
+}
+
+/* walking on a touch screen, the bottom edge holds the stick and the buttons: notices go under the Exit button */
+body:has(.pilot-touch) .editor-toasts {
+  top: calc(110px + env(safe-area-inset-top));
+  bottom: auto;
 }
 
 /* informational notices sharing the surface (NoticeToast tone="info"): the amber above is the build-failure

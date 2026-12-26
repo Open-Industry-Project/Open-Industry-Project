@@ -32,6 +32,11 @@ part it is about, and long text and filters do not fit there.
 **Shift+Enter** starts a new line. **Esc** cancels, and asks first if there is text in the box. The app saves the camera
 view when the box opens, so moving the camera while typing does not change it.
 
+In pilot mode **K** comments on what the crosshair is on, near or far, walls included. The walk waits while the box is
+open and goes on when it closes. A phone has a **Comment** button instead. The saved view is the one on screen, so in
+third person it is the camera behind the figure. The comment also keeps
+where the figure stood.
+
 Commenting works while the simulation runs. A click on moving cargo comments on that spot, because the cargo is gone
 after Stop.
 
@@ -45,8 +50,9 @@ The pin of the open thread is highlighted.
 - Pins on the same point stand side by side, to the right. Notes stack upward, so the two do not cover each other.
 - A pin on a part follows the part when it is moved or turned. It does not follow a moving joint, such as a robot arm.
 - Pins of resolved comments are hidden, unless the list is showing resolved comments.
-- Pins are hidden in Present, on a display link, in pilot mode and when their part is hidden.
+- Pins are hidden in Present, on a display link and when their part is hidden.
 - While a part or a comment is being placed, clicks pass through the pins.
+- In pilot mode a pin near the crosshair shows its author and text. To open the thread, leave pilot mode.
 - **View > Show Comments** hides all pins. Adding a comment turns it back on.
 
 ### The Comments dock
@@ -94,6 +100,9 @@ The view holds the camera position, the point it looks at and the projection (pe
 from `view.lookPose()`, which is also right in free flight, and goes back through `view.setCameraPose()` and
 `view.setProjection()`.
 
+A comment written in third person also holds `person`, where the writer stood and faced. The figure stands there while
+the thread is open, except for someone who is walking.
+
 Flying to a comment stops following a part or a person. The view does not store what was selected, hidden or running.
 
 ## Data
@@ -110,7 +119,8 @@ interface ProjectComment {
   target:
     | { kind: 'part'; part: string; name: string; offset: [number, number, number] }  // offset in the part's own frame
     | { kind: 'point'; at: [number, number, number] }                                 // world metres
-  view: { position: [number, number, number]; target: [number, number, number]; projection: 'perspective' | 'orthographic' }
+  view: { position: [number, number, number]; target: [number, number, number]; projection: 'perspective' | 'orthographic'
+    person?: { position: [number, number, number]; yaw: number } }                    // feet, and heading in radians
   replies: { id: string; text: string; author: CommentAuthor; created: string; edited?: string }[]
   resolved?: { by: CommentAuthor; at: string }
   key?: string               // set by an agent, so a repeated audit finds its own comment

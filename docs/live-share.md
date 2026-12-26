@@ -60,7 +60,8 @@ Two people cannot follow each other's view: **Watch** is disabled for someone al
 forms anyway, such as when a run stops, everyone in it keeps their own camera.
 
 Pilot mode and VR keep control of the viewer's camera. A presenter walking in pilot mode shares
-the direction they are looking (`lookPose` in render/api.ts), since the orbit target stays behind.
+the direction they are looking (`lookPose` in render/api.ts), since the orbit target stays behind. In third person viewers
+see the presenter's figure from the same camera. In first person it is left out, so it does not block the view.
 
 ### The view a link opens on
 

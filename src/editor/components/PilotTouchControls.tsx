@@ -6,6 +6,8 @@ import { defineMessages, t } from '../../core/i18n'
 
 const M = defineMessages('pilotTouch', {
   use: 'Use',
+  comment: 'Comment',
+  view: 'View',
   exit: 'Exit',
 })
 
@@ -25,10 +27,13 @@ export function PilotTouchControls({
   view,
   store,
   prompt,
+  onComment,
 }: {
   view: IRenderView
   store: EditorStore
   prompt: string | null
+  /** comment on what the crosshair is on; null when this person cannot */
+  onComment: (() => void) | null
 }) {
   // --- movement joystick (bottom-left) ---
   const baseRef = useRef<HTMLDivElement>(null)
@@ -133,6 +138,10 @@ export function PilotTouchControls({
         <div className="pilot-touch-thumb" ref={thumbRef} />
       </div>
       <div className="pilot-touch-actions">
+        {onComment && <button className="pilot-touch-btn" onPointerDown={tap(onComment)}>{t(M.comment)}</button>}
+        <button className="pilot-touch-btn" onPointerDown={tap(() => store.setPilotThirdPerson(!store.getState().pilotThirdPerson))}>
+          {t(M.view)}
+        </button>
         <button className="pilot-touch-btn pilot-touch-use" onPointerDown={tap(() => view.pilotInteract())}>
           {prompt ?? t(M.use)}
         </button>

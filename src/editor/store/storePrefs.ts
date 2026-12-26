@@ -22,6 +22,7 @@ export const FLOWARROWS_KEY = 'oip-web/flowarrows'
 export const SHOWGRID_KEY = 'oip-web/showgrid'
 export const SHOWNOTES_KEY = 'oip-web/shownotes'
 export const SHOWCOMMENTS_KEY = 'oip-web/showcomments'
+export const PILOTVIEW_KEY = 'oip-web/pilotthirdperson'
 export const SHOWSTATS_KEY = 'oip-web/showstats'
 export const TREETYPES_KEY = 'oip-web/tree-types'
 export const TRACKBALL_KEY = 'oip-web/trackball'
@@ -78,6 +79,14 @@ export function readShowComments(): boolean {
     return localStorage.getItem(SHOWCOMMENTS_KEY) !== 'false'
   } catch {
     return true
+  }
+}
+
+export function readPilotThirdPerson(): boolean {
+  try {
+    return localStorage.getItem(PILOTVIEW_KEY) === 'true'
+  } catch {
+    return false
   }
 }
 

@@ -39,7 +39,7 @@ import type { EditorController } from './controller'
 import type { AxisViewId } from './controller/camera'
 import { guardOpeningsTarget } from './store/store'
 import { addNoteToPart, canPlaceNote, startNotePlacement } from './sceneNotes'
-import { canComment, draftOnPart, startCommentPlacement } from './comments/commentSession'
+import { canComment, draftAtCrosshair, draftOnPart, startCommentPlacement } from './comments/commentSession'
 import { canPasteProperties, copyProperties, pasteProperties, propertiesSource } from './store/storeProperties'
 import { hasTags } from './program/assignController'
 import type { EditorState, EditorStore } from './store/store'
@@ -809,8 +809,9 @@ const COMMAND_DEFS: readonly Command[] = [
     keys: 'edit.addComment',
     findBy: ['review', 'remark', 'feedback'],
     enabled: (ctx) => ctx.controller !== null && canComment(ctx.state),
-    run({ store, controller, target }) {
+    run({ store, state, controller, target }) {
       if (target?.partId && controller) draftOnPart(store, controller.view, target.partId)
+      else if (state.mode === 'pilot' && controller) draftAtCrosshair(store, controller.view)
       else startCommentPlacement(store)
     },
   },
@@ -1105,6 +1106,15 @@ const COMMAND_DEFS: readonly Command[] = [
     keys: 'pilot.enter',
     checked: (ctx) => ctx.state.mode === 'pilot',
     run: ({ store, state }) => (state.mode === 'pilot' ? store.exitPilot() : store.enterPilot()),
+  },
+  {
+    // also V while walking (keymap pilot.view)
+    id: 'sim.pilotThirdPerson',
+    label: 'Third Person in Pilot Mode',
+    group: 'Simulation',
+    findBy: ['walk', 'figure', 'person', 'scale'],
+    checked: (ctx) => ctx.state.pilotThirdPerson,
+    run: ({ store, state }) => store.setPilotThirdPerson(!state.pilotThirdPerson),
   },
   {
     // The owner asks everyone in the shared project to follow its view and runs (docs/live-share.md); also on the chip and the people list
