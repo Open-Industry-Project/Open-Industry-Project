@@ -2445,7 +2445,15 @@ from the `inspect-glb` boxes before choosing the range.
 
 #### Carving in the editor
 
-The Part Editor writes the same carving for you. Import the model onto a node (**Import model…**), then:
+The Part Editor writes the same carving for you. Import the model onto a node (**Import model…**).
+
+If the file has pieces the part should not draw, such as collision shapes or a sample product, use **Leave out** on
+that node. Click a piece, or type part of a name under **Name has** and leave out every match at once. A piece goes
+with everything under it, and stays listed under **Left out** so it can be put back. The nodes are written to
+`hideNodes`, and the file is not changed. While the part still has the size and collider its import gave it, both
+follow what is left. Once you change either, they stay as you set them.
+
+Then give the moving pieces nodes and joints:
 
 1. **Split into pieces** on that node lists the model's nodes. Click one to give it its own node, which keeps only
    that node (`keepNode`) from the same asset, at the offset that keeps it in place. The model node stops drawing

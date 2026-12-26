@@ -119,6 +119,10 @@ export function splitRigNode(geometry: RigGeometry, sourceName: string, glbNode:
   if (s.fitHeight !== undefined) shape.fitHeight = s.fitHeight
   if (s.material !== undefined) shape.material = s.material
   if (s.materials !== undefined) shape.materials = { ...s.materials }
+  // what the model leaves out stays out of the piece too; a node listed because a link keeps it is not left out
+  const kept = keptNodes(geometry, s.asset)
+  const leftOut = s.hideNodes?.filter((n) => !kept.has(n)) ?? []
+  if (leftOut.length > 0) shape.hideNodes = leftOut
   const name = freeLinkName(geometry, glbNode)
   const links: RigLink[] = [...geometry.links, { name, parent: parentName, shape, offset }]
   return { geometry: { ...geometry, links }, name }

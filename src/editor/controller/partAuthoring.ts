@@ -8,11 +8,12 @@ import { behaviorMentions, renameRigJoint as renamedJoints, renameRigLink, renam
 import { validatePartPackage } from '../../core/parts/partValidate'
 import { asNewPartFrom } from '../../core/builtInVersion'
 import { partIdSuffix } from '../../core/scene/scene'
-import { bytesToBase64 } from '../../core/parts/partAssets'
+import { base64ToBytes, bytesToBase64 } from '../../core/parts/partAssets'
 import { fitRigToModel } from '../../core/parts/modelFit'
 import { meshLinkBox, parseGlb, type Box3Like } from '../../core/glbBox'
 import { canDeleteRigNode, canRenameRigNode, defaultShape, hasScriptChild, rigSubtree } from '../rigTree'
 import { mergeRigPiece as mergedGeometry, releaseKeptNodes, reparentRigLink as reparentedGeometry, setRigPivot as pivotedGeometry, splitRigNode as splitGeometry } from '../rigSplit'
+import { leaveOutPieces as withoutPieces, putBackPieces as withPieces } from '../rigLeaveOut'
 import { DEFAULT_MAGAZINE_CAPACITY, gripConfigKey, hasGripTag, isHandEditedPanelScript, isReplaceableBehavior, jointPlcKeys, nextPanelScript, magazineConfigKey, magazineTagOf, readJointPlcConfig, type JointPlcConfig, type JointPlcMode } from '../jointPlcControl'
 import type { AuthorableShapeKind } from '../rigTree'
 import type { ConveyorDecl, PartAsset, PartMaterial, PartPackage, PartPort, RigGeometry, RigGrip, RigJoint, RigLink, RigMagazine, RigServo, RigShape } from '../../core/parts/partPackage'
@@ -335,6 +336,23 @@ export function splitRigMeshNode(ec: AuthoringDeps, packageId: string, sourceLin
   ec.store.commitPackage('Split out node', { ...pkg, geometry: out.geometry })
   const focused = ec.store.getState().focusedPartId
   if (focused) ec.store.selectRigNode(focused, out.name)
+  return true
+}
+
+/** Leave the named pieces of the model `asset` out of the part, or draw them again (rigLeaveOut.ts), as one undo step.
+ *  False when nothing of the model would be left, or a script owns a link that would change. */
+export function setPiecesLeftOut(ec: AuthoringDeps, packageId: string, asset: string, names: readonly string[], out: boolean): boolean {
+  const pkg = getPackage(packageId)
+  if (!pkg || pkg.geometry.kind !== 'rig' || names.length === 0) return false
+  const data = pkg.assets?.find((a) => a.id === asset)?.data
+  const bytes = data ? base64ToBytes(data) : null
+  if (!bytes) return false
+  const { json } = parseGlb(bytes)
+  const before = pkg.geometry
+  const geometry = out ? withoutPieces(json, before, asset, names) : withPieces(json, before, asset, names)
+  if (!geometry) return false
+  if (pkg.scriptLinks?.some((name) => geometry.links.find((l) => l.name === name) !== before.links.find((l) => l.name === name))) return false
+  ec.store.commitPackage(out ? 'Leave out pieces' : 'Put pieces back', { ...pkg, geometry })
   return true
 }
 
@@ -671,6 +689,7 @@ export function rigEdits(ec: AuthoringDeps) {
   return {
     splitRigMeshNode: (packageId: string, sourceLinkName: string, glbNode: string, parentLinkName: string): boolean =>
       splitRigMeshNode(ec, packageId, sourceLinkName, glbNode, parentLinkName),
+    setPiecesLeftOut: (packageId: string, asset: string, names: readonly string[], out: boolean): boolean => setPiecesLeftOut(ec, packageId, asset, names, out),
     setRigJointPivot: (packageId: string, linkName: string, pivot: [number, number, number]): boolean => setRigJointPivot(ec, packageId, linkName, pivot),
     mergeRigPiece: (packageId: string, linkName: string): boolean => mergeRigPiece(ec, packageId, linkName),
     reparentRigLink: (packageId: string, linkName: string, parent: string | undefined): boolean => reparentRigLink(ec, packageId, linkName, parent),

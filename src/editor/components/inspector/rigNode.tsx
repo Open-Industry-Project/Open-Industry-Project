@@ -40,6 +40,8 @@ import type { StepDetail } from '../../stepConvert'
 import { stepUpAxisGuess, type StepUpAxis, type StepUpAxisGuess } from '../../../core/stepToGlb'
 import { PartActions, PartStatus } from './rig'
 import { GripAreaSection } from './rigGrip'
+import { glbJson, LeaveOutSection } from './rigLeaveOut'
+import { leaveOutChoices } from '../../rigLeaveOut'
 import { MagazineSection } from './rigMagazine'
 import { defineMessages, t } from '../../../core/i18n'
 import { packageNameOf, shownParamLabel, shownPartName } from '../../partText'
@@ -597,10 +599,12 @@ export function RigNodePanel({
   const splitAsset = splitSource?.shape.kind === 'mesh' ? splitSource.shape.asset : undefined
   const splitAssetData = (pkgAssets ?? []).find((a) => a.id === splitAsset)?.data
   const splitGlb = useMemo(() => (splitAssetData ? inspectGlb(splitAssetData) : null), [splitAssetData])
-  const splitHidden = splitSource?.shape.kind === 'mesh' ? new Set(splitSource.shape.hideNodes ?? []) : new Set<string>()
+  // Leave out: what of that model the part does not draw, which is not offered for splitting either
+  const splitJson = useMemo(() => (splitAssetData ? glbJson(splitAssetData) : null), [splitAssetData])
+  const leaveOut = useMemo(() => (splitJson && rig && splitAsset ? leaveOutChoices(splitJson, rig, splitAsset) : null), [splitJson, rig, splitAsset])
   // a node a link already keeps is not offered again, so a piece is never split out twice
   const kept = rig && splitAsset ? keptNodes(rig, splitAsset) : new Set<string>()
-  const splitCandidates = splitGlb ? splitGlb.nodes.filter((n) => !splitHidden.has(n) && !kept.has(n)) : []
+  const splitCandidates = splitGlb ? splitGlb.nodes.filter((n) => !leaveOut?.gone.has(n) && !kept.has(n)) : []
   const pivot = rig && joint ? rigPivot(rig, link.name) : null
   const setPivot = (p: [number, number, number]): void => {
     controller?.rig.setRigJointPivot(part.packageId, link.name, p)
@@ -1028,6 +1032,9 @@ export function RigNodePanel({
             <p className="inspector-hint">{t(M.splitNone)}</p>
           )}
         </Fold>
+      )}
+      {leaveOut && splitAsset && (
+        <LeaveOutSection key={`${part.packageId}:${splitAsset}`} packageId={part.packageId} asset={splitAsset} choices={leaveOut} controller={controller} editable={editable} folds={folds} toggle={toggle} />
       )}
       <Fold title={t(M.joint)} path="Joint" collapsed={folds} toggle={toggle}>
         {joint ? (
