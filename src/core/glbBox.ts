@@ -101,12 +101,28 @@ export function growBox(box: Box3Like, p: readonly number[]): void {
   }
 }
 
+/** A normalized integer accessor stands for value / this, by component type. */
+const NORMALIZED_MAX: Readonly<Record<number, number>> = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 }
+
+/**
+ * One primitive's POSITION bounds in the mesh's own units, or null when the file gives none. A compressor such as
+ * glTF-Transform stores positions as normalized integers, and glTF writes their min and max as those raw integers.
+ */
+export function positionBounds(json: GltfJson, prim: GltfJson): Box3Like | null {
+  const a = json.accessors?.[prim.attributes?.POSITION]
+  if (!a?.min || !a?.max) return null
+  const full = a.normalized ? NORMALIZED_MAX[a.componentType] : undefined
+  if (full === undefined) return { min: a.min, max: a.max }
+  const scaled = (v: number): number => Math.max(-1, v / full)
+  return { min: a.min.map(scaled), max: a.max.map(scaled) }
+}
+
 /** The local-AABB corners of one mesh's primitives, transformed by `m`, grown into `box`. */
 function growMesh(json: GltfJson, meshIndex: number, m: readonly number[], box: Box3Like): void {
   for (const prim of json.meshes?.[meshIndex]?.primitives ?? []) {
-    const a = json.accessors?.[prim.attributes?.POSITION]
-    if (!a?.min || !a?.max) continue
-    for (let i = 0; i < 8; i++) growBox(box, apply(m, [i & 1 ? a.max[0] : a.min[0], i & 2 ? a.max[1] : a.min[1], i & 4 ? a.max[2] : a.min[2]]))
+    const a = positionBounds(json, prim)
+    if (!a) continue
+    for (let i = 0; i < 8; i++) growBox(box, apply(m, [i & 1 ? a.max[0]! : a.min[0]!, i & 2 ? a.max[1]! : a.min[1]!, i & 4 ? a.max[2]! : a.min[2]!]))
   }
 }
 

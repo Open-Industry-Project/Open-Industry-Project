@@ -140,6 +140,23 @@ describe('simReadyPart', () => {
     expect(read({ ...plain, nodes }).geometry).toEqual(read(plain).geometry)
   })
 
+  it('sizes the bounds and a hidden collider from normalized integer positions', () => {
+    // a 2 x 1 x 2 m body and a 0.5 m cube, stored as a glTF compressor writes them
+    const cube: [number[], number[]] = [[-32767, -32767, -32767], [32767, 32767, 32767]]
+    const plain = model(
+      [
+        { name: 'Machine', children: [1, 2] },
+        { name: 'Body', mesh: 0, translation: [0, 0.5, 0], scale: [1, 0.5, 1] },
+        { name: 'COL_Body', mesh: 0, translation: [0, 0.25, 0], scale: [0.25, 0.25, 0.25], extras: { oip: { hidden: true } } },
+      ],
+      { v: 1 },
+      [cube],
+    )
+    const part = read({ ...plain, accessors: plain.accessors.map((a) => ({ ...a, componentType: 5122, normalized: true })) })
+    expect(part.geometry.bounds).toMatchObject({ length: 2, width: 2, top: 1 })
+    expect(part.geometry.links.find((l) => l.name === 'COL_Body')).toMatchObject({ shape: { kind: 'box', size: [0.5, 0.5, 0.5] }, offset: [0, 0.25, 0] })
+  })
+
   it('reads beams, ports, the bed and the bounds in the part frame', () => {
     const part = read(machine())
     expect(part.geometry.links.find((l) => l.name === 'PE_In')).toMatchObject({ shape: { kind: 'frame' }, offset: [-0.4, 0.05, 0.3], beam: { range: 0.6 } })

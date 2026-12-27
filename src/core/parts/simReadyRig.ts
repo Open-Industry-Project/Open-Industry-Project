@@ -4,7 +4,7 @@
 // or the problems that stop it. The model itself is the part's one asset, carved into links by `keepNode` and
 // `hideNodes`.
 import type { ConveyorDecl, MeshNodeSlide, MeshNodeSpin, PartMaterial, PartPort, RigGeometry, RigJoint, RigLink } from './partPackage'
-import { apply, emptyBox, growBox, invisibleNodes, isEmpty, mul, nodeMatrix, type Box3Like } from '../glbBox'
+import { apply, emptyBox, growBox, invisibleNodes, isEmpty, mul, nodeMatrix, positionBounds, type Box3Like } from '../glbBox'
 
 /** The convention's version this reader knows. */
 export const SIM_READY_VERSION = 1
@@ -357,8 +357,8 @@ export function simReadyPart(json: GltfJson, asset = 'model'): SimReadyResult {
       // a collider or a deck exported as a box mesh: the box of its own mesh, in its own frame
       const local = emptyBox()
       for (const prim of json.meshes?.[n.node.mesh]?.primitives ?? []) {
-        const a = json.accessors?.[prim.attributes?.POSITION]
-        if (a?.min && a?.max) {
+        const a = positionBounds(json, prim)
+        if (a) {
           growBox(local, a.min)
           growBox(local, a.max)
         }
@@ -395,9 +395,9 @@ export function simReadyPart(json: GltfJson, asset = 'model'): SimReadyResult {
   for (const n of all) {
     if (n.node.mesh == null || invisible.has(n.index) || underHidden(n)) continue
     for (const prim of json.meshes?.[n.node.mesh]?.primitives ?? []) {
-      const a = json.accessors?.[prim.attributes?.POSITION]
-      if (!a?.min || !a?.max) continue
-      for (let i = 0; i < 8; i++) growBox(box, apply(n.world, [i & 1 ? a.max[0] : a.min[0], i & 2 ? a.max[1] : a.min[1], i & 4 ? a.max[2] : a.min[2]]))
+      const a = positionBounds(json, prim)
+      if (!a) continue
+      for (let i = 0; i < 8; i++) growBox(box, apply(n.world, [i & 1 ? a.max[0]! : a.min[0]!, i & 2 ? a.max[1]! : a.min[1]!, i & 4 ? a.max[2]! : a.min[2]!]))
     }
   }
   const bounds = boundsOf(box, origin)

@@ -66,6 +66,28 @@ describe('KHR_node_visibility', () => {
   })
 })
 
+describe('quantized positions', () => {
+  // what a glTF compressor writes: normalized integers, with the node's scale giving the size back
+  const quantized = (componentType: number, max: number[], min: number[], normalized = true) => ({
+    ...json,
+    nodes: [{ name: 'Body', mesh: 0, translation: [0, 1, 0], scale: [2, 2, 2] }],
+    scenes: [{ nodes: [0] }],
+    accessors: [{ componentType, normalized, min, max }],
+  })
+
+  it('are measured as the fractions they stand for, not as the stored integers', () => {
+    const whole = { min: [-2, -1, 0], max: [2, 3, 2] }
+    expect(meshLinkBox(quantized(5122, [32767, 32767, 32767], [-32767, -32767, 0]), {})).toEqual(whole)
+    expect(meshLinkBox(quantized(5120, [127, 127, 127], [-128, -127, 0]), {})).toEqual(whole)
+    expect(meshLinkBox(quantized(5123, [65535, 65535, 65535], [0, 0, 0]), {})).toEqual({ min: [0, 1, 0], max: [2, 3, 2] })
+    expect(meshLinkBox(quantized(5121, [255, 255, 255], [0, 0, 0]), {})).toEqual({ min: [0, 1, 0], max: [2, 3, 2] })
+  })
+
+  it('stay as stored when the integers are not normalized', () => {
+    expect(meshLinkBox(quantized(5122, [100, 50, 10], [0, 0, 0], false), {})).toEqual({ min: [0, 1, 0], max: [200, 101, 20] })
+  })
+})
+
 describe('a node ref', () => {
   const node = (name: string) => ({ shape: { kind: 'mesh', asset: 'm', node: name } })
 

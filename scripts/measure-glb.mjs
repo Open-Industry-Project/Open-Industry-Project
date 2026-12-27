@@ -5,22 +5,21 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { apply, ident, invisibleNodes, mul, nodeMatrix, parseGlb } from './lib/glb.mjs'
+import { apply, ident, invisibleNodes, mul, nodeMatrix, parseGlb, positionBounds } from './lib/glb.mjs'
 
 function measure(file) {
   const buf = readFileSync(file)
   const { json } = parseGlb(buf)
   const min = [Infinity,Infinity,Infinity], max = [-Infinity,-Infinity,-Infinity]
   const meshes = json.meshes ?? []
-  const accessors = json.accessors ?? []
 
   const visit = (nodeIdx, parent) => {
     const n = json.nodes[nodeIdx]
     const world = mul(parent, nodeMatrix(n))
     if (n.mesh != null) {
       for (const prim of meshes[n.mesh].primitives) {
-        const a = accessors[prim.attributes.POSITION]
-        if (!a?.min || !a?.max) continue
+        const a = positionBounds(json, prim)
+        if (!a) continue
         // 8 corners of the local AABB, transformed
         for (let i = 0; i < 8; i++) {
           const c = [
@@ -49,7 +48,6 @@ function measure(file) {
 function nodesOf(file) {
   const { json } = parseGlb(readFileSync(file))
   const meshes = json.meshes ?? []
-  const accessors = json.accessors ?? []
   const materials = json.materials ?? []
   const nodes = []
   const invisible = invisibleNodes(json.nodes ?? [])
@@ -62,8 +60,8 @@ function nodesOf(file) {
     if (n.mesh != null) {
       for (const prim of meshes[n.mesh].primitives) {
         if (prim.material != null) mats.add(materials[prim.material]?.name ?? `#${prim.material}`)
-        const a = accessors[prim.attributes.POSITION]
-        if (!a?.min || !a?.max) continue
+        const a = positionBounds(json, prim)
+        if (!a) continue
         for (let i = 0; i < 8; i++) {
           const w = apply(world, [(i & 1) ? a.max[0] : a.min[0], (i & 2) ? a.max[1] : a.min[1], (i & 4) ? a.max[2] : a.min[2]])
           grow(w, w)
