@@ -18,3 +18,16 @@
 /public/_headers @ryevdokimov
 /public/_redirects @ryevdokimov
 /server/ @ryevdokimov
+
+# What decides a simulation result, and the saved-project format (AGENTS.md "Who decides a merge").
+/engine/ @ryevdokimov
+/src/sim/ @ryevdokimov
+/src/plc/ @ryevdokimov
+/src/core/project/ @ryevdokimov
+/examples/parts/ @ryevdokimov
+/test-corpus/ @ryevdokimov
+
+# The merge policy itself, and the rest of what GitHub reads.
+/AGENTS.md @ryevdokimov
+/CLAUDE.md @ryevdokimov
+/.github/ @ryevdokimov

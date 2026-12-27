@@ -399,7 +399,8 @@ A maintainer decides on a change to any of these:
 
 These also wait for a maintainer, whatever the description says: a change under `engine/`, `src/sim/`, `src/plc/`,
 `src/core/project/`, `examples/parts/`, `test-corpus/`, `server/`, `apps/native/` or `.github/`, a change to this file,
-and a change to an existing test's expected answer or a recorded result.
+and a change to an existing test's expected answer or a recorded result. [CODEOWNERS](.github/CODEOWNERS)
+lists the same folders: change the two together. An agent waits even where GitHub would let it merge.
 
 Anything else may merge without a maintainer once automatic merging is on, all checks pass, and a separate agent
 session that did not write the change finds none of the four in it. If either agent is unsure, it waits. State any
