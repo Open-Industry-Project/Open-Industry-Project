@@ -17,7 +17,7 @@ name = "oip-native"
 path = "src/main.rs"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 serde_json = "1"
 sha2 = "0.10"
 oip-project = { path = "../../engine/project" }
