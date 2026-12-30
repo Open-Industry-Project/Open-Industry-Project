@@ -307,6 +307,12 @@ fn serve(page: Arc<Page>, mut req: Request, grant: Arc<AtomicBool>) {
     if modern && method != "initialize" {
         result["resultType"] = "complete".into();
         result["_meta"] = json!({"io.modelcontextprotocol/serverInfo":info});
+        // Protocol 2026-07-28 requires cache hints on these results. The tools come from
+        // the loaded editor, so the cache is private and stale at once.
+        if matches!(method, "server/discover" | "tools/list") {
+            result["ttlMs"] = 0.into();
+            result["cacheScope"] = "private".into();
+        }
     }
     if !grant.load(Ordering::Acquire) {
         return respond(req, 403, Value::Null);
@@ -389,5 +395,21 @@ mod tests {
             .unwrap();
         assert_eq!(version, env!("OIP_BUILD_VERSION"));
         assert_ne!(version, "0.1.0");
+    }
+
+    #[test]
+    fn modern_cacheable_results_carry_cache_hints() {
+        let (page, _rx) = Page::new("test");
+        page.agent_command("tools", &json!([{"name":"get_context"}]));
+        for method in ["server/discover", "tools/list"] {
+            let msg = json!({"jsonrpc":"2.0","id":1,"method":method,"params":{"_meta":{
+                "io.modelcontextprotocol/protocolVersion":MODERN,"io.modelcontextprotocol/clientCapabilities":{}
+            }}});
+            let headers = format!("MCP-Protocol-Version: {MODERN}\r\nMCP-Method: {method}\r\n");
+            let (status, reply) = http(&page, "/mcp", &headers, msg, serve);
+            assert_eq!(status, 200, "{method}");
+            assert_eq!(reply["result"]["ttlMs"], 0, "{method}");
+            assert_eq!(reply["result"]["cacheScope"], "private", "{method}");
+        }
     }
 }
