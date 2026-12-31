@@ -37,3 +37,6 @@
 # blanket rule is ever relaxed, this line is what keeps the WSL oracle working. server/*.sh
 # are checked out on the server, where autocrlf is off, so they need no rule.
 scripts/oracle-wsl.sh text eol=lf
+
+# Files a build script writes. GitHub leaves them out of the language bar and folds their diffs in pull requests.
+*.generated.* linguist-generated
