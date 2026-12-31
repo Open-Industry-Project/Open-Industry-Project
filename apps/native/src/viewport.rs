@@ -711,9 +711,9 @@ impl Viewport {
         } else {
             None
         };
-        if changes.is_none() && autonomous && !self.redraw_pending {
-            return Ok(());
-        }
+        // Draw even when the scene changed layout during the wait and has nothing
+        // new to show. Vulkan never gets back an image that is dropped here, and
+        // once all are gone every later acquire times out and the window freezes.
         let view = frame.texture.create_view(&Default::default());
         let vp = self.fit(vp)?;
         #[cfg(windows)]
