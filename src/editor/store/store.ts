@@ -43,6 +43,8 @@ import {
   SHOWSTATS_KEY,
   SPACE_KEY,
   TRACKBALL_KEY,
+  PILOTPICKUP_KEY,
+  PILOTPUSH_KEY,
   TREETYPES_KEY,
   persistPref,
 } from './storePrefs'
@@ -1114,6 +1116,18 @@ export class EditorStore {
 
   toggleGrid(): void {
     this.setShowGrid(!this.state.showGrid)
+  }
+
+  setPilotPickUp(pilotPickUp: boolean): void {
+    if (pilotPickUp === this.state.pilotPickUp) return
+    this.setState({ pilotPickUp })
+    persistPref(PILOTPICKUP_KEY, String(pilotPickUp))
+  }
+
+  setPilotPush(pilotPush: boolean): void {
+    if (pilotPush === this.state.pilotPush) return
+    this.setState({ pilotPush })
+    persistPref(PILOTPUSH_KEY, String(pilotPush))
   }
 
   setTrackball(trackball: boolean): void {

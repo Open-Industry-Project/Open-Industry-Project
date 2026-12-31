@@ -72,7 +72,7 @@ export function pilotInteract(p: PilotState, ec: PilotDeps): void {
     return
   }
   // cargo only exists as a live, grabbable body while the sim runs
-  if (s.running) {
+  if (s.running && s.pilotPickUp) {
     const box = ec.view.pilotLookBox()
     if (box) {
       const partId = ensureCargoPart(ec, box)
@@ -345,10 +345,12 @@ function ensureCargoPart(ec: PilotDeps, box: BoxPick): string | null {
 
 /** Each simulation frame, drive the push capsule and check the held body is still present. */
 export function pilotFrameTick(p: PilotState, ec: PilotDeps, frame: Pick<BoxFrame, 'ids' | 'partIds'>): void {
-  if (ec.store.getState().mode !== 'pilot') return
+  const s = ec.store.getState()
+  if (s.mode !== 'pilot') return
   // the pilot shoves cargo it walks into: track the walking feet with a kinematic
   // capsule in the sim. Independent of carry, so it works whether hands-free or carrying.
-  ec.sim.setPilotBody(ec.view.pilotBodyPosition())
+  // With pilotPush off there is no capsule, so products and sensors ignore the person.
+  if (s.pilotPush) ec.sim.setPilotBody(ec.view.pilotBodyPosition())
   const carry = p.carry
   if (!carry) return
   const row = frame.ids.indexOf(carry.frameId)
@@ -399,7 +401,7 @@ function refreshPilotPrompt(p: PilotState, ec: PilotDeps): boolean {
     ec.store.setPilotPrompt('Let go')
     return true
   }
-  if (s.running && ec.view.pilotLookBox()) {
+  if (s.running && s.pilotPickUp && ec.view.pilotLookBox()) {
     ec.store.setPilotPrompt('Pick up')
     return true
   }

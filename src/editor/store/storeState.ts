@@ -26,6 +26,8 @@ import {
   readShowStats,
   readSpace,
   readTrackball,
+  readPilotPickUp,
+  readPilotPush,
   readTreeTypes,
 } from './storePrefs'
 import type { ExternalPlcSettings } from './storePrefs'
@@ -246,6 +248,10 @@ export interface EditorState {
   treeTypes: boolean
   /** "Use Trackball" (U): the rotate gizmo's interior sphere does free trackball rotation */
   trackball: boolean
+  /** the person in Pilot Mode can pick up products */
+  pilotPickUp: boolean
+  /** the person in Pilot Mode has a body in the simulation, which pushes products and blocks sensors */
+  pilotPush: boolean
   /**
    * Viewport camera projection (Perspective/Orthogonal toggle, O / Numpad 5). Mirrors
    * the view's effective projection: the view also changes it itself (orbit-gizmo axis snap
@@ -530,6 +536,8 @@ export function initialEditorState(scene: SceneJSON | undefined, stProgram: stri
     showStats: readShowStats(),
     treeTypes: readTreeTypes(),
     trackball: readTrackball(),
+    pilotPickUp: readPilotPickUp(),
+    pilotPush: readPilotPush(),
     projection: 'perspective',
     sideGuardMode: false,
     selectedGuardOpening: null,

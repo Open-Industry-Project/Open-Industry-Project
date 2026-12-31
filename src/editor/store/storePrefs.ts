@@ -26,6 +26,8 @@ export const PILOTVIEW_KEY = 'oip-web/pilotthirdperson'
 export const SHOWSTATS_KEY = 'oip-web/showstats'
 export const TREETYPES_KEY = 'oip-web/tree-types'
 export const TRACKBALL_KEY = 'oip-web/trackball'
+export const PILOTPICKUP_KEY = 'oip-web/pilotpickup'
+export const PILOTPUSH_KEY = 'oip-web/pilotpush'
 
 export function readLiveSnap(): boolean {
   if (typeof localStorage === 'undefined') return true
@@ -140,6 +142,26 @@ export function readTreeTypes(): boolean {
   if (typeof localStorage === 'undefined') return true
   try {
     return localStorage.getItem(TREETYPES_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+
+/** Pilot Mode picks up products - default ON */
+export function readPilotPickUp(): boolean {
+  if (typeof localStorage === 'undefined') return true
+  try {
+    return localStorage.getItem(PILOTPICKUP_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+
+/** the person in Pilot Mode collides with products and blocks sensors - default ON */
+export function readPilotPush(): boolean {
+  if (typeof localStorage === 'undefined') return true
+  try {
+    return localStorage.getItem(PILOTPUSH_KEY) !== 'false'
   } catch {
     return true
   }

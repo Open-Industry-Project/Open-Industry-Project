@@ -15,6 +15,10 @@ const M = defineMessages('settings', {
   invertZoomHint: 'reverses which way the wheel zooms; pinch is unchanged',
   orbitSelection: 'Orbit around selection',
   orbitSelectionHint: 'an orbit turns about the selected parts while they are in view',
+  pilotMode: 'Pilot Mode',
+  pilotPickUp: 'Pick up products',
+  pilotPush: 'Collide with products',
+  pilotPushHint: 'the person pushes products and blocks sensors; off, both ignore the person',
   editing: 'Editing',
   trackball: 'Trackball rotate',
   trackballHint: "free-rotate from inside the Rotate gizmo's rings",
@@ -53,6 +57,14 @@ export function NavigationCategory({ store, state }: { store: EditorStore; state
         </Row>
         <Row label={t(M.orbitSelection)} hint={t(M.orbitSelectionHint)}>
           <Switch testId="setting-orbit-selection" checked={nav.orbitSelection} onChange={(on) => setNavPref({ orbitSelection: on })} />
+        </Row>
+      </Group>
+      <Group title={t(M.pilotMode)}>
+        <Row label={t(M.pilotPickUp)}>
+          <Switch testId="setting-pilot-pick-up" checked={state.pilotPickUp} onChange={(on) => store.setPilotPickUp(on)} />
+        </Row>
+        <Row label={t(M.pilotPush)} hint={t(M.pilotPushHint)}>
+          <Switch testId="setting-pilot-push" checked={state.pilotPush} onChange={(on) => store.setPilotPush(on)} />
         </Row>
       </Group>
       {/* Trackball came off the viewport toolbar, where it sat beside Local Space because both are persisted toggles

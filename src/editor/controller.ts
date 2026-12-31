@@ -137,6 +137,7 @@ export class EditorController {
   private prevWalkFlex: EditorState['walkFlex'] = null
   private prevTool: ToolMode
   private prevTrackball: boolean
+  private prevPilotPush: boolean
   private prevSpace: TransformSpace
   // the camera's bookkeeping: its slot, the Focus (F) press run, the part-focus return pose, the mirrored
   // projection (controller/camera.ts)
@@ -334,6 +335,7 @@ export class EditorController {
     this.sim.setIgnoredEvents(s.scene.ignoredEvents)
     this.prevTool = s.tool
     this.prevTrackball = s.trackball
+    this.prevPilotPush = s.pilotPush
     this.prevSpace = s.space
     this.prevFlowArrows = s.flowArrows
     this.prevShowGrid = s.showGrid
@@ -1518,6 +1520,8 @@ export class EditorController {
       // the comment box takes the keys and the pointer while it is open
       this.view.setPilotPaused(s.commentUi.draft !== null)
     }
+    // switched off during a walk: the capsule must not stay standing where the person last was
+    if (this.prevPilotPush && !s.pilotPush) this.sim.setPilotBody(null)
     this.prevMode = s.mode
     // tool / Use-Trackball / space all change which handle (or the interior trackball
     // ball) sits under the cursor without the pointer moving, so re-evaluate the hover
@@ -1528,6 +1532,7 @@ export class EditorController {
     if (this.prevTool === 'ruler' && s.tool !== 'ruler') this.clearRuler()
     this.prevTool = s.tool
     this.prevTrackball = s.trackball
+    this.prevPilotPush = s.pilotPush
     this.prevSpace = s.space
     this.pushGizmo(s)
     this.pushResizeHandles(s)
