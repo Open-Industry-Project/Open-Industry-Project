@@ -122,6 +122,15 @@ beside the font files (`public/fonts/LICENSE-plex.txt`, served as `/fonts/LICENS
 fonts are not npm packages, so the generated `THIRD_PARTY_LICENSES.txt` below does not
 list them; that file beside them is their notice.
 
+The Linux desktop app also contains **Cantarell Regular**. The `sctk-adwaita` crate, which draws the
+window's title bar on GNOME with Wayland, compiles it in for when the system's title font cannot be used:
+
+> Copyright (c) 2009-2011, Understanding Limited (dave@understandinglimited.com),
+> Copyright (c) 2010-2011, Jakub Steiner (jimmac@gmail.com).
+
+It is under the same license, whose full text ships with the app as
+`public/fonts/LICENSE-cantarell.txt` (served as `/fonts/LICENSE-cantarell.txt`).
+
 ---
 
 ## Bundled runtime dependencies

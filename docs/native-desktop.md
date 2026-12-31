@@ -259,7 +259,8 @@ graphics context there. The page draws the editor's dock panels, toolbar,
 drop-downs, tooltips, loading cover, menus and dialogs above the scene. The native renderer
 draws selection, gizmos and scene annotations. One DOM owns focus and hit testing.
 
-Linux and macOS keep the system title bar. On Windows,
+Linux and macOS keep the system title bar. GNOME draws none on Wayland, so winit
+draws one there in the Adwaita style. On Windows,
 [frame.rs](../apps/native/src/chromium/frame.rs) drops the OS caption bar with
 `WM_NCCALCSIZE` while keeping `WS_CAPTION` and `WS_THICKFRAME` for Windows 11
 rounded corners, drop shadow, resize borders, Aero Snap and the Snap Layouts
