@@ -74,6 +74,36 @@ try {
     assert.ok(!existsSync(join(dir, 'installed.json')))
     assert.ok(!existsSync(join(dir, 'updates')))
   }
+  {
+    // Automatic updates turned off while one waits: it no longer installs on close, and Update brings it back.
+    served = { version: '2026.12.11', sha512: hash }
+    const { dir, page } = await open('manual')
+    await says(page, 'Version 2026.12.11 is ready')
+    await page.waitForFunction(() => window.__oip?.store?.getState().projectName, null, { timeout: 40000 })
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const auto = page.getByTestId('setting-automatic-updates')
+    assert.ok(await auto.isChecked())
+    await auto.locator('xpath=..').click()
+    await says(page, 'Version 2026.12.11 is available')
+    assert.ok(!(await auto.isChecked()))
+    await page.screenshot({ path: join(root, 'manual.png') })
+    let ended = once(app.child, 'exit')
+    await page.evaluate(() => window.__oipNative.window.close(''))
+    await ended
+    assert.ok(!existsSync(join(dir, 'installed.json')))
+
+    // The next start keeps the choice and downloads nothing by itself.
+    asked.length = 0
+    app = await openNative({ dir, exe, size: { width: 1200, height: 800 }, updated: true })
+    await says(app.page, 'Version 2026.12.11 is available')
+    assert.deepEqual(asked, ['/latest.yml'])
+    await app.page.getByTestId('desktop-update').getByRole('button', { name: 'Update', exact: true }).click()
+    await says(app.page, 'Version 2026.12.11 is ready')
+    ended = once(app.child, 'exit')
+    await app.page.getByRole('button', { name: 'Restart Now' }).click()
+    await ended
+    assert.ok(existsSync(join(dir, 'installed.json')))
+  }
   console.log('PASS: native update')
 } finally {
   if (app && spawnedPids.has(app.child.pid)) app.child.kill()

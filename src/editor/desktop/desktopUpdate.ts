@@ -9,6 +9,10 @@ export interface UpdateState {
   error: string | null
   /** installed for all users of the computer: an administrator updates it */
   managed: boolean
+  /** the app can install an update itself: a person's own copy on Windows */
+  replaces: boolean
+  /** updates download by themselves and install when the app closes; otherwise only after Update */
+  automatic: boolean
 }
 
 export interface UpdateNotice {
@@ -36,8 +40,8 @@ function set(next: UpdateNotice): void {
   for (const fn of listeners) fn()
 }
 
-async function ask(action: 'state' | 'check' | 'restart'): Promise<UpdateState | null> {
-  const res = await fetch(`/__native/${window.__oipNative!.token}/update`, { method: 'POST', body: JSON.stringify({ action }) })
+async function ask(action: 'state' | 'check' | 'update' | 'restart' | 'automatic', on?: boolean): Promise<UpdateState | null> {
+  const res = await fetch(`/__native/${window.__oipNative!.token}/update`, { method: 'POST', body: JSON.stringify({ action, on }) })
   if (!res.ok) throw Error(`Update request failed (${res.status})`)
   return (await res.json()) as UpdateState | null
 }
@@ -60,6 +64,16 @@ export function onUpdateNotice(fn: () => void): () => void {
 
 export async function checkForUpdates(): Promise<void> {
   set({ state: await ask('check'), asked: true })
+}
+
+/** Download the available version. It counts as asked for, so its progress and any failure are shown. */
+export async function downloadUpdate(): Promise<void> {
+  set({ state: await ask('update'), asked: true })
+}
+
+/** The host keeps this choice, since it installs updates after the page has gone. */
+export async function setAutomaticUpdates(on: boolean): Promise<void> {
+  set({ ...notice, state: await ask('automatic', on) })
 }
 
 /** The app closes as from its window, so the project is saved first. The installer then starts the new version. */

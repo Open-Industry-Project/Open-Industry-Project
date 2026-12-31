@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { updateMessage, type UpdateState } from './desktopUpdate'
 
-const state = (phase: UpdateState['phase'], managed = false): UpdateState => ({ version: '2026.12.10', phase, latest: '2026.12.11', error: null, managed })
+const state = (phase: UpdateState['phase'], managed = false): UpdateState => ({ version: '2026.12.10', phase, latest: '2026.12.11', error: null, managed, replaces: !managed, automatic: true })
 
 describe('updateMessage', () => {
   it('speaks unasked only when there is something to do', () => {

@@ -176,7 +176,10 @@ system's proxy and certificates apply.
 
 - **Windows:** the app downloads the installer, checks its SHA-512 and that Automation Standard LLC signed it, and
   shows a notice with **Restart Now**. Otherwise the update installs when the app closes. Nothing restarts by itself,
-  and the project is saved first.
+  and the project is saved first. With **Settings > General > Install updates automatically** turned off, the app
+  only says that there is a newer version, and downloads and installs it after **Update**. Turning it off also takes
+  back an update that waits for the app to close. The host keeps the choice in `Native/manual-updates.txt` in the
+  app's data folder.
 - **Linux:** the app says that there is a newer version and links to the download.
 - **Installed for all users:** the app checks only when asked, and refers to the administrator.
 - **Staged builds and MSIX:** no check. They have no `release.json` beside the program.

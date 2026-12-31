@@ -3,8 +3,9 @@
 //!
 //! The feed is the one the installers are published to: latest.yml names the newest Setup.exe and its SHA-512.
 //! On Windows the app downloads it, checks the hash and the publisher's signature, and then offers a restart.
-//! Nothing restarts on its own. An update that was not taken installs when the app closes. On Linux, and in a copy
-//! that an administrator installed for all users, the app only says that there is a newer version.
+//! Nothing restarts on its own. An update that was not taken installs when the app closes. With automatic updates
+//! turned off, nothing downloads or installs until the person chooses Update. On Linux, and in a copy that an
+//! administrator installed for all users, the app only says that there is a newer version.
 use crate::http::Request;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
@@ -14,7 +15,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering}},
     time::Duration,
 };
 
@@ -22,6 +23,8 @@ type Result<T> = std::result::Result<T, String>;
 
 /// The installer writes this file into a copy for all users (packaging/installer.nsh).
 const ALL_USERS: &str = "all-users.txt";
+/// This file exists while automatic updates are turned off. It is outside the folder of downloads, which is cleared.
+const MANUAL: &str = "manual-updates.txt";
 const FEED: &str = if cfg!(windows) { "latest.yml" } else { "latest-linux.yml" };
 pub(crate) const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -57,6 +60,12 @@ pub(crate) struct Update {
     managed: bool,
     folder: PathBuf,
     bench: Option<PathBuf>,
+    /// Where the choice of the person is kept (MANUAL).
+    manual: PathBuf,
+    /// Read and written under the lock of `phase`, so that a choice also reaches a download that is ending.
+    automatic: AtomicBool,
+    /// The person chose Update, which allows one download without automatic updates.
+    agreed: AtomicBool,
     phase: Mutex<Phase>,
     restart: Mutex<bool>,
 }
@@ -81,6 +90,18 @@ pub(crate) fn serve(mut request: Request) {
         match data["action"].as_str() {
             Some("state") => {}
             Some("check") => crate::chromium::check_update(),
+            Some("update") => {
+                update.agree();
+                crate::chromium::check_update();
+            }
+            Some("automatic") => {
+                let Some(on) = data["on"].as_bool() else { return crate::host::reject(request, 400, "Unknown update command") };
+                if let Err(error) = update.set_automatic(on) {
+                    eprintln!("Update: {error}");
+                    return crate::host::reject(request, 500, "Cannot save the update setting");
+                }
+                if on { crate::chromium::check_update(); }
+            }
             Some("restart") => *update.restart.lock().unwrap() = true,
             _ => return crate::host::reject(request, 400, "Unknown update command"),
         }
@@ -128,7 +149,12 @@ impl Update {
             Some(dir) => dir.join("updates"),
             None => crate::platform::app_data_dir().ok()?.join("Updates"),
         };
+        let manual = match bench {
+            Some(dir) => dir.join(MANUAL),
+            None => crate::platform::app_data_dir().ok()?.join("Native").join(MANUAL),
+        };
         Some(Self {
+            automatic: AtomicBool::new(!manual.exists()), agreed: AtomicBool::new(false), manual,
             release, managed, folder, replaces: cfg!(windows) && !managed, bench: bench.map(Path::to_owned),
             phase: Mutex::default(), restart: Mutex::default(),
         })
@@ -151,8 +177,31 @@ impl Update {
             Phase::Ready(l, _) => ("ready", Some(l.version.clone()), None),
             Phase::Failed(e) => ("failed", None, Some(e.clone())),
         };
-        json!({"version": self.release.version, "phase": phase, "latest": latest, "error": error, "managed": self.managed})
+        json!({"version": self.release.version, "phase": phase, "latest": latest, "error": error, "managed": self.managed,
+            "replaces": self.replaces, "automatic": self.automatic.load(Ordering::Relaxed)})
     }
+
+    /// Keep the choice, and take back an update that waits for the app to close. Its file stays for a later Update.
+    fn set_automatic(&self, on: bool) -> Result<()> {
+        let mut phase = self.phase.lock().unwrap();
+        if on {
+            if self.manual.exists() { fs::remove_file(&self.manual).map_err(|e| e.to_string())?; }
+        } else {
+            if let Some(folder) = self.manual.parent() { fs::create_dir_all(folder).map_err(|e| e.to_string())?; }
+            fs::write(&self.manual, "Automatic updates are turned off in Settings.\n").map_err(|e| e.to_string())?;
+        }
+        let was = self.automatic.swap(on, Ordering::Relaxed);
+        if was && !on && let Phase::Ready(latest, _) = &*phase { *phase = Phase::Available(latest.clone()); }
+        Ok(())
+    }
+
+    /// The person chose Update. The check that follows downloads the newest version.
+    fn agree(&self) {
+        let phase = self.phase.lock().unwrap();
+        if !matches!(*phase, Phase::Ready(..)) { self.agreed.store(true, Ordering::Relaxed); }
+    }
+
+    fn allowed(&self) -> bool { self.automatic.load(Ordering::Relaxed) || self.agreed.load(Ordering::Relaxed) }
 
     /// The address of the feed, unless a check or a download runs already.
     pub(crate) fn begin(&self) -> Option<String> {
@@ -166,6 +215,7 @@ impl Update {
     pub(crate) fn fail(&self, error: String) {
         eprintln!("Update: {error}");
         let mut phase = self.phase.lock().unwrap();
+        self.agreed.store(false, Ordering::Relaxed);
         if !matches!(*phase, Phase::Ready(..)) { *phase = Phase::Failed(error); }
     }
 
@@ -173,14 +223,16 @@ impl Update {
     pub(crate) fn heard(&self, feed: &str) -> Result<Option<Download>> {
         let latest = parse(feed).ok_or("The update feed is not readable")?;
         let mut phase = self.phase.lock().unwrap();
-        if let Phase::Ready(ready, _) = &*phase && *ready == latest { return Ok(None); }
+        // Without automatic updates, the version that the person chose is not swapped for a newer one.
+        if let Phase::Ready(ready, _) = &*phase && (*ready == latest || !self.automatic.load(Ordering::Relaxed)) { return Ok(None); }
         if numbers(&latest.version) <= numbers(&self.release.version) {
             *phase = Phase::Current;
+            self.agreed.store(false, Ordering::Relaxed);
             // The installer of the running version is no longer needed.
             let _ = fs::remove_dir_all(&self.folder);
             return Ok(None);
         }
-        if !self.replaces {
+        if !self.replaces || !self.allowed() {
             *phase = Phase::Available(latest);
             return Ok(None);
         }
@@ -218,7 +270,10 @@ impl Update {
             None if self.bench.is_some() => {}
             None => return Err("This build does not name its publisher".into()),
         }
-        *self.phase.lock().unwrap() = Phase::Ready(download.latest, download.path);
+        let mut phase = self.phase.lock().unwrap();
+        // Automatic updates may have been turned off during the download.
+        *phase = if self.allowed() { Phase::Ready(download.latest, download.path) } else { Phase::Available(download.latest) };
+        self.agreed.store(false, Ordering::Relaxed);
         Ok(())
     }
 
@@ -309,6 +364,7 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         Update {
             release: Release { version: "2026.12.10".into(), feed: "http://feed/".into(), publisher: publisher.map(Into::into) },
+            manual: folder.with_extension("manual"), automatic: AtomicBool::new(true), agreed: AtomicBool::new(false),
             replaces, managed: !replaces, bench: Some(folder.clone()), folder, phase: Mutex::default(), restart: Mutex::default(),
         }
     }
@@ -372,6 +428,65 @@ mod tests {
         assert_eq!(update.state()["phase"], "ready");
         *update.phase.lock().unwrap() = Phase::Idle;
         assert!(update.heard(&feed(b"setup")).unwrap().unwrap().here());
+        fs::remove_dir_all(&update.folder).unwrap();
+    }
+
+    fn download(update: &Update) {
+        let mut download = update.heard(&feed(b"setup")).unwrap().unwrap();
+        if !download.here() { download.write(b"setup").unwrap(); }
+        update.loaded(download).unwrap();
+    }
+
+    #[test]
+    fn without_automatic_updates_only_the_person_starts_one() {
+        let update = update("manual", true, None);
+        update.set_automatic(false).unwrap();
+        assert!(update.manual.exists());
+        assert!(update.heard(&feed(b"setup")).unwrap().is_none());
+        assert_eq!(update.state()["phase"], "available");
+        assert!(!update.folder.exists());
+
+        // A failed try does not leave the permission for the next check.
+        update.agree();
+        update.fail("offline".into());
+        assert!(update.heard(&feed(b"setup")).unwrap().is_none());
+
+        update.agree();
+        download(&update);
+        assert_eq!(update.state()["phase"], "ready");
+        // A newer version does not replace the one that was chosen.
+        assert!(update.heard(&feed(b"setup").replace("2026.12.11", "2026.12.12")).unwrap().is_none());
+        assert_eq!(update.state()["latest"], "2026.12.11");
+
+        update.set_automatic(true).unwrap();
+        assert!(!update.manual.exists());
+        fs::remove_dir_all(&update.folder).unwrap();
+    }
+
+    #[test]
+    fn turning_automatic_updates_off_takes_back_a_waiting_install() {
+        let update = update("takeback", true, None);
+        download(&update);
+        update.set_automatic(false).unwrap();
+        assert_eq!(update.state()["phase"], "available");
+        update.install();
+        assert!(!update.folder.join("installed.json").exists());
+
+        // The same during the download.
+        update.set_automatic(true).unwrap();
+        let running = update.heard(&feed(b"setup")).unwrap().unwrap();
+        update.set_automatic(false).unwrap();
+        update.loaded(running).unwrap();
+        assert_eq!(update.state()["phase"], "available");
+
+        // The downloaded file serves a later Update, which then installs.
+        update.agree();
+        assert!(update.heard(&feed(b"setup")).unwrap().unwrap().here());
+        *update.phase.lock().unwrap() = Phase::Idle;
+        download(&update);
+        update.install();
+        assert!(update.folder.join("installed.json").exists());
+        fs::remove_file(&update.manual).unwrap();
         fs::remove_dir_all(&update.folder).unwrap();
     }
 

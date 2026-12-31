@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from 'react'
 import { defineMessages, t } from '../../core/i18n'
-import { onUpdateNotice, restartToUpdate, updateMessage, updateNotice } from '../desktop/desktopUpdate'
+import { downloadUpdate, onUpdateNotice, restartToUpdate, updateMessage, updateNotice } from '../desktop/desktopUpdate'
 
 const M = defineMessages('desktopUpdate', {
   notInstalled: 'Updates are for the installed app. This is a local build.',
@@ -13,6 +13,7 @@ const M = defineMessages('desktopUpdate', {
   failed: 'Could not check for updates. ({error})',
   restart: 'Restart Now',
   download: 'Download',
+  update: 'Update',
   close: 'Close',
 })
 const DOWNLOADS = 'https://www.openindustryproject.org/#desktop'
@@ -30,7 +31,10 @@ export function DesktopUpdateToast() {
     <div className="update-toast" role="status" data-testid="desktop-update">
       <span>{t(M[message], { version, latest: latest ?? '', error: error ?? '' })}</span>
       {message === 'ready' && <button onClick={() => void restartToUpdate()}>{t(M.restart)}</button>}
-      {message === 'available' && <button onClick={() => void window.open(DOWNLOADS, '_blank', 'noopener')}>{t(M.download)}</button>}
+      {message === 'available' && notice.state?.replaces && (
+        <button onClick={() => void downloadUpdate().catch((e: unknown) => console.warn('[oip] update', e))}>{t(M.update)}</button>
+      )}
+      {message === 'available' && !notice.state?.replaces && <button onClick={() => void window.open(DOWNLOADS, '_blank', 'noopener')}>{t(M.download)}</button>}
       <button onClick={() => setClosed(notice)}>{t(M.close)}</button>
     </div>
   )
