@@ -106,7 +106,10 @@ mod imp {
                     .min(u32::MAX as u128 - 1) as u32;
                 match unsafe { WaitForMultipleObjects(n as u32, handles.as_ptr(), 0, ms) } {
                     WAIT_OBJECT_0 => continue,
-                    WAIT_TIMEOUT | 1..=3 => return rx.recv_timeout(Duration::ZERO),
+                    i if (i as usize) < count => return rx.recv_timeout(Duration::ZERO),
+                    // The timer can fire a fraction of a millisecond before
+                    // the deadline, so the loop checks the clock again.
+                    i if i == WAIT_TIMEOUT || (i as usize) < n => continue,
                     _ => return rx.recv_timeout(remaining),
                 }
             }
