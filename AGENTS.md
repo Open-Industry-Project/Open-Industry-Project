@@ -384,3 +384,24 @@ under the template's own headings. `gh pr create --body` replaces the template, 
 expects (an assertion, a floor, a budget, a recorded result, a test turned off) also owes a `Test change: <reason>`
 line saying why the old expectation was wrong; the same check asks for it. An outside contributor's agent starts
 from the `contributing` skill.
+
+### Who decides a merge
+
+This applies to maintenance pull requests an agent opens for the maintainer. **No automatic merging is set up. Until
+the maintainer turns it on, an agent merges only a pull request the maintainer names.**
+
+A maintainer decides on a change to any of these:
+
+- **Architecture**: layers and ownership, dependencies, saved-file formats, workflows, hosting.
+- **UX**: what a person sees or does, wording included. Making a broken feature work as documented is not one.
+- **Fidelity**: anything that can change a simulation result, such as physics, sensors, PLC behaviour, timing or parts.
+- **Security**: report it privately ([SECURITY.md](SECURITY.md)), never in a public branch, commit or pull request.
+
+These also wait for a maintainer, whatever the description says: a change under `engine/`, `src/sim/`, `src/plc/`,
+`src/core/project/`, `examples/parts/`, `test-corpus/`, `server/`, `apps/native/` or `.github/`, a change to this file,
+and a change to an existing test's expected answer or a recorded result. [CODEOWNERS](.github/CODEOWNERS)
+lists the same folders: change the two together. An agent waits even where GitHub would let it merge.
+
+Anything else may merge without a maintainer once automatic merging is on, all checks pass, and a separate agent
+session that did not write the change finds none of the four in it. If either agent is unsure, it waits. State any
+effect near one of the four in the description, even when the change looks safe.
