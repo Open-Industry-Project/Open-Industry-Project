@@ -484,7 +484,7 @@ mod imp {
         // SAFETY: handle is open and wide is a valid writable UTF-16 buffer.
         let ok = unsafe { HidD_GetProductString(handle, wide.as_mut_ptr().cast(), (wide.len() * 2) as u32) };
         unsafe { CloseHandle(handle) };
-        if !ok {
+        if ok == 0 {
             return None;
         }
         let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());

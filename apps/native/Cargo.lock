@@ -2693,7 +2693,7 @@ dependencies = [
  "oip-runtime",
  "oip-world",
  "serde_json",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2740,7 +2740,7 @@ dependencies = [
  "wgpu",
  "windows",
  "windows-core",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winit",
 ]
 
